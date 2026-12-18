@@ -12,6 +12,7 @@ import { compactScript } from "../../src/tools/compact-worker.js";
 import { workflowModels } from "../../src/tools/workflow-models.js";
 import { benchScores } from "./scores.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
+import { SHIPPED } from "./tool-metrics.mjs";
 
 const groups = {
   voice: ["kokoro", "kitten", "kitten08"],
@@ -35,10 +36,15 @@ const groups = {
 };
 // Tasks with no model to download: zero cold bytes is a complete count, not a lost one.
 const OFFLINE = new Set(["clean-contacts"]);
-const [flag, ...tasks] = process.argv.slice(2);
+// --shipped measures only the adapter each tool ships (plus Moonshine when it grades voice), so
+// a hill-climb target (scripts/loop/targets.mjs) skips the candidates.
+const argv = process.argv.slice(2);
+const shippedOnly = argv.includes("--shipped");
+const [flag, ...tasks] = argv.filter(a => a !== "--shipped");
 if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all")) {
-  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | "));
+  console.log("npm run bench:models -- --run [--shipped] all | " + Object.keys(groups).join(" | "));
   console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
+  console.log("--shipped skips candidate adapters and runs only what each tool ships.");
   process.exit(flag && flag !== "--help" ? 1 : 0);
 }
 const port = Number(process.env.QA_PORT || 8978);
@@ -166,7 +172,9 @@ const scored = [];
 const selected = task => tasks.includes("all") || tasks.includes(task);
 for (const [task, ids] of Object.entries(groups)) {
   for (const id of ids) {
-    if (!selected(task) && !(id === "moonshine" && voice.length)) continue;
+    const grading = id === "moonshine" && voice.length;
+    if (!selected(task) && !grading) continue;
+    if (shippedOnly && SHIPPED[task] !== id && !grading) continue;
     const row = { task, id };
     report.results.push(row);
     console.log("Running", id);
