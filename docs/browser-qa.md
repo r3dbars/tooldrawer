@@ -162,6 +162,12 @@ Run `npm run qa -- e2e-data.spec.mjs` for Spreadsheet, Pull the Charts, Note Sor
 
 `E2E_PROD=1 npx playwright test --config=tests/qa/e2e-prod.config.mjs` runs the same flows against the public site and sends each batch and MCP call as an `audit` probe. The public collector allows 60 requests a minute per address, so the run waits out 429s. Set `E2E_IDS_FILE` to a path under `dist/` to keep the delivered event IDs, then look them up in PostHog by `uuid` with `audit_release` set. A forced-failure code check fails until the deployed release includes the fix it checks.
 
+## Document tools end to end
+
+Run `npm run qa -- e2e-docs.spec.mjs` for Redact, Extract, Searchable PDF, Fill Forms, Handwriting, Find Source, Private Copy and Missing Receipts. Each tool runs as a website page and as a card in a simulated ChatGPT host. The first job checks the default basic reports: basic fields only, a start and end for every run, and time to first value. The test then opts in to detailed reports, presses every catalog control the tool owns, and checks the saved file: no text layer left in a flattened redaction, searchable words and rotation in the PDF, filled form fields, and exact CSV rows. Forced failures check the error stage and code, the off switches and Global Privacy Control or Do Not Track check that nothing is sent, and every report is checked for the synthetic names, file names and links. Card reports go through the real Worker and collector in memory.
+
+`E2E_TARGET=prod` runs the same flows against the public site and `/mcp`, with `X-ToolDrawer-Probe: audit` on every report and tool call. Set `E2E_LOG` to a file to keep the sent event IDs, then look them up by `uuid` in PostHog after a few minutes. Card reports are forwarded from Node with an opaque origin, as a sandboxed host would send them. Run this by hand and keep the volume small.
+
 ## Lab checks on a development worker
 
 Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 14 checks cover seven simulated chat layouts, first results, audio editing and export, CPU speech transcription, and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
