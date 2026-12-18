@@ -829,6 +829,47 @@ for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot play
   expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
 });
 
+// An opaque card that allows WebAssembly runs Voice in the page: Chrome never
+// starts a module worker from an opaque origin. A WebGPU device that will not
+// start must leave the CPU retry, and a later Play, a working library.
+for (const ahead of [false, true]) test("@voice @mcp @connectors opaque card speaks on the CPU after its WebGPU device fails" +
+  (ahead ? ", rendering ahead of Play" : ""), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.context().addInitScript(() => {
+    // An adapter that passes the capability check and refuses every device.
+    const adapter = { info: { vendor: "apple" }, features: new Set(), limits: {}, isFallbackAdapter: false,
+      requestDevice: () => Promise.reject(new DOMException("Failed to create a device", "OperationError")) };
+    Object.defineProperty(Navigator.prototype, "gpu", { configurable: true,
+      get: () => ({ requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "bgra8unorm" }) });
+  });
+  const runtimes = [];
+  page.context().on("request", req => { if (req.url().includes("/kokoro-js@")) runtimes.push(req.url()); });
+  await connect(page, request, true, "Codex", null, "", true);
+  const frame = page.frameLocator("iframe");
+  expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
+  const text = "The red kite sailed over the dunes.";
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "af_nova" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params }, "*"), result);
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  // Press Play only once the look-ahead has failed on the GPU and started its CPU retry.
+  if (ahead) await expect.poll(() => runtimes.length, { timeout: 120_000 }).toBe(2);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(() => frame.locator("body").evaluate(() => {
+    const error = document.querySelector("#v-err");
+    if (!error.hidden && error.textContent.trim()) throw Error(error.textContent);
+    return Number(document.querySelector("#v-wave").getAttribute("aria-valuenow"));
+  }), { timeout: 240_000 }).toBeGreaterThan(0.05);
+  // The retry imported a separate copy of the library, and only once.
+  expect(runtimes.map(url => new URL(url).search)).toEqual(["", "?session=1"]);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const bytes = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Nova-cpu-retry.wav", { body: bytes, contentType: "audio/wav" });
+});
+
 test("@voice @mcp Links-only host plays inline when the engine takes six seconds to open", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, true, true, "Links only");
   await page.route("https://tooldrawer.app/voice-engine.html*", async route => {
