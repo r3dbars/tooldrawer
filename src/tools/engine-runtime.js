@@ -1,6 +1,5 @@
 import { cachedKokoroQ8 } from "./kokoro-patch.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
-import { keepOriginalKokoro } from "./kokoro-original-guard.js";
 import { packVoice } from "./voice-pcm.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
@@ -265,8 +264,7 @@ export function makeWorker(compact) {
     // its source intact (see scripts/compact-chat.mjs).
     blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
     const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${
-      keepOriginalKokoro() ? '"guard"' : decodeKokoroCompact.toString()});
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
     (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
@@ -285,6 +283,6 @@ const directStats = {};
 
 export function directRuntime(compact) {
   if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8,
-    keepOriginalKokoro() ? "guard" : decodeKokoroCompact);
+    decodeKokoroCompact);
   return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats);
 }

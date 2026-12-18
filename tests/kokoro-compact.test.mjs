@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { installDelivery } from "../src/tools/delivery.js";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
-import { keepOriginalKokoro } from "../src/tools/kokoro-original-guard.js";
 import { cachedKokoroQ8 } from "../src/tools/kokoro-patch.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
 
@@ -192,39 +191,6 @@ test("the Q8 rebuild skips a decoded FP32 entry without any request", async () =
   };
   assert.equal(await cachedKokoroQ8(q8.sha256, scope), undefined);
   assert.deepEqual(calls, [["transformers-cache", HF + "onnx/model.onnx"]]);
-});
-
-const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
-const IPAD_DESKTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
-const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
-function page({ ua = IPHONE, touch = 5, framed = true, hostname = "tooldrawer.app", search = "", ancestors = [] } = {}) {
-  const self = {};
-  return {
-    navigator: { userAgent: ua, maxTouchPoints: touch },
-    self, top: framed ? {} : self,
-    location: { hostname, search, ancestorOrigins: ancestors },
-  };
-}
-
-test("only Claude panels on iOS WebKit keep the original Kokoro files", () => {
-  const claudePanel = { hostname: "0123456789abcdef0123456789abcdef.claudemcpcontent.com" };
-  assert.equal(keepOriginalKokoro(page(claudePanel)), true);
-  assert.equal(keepOriginalKokoro(page({ ancestors: ["https://abc.claudemcpcontent.com", "https://claude.ai"] })), true);
-  assert.equal(keepOriginalKokoro(page({ search: "?kokoro=original" })), true, "the panel tells its speech frame");
-  assert.equal(keepOriginalKokoro(page({ ua: IPHONE + " Claude/1.250101.0" })), true);
-  assert.equal(keepOriginalKokoro(page({ ua: IPAD_DESKTOP, ...claudePanel })), true);
-
-  assert.equal(keepOriginalKokoro(page({ ...claudePanel, framed: false })), false, "a top-level page");
-  assert.equal(keepOriginalKokoro(page({ ua: IPAD_DESKTOP, touch: 0, ...claudePanel })), false, "a Mac");
-  assert.equal(keepOriginalKokoro(page({ ua: ANDROID, ...claudePanel })), false);
-  assert.equal(keepOriginalKokoro(page({ ancestors: ["https://web-sandbox.oaiusercontent.com"] })), false, "ChatGPT");
-  assert.equal(keepOriginalKokoro(page({ ancestors: ["null"] })), false, "no Claude signal");
-  assert.equal(keepOriginalKokoro(page({ search: "?kokoro=originals" })), false);
-  assert.equal(keepOriginalKokoro(page({ hostname: "evilclaude.ai" })), false);
-  assert.equal(keepOriginalKokoro({}), false);
-  const denied = { [Symbol.iterator]() { throw Error("denied"); } };
-  assert.equal(keepOriginalKokoro(page({ ...claudePanel, ancestors: denied })), true);
-  assert.equal(keepOriginalKokoro(page({ ancestors: denied })), false);
 });
 
 // The chat build interns strings into a document-wide pool, except inside

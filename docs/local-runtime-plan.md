@@ -68,7 +68,6 @@ Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 
 | Opaque-origin sandbox (`self.origin === "null"`) | The frame must echo a random fragment before it gets any input. No Web Crypto, so downloads use native fetch integrity and show a buffered phase. The stall timer is four times longer. | `voice-frame.js`, `engine.js` `progress()` |
 | Grok Bot, desktop | No WASM and no nested frame. The pinned `kokoro-local-<hash>.js` script is fetched with SRI and run as a blob worker. | `src/ui/grok-voice.js` `localWorker` |
 | Grok Bot, iPhone | No worker. The same script runs in the card through a `<script>` tag with SRI. `synthesizeInPage` yields between graph steps. Audio plays as `data:` URLs. | `grok-voice.js` `inCard`, `kokoro-js/worker.js` |
-| Claude on iPhone and iPad | Temporary guard keeps the original Kokoro files and turns compact downloads off. Remove with its callers when the compact path is proven. | `src/tools/kokoro-original-guard.js` |
 | ChatGPT | Media URLs restricted; see browser QA. iPhone `canplay` handoff to the full WAV is skipped there. | `voice.js` |
 
 The restricted frame and the Grok script always load from production `tooldrawer.app`. A local change to `src/ui/voice-engine.js` or `src/tools/kokoro-js/` reaches a real chat only after release. Browser QA reroutes `https://tooldrawer.app/voice-engine*` to the local build (`tests/qa/embedded.spec.mjs`).

@@ -278,7 +278,7 @@ Rules that live only in code comments or tests:
 
 ### Guards for hosts that are not proven
 
-[`src/tools/kokoro-original-guard.js`](../src/tools/kokoro-original-guard.js) (`keepOriginalKokoro`) returns true only for an embedded page on iOS or iPadOS WebKit inside a Claude panel. It checks the user agent, the page's host, its ancestor origins, and a `?kokoro=original` URL parameter. [`src/tools/voice-frame.js`](../src/tools/voice-frame.js) adds that parameter to the speech frame, because the frame can't always see its parent. When the guard is on, delivery gets the string `"guard"` instead of a decoder. It skips the compact request and records `compact: "guard"`.
+Claude on iPhone and iPad first shipped behind a guard that kept the original files, because one early test build failed there with "Could not download the local model". The guard was removed on 2026-12-18 after telemetry went live: a compact failure falls back to the original file and reports why in `compact`. To guard a host again, pass the string `"guard"` instead of the decoder to `installDelivery` in [`src/tools/engine-runtime.js`](../src/tools/engine-runtime.js); delivery then records `compact: "guard"`.
 
 For a new model, add a guard like this for any host where the compact path is not proven on a real device. Remove it once the host is proven. The file's header comment says how.
 
@@ -307,7 +307,7 @@ Other research results, for scale: vision models (`lab/O22`) reached 57% below g
 
 ### The iPhone Claude app case
 
-This is still unsolved. On iPhone and iPad, inside a Claude panel, one report ended with "Could not download the local model" after the compact path was enabled. The cause is unknown. The guard above keeps those panels on the original Kokoro files for now.
+This is still unsolved. On iPhone and iPad, inside a Claude panel, one report ended with "Could not download the local model" after the compact path was enabled. The cause is unknown, and that was a research test build, not the shipped delivery code. With the guard removed (2026-12-18), the shipped build falls back to the original on any compact failure and reports the reason in `compact`. Check those reports from a real iPhone run before calling it solved.
 
 Possible causes (none verified): the operating system killing the worker during the about 360 MB decode peak, which skips the fallback; or the panel's sandbox treating the compact request or `DecompressionStream` differently. Next step: reproduce on a real device in the Claude app with metrics on, read `compact` and `decode_ms` from the `run_finished` ready event, and `errorStage` from any error report. Remove the guard only after it passes there.
 

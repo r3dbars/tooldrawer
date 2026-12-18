@@ -93,7 +93,7 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 
 | Host | What the Worker returns | Watch for |
 | --- | --- | --- |
-| Claude (web, desktop, iPhone) | `_meta.ui.domain` = first 32 hex of SHA-256 of the MCP URL + `.claudemcpcontent.com`. The focused endpoint always uses this. | On iPhone and iPad, Text to Speech keeps the original Kokoro files, not the compact ones ([src/tools/kokoro-original-guard.js](../src/tools/kokoro-original-guard.js)). |
+| Claude (web, desktop, iPhone) | `_meta.ui.domain` = first 32 hex of SHA-256 of the MCP URL + `.claudemcpcontent.com`. The focused endpoint always uses this. | |
 | ChatGPT | `domain` `https://tooldrawer.app`, plus `openai/widgetDomain`, `openai/widgetCSP` and related keys | May block WebAssembly. Text to Speech then runs in `/voice-engine.html` through a `frameDomains` entry, which only `/mcp` sends. |
 | Grok Bot and links-only hosts | Neutral metadata | Opaque sandbox (`sand-mcp-app:`), often only `openLinks`. Speech uses the Grok voice path in [src/ui/grok-voice.js](../src/ui/grok-voice.js). |
 | Unknown or mixed agents | Neutral metadata, no `domain` | Must still open the panel or offer `webUrl`. |

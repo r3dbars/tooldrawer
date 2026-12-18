@@ -18,7 +18,7 @@ Cover at least these runtime paths when a change touches models (from `src/tools
 - **iPhone Safari, website.** Voice may use WebGPU with the 326 MB FP32 file, else CPU Q8.
 - **iPad, Android Chrome, iPadOS desktop mode.** Voice always uses CPU Q8.
 - **iPhone in a restricted chat panel.** Voice runs in the `tooldrawer.app/voice-engine.html` frame on CPU.
-- **Claude on iPhone or iPad.** Original Kokoro files only, no compact download (`src/tools/kokoro-original-guard.js`).
+- **Claude on iPhone or iPad.** Uses the compact Kokoro files like every other host. Check `compact` in its reports: `used` means the small file worked; anything else means it fell back to the original.
 - **Grok Bot on iPhone.** Pure-JavaScript Kokoro in the card, no worker, no WASM.
 - **Data saver or a slow connection.** Nothing downloads until Play. CPU only.
 
