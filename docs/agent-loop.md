@@ -274,14 +274,7 @@ The weekly report finds only what its windows can test. A problem seen elsewhere
 
 For each new brief, run `npm run loop:fix -- <finding-id>` (below), or start a fixer agent by hand in a fresh worktree off `dev`. After the fix lands on `dev`, mark it fixed. Release it the usual way, with the owner's OK. Later runs move it to verified.
 
-### Scheduling it
-
-Today the loop runs only when someone starts it. A schedule would be new infrastructure, so it needs Justin's approval first:
-
-- **Cloud scheduled task**: a daily agent runs `npm run loop:triage` in a fresh checkout. It needs read-only telemetry credentials in that environment and a place to keep the ledger between runs, because a fresh checkout has no home folder state. When the run exits 1, it could start a fixer agent per brief.
-- **Worker cron**: a Cloudflare cron trigger runs only steps 1 and 2 and stores labels and counts. It cannot run Git, QA or agents, so a person or agent still runs the rest locally. It adds a hosted job and its storage.
-
-Either way the runner stays the same, and outward actions (issues, pushes, releases) stay with a person.
+Each real run (not `--demo`) appends one line to `runs.jsonl` in the loop home: `{kind: "triage", at, code, findings, regressed, briefs}`, so `loop:status` can say when triage last ran even when it found nothing. The schedule for this runner and for the fixer is in [Scheduling it](#scheduling-it).
 
 ## Fixer loop
 
@@ -512,6 +505,54 @@ It exits 0, or 2 when a fact could not be read (it still applies what it could).
 | `fix_runs`, `last_fix` | Number of `loop:fix` runs and the last one's `{verdict, step, at}` |
 
 `show <id> --json` prints the whole entry plus `waiting_on`. Entries hold labels, shas, tags, counts and times only; a note is a short fixed text the loop wrote, never an error message or user text.
+## Status page
+
+`npm run loop:status` answers "what needs me, and is the loop healthy?" in under a minute. It reads the loop home and, read-only, GitHub, and writes nothing but the page.
+
+```sh
+npm run loop:status                                   # short text summary
+npm run loop:status -- --html                         # ~/.local/share/tooldrawer-loop/status.html
+npm run loop:status -- --html dist/loop/status.html --json
+npm run loop:status -- --home <dir> --no-gh           # another loop home; skip GitHub
+```
+
+The page is one HTML file: inline CSS, no scripts, no outside requests, light and dark, readable at 320 px. Its sections, in order:
+
+| Section | Holds | From |
+| --- | --- | --- |
+| Waiting on you | Open pull requests labelled `needs-owner-approval` whose checks finished (passing: review and merge; failing: rerun or close), fixes `merged` (or `fixed_pending_release`) that need a release OK, and the schedule packet until it is recorded | `gh pr list --label needs-owner-approval`, the ledger, `schedule.json` |
+| In flight | Fixer runs with no `summary.json` and activity in the last 2 hours, a running `loop:auto` pass, fix PRs still running checks or in draft, `released` fixes waiting for a field window | `fix-runs/`, `gh`, the ledger |
+| Open findings | Every ledger entry not `verified_in_field`, `verified` or `wont_fix`: severity, id, status, metric, cohort labels, age, PR | the ledger |
+| History | Every fixer run, newest first: verdict, tool, metric, base → head commits, reason, up to three score moves (the entry's own metric first), comparison counts, agent cost, PR | `fix-runs/*/summary.json`, `fix-runs/auto-*/summary.json` results, `fix_run`/`fix_runs` on ledger lines |
+| Loop health | Last triage run (`runs.jsonl`, else the newest ledger sighting), last `loop:auto` pass, schedule, each heavy-job slot and its owner, other locks, worktrees kept for inspection, score store size, ledger size, whether GitHub was read | the loop home, `git worktree list --porcelain` |
+
+Health issues are listed first in red: a lock whose owner process on this host has been gone over 30 minutes, a worktree under the loop home with no finished run or left behind after a KEEP or as a base, a worktree git still registers whose folder is gone, a fixer run with no summary and no activity for 2 hours, unreadable ledger lines and unknown statuses.
+
+- **Statuses** are read as strings. The page knows the shared lifecycle (`open`, `brief_written`, `reverted`, `fix_pr_open`, `merged`, `released`, `verified_in_field`, `verified`, `wont_fix`, and the older `fixed_pending_release`), shows anything else as-is and lists it under health.
+- **Without `gh`** (not installed, signed out or offline) the page says so and takes review items from KEEP runs in the ledger.
+- **Labels and numbers only.** Every string on the page is a label, a sha, a count, a time or a `github.com/.../pull/N` link. Agent summaries, briefs, logs and free-text fields are never read into it; reasons and PR titles keep only plain characters, and everything is HTML-escaped.
+
+## Scheduling it
+
+Nothing is scheduled. Two tasks are prepared for the owner's approval; `scripts/loop/schedule-packet.mjs` holds their exact definitions (`--json` prints them with the `schedule_task` arguments, no argument prints the owner packet). The script never creates a schedule, cron entry, launchd job or cloud task.
+
+**Where: a local T3 Code `schedule_task` on this Mac**, not a cloud task. The ledger, score store, fixer worktrees and run logs live in `~/.local/share/tooldrawer-loop`; the PostHog key is in the macOS Keychain; the shared `node_modules` and the `gh` and `claude` logins are here. A cloud task would start without any of them and would need the key copied into another environment. A Worker cron could only pull and score, not run Git, QA or agents.
+
+Both run in `~/.local/share/tooldrawer-loop/runner`, a detached worktree at `origin/dev` that the task refreshes each run (`git fetch origin dev`, `git checkout --detach origin/dev`), so the shared main checkout's branch never matters. Triage writes briefs there and the fixer reads them there.
+
+| | Daily triage | Weekly auto-fix |
+| --- | --- | --- |
+| When | Every day 06:15 America/Chicago (`15 6 * * *`), before the working day | Sundays 02:30 (`30 2 * * 0`), when the slots are quiet |
+| Runs | `npm run loop:triage`, `npm run loop:ledger -- sync` (when present), `npm run loop:status -- --html …/status.html` | `npm run loop:auto -- --dry-run --max 3`, then `npm run loop:auto -- --max 3 --max-budget-usd 5 --max-minutes 240`, then `loop:status -- --html` |
+| Reads | PostHog key (Keychain `posthog-personal-api-key`, query read scope), `gh` read-only, `git fetch` | `claude` login, `gh` login, git push access for `loop/fix-*` |
+| Writes | `dist/telemetry`, `dist/loop` in the runner; `ledger.jsonl`, `runs.jsonl`, `status.html` | `fix-runs/`, `worktrees/` (REVERT and BROKEN only), `scores/`, the ledger; `loop/fix-*` branches and pull requests against `dev` labelled `needs-owner-approval` |
+| Slots | none | one per fixer, one at a time; waits when all three are taken |
+| Cost | no fixer agents; the scheduled session itself | at most 3 × $5 = $15 a week in fixer runs (about $65 a month). Two real `claude -p` fixer runs cost $1.04 (11 turns) and $0.58 (23 turns), so a typical week is $2 to $3 |
+| Never | starts fixers, pushes, opens PRs or issues | merges, approves, pushes to `dev` or `main`, releases, raises its own limits |
+
+The prompts end with the same rules: run only the listed commands, report labels, ids, counts, exit codes and links only, and never merge, approve, push to `dev` or `main`, tag, release, deploy, publish, post, open issues, change secrets or send traffic to production. `loop:auto` comes from the hill-climb work; until it is on `dev`, the weekly task reports "step unavailable".
+
+After approval, create each task with `scheduleTaskArgs(task)`, then record it with `node scripts/loop/schedule-packet.mjs --mark-scheduled daily-triage,weekly-auto-fix` (writes `schedule.json` in the loop home, so the status page stops listing the packet). To stop, pause or delete the task in T3 Code, or call `schedule_task` with `enabled: false`.
 
 ## Rules
 
