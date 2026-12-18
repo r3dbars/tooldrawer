@@ -11,17 +11,25 @@ export function compactScript(type, models) {
   const key = DELIVERED[type], entry = key && models?.[key];
   if (!entry) return "(" + compactWorker.toString() + ")()";
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
+  // What a cached or directly fetched copy must match: its size, the SHA-256 of
+  // the original or of the decoded compact file, and the original's integrity.
+  const pins = {};
+  for (const [name, file] of Object.entries(entry.files)) {
+    const raw = String.fromCharCode(...file.sha256.match(/../g).map((h) => parseInt(h, 16)));
+    pins[name] = { bytes: file.bytes, sha256: [file.sha256, file.compact?.decoded].filter(Boolean), integrity: "sha256-" + btoa(raw) };
+  }
   // Delivery hashes every block, so it needs a secure context.
   return `const delivered = self.crypto?.subtle ? ${names} : null;
     if (delivered) (${installDelivery.toString()})(${lock}, self, undefined, undefined, ${decodeKokoroCompact.toString()});
-    (${compactWorker.toString()})(delivered);`;
+    (${compactWorker.toString()})(delivered, ${JSON.stringify(pins)});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // A worker serves one model. It keeps the session for later jobs of its tool,
 // and a prepare message loads only weights already in Cache Storage.
 // delivered lists the files that installDelivery serves for this worker.
-export function compactWorker(delivered) {
+// pins maps a file to { bytes, sha256: [accepted hex digests], integrity }.
+export function compactWorker(delivered, pins) {
   let loaded;
   self.onmessage = async ({ data: { type, input, prepare } }) => {
     const tell = (status, fraction) => self.postMessage({ status, fraction });
@@ -66,20 +74,35 @@ export function compactWorker(delivered) {
       let fetched = false;
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
+        const pin = pins?.[file];
         let cache;
         try {
           cache = await caches.open("tooldrawer-compact-v1");
           const hit = await cache.match(url);
-          if (hit) return hit;
+          if (hit && !pin) return hit;
+          if (hit) {
+            // A pinned file must match its manifest entry. Drop a damaged copy.
+            const bytes = new Uint8Array(await hit.arrayBuffer());
+            let ok = hit.ok && bytes.length === pin.bytes;
+            if (ok && self.crypto?.subtle) {
+              const hash = new Uint8Array(await self.crypto.subtle.digest("SHA-256", bytes));
+              ok = pin.sha256.includes(Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(""));
+            }
+            if (ok) return new Response(bytes);
+            await cache.delete(url);
+          }
         } catch {}
         if (prepare) throw Error("Not cached");
         fetched = true;
         // Delivery intercepts the library-style main URL and returns verified
         // bytes. The cache keeps the pinned URL, so earlier downloads still count.
-        const source = delivered?.includes(file) ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
-        const response = await fetch(source, { credentials: "omit" });
+        const served = delivered?.includes(file);
+        const source = served ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
+        // Without delivery, the browser checks a pinned file's integrity itself.
+        const response = await fetch(source, pin && !served ? { credentials: "omit", integrity: pin.integrity } : { credentials: "omit" });
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
+        if (pin && bytes.byteLength !== pin.bytes) throw Error("Download incomplete. Check your connection and try again.");
         if (cache)
           try {
             await cache.put(url, new Response(bytes));
