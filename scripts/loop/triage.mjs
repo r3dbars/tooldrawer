@@ -594,9 +594,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       r = runTriage({ steps: await demoSteps(), ledger: join(dir, "ledger.jsonl"), out: dir, telemetryDir: join(dir, "telemetry"),
         minSeverity: o.minSeverity, releaseOf: () => null });
       r.source = "synthetic";
-    } else r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity,
-      ...(o.exports && { telemetryDir: o.exports, pull: false }), ...(o.out && { out: o.out }),
-      ...(o.releaseRepo && { releaseOf: commit => gitReleaseOf(commit, o.releaseRepo) }) });
+    } else {
+      r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity,
+        ...(o.exports && { telemetryDir: o.exports, pull: false }), ...(o.out && { out: o.out }),
+        ...(o.releaseRepo && { releaseOf: commit => gitReleaseOf(commit, o.releaseRepo) }) });
+      // One line per real run, so loop:status can say when triage last ran even when it found nothing.
+      try {
+        const { appendRun } = await import("./status.mjs");
+        appendRun(dirname(ledgerPath()), { kind: "triage", at: new Date().toISOString(), code: r.code, findings: r.findings,
+          regressed: r.regressed ?? 0, briefs: r.briefs.length, ...(r.code === EXIT.broken && { step: r.steps.at(-1)?.step }) });
+      } catch { /* the run log is a convenience; triage's own result stands */ }
+    }
     print(r, o.json);
     process.exit(r.code);
   } catch (e) {
