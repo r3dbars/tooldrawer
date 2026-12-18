@@ -187,7 +187,7 @@ node tests/mcp-smoke.mjs https://tooldrawer.app
 
 ## Release workflow
 
-Work on `dev` with Node, Bun, and Wrangler installed. Push as often as useful. The local preview uses Wrangler. This repository has no hosted build on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
+Work on `dev` with Node and the Bun version in `.bun-version` installed. Run `npm ci` once: it installs the pinned Wrangler that the preview, check and release scripts use. Push as often as useful. GitHub Actions runs `npm run check` on pushes and pull requests to `dev` and `main`. Nothing deploys on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
 
 1. Run `npm run check` to run the offline tests, build the UI, dry-run the Worker bundle and smoke-test a temporary local Worker.
 2. Commit and push the reviewed work to `origin/dev`. Run `npm run release` for a preflight. The legacy `npm run deploy` command also defaults to a check. Neither command publishes without a commit argument.
