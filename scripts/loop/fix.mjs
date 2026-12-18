@@ -5,21 +5,36 @@
 //
 //   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
 //     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
-//     [--timeout-min 40] [--max-budget-usd 25] [--agent-cmd <executable>] [--no-pr] [--json]
+//     [--timeout-min 40] [--max-budget-usd 25] [--agent-cmd <executable>] [--protect <path>]... [--no-pr]
+//     [--no-slot] [--json]
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
-// 2 broken (a step could not run). On revert or broken the worktree stays for inspection and the
-// ledger records the outcome. Records hold labels, shas and numbers only. See docs/agent-loop.md.
-import { spawnSync } from "node:child_process";
+// 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
+// broken the worktree stays for inspection and the ledger records the outcome. Records hold labels,
+// shas and numbers only. See docs/agent-loop.md.
+//
+// The agent and the gates run inside a heavy-job slot (scripts/loop/slots.mjs) unless --no-slot.
+// The command runs the fix in a worker process in its own process group and supervises it: SIGINT,
+// SIGTERM, SIGHUP, a crash or the death of the parent that passed LOOP_FIX_PARENT stops the whole
+// group (agent and gate commands included), then frees the slot, removes the base worktree, marks
+// the head worktree interrupted for the next start's reaper and records the run as interrupted in
+// the ledger (scripts/loop/runs.mjs).
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
+import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
+import { acquireSlotSync } from "./slots.mjs";
 import { COMMAND, ledgerPath, readLedger, recordFixRun } from "./triage.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-export const EXIT = { keep: 0, revert: 1, broken: 2 };
+// The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
+// names another (the crash-safety tests use a throwaway repo). The score gate always runs from ROOT.
+export const REPO = process.env.TOOLDRAWER_LOOP_ROOT ? resolve(process.env.TOOLDRAWER_LOOP_ROOT) : ROOT;
+export const EXIT = { keep: 0, revert: 1, broken: 2, interrupted: 3 };
 export const PR_BASE = "dev";
 export const APPROVAL_LABEL = "needs-owner-approval";
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -52,7 +67,9 @@ export const DENY_BASH = [
 ];
 
 // Path rules take //absolute/path. Edit rules cover Write too.
-export function fixerSettings(worktree, { root = ROOT } = {}) {
+// protect: more paths the fix may not edit, such as a benchmark's own queries and references
+// (loop:auto passes them for score targets, so a score cannot move by changing its measuring stick).
+export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
   // "cmd" and "cmd *" match the command with or without arguments; a path prefix ("node tests/")
   // matches any file under it.
   const bash = list => list.flatMap(c => c.endsWith("/") ? [`Bash(${c}*)`] : [`Bash(${c})`, `Bash(${c} *)`]);
@@ -66,7 +83,7 @@ export function fixerSettings(worktree, { root = ROOT } = {}) {
       disableBypassPermissionsMode: "disable",
       allow: [`Read(${tree})`, `Read(/${join(root, "node_modules")}/**)`, "Glob", "Grep", "TodoWrite", `Edit(${tree})`, ...bash(ALLOW_BASH)],
       deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
-        ...GATE_PATHS.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
+        ...[...GATE_PATHS, ...protect].map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
     },
     // OS-level backstop for every Bash command: writes stay in the worktree (and the temp folder), no
     // network except local servers the QA flows start, and no retrying outside the sandbox.
@@ -79,13 +96,13 @@ export function fixerSettings(worktree, { root = ROOT } = {}) {
   };
 }
 
-export function fixerPrompt({ brief, worktree, base, repro, scores, id }) {
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [] }) {
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
     "",
     "Rules:",
     "- Edit files only inside this worktree. Do not commit, push, open pull requests, release, deploy or use the network. The runner commits your work.",
-    `- Do not edit ${GATE_PATHS.join(", ")}: the gate refuses any fix that touches them.`,
+    `- Do not edit ${[...GATE_PATHS, ...protect].join(", ")}: the gate refuses any fix that touches them.`,
     "- Follow AGENTS.md and the guides the brief lists. Use synthetic input, fictional names and example.com in tests.",
     "- Keep the change small and add or update a test that would have caught the problem.",
     `- Run \`npm run check:fast -- --base ${base}\` before you stop. Your commands run in a sandbox with no network, so Worker checks that probe the model mirror (mcp-smoke's status check) fail there. The runner reruns check:fast outside the sandbox, and that run is the gate.`,
@@ -230,9 +247,9 @@ const branchSafe = id => id.replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-").re
 const stampOf = now => now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").toLowerCase();
 
 export function runFix(opts, deps = defaultDeps()) {
-  const { id, root = ROOT, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
+  const { id, root = REPO, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
     model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
-    extraScores = [], now = new Date(), log: say = () => {} } = opts;
+    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], now = new Date(), log: say = () => {} } = opts;
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
   if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
@@ -252,17 +269,25 @@ export function runFix(opts, deps = defaultDeps()) {
   const headDir = join(home, "worktrees", runId);
   const baseDir = join(home, "worktrees", runId + "-base");
   mkdirSync(runDir, { recursive: true });
+  // Registered before anything is created, so a kill at any point leaves a run the reaper can clean.
+  writeJson(join(runDir, "state.json"), { run: runId, id, pid: process.pid, host: os.hostname(), started: new Date().toISOString(),
+    status: "running", step: "base", head_dir: headDir, base_dir: baseDir, base: null, branch: null, slot: null,
+    ...(autoRun && { auto_run: autoRun }) });
+  const stage = (step, patch) => updateState(runDir, { step, ...patch });
+  let held = null;
   const logs = name => join(runDir, name + ".log");
   const summary = { id, run: runId, verdict: null, step: null, reason: null, base: null, head: null, branch: null,
     pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null };
 
   const finish = (verdict, step, reason) => {
     Object.assign(summary, { verdict, step, reason });
+    if (held) { held.release(); held = null; }
     if (existsSync(baseDir)) { try { deps.git(root, "worktree", "remove", "--force", baseDir); } catch { /* left for inspection */ } }
     if (verdict === "keep" && summary.pr && existsSync(headDir)) {
       try { deps.git(root, "worktree", "remove", "--force", headDir); summary.worktree = null; } catch { /* keep it */ }
     }
     writeFileSync(join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+    updateState(runDir, { status: "done", verdict, step, slot: null });
     recordFixRun({ ledger, id, now, run: { run: runId, verdict, step, base: summary.base, head: summary.head, branch: summary.branch,
       ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }) } });
     return { code: EXIT[verdict], ...summary };
@@ -279,6 +304,7 @@ export function runFix(opts, deps = defaultDeps()) {
   for (let i = 2; deps.gitOk(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch) ||
     deps.gitOk(root, "ls-remote", "--exit-code", "--heads", "origin", branch); i++) branch = `loop/fix-${branchSafe(id)}-${i}`;
   summary.branch = branch;
+  stage("worktree", { base: summary.base, branch });
   say(`base ${summary.base.slice(0, 10)} (${baseRef}), branch ${branch}`);
 
   // 2. Worktrees, dependencies and the brief
@@ -293,10 +319,19 @@ export function runFix(opts, deps = defaultDeps()) {
   } catch (e) { return broken("worktree", e.message); }
   say(`worktree ${headDir}`);
 
-  // 3. The agent
+  // 3. The agent and the gates hold a heavy-job slot.
+  if (slot) {
+    stage("slot");
+    try {
+      held = (deps.acquireSlot || acquireSlotSync)({ owner: `loop:fix ${id}`, home,
+        onWait: slots => say("all heavy-job slots are taken; waiting (" + slots.map(s => s.owner ?? "slot-" + s.slot).join(", ") + ")") });
+    } catch (e) { return broken("slot", e.message); }
+    stage("agent", { slot: held.slot });
+    say(`slot-${held.slot}`);
+  } else stage("agent");
   const settings = join(runDir, "settings.json");
-  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id });
+  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect }), null, 2) + "\n");
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect });
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
   const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
@@ -306,6 +341,7 @@ export function runFix(opts, deps = defaultDeps()) {
   summary.agent_summary = a.result?.result ? String(a.result.result).slice(0, 4000) : null;
 
   // 4. Commit what the agent changed
+  stage("commit");
   try {
     if (deps.git(headDir, "status", "--porcelain")) {
       deps.git(headDir, "add", "-A");
@@ -317,13 +353,14 @@ export function runFix(opts, deps = defaultDeps()) {
   if (summary.head === summary.base) return revert("change", "the agent changed nothing");
   const changed = deps.git(headDir, "diff", "--name-only", summary.base, summary.head).split("\n").filter(Boolean);
   summary.changed = changed.length;
-  const gate = changed.filter(f => GATE_PATHS.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
+  const gate = changed.filter(f => [...GATE_PATHS, ...protect].some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
   const timeout = stepTimeoutMin * 60000;
   const env = { QA_PORT: String(port) };
   // 5. Repro: must pass on head; on base it is evidence.
+  stage("repro", { head: summary.head });
   const rh = deps.sh(repro, { cwd: headDir, env, timeout, log: logs("repro-head") });
   const rb = deps.sh(repro, { cwd: baseDir, env, timeout, log: logs("repro-base") });
   summary.gates.repro = { command: repro, head: rh.status === 0 ? "pass" : "fail", base: rb.status === 0 ? "pass" : "fail" };
@@ -331,6 +368,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (rh.status !== 0) return revert("repro", "the repro command fails on the fix");
 
   // 6. Fast check on head, against the base
+  stage("check-fast");
   const cf = deps.sh(`npm run check:fast -- --base ${summary.base} --no-scores`, { cwd: headDir, env, timeout, log: logs("check-fast") });
   summary.gates.check_fast = cf.status === 0 ? "pass" : "fail";
   if (cf.status !== 0) {
@@ -346,6 +384,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!summary.gates.check_fast.startsWith("pass")) return revert("check-fast", "npm run check:fast failed");
 
   // 7. Scores on both sides, fresh, then the comparison
+  stage("scores");
   const files = {};
   for (const [side, dir, sha] of [["base", baseDir, summary.base], ["head", headDir, summary.head]]) {
     rmSync(join(dir, "dist/scores"), { recursive: true, force: true });
@@ -366,6 +405,8 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!improved) return revert("improvement", "nothing measurably improved: no score moved the better way and the repro passed on the base too");
 
   // 8. Keep: push and open a pull request for the owner. Never merge.
+  if (held) { held.release(); held = null; }
+  stage("push", { slot: null });
   if (!pr) return finish("keep", "done", "kept; --no-pr");
   if ([PR_BASE, "main"].includes(branch)) return broken("push", "refusing to push " + branch);
   try { deps.git(headDir, "push", "-u", "origin", `${branch}:refs/heads/${branch}`); } catch (e) { return broken("push", e.message); }
@@ -385,7 +426,8 @@ export function runFix(opts, deps = defaultDeps()) {
 
 // ---- Pull request text: labels, shas and numbers only ----
 
-export const prTitle = (id, entry) => `loop:fix ${id}: ${entry?.metric ?? "finding"} back toward baseline`;
+export const prTitle = (id, entry) => entry?.source === "score"
+  ? `loop:auto ${id}: improve ${entry.metric}` : `loop:fix ${id}: ${entry?.metric ?? "finding"} back toward baseline`;
 
 const num = v => v === null || v === undefined ? "-" : Number.isInteger(v) ? String(v) : String(+Number(v).toPrecision(4));
 // Rows that moved, then one line for the rest.
@@ -439,10 +481,12 @@ export function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") o.json = true;
     else if (a === "--no-pr") o.pr = false;
+    else if (a === "--no-slot") o.slot = false;
     else if (a === "--base") o.base = val(++i, a);
     else if (a === "--brief") o.brief = val(++i, a);
     else if (a === "--repro") o.repro = val(++i, a);
     else if (a === "--score") o.extraScores.push(val(++i, a));
+    else if (a === "--protect") (o.protect ??= []).push(val(++i, a));
     else if (a === "--port") o.port = val(++i, a);
     else if (a === "--model") o.model = val(++i, a);
     else if (a === "--max-turns") o.maxTurns = Number(val(++i, a));
@@ -466,12 +510,65 @@ function print(r) {
   console.log("Logs: " + r.run_dir);
 }
 
+// ---- Supervisor: the command runs the fix in a worker it can stop and clean up after ----
+
+export const GRACE_MS = 10000;
+
+// Runs this file again as the worker, in its own process group, and turns every way the run can
+// stop early into the same cleanup. Resolves the exit code.
+export function supervise(argv, { json = false, home = loopHome(), ledger = ledgerPath(), root = REPO, graceMs = GRACE_MS,
+  parent = Number(process.env.LOOP_FIX_PARENT) || 0, out = console.log, err = console.error } = {}) {
+  return new Promise(done => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], {
+      detached: true, stdio: ["ignore", "inherit", "inherit"],
+      env: { ...process.env, LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: String(process.pid) },
+    });
+    const group = sig => { try { process.kill(-child.pid, sig); } catch { /* already gone */ } };
+    let stopping = null, exited = false;
+    const stop = reason => {
+      if (exited) return;
+      if (stopping) { group("SIGKILL"); return; } // a second signal: no more waiting
+      stopping = reason;
+      err(`loop:fix: ${reason}; stopping the agent and cleaning up`);
+      group("SIGTERM");
+      setTimeout(() => group("SIGKILL"), graceMs).unref();
+    };
+    const handlers = { SIGINT: () => stop("SIGINT"), SIGTERM: () => stop("SIGTERM"), SIGHUP: () => stop("SIGHUP") };
+    for (const [sig, h] of Object.entries(handlers)) process.on(sig, h);
+    const onCrash = e => stop("supervisor error: " + (e?.message || e));
+    process.on("uncaughtException", onCrash);
+    process.on("unhandledRejection", onCrash);
+    // A parent such as loop:auto passes its pid: if it dies (even by SIGKILL), this run stops too.
+    const watch = parent ? setInterval(() => { if (process.ppid !== parent) stop("parent process gone"); }, 1000) : null;
+    watch?.unref();
+    child.on("exit", (code, signal) => {
+      exited = true;
+      if (watch) clearInterval(watch);
+      group("SIGKILL"); // stragglers in the worker's group, such as a browser a gate started
+      for (const [sig, h] of Object.entries(handlers)) process.off(sig, h);
+      process.off("uncaughtException", onCrash);
+      process.off("unhandledRejection", onCrash);
+      const run = listRuns({ home }).find(r => r.state.pid === child.pid);
+      if (!run || run.summary) return done(code ?? EXIT.broken);
+      const reason = stopping || (signal ? `worker killed by ${signal}` : `worker exited ${code} without a verdict`);
+      let r;
+      try { r = interruptRun({ runDir: run.dir, root, home, ledger, reason, force: true }); } catch (e) { err("loop:fix: cleanup failed: " + e.message); }
+      const result = { id: run.state.id, run: run.state.run, verdict: "interrupted", step: run.state.step, reason, code: EXIT.interrupted,
+        worktree: run.state.head_dir, run_dir: run.dir, slots_freed: r?.slots ?? [] };
+      if (json) out(JSON.stringify(result, null, 2));
+      else err(`loop:fix ${result.id}: INTERRUPTED at ${result.step} (${reason}). Base worktree removed, slot freed; the next start removes ${result.worktree}.`);
+      done(EXIT.interrupted);
+    });
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--port N] [--no-pr] [--json]");
+    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--port N] [--no-pr] [--no-slot] [--json]");
     process.exit(EXIT.broken);
   }
+  if (process.env.LOOP_FIX_WORKER !== "1") process.exit(await supervise(process.argv.slice(2), { json: o.json }));
   try {
     const r = runFix({ ...o, log: o.json ? () => {} : m => console.log("loop:fix " + m) });
     if (o.json) console.log(JSON.stringify(r, null, 2)); else print(r);

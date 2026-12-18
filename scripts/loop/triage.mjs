@@ -73,6 +73,7 @@ function entry(prev, f, patch) {
     ...(prev?.brief && { brief: prev.brief }), ...(prev?.fix_commit && { fix_commit: prev.fix_commit }),
     ...(prev?.release && { release: prev.release, release_at: prev.release_at }), ...(prev?.reopened && { reopened: prev.reopened }),
     ...(prev?.verified && { verified: prev.verified }), ...(prev?.fix_run && { fix_run: prev.fix_run }),
+    ...(prev?.source && { source: prev.source }), ...(prev?.target && { target: prev.target }),
     ...patch,
   };
   if (!STATUSES.includes(r.status)) throw Error("Unknown status " + r.status);
@@ -114,12 +115,26 @@ export function recordFindings({ ledger, findings, now = new Date() }) {
 
 // Record the outcome of one loop:fix run (scripts/loop/fix.mjs) on the finding's entry. The status
 // does not change: a kept fix is only a pull request until it lands on dev and is marked fixed.
-export const FIX_VERDICTS = ["keep", "revert", "broken"];
+// "interrupted": a signal, a crash or a kill stopped the run before a verdict (scripts/loop/runs.mjs).
+export const FIX_VERDICTS = ["keep", "revert", "broken", "interrupted"];
 export function recordFixRun({ ledger, id, run, now = new Date() }) {
   const prev = readLedger(ledger).get(id);
   if (!prev) throw Error("No ledger entry for " + id);
   if (!FIX_VERDICTS.includes(run?.verdict)) throw Error("Fix verdict must be one of " + FIX_VERDICTS.join(", "));
   const r = entry(prev, null, { fix_run: { at: now.toISOString(), ...run } });
+  appendLedger(ledger, [r]);
+  return r;
+}
+
+// Register or refresh the ledger entry for a hill-climb score target (scripts/loop/auto.mjs), so
+// loop:fix can run on it like a field finding. source "score"; labels and numbers only.
+export function recordScoreTarget({ ledger, id, metric, tool = null, target, severity = "medium", brief, now = new Date() }) {
+  if (!LABEL.test(id || "")) throw Error("Expected a target id");
+  const prev = readLedger(ledger).get(id);
+  const stamp = now.toISOString();
+  const keepStatus = prev && !["open", "brief_written"].includes(prev.status);
+  const r = entry(prev, { id, metric, cohort: tool ? { tool } : {}, severity }, { source: "score", target,
+    first_seen: prev?.first_seen ?? stamp, last_seen: stamp, ...(!keepStatus && { status: "brief_written" }), ...(brief && { brief }) });
   appendLedger(ledger, [r]);
   return r;
 }
