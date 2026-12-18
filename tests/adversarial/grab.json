@@ -1,0 +1,12 @@
+[
+  "cut out one object from photo",
+  "user has ./desk_flatlay.jpg with a mug, laptop and plant and wants just the mug as a transparent PNG",
+  "lift the cat out of this picture of the couch so I can paste it elsewhere",
+  "select one item in a busy photo and cut it out, on-device",
+  "from ./market_stall.jpg isolate the red bag only, save it with no background, and leave everything else out",
+  "tap to isloate object png",
+  "quick-select a single element in a group shot and extract it to its own layer with alpha",
+  "grab just the sneaker on the left from ./shoes_pair_floor.png as a sticker",
+  "clip out one toy from a photo of several, free and private",
+  "cut out an objct by tapping it"
+]

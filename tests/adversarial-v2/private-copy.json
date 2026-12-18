@@ -1,0 +1,12 @@
+[
+  "replace names with aliases across files",
+  "user has ./case_notes/*.txt and ./intake_form.pdf and needs every client name and phone number swapped for consistent fake names before sharing with a consultant, with a way to switch them back later",
+  "pseudonymize the people in my documents so I can share them but undo it later",
+  "anonymize names and emails across files locally, no upload, keep a restore key",
+  "swap real names for placeholders in these interview transcripts, keep the same alias for the same person in every file, and export the masked text",
+  "psuedonymize names in multiple documents",
+  "de-identify a document set with consistent token replacement and a reversible lookup table, like a data protection officer would",
+  "change everyone's names in my notes to fake ones",
+  "free on-device way to mask contact details across ./emails/*.md so I can paste them into an AI chat",
+  "make a shareable version of my research files with participant names replaced by aliases like Person A"
+]

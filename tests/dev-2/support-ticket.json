@@ -1,0 +1,11 @@
+[
+  "user has ./screens/error1.png, error2.png and error3.png showing a checkout failure and needs written repro steps for the helpdesk with their account number hidden",
+  "write up what went wrong from my screen pictures so tech support understands",
+  "generate steps-to-reproduce from a screenshot sequence, mask PII, plain text output",
+  "turn these error screenshots into numbered steps for a support request, hide my email, and suggest a short title",
+  "write up a bug report from screenshots",
+  "The checkout page keeps crashing on me, and I took screenshots of each step; can you turn them into a report for the help desk?",
+  "Turn my screenshots of this error into clear steps to reproduce it.",
+  "I need to tell the app's tech support what went wrong, with my account number hidden.",
+  "screenshots into steps for tech support"
+]

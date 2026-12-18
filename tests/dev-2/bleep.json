@@ -1,0 +1,11 @@
+[
+  "user has ./podcast/ep12_raw.wav and needs the guest's phone number muted without changing the episode length",
+  "beep out curse words in recording and keep timing",
+  "dump profanity with a tone, hold runtime for broadcast sync",
+  "mute a name in an audio file offline, recording is confidential",
+  "beep out swear words",
+  "My kid's soccer highlight video has some cursing from the crowd, and I want it bleeped without changing the timing.",
+  "Mute my home address where I said it in this podcast episode.",
+  "silence a name in a recording",
+  "I recorded a customer call for training, but the customer's card number needs to be muted before I play it for staff."
+]

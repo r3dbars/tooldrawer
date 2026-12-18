@@ -25,6 +25,7 @@ import {
 import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
+import { searchTools } from "./find-tool-search.js";
 import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
@@ -865,7 +866,7 @@ function getFindAllCached(origin, focused) {
 }
 
 function buildFindToolPayload(query, origin, focused) {
-  const result = searchCatalog(query) || {};
+  const result = searchTools(query) || {};
   if (focused) {
     result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
     result.upcomingMatches = [];

@@ -2,9 +2,60 @@
 
 ## Check tool selection locally
 
-Run `node tests/discovery-bench.mjs --verbose` and repeat with `--holdout`. These commands exercise the same search function as `find_tool`. Each set contains ten synthetic, unbranded English requests per live tool. The first score counts requests where the intended tool ranks first. The second counts requests where it appears anywhere in the first three results.
+`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list the misses. Each set holds unbranded English requests for every live tool in `tests/<set>/<tool id>.json`: ten each, or five to ten in sets that dropped duplicates. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
 
-Both sets are now regression fixtures. The second was held back for the first evaluation, then reviewed during tuning. Use fresh requests to estimate performance on unseen language. The local `npm run check` requires at least 90% first-choice and 95% top-three matches per set. These thresholds measure catalog routing only. Use the separate checks below to measure external discovery.
+| Set | What it is | Status |
+| --- | --- | --- |
+| `queries` | The first ten requests per tool, mostly short. | Training |
+| `holdout` | Held back for the first evaluation, then reviewed during tuning. | Training |
+| `adversarial-dev` | Agent-style `find_tool` queries plus 70 unsupported requests. | Training |
+| `dev-2`, `dev-3` | Half agent-style, half plain requests, plus unsupported ones. Each was scored once before tuning on it. | Training |
+| `holdout-v2`, `adversarial` | First sealed round, written December 2026. Scored once at `780f541b`. | Training since then |
+| `holdout-v3`, `adversarial-v2` | Second sealed round. Scored once at `358da25c`. | Scored; not yet in the word model |
+
+Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
+
+`npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
+
+### How the sets were written
+
+A separate `claude -p` process wrote each new set from the public MCP description of every tool and a short brief, without the ranker or the older fixtures in view. Every label was reviewed by hand against the tool descriptions. Exact duplicates of another set were rewritten in the first round and dropped in later sets, so no phrase appears twice. The sets were committed, with their baseline scores in the commit message, before any ranker change.
+
+### The rule for honest numbers
+
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/`, a new entry in `DISCOVERY_SETS`, and the set names in `scripts/check-fast.mjs`, `scripts/check.mjs` and `scripts/new-tool/plan.mjs`) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored.
+
+### Results, December 2026
+
+Each row is the first score of a set taken after the last change to the search, from `node tests/discovery-bench.mjs --set <set> --quiet`. Baselines are from the commit that added the set, before any change it informed.
+
+| Set | Scored at | Top-1 before | Top-1 after | Top-3 after | Unsupported after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `holdout-v2` | `780f541b` | 71.6% | 94.8% (417/440) | 96.8% | n/a |
+| `adversarial` | `780f541b` | 64.5% | 97.8% (499/510) | 98.4% | 67/70 |
+| `holdout-v3` | `358da25c` | 95.0% | 96.6% (403/417) | 98.6% | n/a |
+| `adversarial-v2` | `358da25c` | 96.3% | 97.2% (449/462) | 97.6% | 54/60 |
+
+The goal of 95% top-1 on agent-style requests is met on both sealed rounds. The goal of 98% top-1 on held-out plain requests is not: the best sealed score is 96.6%. Training sets now score 98% to 100% because the word model has seen them, so they only catch regressions.
+
+Two fresh training sets were also scored once before tuning on them: `dev-2` at 89.8% and `dev-3` at 88.9% with the hand-written vocabulary alone. The word model raised `dev-3` to 95.4% in a leave-one-set-out check. Tuning the vocabulary on one set raised the next fresh set's score very little, so the word model, not more rules, carried the gain.
+
+Known misses on the second sealed round include requests that mention a side job the drawer lacks ("summarize the expected vs actual result", "for a collage"), which a narrow unsupported rule answers instead of the tool; one-object requests that go to Background Remover instead of Grab Anything; and unsupported requests close to a real tool ("trim the first 10 seconds off intro.mp4", "make an infographic chart").
+
+
+### How find_tool ranks
+
+`find_tool` calls `searchTools` in [src/worker/find-tool-search.js](../src/worker/find-tool-search.js). It adds the job vocabulary in [src/tools/search-terms.js](../src/tools/search-terms.js) and a word model to the catalog ranker in [src/worker/catalog.js](../src/worker/catalog.js):
+
+1. Misspelled key terms are read as meant ("transcibe", "backgroud"), except real words one letter away.
+2. Jobs no tool can finish get an `unsupported` label: the rules in [search-boundary.js](../src/tools/search-boundary.js) and, for `find_tool` only, [search-boundary-more.js](../src/tools/search-boundary-more.js).
+3. Each tool scores the words that point to its job: the input named, the result wanted, actions and trade words. A more specific tool's signal lowers its general sibling ("Spanish SRT to English" goes to Translate Subtitles, not Caption).
+4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`.
+5. A word model gives a second opinion: naive Bayes over the request's words and word pairs, counted from the training sets by `scripts/build-search-model.mjs` into `src/tools/search-model.generated.js`. It replaces the ranker's first choice only when it rates its own pick clearly higher than the ranker's, by a margin that grows for short requests and for ranker picks far ahead of their runner-up. It can also turn a weak match into `no-tool`, or a `no-tool` into a tool, but never overrules a named unsupported rule. After changing a training set or adding a tool, run `node scripts/build-search-model.mjs`; `npm run check` fails while the model is stale.
+
+The word model learns from the same kind of synthetic requests the sets hold, so it measures well on them. Real agent traffic may phrase things differently; the [monthly checks below](#monthly-chatgpt-and-claude-discovery-check) and `find_tool` telemetry are the outside view.
+
+The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) and `catalog.js` without the job vocabulary or the word model, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
 
 The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
 
