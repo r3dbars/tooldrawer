@@ -1,0 +1,190 @@
+// loop:fix on hill-climb score targets: no repro, repeated noisy scores, a target score judged by
+// noise rather than its regression budget, and measurement files a fix may not touch.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, targetMoves, splitTarget, prBody, EXIT, DEFAULT_SCORES,
+  GATE_PATHS, MEASURE_PATHS } from "../scripts/loop/fix.mjs";
+import { readLedger } from "../scripts/loop/triage.mjs";
+import { score, appendScores } from "../scripts/loop/contracts.mjs";
+
+const ID = "panel-bytes";
+const BYTES = "node bench-bytes.mjs";
+const TARGET = "mcp-perf/server.mcp.resources_read.gzip_bytes";
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "loop-fix-targets-"));
+  const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
+  git(dir, "init", "-q", "--bare", "-b", "dev", origin);
+  git(dir, "init", "-q", "-b", "dev", repo);
+  git(repo, "config", "user.email", "dev@example.com");
+  git(repo, "config", "user.name", "Example Dev");
+  writeFileSync(join(repo, "panel.txt"), "100000\n");
+  mkdirSync(join(repo, "tests/queries"), { recursive: true });
+  writeFileSync(join(repo, "tests/queries/voice.json"), "[]\n");
+  writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "base");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "dev");
+  mkdirSync(join(repo, "dist/loop/briefs"), { recursive: true });
+  // A score target's brief: its Reproduce section has no npm run command.
+  writeFileSync(join(repo, "dist/loop/briefs", ID + ".md"), "# Fix brief: " + ID + "\n\n## Reproduce\n\nThe runner measures the panel bytes.\n");
+  const ledger = join(home, "ledger.jsonl");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(ledger, JSON.stringify({ v: 1, id: ID, status: "brief_written", metric: "score_target", cohort: {}, severity: "low",
+    first_seen: "2026-12-18T00:00:00.000Z", last_seen: "2026-12-18T00:00:00.000Z", brief: "dist/loop/briefs/" + ID + ".md" }) + "\n");
+  return { dir, origin, repo, home, ledger };
+}
+
+// The agent writes panel.txt (or edits what `edit` names). The bytes score reads panel.txt; a
+// timing score on the same command draws from `timing[side]` in turn, so tests control the noise.
+function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, timeouts = {} } = {}) {
+  const calls = { sh: [], agent: [] };
+  const draws = { base: 0, head: 0 };
+  return {
+    calls,
+    ...defaultDeps(),
+    install: () => {},
+    agent: opts => {
+      calls.agent.push(opts);
+      if (edit) edit(opts.cwd);
+      else if (panel !== null) writeFileSync(join(opts.cwd, "panel.txt"), panel + "\n");
+      return { status: 0, result: { type: "result", subtype: "success", is_error: false, num_turns: 3, total_cost_usd: 0.4, result: "Trimmed the panel." } };
+    },
+    sh: (command, { cwd }) => {
+      const side = cwd.endsWith("-base") ? "base" : "head";
+      calls.sh.push([command, side]);
+      if (timeouts[command]) return { status: 1, timedOut: true };
+      if (command.startsWith("npm run check:fast")) return { status: 0 };
+      const commit = git(cwd, "rev-parse", "HEAD");
+      const rec = fields => score({ git: { commit, dirty: false }, ...fields });
+      if (DEFAULT_SCORES.includes(command)) {
+        appendScores([rec({ check: "discovery", tool: "voice", metric: command.includes("--holdout") ? "holdout_top1_rate" : "top1_rate",
+          value: 0.8, unit: "ratio", better: "higher" })], { dir: join(cwd, "dist/scores") });
+        return { status: 0 };
+      }
+      if (command === BYTES) {
+        const list = timing[side];
+        const ms = list[draws[side]++ % list.length];
+        appendScores([
+          rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.gzip_bytes", value: Number(readFileSync(join(cwd, "panel.txt"), "utf8")), unit: "bytes", better: "lower" }),
+          rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.cold_ms", value: ms, unit: "ms", better: "lower" }),
+        ], { dir: join(cwd, "dist/scores") });
+        return { status: 0 };
+      }
+      return { status: 127 };
+    },
+    gh: () => ({ status: 0, stdout: "", stderr: "" }),
+  };
+}
+
+const run = (ctx, deps, extra = {}) => runFix({ id: ID, root: ctx.repo, ledger: ctx.ledger, home: ctx.home, port: "4621",
+  now: new Date("2026-12-18T12:00:00Z"), pr: false, extraScores: [BYTES], ...extra }, deps);
+
+test("a score target runs without a repro command and is judged by its scores alone", () => {
+  const ctx = setup();
+  const deps = fakeDeps({ panel: "80000" });
+  const r = run(ctx, deps);
+  assert.equal(r.code, EXIT.keep, r.reason);
+  assert.deepEqual(r.gates.repro, { command: null, head: "none", base: "none" });
+  assert.ok(!deps.calls.sh.some(([c]) => c.startsWith("npm run bench")), "no repro ran");
+  assert.match(deps.calls.agent[0].prompt, /No repro command: this is a score target/);
+  assert.equal(r.compare.counts.improved, 1, "a 20% cut clears the 10% bytes budget");
+  // A field finding without a repro still needs one.
+  assert.throws(() => run(setup(), fakeDeps(), { extraScores: [] }), /no runnable repro command/);
+});
+
+test("--repeat alternates the sides so load lands on both, and compare reads the repeats as one median", () => {
+  const ctx = setup();
+  const deps = fakeDeps({ panel: "80000", timing: { base: [5, 6, 5], head: [5, 5, 6] } });
+  const r = run(ctx, deps, { repeat: 3 });
+  assert.equal(r.code, EXIT.keep, r.reason);
+  const order = deps.calls.sh.filter(([c]) => c === BYTES).map(([, side]) => side);
+  assert.deepEqual(order, ["base", "head", "base", "head", "base", "head"]);
+  const row = r.compare.rows.find(x => x.metric === "server.mcp.resources_read.gzip_bytes");
+  assert.equal(row.n_base, 3);
+  assert.equal(row.n_head, 3);
+});
+
+test("the target score counts a move inside its regression budget once repeats show the move is past the noise", () => {
+  // 100000 -> 97000 bytes: 3%, inside the 10% bytes budget, so compare calls it unchanged.
+  const one = run(setup(), fakeDeps(), { target: TARGET });
+  assert.equal(one.verdict, "revert", "one run a side cannot measure noise");
+  assert.equal(one.step, "improvement");
+  assert.equal(one.target.rows[0].noise, null);
+
+  const kept = run(setup(), fakeDeps(), { target: TARGET, repeat: 3 });
+  assert.equal(kept.verdict, "keep", kept.reason);
+  assert.equal(kept.compare.counts.improved, 0, "compare alone would not keep it");
+  assert.deepEqual(kept.target.rows.map(r => [r.base, r.head, r.noise, r.improved]), [[100000, 97000, 0, true]]);
+  const body = prBody({ ...kept, brief: "# Fix brief", repro: null, scores: [BYTES], repeat: 3 });
+  assert.match(body, /\| Repro \| none: a score target \|/);
+  assert.match(body, /3 times each/);
+  const e = readLedger(setup().ledger).get(ID);
+  assert.equal(e.status, "brief_written");
+});
+
+test("a noisy target does not count as improved when its move is inside the spread between repeats", () => {
+  const ctx = setup();
+  // The target is a timing here: base 10, 14, 6 ms; head 9, 13, 5 ms. The 1 ms move is noise.
+  const r = run(ctx, fakeDeps({ panel: "99999", timing: { base: [10, 14, 6], head: [9, 13, 5] } }),
+    { target: "mcp-perf/server.mcp.resources_read.cold_ms", repeat: 3 });
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.step, "improvement");
+  assert.equal(r.target.rows[0].improved, false);
+  assert.ok(r.target.rows[0].noise > 1);
+});
+
+test("no-op control: a comment-only change on a noisy machine comes out REVERT, never KEEP", () => {
+  for (const repeat of [1, 3]) {
+    const ctx = setup();
+    const deps = fakeDeps({ edit: cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n"), timing: { base: [5, 7, 5.5], head: [6, 5, 7] } });
+    const r = run(ctx, deps, { target: TARGET, repeat });
+    assert.equal(r.verdict, "revert", `repeat ${repeat}: ${r.reason}`);
+    assert.ok(["improvement", "compare"].includes(r.step), r.step);
+    assert.equal(readLedger(ctx.ledger).get(ID).fix_run.verdict, "revert");
+  }
+});
+
+test("a fix that edits the measurement (queries, references, fixtures, scoring) is refused", () => {
+  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
+    assert.ok(MEASURE_PATHS.includes(p) && GATE_PATHS.includes(p), p);
+  assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "bench adapters stay editable");
+  const ctx = setup();
+  const r = run(ctx, fakeDeps({ edit: cwd => writeFileSync(join(cwd, "tests/queries/voice.json"), '["make it say hello"]\n') }));
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.step, "gate-files");
+  assert.match(r.reason, /tests\/queries\/voice\.json/);
+  const deny = fixerSettings("/w").permissions.deny;
+  assert.ok(deny.includes("Edit(//w/tests/queries/**)"));
+  assert.ok(deny.includes("Edit(//w/scripts/bench/references.mjs)"));
+  assert.match(fixerPrompt({ brief: "", worktree: "/w", base: "abc", repro: null, scores: [], id: ID }), /tests\/queries\//);
+});
+
+test("a score command that runs past the step timeout stops the run as broken", () => {
+  const ctx = setup();
+  const r = run(ctx, fakeDeps({ timeouts: { [BYTES]: true } }), { stepTimeoutMin: 7 });
+  assert.equal(r.verdict, "broken");
+  assert.equal(r.step, "scores");
+  assert.match(r.reason, /timed out on base after 7 min/);
+});
+
+test("target and repeat options parse and validate", () => {
+  const o = parseArgs(["x", "--repeat", "3", "--target", TARGET, "--step-timeout-min", "45"]);
+  assert.equal(o.repeat, 3);
+  assert.equal(o.target, TARGET);
+  assert.equal(o.stepTimeoutMin, 45);
+  assert.throws(() => parseArgs(["x", "--repeat", "0"]), /repeat must be a positive number/);
+  assert.deepEqual(splitTarget("bench.spreadsheet/cell_f1.dense"), ["bench.spreadsheet", "cell_f1.dense"]);
+  assert.throws(() => splitTarget("cell_f1.dense"), /--target must be/);
+  assert.throws(() => run(setup(), fakeDeps(), { repeat: 12 }), /--repeat must be a whole number from 1 to 9/);
+  assert.throws(() => run(setup(), fakeDeps(), { target: "nope" }), /--target must be/);
+  // Rows need the target on both sides.
+  const rec = (commit, v) => score({ check: "c", tool: null, metric: "m", value: v, unit: "ms", better: "lower", git: { commit, dirty: false } });
+  assert.deepEqual(targetMoves([rec("aaaaaaa", 3)], [], "c/m"), []);
+});

@@ -5,8 +5,8 @@
 //
 //   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
 //     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
-//     [--timeout-min 40] [--max-budget-usd 25] [--agent-cmd <executable>] [--protect <path>]... [--no-pr]
-//     [--no-slot] [--json]
+//     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
+//     [--agent-cmd <executable>] [--protect <path>]... [--no-pr] [--no-slot] [--json]
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
 // 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
@@ -30,6 +30,7 @@ import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
 import { acquireSlotSync } from "./slots.mjs";
 import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
+import { groupScores, SPREAD_K } from "./score-cli.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
@@ -43,10 +44,17 @@ export const DEFAULT_MODEL = "claude-opus-5-5";
 export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node tests/discovery-bench.mjs --scores --holdout"];
 // The gate itself. A fix that edits these could pass by weakening the check, so it is refused. The
 // gates run from the fix's own tree, so this includes the npm scripts that define check:fast and the
-// repro (package.json), the lockfile, and what the default scores measure (the discovery benchmark
-// and its query sets).
+// repro (package.json) and the lockfile.
+// The measurement counts as the gate: score commands run each side's own copy of the bench, so a
+// fix that edits the queries, references, fixtures or scoring could move its own score. Bench
+// adapters (scripts/bench/models.mjs, browser.mjs) stay editable: making the bench call the app's
+// shared code is a real fix.
+export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "scripts/bench/references/",
+  "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
+  "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs",
+  "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs", "scripts/bench/mcp-perf-app.mjs"];
 export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
-  "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"];
+  "package.json", "package-lock.json", ...MEASURE_PATHS];
 
 // ---- The fixer's permission set ----
 
@@ -97,7 +105,7 @@ export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
   };
 }
 
-export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [] }) {
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [], repeat = 1 }) {
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
     "",
@@ -109,10 +117,11 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect 
     `- Run \`npm run check:fast -- --base ${base}\` before you stop. Your commands run in a sandbox with no network, so Worker checks that probe the model mirror (mcp-smoke's status check) fail there. The runner reruns check:fast outside the sandbox, and that run is the gate.`,
     "",
     "After you stop, the runner keeps your change only when all of these hold:",
-    `1. The repro command passes on your change: \`${repro}\`.`,
+    repro ? `1. The repro command passes on your change: \`${repro}\`.` : "1. (No repro command: this is a score target, so only the scores below count.)",
     `2. \`npm run check:fast -- --base ${base}\` passes.`,
-    `3. \`npm run score -- compare ${base.slice(0, 10)} <your commit>\` finds no regressed or missing score, after both sides run: ${scores.map(s => "`" + s + "`").join(", ")}.`,
-    "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change.",
+    `3. \`npm run score -- compare ${base.slice(0, 10)} <your commit>\` finds no regressed or missing score, after both sides run${repeat > 1 ? ` (${repeat} times each, compared by median)` : ""}: ${scores.map(s => "`" + s + "`").join(", ")}.`,
+    repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
+      : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
@@ -230,6 +239,43 @@ export function failedUnitTests(log) {
 }
 const readLog = file => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
 
+// ---- The target's own move ----
+
+// Budgets say how far a score may drift the wrong way before compare calls it a regression (10%
+// for bytes and times, 100 ms for Blur Faces). As the bar for an improvement they are too high: a
+// fix that cuts the chat panel by 5% is real when repeats show the bytes do not wobble. So for the
+// target score only, a move the better way counts when it clears the noise measured between
+// repeats on both sides (SPREAD_K robust deviations of the difference, as compare uses). It needs
+// at least two repeats a side; with one, only compare's own "improved" counts.
+// target: "<check>/<metric>". Returns the target's rows: { key, base, head, delta, noise, n_base, n_head, improved }.
+export function targetMoves(baseRecords, headRecords, target) {
+  const [check, metric] = splitTarget(target);
+  const B = groupScores(baseRecords), H = groupScores(headRecords);
+  const out = [];
+  for (const [key, h] of H) {
+    if (h.check !== check || h.metric !== metric) continue;
+    const b = B.get(key);
+    if (!b || b.median === null || h.median === null) continue;
+    const delta = h.median - b.median;
+    const enough = b.values.length >= 2 && h.values.length >= 2;
+    const noise = enough ? SPREAD_K * Math.hypot(b.sigma, h.sigma) : null;
+    const eps = 1e-9 * Math.max(1, Math.abs(b.median), Math.abs(h.median));
+    const better = h.better === "higher" ? delta > 0 : h.better === "lower" ? delta < 0 : false;
+    out.push({ key, base: b.median, head: h.median, delta, noise, n_base: b.values.length, n_head: h.values.length,
+      improved: enough && better && Math.abs(delta) > noise + eps });
+  }
+  return out;
+}
+
+export function splitTarget(target) {
+  const i = String(target || "").indexOf("/");
+  const check = String(target).slice(0, i), metric = String(target).slice(i + 1);
+  if (i < 1 || !LABEL.test(check) || !LABEL.test(metric)) throw Error("--target must be <check>/<metric>, such as bench.spreadsheet/cell_f1.dense");
+  return [check, metric];
+}
+
+const readRecords = file => readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+
 // ---- Brief parsing ----
 
 // The first runnable command in the brief's Reproduce section.
@@ -250,7 +296,7 @@ const stampOf = now => now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/,
 export function runFix(opts, deps = defaultDeps()) {
   const { id, root = REPO, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
     model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
-    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], now = new Date(), log: say = () => {} } = opts;
+    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, now = new Date(), log: say = () => {} } = opts;
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
   if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
@@ -258,11 +304,14 @@ export function runFix(opts, deps = defaultDeps()) {
   const briefPath = resolve(root, opts.brief || entryOf.brief || join("dist/loop/briefs", id + ".md"));
   if (!existsSync(briefPath)) throw Error("No brief at " + briefPath);
   const brief = readFileSync(briefPath, "utf8");
+  // A score target (--score given) needs no repro: its score is the evidence. A field finding does.
   const reproRaw = opts.repro || reproFromBrief(brief);
-  if (!reproRaw) throw Error("The brief has no runnable repro command. Pass --repro \"npm run ...\".");
-  if (!COMMAND.test(reproRaw)) throw Error("--repro must be an npm run command without shell operators");
+  if (!reproRaw && !extraScores.length) throw Error("The brief has no runnable repro command. Pass --repro \"npm run ...\" or --score \"<command>\".");
+  if (reproRaw && !COMMAND.test(reproRaw)) throw Error("--repro must be an npm run command without shell operators");
   if (!/^\d{4,5}$/.test(String(port))) throw Error("--port must be a number");
-  const repro = reproRaw.replaceAll("{port}", String(port));
+  if (!(Number.isInteger(repeat) && repeat >= 1 && repeat <= 9)) throw Error("--repeat must be a whole number from 1 to 9");
+  if (target) splitTarget(target);
+  const repro = reproRaw ? reproRaw.replaceAll("{port}", String(port)) : null;
   const scores = [...DEFAULT_SCORES, ...extraScores];
 
   const runId = `${branchSafe(id)}-${stampOf(now)}`;
@@ -333,7 +382,7 @@ export function runFix(opts, deps = defaultDeps()) {
   } else stage("agent");
   const settings = join(runDir, "settings.json");
   writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect });
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect, repeat });
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
   const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
@@ -361,13 +410,15 @@ export function runFix(opts, deps = defaultDeps()) {
 
   const timeout = stepTimeoutMin * 60000;
   const env = { QA_PORT: String(port) };
-  // 5. Repro: must pass on head; on base it is evidence.
+  // 5. Repro: must pass on head; on base it is evidence. A score target has none.
   stage("repro", { head: summary.head });
-  const rh = deps.sh(repro, { cwd: headDir, env, timeout, log: logs("repro-head") });
-  const rb = deps.sh(repro, { cwd: baseDir, env, timeout, log: logs("repro-base") });
-  summary.gates.repro = { command: repro, head: rh.status === 0 ? "pass" : "fail", base: rb.status === 0 ? "pass" : "fail" };
-  say(`repro head ${summary.gates.repro.head}, base ${summary.gates.repro.base}`);
-  if (rh.status !== 0) return revert("repro", "the repro command fails on the fix");
+  if (repro) {
+    const rh = deps.sh(repro, { cwd: headDir, env, timeout, log: logs("repro-head") });
+    const rb = deps.sh(repro, { cwd: baseDir, env, timeout, log: logs("repro-base") });
+    summary.gates.repro = { command: repro, head: rh.status === 0 ? "pass" : "fail", base: rb.status === 0 ? "pass" : "fail" };
+    say(`repro head ${summary.gates.repro.head}, base ${summary.gates.repro.base}`);
+    if (rh.status !== 0) return revert("repro", "the repro command fails on the fix");
+  } else summary.gates.repro = { command: null, head: "none", base: "none" };
 
   // 6. Fast check on head, against the base
   stage("check-fast");
@@ -385,15 +436,23 @@ export function runFix(opts, deps = defaultDeps()) {
   say(`check:fast ${summary.gates.check_fast}${summary.gates.flaky ? " (" + summary.gates.flaky.join(", ") + ")" : ""}`);
   if (!summary.gates.check_fast.startsWith("pass")) return revert("check-fast", "npm run check:fast failed");
 
-  // 7. Scores on both sides, fresh, then the comparison
+  // 7. Scores on both sides, fresh, then the comparison. With --repeat the sides alternate
+  // (base, head, base, head...) so load on a shared machine lands on both, and compare reads the
+  // repeats as one median with a spread.
   stage("scores");
   const files = {};
-  for (const [side, dir, sha] of [["base", baseDir, summary.base], ["head", headDir, summary.head]]) {
-    rmSync(join(dir, "dist/scores"), { recursive: true, force: true });
-    for (const [i, cmd] of scores.entries()) {
-      const r = deps.sh(cmd, { cwd: dir, env, timeout, log: logs(`scores-${side}-${i}`) });
-      if (r.status !== 0) say(`score command ${i + 1} exited ${r.status} on ${side} (its scores still count)`);
+  const sides = [["base", baseDir, summary.base], ["head", headDir, summary.head]];
+  for (const [, dir] of sides) rmSync(join(dir, "dist/scores"), { recursive: true, force: true });
+  for (let k = 0; k < repeat; k++) {
+    for (const [side, dir] of sides) {
+      for (const [i, cmd] of scores.entries()) {
+        const r = deps.sh(cmd, { cwd: dir, env, timeout, log: logs(`scores-${side}-${i}${repeat > 1 ? "-" + (k + 1) : ""}`) });
+        if (r.timedOut) return broken("scores", `score command ${i + 1} timed out on ${side} after ${stepTimeoutMin} min`);
+        if (r.status !== 0) say(`score command ${i + 1} exited ${r.status} on ${side} (its scores still count)`);
+      }
     }
+  }
+  for (const [side, dir, sha] of sides) {
     files[side] = join(dir, "dist/scores", sha + ".jsonl");
     if (!existsSync(files[side])) return broken("scores", `no scores were written for ${side} ${sha.slice(0, 10)}`);
     try { saveFromDist(sha, { dist: join(dir, "dist/scores"), store: join(home, "scores") }); } catch (e) { say("could not save scores to the store: " + e.message); }
@@ -403,8 +462,14 @@ export function runFix(opts, deps = defaultDeps()) {
   summary.compare = { verdict: c.json.verdict, counts: c.json.counts, rows: c.json.rows };
   say(`score compare: ${c.json.verdict} ${JSON.stringify(c.json.counts)}`);
   if (c.status !== 0 || c.json.verdict !== "keep") return revert("compare", `${c.json.counts.regressed} regressed, ${c.json.counts.missing} missing`);
-  const improved = c.json.counts.improved > 0 || summary.gates.repro.base === "fail";
-  if (!improved) return revert("improvement", "nothing measurably improved: no score moved the better way and the repro passed on the base too");
+  if (target) {
+    try { summary.target = { score: target, rows: targetMoves(readRecords(files.base), readRecords(files.head), target) }; }
+    catch (e) { return broken("compare", "could not read the target's scores: " + e.message); }
+    if (!summary.target.rows.length) return broken("compare", `no score for --target ${target} on both sides`);
+    say(`target ${target}: ` + summary.target.rows.map(r => `${num(r.base)} -> ${num(r.head)}${r.noise === null ? "" : " (noise " + num(r.noise) + ")"}${r.improved ? " improved" : ""}`).join("; "));
+  }
+  const improved = c.json.counts.improved > 0 || summary.gates.repro.base === "fail" || Boolean(summary.target?.rows.some(r => r.improved));
+  if (!improved) return revert("improvement", "nothing measurably improved: no score moved the better way beyond its budget or noise" + (repro ? " and the repro passed on the base too" : ""));
 
   // 8. Keep: push and open a pull request for the owner. Never merge.
   if (held) { held.release(); held = null; }
@@ -416,7 +481,7 @@ export function runFix(opts, deps = defaultDeps()) {
     "--description", "Opened by loop:fix. The owner reviews and merges; the loop never merges.");
   if (lbl.status !== 0) return broken("pr", "could not create the approval label: " + tail(lbl.stderr, 2));
   const bodyFile = join(runDir, "pr-body.md");
-  writeFileSync(bodyFile, prBody({ ...summary, brief, repro, scores, entry: entryOf }));
+  writeFileSync(bodyFile, prBody({ ...summary, brief, repro, scores, repeat, entry: entryOf }));
   const created = deps.gh(headDir, "pr", "create", "--base", PR_BASE, "--head", branch, "--title", prTitle(id, entryOf),
     "--body-file", bodyFile, "--label", APPROVAL_LABEL);
   const url = created.stdout.split("\n").find(l => /^https:\/\/\S+\/pull\/\d+$/.test(l.trim()))?.trim();
@@ -451,9 +516,9 @@ export function prBody(s) {
     `**KEEP.** \`npm run score -- compare ${s.base.slice(0, 10)} ${s.head.slice(0, 10)}\`: ${Object.entries(c.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ")}.`,
     "",
     "| Gate | Result |", "| --- | --- |",
-    `| Repro \`${s.repro}\` | head ${s.gates.repro.head}, base ${s.gates.repro.base} |`,
+    s.repro ? `| Repro \`${s.repro}\` | head ${s.gates.repro.head}, base ${s.gates.repro.base} |` : "| Repro | none: a score target |",
     `| \`npm run check:fast -- --base ${s.base.slice(0, 10)}\` | ${s.gates.check_fast}${s.gates.flaky ? ": " + s.gates.flaky.map(f => "`" + f + "`").join(", ") + " failed once, passed when rerun alone" : ""} |`,
-    `| Score compare (${s.scores.map(x => "`" + x + "`").join(", ")} on both sides) | ${c.verdict} |`,
+    `| Score compare (${s.scores.map(x => "`" + x + "`").join(", ")} on both sides${s.repeat > 1 ? ", " + s.repeat + " times each" : ""}) | ${c.verdict} |`,
     `| Agent | ${s.gates.agent.turns ?? "?"} turns${s.gates.agent.cost_usd != null ? ", $" + num(s.gates.agent.cost_usd) : ""} |`,
     "",
     "## Scores",
@@ -493,6 +558,9 @@ export function parseArgs(argv) {
     else if (a === "--model") o.model = val(++i, a);
     else if (a === "--max-turns") o.maxTurns = Number(val(++i, a));
     else if (a === "--timeout-min") o.timeoutMin = Number(val(++i, a));
+    else if (a === "--step-timeout-min") o.stepTimeoutMin = Number(val(++i, a));
+    else if (a === "--repeat") o.repeat = Number(val(++i, a));
+    else if (a === "--target") o.target = val(++i, a);
     else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(val(++i, a));
     else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
@@ -500,7 +568,7 @@ export function parseArgs(argv) {
     else throw Error("Unexpected argument " + a);
   }
   if (!o.id) throw Error("Expected a finding id");
-  for (const k of ["maxTurns", "timeoutMin", "maxBudgetUsd"]) if (o[k] !== undefined && !(o[k] > 0)) throw Error(`--${k} must be a positive number`);
+  for (const k of ["maxTurns", "timeoutMin", "stepTimeoutMin", "repeat", "maxBudgetUsd"]) if (o[k] !== undefined && !(o[k] > 0)) throw Error(`--${k} must be a positive number`);
   return o;
 }
 
