@@ -11,6 +11,7 @@ import { onDiagnostic } from "../src/ui/metrics.js";
 // Only the browser objects around them (iframe, document, Worker) are fakes.
 
 const voice = { text: "Hello.", voice: "af_heart" };
+let pages = 0;
 const PRIVATE = /models\.example|private|kokoro-secret/;
 
 function define(t, values) {
@@ -62,7 +63,7 @@ async function page(t, respond, device = {}) {
     removeEventListener: (type, fn) => { if (type === "message") listeners.delete(fn); },
   });
   // A fresh module instance per page, like a fresh frame document.
-  await import("../src/ui/voice-engine.js?page=" + Math.random());
+  await import("../src/ui/voice-engine.js?page=" + ++pages);
   outer = createEngine("voice", { frame: () => voiceFrame() });
   return { outer, workers };
 }
