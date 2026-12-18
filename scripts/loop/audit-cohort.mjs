@@ -14,12 +14,18 @@
 //
 // `scope` proves the exclusion: it runs the one adoption rule (isTestTraffic) over the captured
 // rows and reports how many it keeps. For audit traffic that must be zero.
+//
+// A production run has no local capture. `npm run telemetry:pull -- audit-run --qa-run <id>` reads
+// the same rows from PostHog with auditRunQuery() below and writes this same export shape through
+// fromPosthog(), so loop:triage treats both sources alike.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
+import { AUDIT_SQL, isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
+import { columns as EXPORT_COLUMNS, exportEvents, CURSOR_TIMESTAMP, CURSOR_UUID } from "../analytics/export.mjs";
+import { MAX_EVENTS } from "../analytics/handoffs.mjs";
 
 export const CAPTURE_ROOT = "dist/audit-traffic";
 const SHA = /^[a-f0-9]{7,40}$/;
@@ -70,6 +76,72 @@ export function exportRuns(qaRuns, { root = CAPTURE_ROOT } = {}) {
   const captured = qaRuns.flatMap(r => readCapture(capturePath(r, root)));
   const { rows, stats } = toExport(captured, { qaRuns });
   return { file: { cohort: "audit", qa_runs: qaRuns, stats, results: rows }, stats };
+}
+
+// ---- PostHog: one audit run, read-only ----
+
+// The report's projection plus the two columns a capture row carries that the field export does
+// not: the session id and the run id.
+export const AUDIT_COLUMNS = [...EXPORT_COLUMNS, "$session_id", "qa_run"];
+
+// HogQL: the condition for one audit run. The run id AND AUDIT_SQL (release 'local' and a non-empty
+// audit_release), the same three marks toExport() checks, so no field row can match.
+export function auditRunWhere(run) {
+  if (!validQaRun(run)) throw Error("Invalid QA run id");
+  return "properties.qa_run = '" + run + "' AND " + AUDIT_SQL;
+}
+
+const utc = ms => {
+  if (!Number.isFinite(ms)) throw Error("Audit window bounds must be times");
+  return "toDateTime64('" + new Date(ms).toISOString().replace("T", " ").replace("Z", "") + "', 6, 'UTC')";
+};
+
+// HogQL for one audit run inside a fixed window [from, to) in epoch ms, oldest first. Fixed bounds
+// keep the count and every page on the same window.
+//   after  { timestamp, uuid } of the last row already fetched (keyset paging)
+//   limit  rows per page, at most MAX_EVENTS + 1
+//   count  one row: the window's row count and its bounds
+export function auditRunQuery(run, { from, to, after, limit = MAX_EVENTS + 1, count = false } = {}) {
+  if (!validQaRun(run)) throw Error("Invalid QA run id");
+  if (!(from < to)) throw Error("The audit window must end after it starts");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_EVENTS + 1) throw Error("Audit page size out of range");
+  if (after && !(CURSOR_TIMESTAMP.test(after.timestamp ?? "") && CURSOR_UUID.test(after.uuid ?? ""))) throw Error("Invalid audit cursor");
+  if (after && count) throw Error("A count covers the whole window");
+  const ts = after && "toDateTime64('" + after.timestamp + "', 6)", id = after && "toUUID('" + after.uuid + "')";
+  return [
+    ...(count ? ["SELECT count() AS `rows`, '" + new Date(from).toISOString() + "' AS window_from, '" + new Date(to).toISOString() + "' AS window_to"] : [
+      "SELECT uuid, timestamp, distinct_id, event,",
+      AUDIT_COLUMNS.slice(4).map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    ]),
+    "FROM events",
+    "WHERE event IN (" + exportEvents().map(name => "'" + name + "'").join(", ") + ")",
+    "  AND " + auditRunWhere(run),
+    "  AND timestamp >= " + utc(from),
+    "  AND timestamp < " + utc(to),
+    ...(after ? ["  AND (timestamp > " + ts + " OR (timestamp = " + ts + " AND uuid > " + id + "))"] : []),
+    ...(count ? [] : ["ORDER BY timestamp, uuid LIMIT " + limit]),
+  ].join("\n");
+}
+
+// Pulled PostHog rows ({columns, results}) → the export file exportRuns() writes. Every row must be
+// an audit row of this run: the query asks only for those, so any other row means the query or the
+// data is wrong, and the pull refuses the whole response instead of quietly dropping it.
+export function fromPosthog({ columns, results }, { qaRun }) {
+  if (!validQaRun(qaRun)) throw Error("Invalid QA run id");
+  if (!Array.isArray(columns) || !Array.isArray(results)) throw Error("Expected {columns, results}");
+  for (const c of ["uuid", "timestamp", "event", "distinct_id", "release", "audit_release", "qa_run"])
+    if (!columns.includes(c)) throw Error("The audit pull has no " + c + " column");
+  const captured = results.map(r => {
+    if (!Array.isArray(r) || r.length !== columns.length) return null;
+    const o = {};
+    columns.forEach((c, i) => { if (r[i] != null && r[i] !== "") o[c] = r[i]; });
+    const { uuid, timestamp, event, distinct_id: distinctId, ...p } = o;
+    return { uuid, timestamp, event, properties: { ...p, distinct_id: distinctId } };
+  });
+  const { rows, stats } = toExport(captured, { qaRuns: [qaRun] });
+  const stray = stats.unreadable + stats.not_audit + stats.other_run;
+  if (stray) throw Error(`The audit pull returned ${stray} rows that are not audit rows of ${qaRun} (${stats.not_audit} unmarked, ${stats.other_run} other runs, ${stats.unreadable} unreadable). Refusing it.`);
+  return { file: { cohort: "audit", qa_runs: [qaRun], source: "posthog", stats, results: rows }, stats };
 }
 
 // The exclusion proof for one or more runs: what the adoption rule keeps of the captured rows.

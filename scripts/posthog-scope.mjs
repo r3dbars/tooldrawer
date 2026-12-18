@@ -82,7 +82,8 @@ export function adoptionFilters({ qaWindows = [] } = {}) {
 export const ADOPTION_FILTERS = Object.freeze(adoptionFilters().map(Object.freeze));
 
 // Why a chart is parked (kept in code, off the dashboards; scripts/posthog-publish.mjs).
-export const PARKED_DETAILED = "Detailed (opt-in) events only. Restore when posthog-publish --check shows data.";
+// Checked with posthog-publish --check and an event count on 2026-12-18.
+export const PARKED_DETAILED = "Detailed (opt-in) events only, and no opted-in production report arrived in the 30 days to 2026-12-18. Restore when opted-in traffic exists.";
 export const park = (def, reason) => ({ ...def, parked: reason });
 
 // The same rule for rows already exported, for offline reports that read files.
@@ -120,3 +121,7 @@ export function isAuditTraffic(properties) {
   if (!p || typeof p !== "object") return false;
   return p.release === "local" && typeof p.audit_release === "string" && p.audit_release !== "";
 }
+
+// HogQL for the same cohort as isAuditTraffic(): the condition the audit-run pull selects with
+// (scripts/loop/audit-cohort.mjs). Never part of an adoption query.
+export const AUDIT_SQL = "properties.release = 'local' AND isNotNull(properties.audit_release) AND properties.audit_release != ''";
