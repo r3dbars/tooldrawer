@@ -1,22 +1,13 @@
 import { el, button, line, select, save } from "./controls.js";
-import { note, field } from "./workflow-kit.js";
+import { note, field, coded, editSession, markStage, reportStep } from "./workflow-kit.js";
 import { csv, receipt } from "./formats.js";
 import { scanFiles } from "./local-vision.js";
-import { control, reportError } from "../ui/metrics.js";
-import { editShape } from "../telemetry/vocab.js";
+import { control } from "../ui/metrics.js";
 
-// Telemetry carries a fixed reason with each table error. The message stays
-// the same for people; err.code only labels it for diagnostics.
-const coded = (message, code) => Object.assign(Error(message), { code });
-// Shared with studio.js, which skips errors already reported here.
-const REPORTED = Symbol.for("td.reported");
-function fail(ctx, stage, err) {
-  try {
-    if (!err || typeof err !== "object" || err[REPORTED] || ctx?.signal?.aborted) return;
-    Object.defineProperty(err, REPORTED, { value: true });
-    reportError(stage, err, { tool: ctx?.tool?.id });
-  } catch {}
-}
+// Telemetry carries a fixed reason (coded) with each table error. The message
+// stays the same for people; err.code only labels it for diagnostics.
+// Report once at the stage the error started; studio.js skips it afterwards.
+const fail = (ctx, stage, err) => reportStep(ctx, markStage(err, stage), stage);
 // Report the original error once with only the tool and stage, then rethrow so
 // the drawer shows the same message as before.
 async function reading(ctx, stage, work) {
@@ -135,12 +126,7 @@ export async function contacts(ctx, file) {
         b = rows[j][k];
       const input = field(h, a || b);
       // One edit event per field editing session, with lengths only.
-      let before = input.value;
-      input.addEventListener("focus", () => (before = input.value));
-      input.addEventListener("change", () => {
-        tap(ctx, "contacts_edit_field", { index: k, ...editShape(before, input.value) });
-        before = input.value;
-      });
+      editSession(input, (shape) => tap(ctx, "contacts_edit_field", { index: k, ...shape }));
       const card = el("section", "wf-card");
       card.append(el("strong", "", h), input);
       if (a !== b)

@@ -1,4 +1,7 @@
 import { workflows } from "./tools/workflow-list.js";
+// Guide copy for each workflow in src/tools/workflow-list.js, keyed by its id:
+// [what the person does, what they keep, the limit]. The limit also ends the
+// MCP description.
 const instructions = {
   "find-source": [
     "Select passages to include in your answer.",
@@ -101,6 +104,8 @@ const instructions = {
     "Sound labels are predictions. Check by ear before using a clip.",
   ],
 };
+for (const id in instructions)
+  if (!workflows.some((t) => t.id === id)) throw Error(`workflow-guides.js has copy for unknown workflow ${id}`);
 const FIRST_STEP = "Choose your files or try the sample.";
 const LAST_STEP = "Review the result and save a copy on your device.";
 const CHECK_QUESTION = "What should I check?";
@@ -108,6 +113,7 @@ const CHECK_QUESTION = "What should I check?";
 export const workflowGuides = {};
 for (let i = 0; i < workflows.length; i++) {
   const t = workflows[i];
+  if (!instructions[t.id]) throw Error(`workflow ${t.id} has no guide copy in src/workflow-guides.js`);
   const [step, output, limit] = instructions[t.id];
   workflowGuides[t.id] = {
     input: t.formats,

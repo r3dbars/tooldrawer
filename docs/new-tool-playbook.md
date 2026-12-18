@@ -121,8 +121,8 @@ It writes the declaration, run route, a working placeholder run (reads the file,
 **Files to touch.**
 
 - Declare the tool. Use `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js) for a standalone drawer, or `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) for a multi-step workflow. Set `visual: true` and `size` for a visual model. [registry.js](../src/tools/registry.js) picks up both lists.
-- Route the run. Add a case to the switch in `mountDrawer` (studio.js), to `runWorkflow` in [workflows.js](../src/tools/workflows.js), or to `runVisual` in [visual.js](../src/tools/visual.js).
-- Add a sample. Built-in samples are in [src/tools/examples.js](../src/tools/examples.js) and in `samples()` in workflows.js. Sample files go in `public/examples/`.
+- Route the run. Add a case to the switch in `mountDrawer` (studio.js), an entry to `RUNNERS` in [workflows.js](../src/tools/workflows.js), or a case to `runVisual` in [visual.js](../src/tools/visual.js).
+- Add a sample. Built-in samples are in [src/tools/examples.js](../src/tools/examples.js) and in `SAMPLES` in workflows.js. Sample files go in `public/examples/`.
 - Add copy: the guide entry in `src/guides.js` or `src/workflow-guides.js`, and the example prompt in [src/examples.js](../src/examples.js).
 - Add art: source in `art/tools/<id>.svgfrag`, rendered by `node scripts/render-tool-icons.mjs <id>` into `public/art/`.
 
