@@ -31,7 +31,8 @@ function connect(event) {
     if (data?.kind !== "voice" || !input) return;
     if (input.prepare !== true && !(typeof input.text === "string" && input.text.length <= 220 && VOICE_RE.test(input.voice))) return;
     try {
-      await (selection ??= select(input));
+      // A failed choice must not stick: the next message tries again.
+      await (selection ??= select(input).catch(error => { selection = null; throw error; }));
       const result = await engine.run(input, onProgress);
       post({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch {

@@ -35,8 +35,9 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
       script.integrity = integrity;
       script.referrerPolicy = "no-referrer";
       try {
+        let abort;
         await new Promise((resolve, reject) => {
-          const abort = () => reject(signal.reason);
+          abort = () => reject(signal.reason);
           script.onload = resolve;
           // A script error event has no reason. Report the fixed failure here.
           script.onerror = () => {
@@ -46,7 +47,7 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
           };
           signal.addEventListener("abort", abort, {once:true});
           document.head.append(script);
-        });
+        }).finally(() => signal.removeEventListener("abort", abort));
         signal.throwIfAborted();
         if (!script[key]) {
           const err = Error(missing);
