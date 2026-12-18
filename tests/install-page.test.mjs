@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
+import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
 
 const PUBLIC = new URL("../public/", import.meta.url);
 const read = (path) => readFileSync(new URL(path, PUBLIC), "utf8");
@@ -101,8 +102,9 @@ test("every asset is local and exists", () => {
     assert.match(from, /^\.\/[\w-]+\.js$/);
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
-  // Outbound links only, never resources.
-  for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.match(href, /^https:\/\/www\.npmjs\.com\/package\/tooldrawer$/);
+  // Outbound links only, never resources: npm and the two chat apps' connector settings.
+  const outbound = ["https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
+  for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
 test("all eight clients have a tab and a panel, in order", () => {
@@ -187,4 +189,34 @@ test("Copy places exactly the shown command on the clipboard", () => {
   assert.equal(copyText("npx -y tooldrawer mcp\n"), "npx -y tooldrawer mcp");
   assert.equal(copyText("\n{\r\n  \"a\": 1\r\n}\n  "), '{\n  "a": 1\n}');
   assert.equal(copyText('  "indented": true'), '  "indented": true');
+});
+
+test("Claude and ChatGPT visitors find their own next steps and the privacy rule", () => {
+  // The jump sits in the intro, before any coding-agent setup.
+  const jump = html.indexOf('href="#chat-apps"');
+  assert.ok(jump > 0 && jump < html.indexOf('id="setup"'), "intro links to the chat-app section");
+  const section = html.split('<section class="step" id="chat-apps"')[1]?.split("</section>")[0];
+  assert.ok(section, "chat-app section");
+  const text = decode(section).replace(/\s+/g, " ");
+  assert.equal(pre("mcp-url"), HOSTED_MCP_URL);
+  const hrefs = [...section.matchAll(/href="([^"]+)"/g)].map((m) => decode(m[1]));
+  assert.deepEqual(hrefs, [CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL]);
+  for (const name of ["Claude on desktop, web and iPhone", "ChatGPT on the web and iPhone"]) assert.match(text, new RegExp(name));
+  // Each step matches the site's own setup copy, so the two never drift apart.
+  assert.match(text, /Choose Continue → No sign-in → Add\. Turn on ToolDrawer in chat\./);
+  assert.ok(text.includes(SETUP.claude.steps[2]), "Claude iPhone step");
+  assert.ok(text.includes(SETUP.chatgpt.steps[1]), "ChatGPT URL step");
+  assert.ok(text.includes(SETUP.chatgpt.steps[2]), "ChatGPT iPhone step");
+  assert.ok(text.includes(FILE_PRIVACY), "privacy rule");
+});
+
+test("the site's coding-agent commands are the ones verified here", () => {
+  assert.deepEqual(
+    AGENT_COMMANDS.map((c) => [c.id, c.cmd]),
+    [["claude-code", COMMANDS["cmd-claude-code"]], ["codex", COMMANDS["cmd-codex"]], ["gemini", COMMANDS["cmd-gemini"]], ["stdio", COMMANDS["cmd-stdio"]]]
+  );
+  for (const host of ["claude", "chatgpt"]) {
+    assert.equal(SETUP[host].steps.length, 3, host);
+    assert.match(SETUP[host].steps.at(-1), /^On iPhone, add it once on /, host);
+  }
 });

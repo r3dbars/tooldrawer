@@ -1,5 +1,5 @@
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
-import { CLI_COMMANDS } from "../src/connectors.js";
+import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 
@@ -206,7 +206,8 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
-for (const cli of CLI_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should use the hosted endpoint");
+for (const cli of AGENT_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should run the local package");
+assert(landing.text.includes('href="/install"'), "/ landing page should link coding agents to /install");
 for (const scheme of ["lmstudio:"]) {
   const href = landing.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
   assert(href, "Missing installer " + scheme);

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { test, expect } from "./fixture.mjs";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, CLI_COMMANDS } from "../../src/connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, AGENT_COMMANDS, FILE_PRIVACY, SETUP } from "../../src/connectors.js";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -902,7 +902,7 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
     await guide.getByRole("link", { name: "Add to " + name }).hover();
     await expect.poll(scene).toEqual([name]);
   }
-  await guide.getByRole("heading").hover();
+  await guide.getByRole("heading", { level: 2 }).hover();
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
   await guide.getByRole("link", { name: "Add to ChatGPT" }).focus();
   for (const name of names) {
@@ -913,18 +913,23 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
 });
 
-test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal commands, in that order", async ({ page }) => {
+test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding agents, in that order", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#add");
   const guide = page.locator("td-add-to-ai");
   await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
-  // Everything a visitor can reach before opening Terminal commands, in page order.
+  // Everything a visitor can reach before opening Coding agents, in page order.
   const controls = guide.locator("a, button, summary").filter({ visible: true });
-  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Setup steps", "Terminal commands"]);
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents"]);
   await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
-  // Terminal commands still holds the command-line clients.
+  // Each app's next steps and the privacy rule are on screen before anyone leaves for a settings page.
+  await expect(guide.getByRole("heading", { level: 3 })).toHaveText(["ChatGPT", "Claude"]);
+  await expect(guide.locator(".next li")).toHaveText([...SETUP.chatgpt.steps, ...SETUP.claude.steps]);
+  await expect(guide.locator(".private")).toHaveText("Keep files private. " + FILE_PRIVACY);
+  // Coding agents holds the local commands and the full install guide.
   await guide.locator(".terminal summary").click();
-  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...CLI_COMMANDS.map(() => "Copy"), "Add to LM Studio"]);
+  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "All agents and editors", "Add to LM Studio"]);
+  await expect(guide.getByRole("link", { name: "All agents and editors" })).toHaveAttribute("href", "/install");
   // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -937,7 +942,7 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal
   // Without JavaScript the page offers the same four, in the same order, and no other installer.
   const html = await (await page.request.get("/")).text();
   const fallback = html.split("<td-add-to-ai><noscript>")[1].split("</noscript>")[0];
-  const at = ["Add to ChatGPT", "Add to Claude", "MCP URL", "Terminal commands"].map(text => fallback.indexOf(text));
+  const at = ["Add to ChatGPT", "Add to Claude", "MCP URL", "Keep files private", "Coding agents"].map(text => fallback.indexOf(text));
   expect(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at)).toBe(true);
   expect([...fallback.matchAll(/href="([a-z]+):/g)].map(m => m[1])).toEqual(["https", "https", "lmstudio"]);
 });
@@ -1014,9 +1019,8 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect(link("Claude")).toBeInViewport();
   await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
   await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
-  // A setup link opens that host's steps, including where phones fit in.
+  // A setup link highlights that host's steps, including where phones fit in.
   const steps = id => guide.locator(`[data-how="${id}"]`);
-  await expect(guide.locator(".how")).toHaveAttribute("open", "");
   await expect(steps("claude")).toHaveAttribute("data-current", "");
   await expect(steps("claude")).toContainText("Keep No sign-in");
   await expect(steps("claude")).toContainText("iPhone and Android");
@@ -1035,7 +1039,7 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
   await expect(guide.locator(".terminal")).not.toHaveAttribute("open", "");
   await guide.locator(".terminal summary").press("Enter");
-  for (const {name,cmd} of CLI_COMMANDS) {
+  for (const {name,cmd} of AGENT_COMMANDS) {
     await guide.getByRole("button", {name:"Copy " + name + " command"}).click();
     await expect.poll(() => page.evaluate(() => window.copied)).toBe(cmd);
   }

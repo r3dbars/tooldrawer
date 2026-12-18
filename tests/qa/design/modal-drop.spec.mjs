@@ -1,5 +1,5 @@
 import { test, expect } from "../fixture.mjs";
-import { CLI_COMMANDS } from "../../../src/connectors.js";
+import { AGENT_COMMANDS } from "../../../src/connectors.js";
 
 test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false });
 
@@ -40,7 +40,7 @@ test("@desktop @voice @connect standalone Voice ignores background file drops wh
   await expect(reader).toHaveText(script);
 });
 
-test("@desktop @connect a tool page's Add dialog offers Claude, ChatGPT, Copy URL and Terminal commands", async ({ page }) => {
+test("@desktop @connect a tool page's Add dialog offers Claude, ChatGPT, Copy URL and Coding agents", async ({ page }) => {
   await page.goto("/voice");
   await page.locator("#topbar [data-open-add]").click();
   const dialog = page.locator("#addModal");
@@ -48,9 +48,10 @@ test("@desktop @connect a tool page's Add dialog offers Claude, ChatGPT, Copy UR
   await expect(dialog.getByRole("tab")).toHaveText(["Claude", "ChatGPT"]);
   await expect(dialog.locator('[data-copy="mcp"]')).toBeVisible();
   const more = dialog.locator("details.advanced");
-  await expect(more.locator("summary")).toHaveText("Terminal commands");
+  await expect(more.locator("summary")).toHaveText("Coding agents");
   await more.locator("summary").click();
-  await expect(more.locator(".cli-row")).toHaveCount(CLI_COMMANDS.length);
+  await expect(more.locator(".cli-row")).toHaveCount(AGENT_COMMANDS.length);
+  await expect(more.getByRole("link", { name: "All agents and editors" })).toHaveAttribute("href", "/install");
   await expect(more.locator(".app-key")).toHaveText([/LM Studio/]);
   await expect(more.locator(".app-key")).toHaveAttribute("href", /^lmstudio:/);
   await expect(dialog).not.toContainText(/Grok Build|VS Code/);

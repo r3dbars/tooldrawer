@@ -36,6 +36,7 @@
       <li>No account or API key</li>
       <li>ToolDrawer processes files locally</li>
     </ul>
+    <p class="note">Using Claude or ChatGPT instead? <a href="#chat-apps">Add ToolDrawer to your chat app</a>. Nothing to install.</p>
   </section>
 
   <section id="setup" class="step" aria-labelledby="step-1">
@@ -175,10 +176,35 @@
     </div>
     <p class="note">Models download once to <code>~/.cache/tooldrawer</code>. YouTube links request public captions. Optional usage reporting is off by default. Run <code>npx -y tooldrawer list --json</code> to see every tool and its options.</p>
   </section>
+
+  <section class="step" id="chat-apps" aria-labelledby="chat-title">
+    <h2 id="chat-title">Using Claude or ChatGPT instead</h2>
+    <p>Add ToolDrawer as a connector. There is nothing to install and no account or API key. Paste this URL when the app asks for one:</p>
+    <div class="code"><pre id="mcp-url"><code>https://tooldrawer.app/mcp</code></pre></div>
+    <div class="hosts">
+      <div class="host">
+        <h3 id="h-claude-app">Claude on desktop, web and iPhone</h3>
+        <ol>
+          <li>On claude.ai or in Claude Desktop, <a href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" rel="noopener">open the connector form</a>. ToolDrawer is filled in.</li>
+          <li>Choose Continue → No sign-in → Add. Turn on ToolDrawer in chat.</li>
+          <li>On iPhone, add it once on claude.ai or in Claude Desktop. It then appears in the Claude app.</li>
+        </ol>
+      </div>
+      <div class="host">
+        <h3 id="h-chatgpt-app">ChatGPT on the web and iPhone</h3>
+        <ol>
+          <li>On chatgpt.com in a browser, open <a href="https://chatgpt.com/plugins" rel="noopener">Plugins</a>. Choose + → Add custom MCP server.</li>
+          <li>Name it ToolDrawer. Paste the URL and choose No authentication. Read the warning. Choose Create as a plugin, then Install. In a new chat, type @ and select ToolDrawer.</li>
+          <li>On iPhone, add it once on chatgpt.com in a browser. It then appears in the ChatGPT app.</li>
+        </ol>
+      </div>
+    </div>
+    <p class="check"><strong>Keep files private.</strong> Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.</p>
+  </section>
 </main>
 
 <footer class="foot">
-  <p>Prefer Claude or ChatGPT in the browser? <a href="/">Use ToolDrawer on the web</a>.</p>
+  <p>No chat app? <a href="/">Use ToolDrawer on the web</a>.</p>
   <p><a href="https://www.npmjs.com/package/tooldrawer" rel="noopener">tooldrawer on npm</a> · MIT license</p>
 </footer>
 <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>

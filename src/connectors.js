@@ -92,6 +92,13 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   youtube: 'npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json',
 });
 
+// Coding agents run the published package on the person's computer, so files never leave it.
+export const AGENT_COMMANDS = [
+  ...LOCAL_CLI_COMMANDS.filter(c => c.id !== "cli"),
+  { id: "stdio", name: "Other agents", cmd: "npx -y tooldrawer mcp" },
+];
+export const INSTALL_PATH = "/install";
+
 // Setup screens that already list the @ step pass { mention: false }.
 export function firstRun(host, tool, { mention = true } = {}) {
   const prefix = host === "chatgpt" && mention ? "In a new chat, type @ and select ToolDrawer. " : "";
@@ -112,6 +119,8 @@ export function firstRun(host, tool, { mention = true } = {}) {
 }
 
 export const PRIVACY_TIP = "ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.";
+// The one habit that keeps a file private in chat: the file is chosen inside the open tool, never attached.
+export const FILE_PRIVACY = "Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.";
 
 // Keep manual copy available without requiring a pointer or clipboard permission.
 export function selectForCopy(element) {

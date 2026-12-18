@@ -1,6 +1,8 @@
 // Links, steps and commands come from src/connectors.js. Setting a directory
 // listing there switches these buttons and steps to the public listing.
-import { HOSTED_MCP_URL as MCP_URL, SETUP, CLI_COMMANDS, listed } from "../../src/connectors.js";
+import {
+  HOSTED_MCP_URL as MCP_URL, SETUP, AGENT_COMMANDS, INSTALL_PATH, FILE_PRIVACY, listed,
+} from "../../src/connectors.js";
 const MCP_NAME = "tooldrawer";
 const b64json = (obj) => btoa(JSON.stringify(obj));
 export const LINKS = {
@@ -638,7 +640,7 @@ const styles = `
 :host{display:block;color:var(--text);font:inherit}
 *{box-sizing:border-box}
 section{display:grid;grid-template-columns:minmax(0,1fr) var(--td-add-card,620px);gap:12px var(--td-add-gap,64px);align-items:center}
-canvas{grid-column:1;grid-row:1/4;width:100%;height:200px;touch-action:pan-y}
+canvas{grid-column:1;grid-row:1/7;width:100%;height:200px;touch-action:pan-y}
 h2{grid-column:2;margin-bottom:6px}
 h2{margin:0;font-size:clamp(34px,3.4vw,48px);font-weight:600;letter-spacing:-.045em;line-height:1.08}
 button,a,summary{color:inherit;font:inherit;letter-spacing:-.02em;cursor:pointer;text-decoration:none}
@@ -657,9 +659,18 @@ button{padding:0 13px;margin-left:auto;white-space:nowrap;gap:7px;font-size:14px
 button svg,summary svg{width:17px;height:17px}
 button[data-ok]{color:var(--gold)}
 .url{grid-column:2;grid-row:3}
+.next{grid-column:2;grid-row:4;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
+.host{min-width:0;padding:12px 14px 4px;border-radius:14px;border:1px solid var(--line2)}
+h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em}
+ol{margin:6px 0 8px;padding-left:18px;color:var(--mid);font-size:13.5px;line-height:1.45}
+li+li{margin-top:4px}
+li::marker{color:var(--dim)}
+.private{grid-column:2;grid-row:5;margin:0;font-size:14px;line-height:1.5;color:var(--mid)}
+.private b{color:var(--text);font-weight:600}
+.commands a.all{min-height:48px}
 .url button{background:var(--text);color:var(--bg)}
 .url button:hover{background:white}
-details{grid-column:2;margin-top:-6px;min-width:0}
+details{grid-column:2;grid-row:6;margin-top:-6px;min-width:0}
 summary{min-height:44px;display:flex;align-items:center;gap:10px;list-style:none;color:var(--mid);font-size:14px;width:fit-content}
 summary::-webkit-details-marker{display:none}
 summary::after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0;width:6px;height:6px;transform:rotate(45deg);margin-bottom:3px}
@@ -676,7 +687,7 @@ li+li{margin-top:4px}
 
 .commands a{font-size:14px;padding:0 14px;min-height:48px}
 [role=status]{position:absolute;font-size:13px;color:var(--gold);margin-top:5px}
-@media(min-width:1021px){.url:has([role=status]:not(:empty)) + details{margin-top:16px}}
+@media(min-width:1021px){.url:has([role=status]:not(:empty)) + .next{margin-top:16px}}
 .address{position:relative;min-width:0}
 .feedback{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(min-width:1021px) and (max-width:1100px){
@@ -685,7 +696,7 @@ li+li{margin-top:4px}
 }
 @media(max-width:1020px){
  section{max-width:640px;margin:auto;grid-template-columns:minmax(0,1fr);gap:14px}
- .apps,.url,details{grid-column:1;grid-row:auto;max-width:none;margin:0}
+ .apps,.url,.next,.private,details{grid-column:1;grid-row:auto;max-width:none;margin:0}
  h2{grid-column:1;text-align:center}
  canvas{grid-row:2;height:clamp(130px,39vw,195px)}
  [role=status]:not(:empty){position:static}
@@ -699,6 +710,7 @@ li+li{margin-top:4px}
  .apps a{position:relative;flex-direction:column;justify-content:center;gap:9px;min-height:92px;padding:16px 8px 14px;text-align:center}
  .apps .out{position:absolute;top:10px;right:10px;margin:0}
  .row{padding-left:10px}
+ .next{grid-template-columns:minmax(0,1fr)}
  .url code{font-size:12px}
  button{padding:0 10px;font-size:13px}
 }
@@ -715,11 +727,9 @@ function link(id, name, icon) {
   return `<a href="${LINKS[id]}" data-scene="${id}" data-host="${web ? id : "code"}" ${attrs} ${hint}>${icon}Add to ${name}${ICON_OUT}</a>`;
 }
 
-function how(id) {
-  const { steps, phone, limits } = SETUP[id];
-  const name = id === "claude" ? "Claude" : "ChatGPT";
-  return `<div data-how="${id}"><h3>${name}</h3><ol>${steps.map(s => `<li>${s}</li>`).join("")}</ol>
-    <p>${phone}</p><p>${limits}</p></div>`;
+function steps(host, name) {
+  const { steps: list, phone, limits } = SETUP[host];
+  return `<div class="host" data-how="${host}"><h3>${name}</h3><ol>${list.map(step => `<li>${step}</li>`).join("")}</ol><p>${phone}</p><p>${limits}</p></div>`;
 }
 
 function row(id, value, label) {
@@ -740,11 +750,11 @@ class TdAddToAi extends HTMLElement {
             ${link("claude","Claude",markSvg("claude"))}
           </div>
           <div class="url address">${row("url",MCP_URL,"URL")}<div role="status"></div><span class="feedback" aria-live="polite"></span></div>
-          <details class="how"><summary>Setup steps</summary>
-            <div class="hosts">${["chatgpt", "claude"].map(how).join("")}</div>
-          </details>
-          <details class="terminal"><summary>${ICON_TERM}Terminal commands</summary>
-            <div class="commands">${CLI_COMMANDS.map(c => row(c.id,c.cmd,c.name + " command")).join("")}
+          <div class="next">${steps("chatgpt","ChatGPT")}${steps("claude","Claude")}</div>
+          <p class="private"><b>Keep files private.</b> ${FILE_PRIVACY}</p>
+          <details class="terminal"><summary>${ICON_TERM}Coding agents</summary>
+            <div class="commands">${AGENT_COMMANDS.map(c => row(c.id,c.cmd,c.name + " command")).join("")}
+            <a class="all" href="${INSTALL_PATH}">All agents and editors${ICON_OUT}</a>
             ${link("lmstudio","LM Studio","")}</div>
           </details>
         </section>`;
@@ -798,10 +808,9 @@ class TdAddToAi extends HTMLElement {
 
   get _rm() { return this.motion.matches; }
 
-  // After someone picks a host, keep the rest of that host's setup in view.
+  // After someone picks a host, highlight that host's setup steps.
   showSteps(host) {
     const root = this.shadowRoot;
-    root.querySelector(".how").open = true;
     for (const card of root.querySelectorAll("[data-how]")) card.toggleAttribute("data-current", card.dataset.how === host);
   }
 
@@ -824,7 +833,7 @@ class TdAddToAi extends HTMLElement {
     this.dispatchEvent(new CustomEvent("setup-copy", {detail:{target:btn.dataset.for, ok}}));
     if (!ok) selectText(target);
     const status = this.shadowRoot.querySelector("[role=status]");
-    status.textContent = ok ? (chatgpt ? "URL copied. Paste it in ChatGPT." : "") : "Text selected. Copy it manually.";
+    status.textContent = ok ? (chatgpt ? "URL copied. In ChatGPT, choose + → Add custom MCP server and paste it." : "") : "Text selected. Copy it manually.";
     this.shadowRoot.querySelector(".feedback").textContent = ok && !chatgpt ? "Copied " + btn.getAttribute("aria-label").slice(5) : "";
     clearTimeout(this.timer);
     this.restore?.();
