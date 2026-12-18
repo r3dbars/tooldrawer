@@ -726,18 +726,33 @@ function lift(message, kind) {
   return { ...message, params: next };
 }
 
+// The host's origin is learned from the first message its window sends (the
+// ui/initialize reply) and then pinned: later messages must come from it and
+// replies are addressed to it. Sandboxed hosts have an opaque origin ("null",
+// also what custom schemes such as sand-mcp-app:// serialize to); postMessage
+// cannot address one, so those keep "*" while the source window check stays.
+export function postTarget(origin) {
+  if (typeof origin !== "string" || origin === "null") return "*";
+  try { return new URL(origin).origin === origin ? origin : "*"; } catch { return "*"; }
+}
+
 export class PostMessageTransport {
-  constructor(eventTarget = window.parent, eventSource) {
+  constructor(eventTarget = window.parent, eventSource = window.parent) {
     this.eventTarget = eventTarget;
     this.eventSource = eventSource;
+    this.origin = undefined;
     this.messageListener = event => {
-      if (eventSource && event.source !== this.eventSource) {
+      if (event.source !== this.eventSource) {
+        console.debug("Ignoring message from unknown source", event);
+        return;
+      }
+      if (this.origin === undefined) this.origin = event.origin;
+      else if (event.origin !== this.origin) {
         console.debug("Ignoring message from unknown source", event);
         return;
       }
       const [data, issues] = rpcMessage.r(event.data);
       if (!issues.length) {
-        console.debug("Parsed message", data);
         this.onmessage?.(data);
       } else if (event.data?.jsonrpc !== "2.0") {
         console.debug("Ignoring non-JSON-RPC message", describe(issues), event);
@@ -751,8 +766,9 @@ export class PostMessageTransport {
     window.addEventListener("message", this.messageListener);
   }
   async send(message) {
-    if (message.method !== "ui/notifications/tool-input-partial") console.debug("Sending message", message);
-    this.eventTarget.postMessage(message, "*");
+    // Unlike the SDK, no payload logging here or on receipt: tool arguments
+    // and results can hold the person's text.
+    this.eventTarget.postMessage(message, postTarget(this.origin));
   }
   async close() {
     window.removeEventListener("message", this.messageListener);

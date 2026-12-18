@@ -99,8 +99,18 @@ function hostFailed(err, data) {
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-function setStatusHtml(html) {
-  statusTextEl.innerHTML = html;
+// A status is { strong, rest } (strong shows in bold) or plain text. Built
+// with text nodes so a tool or model name can never become markup.
+function setStatus(status) {
+  const { strong = "", rest = "" } = typeof status === "string" ? { rest: status } : status || {};
+  const parts = [];
+  if (strong) {
+    const b = document.createElement("b");
+    b.textContent = strong;
+    parts.push(b);
+  }
+  if (rest) parts.push(rest);
+  statusTextEl.replaceChildren(...parts);
 }
 
 function setBusy(on) {
@@ -328,8 +338,8 @@ function ensureTool(id) {
       container: panel,
       mountTabAudio: state.mountTabAudio,
       appEl,
-      onStatusHtml: (html) => {
-        if (state.activeTab === def.id) setStatusHtml(html);
+      onStatus: (status) => {
+        if (state.activeTab === def.id) setStatus(status);
       },
       onBusyChange: setBusy,
       onCacheChanged: refreshCacheInfo,
@@ -805,7 +815,7 @@ function showLibrary() {
   introEl.querySelector("h1").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
-  setStatusHtml("<b>On device</b> · Free");
+  setStatus({ strong: "On device", rest: " · Free" });
   hostNotice("ToolDrawer opened");
   home.onActivate();
 }

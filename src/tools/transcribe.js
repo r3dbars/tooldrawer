@@ -62,7 +62,7 @@ async function decodeTo16kMono(arrayBuffer) {
 export function createTranscribeTool({
   container,
   appEl,
-  onStatusHtml,
+  onStatus,
   onBusyChange,
   onCacheChanged,
   onSendToHost,
@@ -442,8 +442,8 @@ export function createTranscribeTool({
   });
 
   function sourceStatus() {
-    onStatusHtml?.(!form.hidden ? "<b>YouTube</b> · Online" :
-      engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+    onStatus?.(!form.hidden ? { strong: "YouTube", rest: " · Online" } :
+      { strong: "Moonshine", rest: engine.ready ? " · Ready" : " · Local" });
   }
 
   // Never present the previous video's actions under a new link.
@@ -463,7 +463,7 @@ export function createTranscribeTool({
         resultWrap.hidden = true;
         showError("");
         issue.hidden = true;
-        onStatusHtml?.("<b>Tab audio</b> · Local");
+        onStatus?.({ strong: "Tab audio", rest: " · Local" });
       } else {
         syncResult();
         sourceStatus();
@@ -755,7 +755,7 @@ export function createTranscribeTool({
         setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
-        onStatusHtml?.(`<b>Moonshine</b> · ${shown + 1}/${totalChunks}`);
+        onStatus?.({ strong: "Moonshine", rest: ` · ${shown + 1}/${totalChunks}` });
       };
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
@@ -826,7 +826,7 @@ export function createTranscribeTool({
                 // A card without Web Crypto checks the download natively, with no byte counts.
                 setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : event.phase === "buffered-download"
                   ? "Loading speech model…" : "Preparing transcription…", "Loading speech model");
-                onStatusHtml?.("<b>Moonshine</b> · Loading");
+                onStatus?.({ strong: "Moonshine", rest: " · Loading" });
               }
             } : undefined);
           } catch (error) {
@@ -928,7 +928,7 @@ export function createTranscribeTool({
       if (job === current) {
         job = null;
         setBusy(false);
-        onStatusHtml?.("<b>Moonshine</b> · Local");
+        onStatus?.({ strong: "Moonshine", rest: " · Local" });
       }
     }
   }

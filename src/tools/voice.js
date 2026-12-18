@@ -139,7 +139,7 @@ function computePcmPeaks(pcm, barCount) {
 export function createVoiceTool({
   container,
   appEl,
-  onStatusHtml,
+  onStatus,
   onBusyChange,
   onCacheChanged,
   onSendToHost,
@@ -414,7 +414,7 @@ export function createVoiceTool({
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     if (engine.ready) noteBackend(container.dataset.backend);
-    onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
+    onStatus?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
@@ -561,7 +561,7 @@ export function createVoiceTool({
       });
       device.reset();
 
-      onStatusHtml?.(phone ? "On this iPhone" : "Text to Speech unavailable");
+      onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
       if (!phone) altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
@@ -1358,7 +1358,7 @@ export function createVoiceTool({
       prepare(reportLoading, true).catch(error => {
         if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
         if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
-          onStatusHtml?.("Press Play to retry");
+          onStatus?.("Press Play to retry");
       });
     });
   }
@@ -2544,7 +2544,7 @@ export function createVoiceTool({
     get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
+        onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
         device.reset();
         return;
       }

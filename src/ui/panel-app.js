@@ -9,6 +9,14 @@ const EVENTS = {
   "ui/notifications/host-context-changed": "hostcontextchanged",
 };
 
+// Pin the host origin from its first message (the ui/initialize reply), then
+// address replies to it and ignore other origins. Opaque origins ("null", which
+// custom schemes also serialize to) cannot be addressed, so they keep "*".
+function postTarget(origin) {
+  if (typeof origin !== "string" || origin === "null") return "*";
+  try { return new URL(origin).origin === origin ? origin : "*"; } catch { return "*"; }
+}
+
 export class App {
   constructor(appInfo, appCapabilities = {}, options = { autoResize: true }) {
     this._info = appInfo;
@@ -36,7 +44,7 @@ export class App {
     if (set) for (const fn of [...set]) fn(params);
   }
   _post(msg) {
-    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, postTarget(this._origin));
   }
   _req(method, params, options) {
     return new Promise((resolve, reject) => {
@@ -101,6 +109,8 @@ export class App {
       if (event.source !== window.parent) return;
       const msg = event.data;
       if (!msg || msg.jsonrpc !== "2.0") return;
+      if (this._origin === undefined) this._origin = event.origin;
+      else if (event.origin !== this._origin) return;
       if (msg.id != null && !msg.method) {
         const done = this._pending.get(Number(msg.id));
         if (!done) return;
