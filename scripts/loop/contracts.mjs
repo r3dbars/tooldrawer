@@ -16,7 +16,8 @@ export const VERDICTS = ["pass", "fail", "info", "skip"];
 export const BETTER = ["higher", "lower", "none"];
 export const SOURCES = ["local", "fleet", "ci", "field", "device", "host"];
 export const SEVERITIES = ["high", "medium", "low"];
-export const DIRECTIONS = ["regressed", "improved", "new", "gone"];
+// persistent: still above the evidence threshold with no measurable move from the baseline.
+export const DIRECTIONS = ["regressed", "improved", "new", "gone", "persistent"];
 // Cohort dimensions a finding may slice by. Values are telemetry labels, never free text.
 export const COHORT_KEYS = ["tool", "surface", "host_app", "client", "platform", "device_class", "browser",
   "os_major", "gpu_vendor", "backend", "model", "model_rev", "variant", "stage", "err_code", "app_build", "release"];
