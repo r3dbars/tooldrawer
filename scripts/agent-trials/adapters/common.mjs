@@ -36,17 +36,25 @@ export function jsonLines(text) {
   return String(text).split("\n").map(l => l.trim()).filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 }
 
-export function runProcess({ cmd, args, env }, cwd, timeoutMs) {
+// watch, when given, is polled every two seconds and returns a reason to stop the agent early
+// (such as a provider limit an agent only writes to its own log), or nothing.
+export function runProcess({ cmd, args, env, watch }, cwd, timeoutMs) {
   return new Promise(res => {
     const t0 = Date.now();
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    let out = "", err = "", timedOut = false;
+    let out = "", err = "", timedOut = false, stopped = null;
     child.stdout.on("data", d => { out += d; });
     child.stderr.on("data", d => { err += d; if (err.length > 200000) err = err.slice(-100000); });
     const kill = sig => { try { process.kill(-child.pid, sig); } catch {} };
     const timer = setTimeout(() => { timedOut = true; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }, timeoutMs);
-    child.on("error", e => { clearTimeout(timer); res({ code: null, out, err: err + String(e), timedOut, spawnError: e.code || "spawn_failed", ms: Date.now() - t0 }); });
-    child.on("close", code => { clearTimeout(timer); res({ code, out, err, timedOut, ms: Date.now() - t0 }); });
+    const poll = watch && setInterval(() => {
+      let reason = null;
+      try { reason = watch(); } catch {}
+      if (reason && !stopped) { stopped = String(reason); kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }
+    }, 2000);
+    const done = () => { clearTimeout(timer); if (poll) clearInterval(poll); };
+    child.on("error", e => { done(); res({ code: null, out, err: err + String(e), timedOut, stopped, spawnError: e.code || "spawn_failed", ms: Date.now() - t0 }); });
+    child.on("close", code => { done(); res({ code, out, err, timedOut, stopped, ms: Date.now() - t0 }); });
   });
 }
 
@@ -62,7 +70,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
     writeFileSync(transcriptPath.replace(/\.jsonl$/, "") + ".stderr.txt", r.err);
   }
   const parsed = parse(r.out);
-  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
+  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
   return {
     cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
     toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, finalText: parsed.finalText,

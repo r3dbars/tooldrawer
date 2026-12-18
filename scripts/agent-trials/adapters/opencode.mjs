@@ -10,7 +10,7 @@
 //   to the work folder, the throwaway home and the model cache (./isolate.mjs).
 // - Tools: shell and file edits allowed, web fetch denied, the same as the Claude setups.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
@@ -44,7 +44,29 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
     cmd: "opencode", args: ["run", "--format", "json", "-m", m, prompt], model: m,
     env: baseEnv({ HOME: home, TMPDIR: scratchTmp(home), ...xdg, OPENCODE_CONFIG: file, OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_SHARE: "1", ...env }),
   };
-  return sandboxed(command, { home, writable: [cwd, home, env.TOOLDRAWER_CACHE_DIR] });
+  return { ...sandboxed(command, { home, writable: [cwd, home, env.TOOLDRAWER_CACHE_DIR] }), watch: () => providerStop(join(xdg.XDG_DATA_HOME, "opencode/log")) };
+}
+
+// opencode writes provider errors only to its log and then keeps retrying until the timeout.
+// A free-model limit can't clear within a task, so the run stops at once with the reason.
+const PROVIDER_STOP = [/Free usage limit reached/i, /insufficient (?:balance|credits?|quota)/i, /rate limit(?:ed)? exceeded/i];
+
+export function providerError(logText) {
+  for (const line of String(logText).split("\n")) {
+    if (!/level=ERROR/.test(line)) continue;
+    const m = PROVIDER_STOP.find(re => re.test(line));
+    if (m) return "provider: " + line.match(m)[0] + " (opencode free model; the limit is the provider's, not ToolDrawer's)";
+  }
+  return null;
+}
+
+function providerStop(logDir) {
+  if (!existsSync(logDir)) return null;
+  for (const f of readdirSync(logDir)) {
+    const reason = providerError(readFileSync(join(logDir, f), "utf8"));
+    if (reason) return reason;
+  }
+  return null;
 }
 
 // opencode names an MCP tool `<server>_<tool>`, with characters other than letters, digits, `_`

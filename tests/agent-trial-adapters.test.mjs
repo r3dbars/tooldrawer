@@ -115,6 +115,24 @@ test("opencode parser splits server and tool names and reads shell commands", ()
   assert.equal(opencode.agentError(jsonl([{ type: "error", error: { name: "ProviderError", data: { message: "rate limited" } } }])), "rate limited");
 });
 
+test("opencode stops at once on a provider limit it only writes to its log", () => {
+  const log = [
+    "timestamp=2026-12-18T23:39:23.510Z level=INFO run=1 message=stream providerID=opencode modelID=big-pickle",
+    "timestamp=2026-12-18T23:39:23.713Z level=ERROR run=1 message=\"stream error\" error.error=\"AI_APICallError: Free usage limit reached. Subscribe to keep going: https://example.com/go\"",
+  ].join("\n");
+  assert.match(opencode.providerError(log), /^provider: Free usage limit reached/);
+  assert.equal(opencode.providerError("timestamp=x level=INFO message=\"Free usage limit reached\""), null, "only ERROR lines count");
+  assert.equal(opencode.providerError("level=ERROR message=\"tool failed\""), null);
+});
+
+test("runProcess stops an agent when its watcher gives a reason", async () => {
+  const { runProcess } = await import("../scripts/agent-trials/adapters/common.mjs");
+  let polls = 0;
+  const r = await runProcess({ cmd: process.execPath, args: ["-e", "setTimeout(() => {}, 30000)"], env: process.env, watch: () => (++polls >= 1 ? "provider: limit" : null) }, tmpdir(), 20000);
+  assert.equal(r.stopped, "provider: limit");
+  assert.ok(r.ms < 15000, "stopped well before the timeout");
+});
+
 test("opencode build isolates config, home and writes", () => {
   const home = mkdtempSync(join(tmpdir(), "opencode-adapter-test-"));
   try {
@@ -131,6 +149,8 @@ test("opencode build isolates config, home and writes", () => {
       assert.equal(b.args[2], "opencode");
     }
     assert.equal(b.model, opencode.DEFAULT_MODEL);
+    assert.equal(typeof b.watch, "function");
+    assert.equal(b.watch(), null);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
