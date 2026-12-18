@@ -31,3 +31,7 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 - A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
 - A mutation counts as caught only when the proof ran and a check failed. An error while applying the mutation does not count.
 - Proofs that need `slot` take one of the three shared heavy-job slots before running.
+
+## The proof page
+
+`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history and whether each mutation was caught. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. The page holds what the reports hold: labels, numbers and local paths.
