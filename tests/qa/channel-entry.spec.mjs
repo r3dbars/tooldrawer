@@ -35,6 +35,19 @@ async function proof(name, value) {
   await writeFile(`${PROOF}/${name}.json`, JSON.stringify(value, null, 2) + "\n");
 }
 
+// Open the local Diagnostics log (?td_debug=1) and its list of recent events.
+async function openLog(page) {
+  const log = page.locator("details.td-diagnostics-log");
+  await log.locator("summary").first().click();
+  await log.locator("summary", { hasText: "Recent events" }).click();
+  return log;
+}
+
+// The page_viewed line of the log, scrolled into view.
+function viewedRow(log) {
+  return log.locator("ol.tdd-events li", { hasText: "page_viewed" }).first();
+}
+
 // The first page view after the visit starts, once its batch is sent.
 async function firstView(page, events) {
   await page.evaluate(() => dispatchEvent(new Event("pagehide")));
@@ -53,12 +66,11 @@ test("a listing link and a search referrer become two fixed labels @web @telemet
   expect(canonical).not.toMatch(/via|\?/);
 
   // The local Diagnostics log shows the same labels.
-  await page.locator("details.td-diagnostics-log summary").click();
-  const log = page.locator("details.td-diagnostics-log");
+  const log = await openLog(page);
   await expect(log).toContainText("page_viewed");
   await expect(log).toContainText("glama");
   await expect(log).toContainText("search");
-  if (PROOF) await log.screenshot({ path: `${PROOF}/debug-log-via-glama-search.png` });
+  if (PROOF) await viewedRow(log).screenshot({ path: `${PROOF}/debug-log-via-glama-search.png` });
 
   const view = await firstView(page, events);
   expect(view).toMatchObject({ event: "page_viewed", basic: true, ref_cat: "search", via: "glama", debug: true });
@@ -84,10 +96,9 @@ test("Global Privacy Control sends nothing, and via still leaves the address @we
   const events = await reports(page);
   await page.goto("/voice?via=glama&td_debug=1", { referer: SEARCH_REFERRER });
   await expect.poll(() => new URL(page.url()).search).toBe("?td_debug=1");
-  await page.locator("details.td-diagnostics-log summary").click();
-  const log = page.locator("details.td-diagnostics-log");
+  const log = await openLog(page);
   await expect(log).toContainText("page_viewed");
-  if (PROOF) await log.screenshot({ path: `${PROOF}/debug-log-gpc.png` });
+  if (PROOF) await viewedRow(log).screenshot({ path: `${PROOF}/debug-log-gpc.png` });
   await page.evaluate(() => dispatchEvent(new Event("pagehide")));
   await page.waitForTimeout(1000);
   expect(events).toEqual([]);
