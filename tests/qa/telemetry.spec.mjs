@@ -226,3 +226,50 @@ test("@telemetry directory, docs and lifecycle use fixed labels and per-view seq
   }
   verify(events,"web");
 });
+
+test("@telemetry @transcribe a transcript run after Voice reports its own CPU backend, not the last tool's", async ({ page, request }) => {
+  const { resources } = await rpc(request, "resources/list");
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
+  const voice = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "A short line." } });
+  const transcribe = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.goto("/health");
+  await page.route("**/*", (r) => localMedia(r) ?? r.abort());
+  const events = await capture(page);
+  await page.setContent('<iframe style="width:100%;height:95vh"></iframe>');
+  await page.evaluate((html) => {
+    const frame = document.querySelector("iframe");
+    window.deliver = (params) =>
+      frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params }, "*");
+    window.addEventListener("message", (e) => {
+      if (e.source !== frame.contentWindow || e.data?.jsonrpc !== "2.0") return;
+      const { method, id, params } = e.data;
+      if (method === "ui/notifications/initialized") window.connected = true;
+      if (id == null) return;
+      const result = method === "ui/initialize" ? { protocolVersion: params.protocolVersion,
+        hostInfo: { name: "Claude", version: "1" }, hostCapabilities: {}, hostContext: {} } : {};
+      e.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
+    });
+    frame.srcdoc = html;
+  }, contents[0].text);
+  await page.waitForFunction(() => window.connected, null, { timeout: 10000 });
+  const app = page.frameLocator("iframe");
+  await app.locator("#toolSwitch").click();
+  await app.getByRole("button", { name: "Open ToolDrawer home library" }).click();
+  await app.getByText("Device & privacy").click();
+  await app.getByRole("checkbox", { name: /Share tool use/ }).check();
+  // Voice can record WebGPU as the page backend where the browser has it.
+  // Speech to Text always runs on the CPU and must say so on its own events.
+  await page.evaluate((result) => window.deliver(result), voice);
+  await expect(app.locator("#v-reader")).toHaveText("A short line.");
+  await page.evaluate((result) => window.deliver(result), transcribe);
+  const panel = app.locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  // A file that fails to decode needs no model download and still runs end to end.
+  await panel.locator("#tx-file").setInputFiles({ name: canary + ".wav", mimeType: "audio/wav", buffer: Buffer.from(canary) });
+  await expect(panel.locator("#tx-err")).toBeVisible();
+  await expect.poll(() => events.some((e) => e.event === "run_finished" && e.tool === "transcribe")).toBe(true);
+  const run = events.filter((e) => e.tool === "transcribe" && ["run_started", "run_finished", "error"].includes(e.event));
+  expect(run.map((e) => e.event + ":" + e.action)).toEqual(["run_started:file", "error:input_decode", "run_finished:failed"]);
+  for (const e of run) expect(e, e.event).toMatchObject({ backend: "wasm", run: run[0].run });
+  verify(events, "panel");
+});

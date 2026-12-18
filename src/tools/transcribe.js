@@ -638,7 +638,8 @@ export function createTranscribeTool({
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
-    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
+    // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
+    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,backend:"wasm",...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     // Whether a failure was already reported where it happened. The engine
@@ -659,7 +660,7 @@ export function createTranscribeTool({
     const timeout = setTimeout(() => {
       if (job !== current) return;
       reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
-        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId });
+        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend: "wasm" });
       finish("timeout",stats);
       cancelJob();
       keepTake(take);
@@ -853,8 +854,8 @@ export function createTranscribeTool({
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
       if (!reported) {
-        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId });
-        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId });
+        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId, backend: "wasm" });
+        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend: "wasm" });
         else reportError("run", err, speech);
       }
       setProgress(null);
