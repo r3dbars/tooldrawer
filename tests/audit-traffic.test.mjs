@@ -141,7 +141,7 @@ test("production is refused without the owner flag, and other hosts always", () 
 
 // ---- Slots ----
 
-test("a slot is a directory with an owner file, and a taken slot is skipped", async () => {
+test("a slot is a directory with an owner file, a taken slot is skipped, and release frees only our own", async () => {
   const dir = mkdtempSync(join(tmpdir(), "slots-"));
   const { mkdirSync } = await import("node:fs");
   mkdirSync(join(dir, "slot-1"));
@@ -150,7 +150,17 @@ test("a slot is a directory with an owner file, and a taken slot is skipped", as
   assert.equal(JSON.parse(readFileSync(join(dir, "slot-2", "owner"), "utf8")).owner, "test");
   s.release();
   assert.ok(!existsSync(join(dir, "slot-2")));
-  mkdirSync(join(dir, "slot-2")); mkdirSync(join(dir, "slot-3"));
+  // Another job takes the same slot; a second release (an exit hook) must leave its lock alone.
+  mkdirSync(join(dir, "slot-2"));
+  writeFileSync(join(dir, "slot-2", "owner"), "another job\n");
+  s.release();
+  assert.ok(existsSync(join(dir, "slot-2")));
+  // A slot whose owner file was replaced is not freed by its first owner either.
+  const t = await takeSlot("test", { root: dir, timeoutMs: 10, pollMs: 1 });
+  assert.equal(t.slot, 3);
+  writeFileSync(join(dir, "slot-3", "owner"), "reaped and retaken\n");
+  t.release();
+  assert.ok(existsSync(join(dir, "slot-3")));
   await assert.rejects(() => takeSlot("test", { root: dir, timeoutMs: 5, pollMs: 1 }), /No heavy-job slot/);
 });
 

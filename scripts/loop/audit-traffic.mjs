@@ -360,8 +360,18 @@ export async function takeSlot(owner, { root = SLOT_ROOT, timeoutMs = 60 * 60000
       const dir = join(root, "slot-" + n);
       try {
         mkdirSync(dir);
-        writeFileSync(join(dir, "owner"), JSON.stringify({ owner, pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
-        return { slot: n, release: () => rmSync(dir, { recursive: true, force: true }) };
+        const mine = JSON.stringify({ owner, pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n";
+        writeFileSync(join(dir, "owner"), mine);
+        let released = false;
+        // Once only, and only while the owner file is still ours: never free a slot another job took since.
+        const release = () => {
+          if (released) return;
+          released = true;
+          let current = null;
+          try { current = readFileSync(join(dir, "owner"), "utf8"); } catch { /* already gone */ }
+          if (current === mine) rmSync(dir, { recursive: true, force: true });
+        };
+        return { slot: n, release };
       } catch (e) { if (e.code !== "EEXIST") throw e; }
     }
     if (Date.now() > deadline) throw Error("No heavy-job slot free");
@@ -431,6 +441,8 @@ export async function run(o, { log = console.error } = {}) {
     let base = o.targetInfo.base;
     if (o.targetInfo.managed) {
       if (!o.slotHeld) slot = await takeSlot("goal7-audit-traffic " + run, { log });
+      // Ctrl-C or a kill still frees the slot (the Worker has its own exit hook).
+      if (slot) process.once("exit", slot.release);
       sink = startSink(PORTS.sink, eventsFile);
       await sink.ready;
       worker = await startWorker({ port: PORTS.worker, sink: sink.url, fault: o.fault, release });
@@ -469,6 +481,8 @@ export async function run(o, { log = console.error } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Stop at once on Ctrl-C or SIGTERM; exit hooks stop the local Worker and free the slot.
+  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => { console.error("loop:audit-traffic: stopped by " + sig); process.exit(130); });
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
     console.error(e.message + "\nUsage: npm run loop:audit-traffic -- [--sessions N] [--seed S] [--mix mcp=34,site=4,browser=2] [--target local|<loopback url>] [--fault mcp-error:<tool>[:share]] [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run ID] [--slot-held] [--dry-run] [--json]");
