@@ -5,6 +5,7 @@ import { compactWorker } from "../src/tools/compact-worker.js";
 import { visualWorker, sources, sourceFiles } from "../src/tools/visual-model.js";
 import { workflowModels } from "../src/tools/workflow-models.js";
 import { inference } from "../src/tools/inference.js";
+import { diagnosticLog } from "../src/ui/metrics.js";
 
 class MockWorker {
   constructor() { this.sent = []; this.terminated = false; }
@@ -40,8 +41,11 @@ test("warm pool keeps one prepared worker per open tool and discards it on relea
   const broken = new MockWorker();
   prepare("d", () => broken, {});
   await tick();
-  broken.onerror({ preventDefault() {} });
+  broken.onerror({ preventDefault() {}, message: "Uncaught Error: cannot read /Users/robin/Avery plan.pdf" });
   assert.equal(broken.terminated, true);
+  const crash = diagnosticLog().findLast((e) => e.event === "error" && e.action === "worker");
+  assert.deepEqual([crash.fields.err_name, crash.fields.err_code, crash.fields.err_msg], ["ErrorEvent", "worker_crashed", undefined]);
+  assert.doesNotMatch(JSON.stringify(diagnosticLog()), /Avery|robin/);
   assert.equal(claim("d"), undefined);
   release("d");
 });

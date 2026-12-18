@@ -5,8 +5,10 @@
 import { reportError } from "../ui/metrics.js";
 
 const idle = new Map();
-const crashed = (event, code) => {
-  try { reportError("worker", { name: "ErrorEvent", message: event?.message || "Worker error", code }); } catch {}
+// An ErrorEvent message can quote the script or a file, so only the fixed
+// code is reported.
+const crashed = (code) => {
+  try { reportError("worker", { name: "ErrorEvent", code }); } catch {}
 };
 
 function park(key, worker) {
@@ -15,7 +17,7 @@ function park(key, worker) {
   worker.onmessage = null;
   worker.onerror = (event) => {
     event.preventDefault();
-    crashed(event, "worker_crashed");
+    crashed("worker_crashed");
     if (idle.get(key) === worker) idle.set(key, null);
     worker.terminate();
   };
