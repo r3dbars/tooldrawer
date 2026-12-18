@@ -515,10 +515,20 @@ async function main() {
   const npxSpec = "file:" + tarballPath.replace(/\\/g, "/");
   const npxArgs = (...args) => [...npx.prefix, "-y", "--cache", dirs.npxCache, npxSpec, ...args];
   const npxEnv = { ...baseEnv };
+  // npx says little on failure; its debug log says why.
+  const npxLogTail = async () => {
+    try {
+      const logs = path.join(dirs.npxCache, "_logs");
+      const last = (await readdir(logs)).filter((name) => name.endsWith(".log")).sort().pop();
+      return last ? (await readFile(path.join(logs, last), "utf8")).split("\n").filter((line) => !/ (silly|http) /.test(line)).slice(-40).join("\n") : "(no log)";
+    } catch (error) {
+      return `(no log: ${error.message})`;
+    }
+  };
   await check("npx", "npx -y <tarball> --version", async () => {
     const result = await run(npx.command, npxArgs("--version"), { cwd: dirs.npxRun, env: npxEnv, shell: npx.shell, timeoutMs: 900_000 });
     if (result.code !== 0 || result.stdout.trim().split(/\r?\n/).pop() !== packedPkg.version) {
-      throw new Error(`exit ${result.code}, stdout "${result.stdout.trim()}".\nstderr:\n${result.stderr.slice(-3000)}`);
+      throw new Error(`exit ${result.code}, stdout "${result.stdout.trim()}".\nstderr:\n${result.stderr.slice(-3000)}\nnpm log:\n${await npxLogTail()}`);
     }
     report.perf.push({ key: "npx.cold-version", value: Math.round(result.ms), budget: null, ok: true });
     return { ms: Math.round(result.ms) };
