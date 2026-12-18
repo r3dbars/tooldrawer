@@ -219,6 +219,9 @@ A `discovery_miss.<category>` finding has no QA flow. Its plan runs the discover
 6. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
 
 Each source runs when its credential exists. When `telemetry:pull` exits 2 for a source (token not set or refused), the runner logs that step as `skipped` with the reason and goes on with the other sources. Skipped PostHog means no report step. If no source has a credential, the run exits 2. A source that fails for another reason is named in the step log and `next` and makes the run exit 2, but the other sources still brief. A fixed finding is only verified in a run where its own source ran.
+3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
+4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
+5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting, status and history, so a finding is briefed once (see [Ledger](#ledger)). The judged window goes to `field-window.json` beside it.
 
 If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
 
@@ -232,15 +235,23 @@ The runner writes local files only. It never opens issues, pushes, starts agents
 
 ### Statuses
 
-| Status | Set by | Meaning |
-| --- | --- | --- |
-| `open` | runner | Regressed, below the severity bar |
-| `brief_written` | runner | Briefed. Not briefed again unless severity rises |
-| `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
-| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort no longer regressed |
-| `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
+Every field finding and every hill-climb score target has one ledger entry. It moves through these statuses in order, with `reverted` and `wont_fix` on the side. Each move appends `{status, at, ref, by, note?}` to the entry's `history`, where `ref` is the evidence.
 
-If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
+| Status | Set by | Evidence (`ref`) | Waits on |
+| --- | --- | --- | --- |
+| `open` | triage (regressed, below the severity bar); `loop:ledger -- track` for a target | `window:<from>/<to>`, `target:<id>` | `brief` (finding), `fixer` (target) |
+| `brief_written` | triage; sync when a fix pull request closes unmerged | `brief:<id>`, `pr#<n>` | `fixer` |
+| `fix_pr_open` | `loop:fix` on keep; `loop:ledger -- set <id> fix_pr_open --pr <n>` | `pr#<n>` | `owner review` |
+| `merged` | sync, when `gh pr view` says merged into `dev`; `loop:triage -- --mark <id> fixed --commit <sha>` | `merge:<sha>`, `commit:<sha>` | `release` |
+| `released` | sync or triage, when a `live-*` tag contains the merge commit | the tag | `field window` (finding), `scores` (target) |
+| `verified_in_field` | sync or triage: a release went out before the last judged window began, and that window did not show the cohort regressed | `window:<from>/<to>` | nothing |
+| `verified` | sync, for a target: stored scores at the release commit, or a later commit that contains it, pass the target's threshold and budget limits, and `score compare` against the pre-fix base finds nothing regressed or missing | `scores:<sha>` | nothing |
+| `reverted` | `loop:fix` on revert (the gate that failed is in `ref`, its counts in `note`) | `revert:<step>` | `fixer` |
+| `wont_fix` | `--mark <id> wont_fix` or `loop:ledger -- set` | `marked:wont_fix`, `manual` | nothing |
+
+Allowed moves are `TRANSITIONS` in `scripts/loop/ledger.mjs`; any other move is refused, and so is a move without a `ref`. A field finding ends `verified_in_field`, a target ends `verified`. If a fixed or verified finding regresses again in a window that ran the fix, triage reopens it (`brief_written` or `open`, with note `regressed again after <tag>`) and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
+
+Ledgers written before these statuses still read: `open`, `brief_written`, `verified_in_field` and `wont_fix` keep their meaning, and `fixed_pending_release` becomes `merged` (its `fix_commit` becomes `merge_commit`). Migrated entries get one `history` item with `ref` `legacy` or `legacy:<old status>`.
 
 ### Run it by hand
 
@@ -295,7 +306,7 @@ Either way the runner stays the same, and outward actions (issues, pushes, relea
 
 **Stopping a run.** `loop:fix` runs the fix in a worker process with its own process group and watches it. SIGINT, SIGTERM or SIGHUP (a second one skips the 10 second grace), a crash, or the death of the parent that set `LOOP_FIX_PARENT` (loop:auto does) stops the whole group, agent and gate commands included. Then it frees the slot, removes the base worktree, records a `fix_run` with verdict `interrupted` and the step it reached, and marks the run's `state.json` `interrupted`. SIGKILL runs no handler, so every loop start reaps instead (below). Each run writes `fix-runs/<run>/state.json` (pid, host, worktrees, branch, slot, step) before it creates anything, so nothing it makes is ever unregistered.
 
-Each run appends a `fix_run` to the finding's ledger entry: verdict, step, base, head, branch, pull request number and the comparison counts. The status does not change, because a pull request is not a fix on `dev`. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
+Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run`, up to 20 in `fix_runs`): verdict, step, base, head, branch, pull request number and the comparison counts. Keep with a pull request moves the entry to `fix_pr_open`; revert moves it to `reverted` with the failed gate and, for a revert, its reason. Broken leaves the status alone. `npm run loop:ledger -- sync` moves it on once the owner merges. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
 
 ### The fixer's permissions
 
@@ -431,6 +442,42 @@ npm run loop:slot -- status
 npm run loop:slot -- run --owner "goal-7 check" -- npm run check   # waits for a slot, holds it while the command runs
 npm run loop:slot -- reap
 ```
+## Ledger
+
+`scripts/loop/ledger.mjs` owns the ledger; triage, `loop:fix` and sync all write through it. The file is `ledger.jsonl` in `$TOOLDRAWER_LOOP_HOME` (default `~/.local/share/tooldrawer-loop`), one JSON line per entry in lifecycle order. Every write takes the lock directory `ledger.jsonl.lock` (milliseconds; a lock whose process is gone, or older than 30 seconds, is taken over), rereads the file, applies its change, writes a temp file and renames it over the ledger. Concurrent `loop:triage`, `loop:fix`, `loop:auto` and sync runs never lose an update. Triage and sync judge from a read without the lock, then apply each move only if the entry is still in the status they judged, so a newer change wins.
+
+```sh
+npm run loop:ledger -- list                     # one line per entry: status, id, kind, age, waiting on, pr, ref
+npm run loop:ledger -- list --status merged --json
+npm run loop:ledger -- show <id>                # history with evidence, fix runs
+npm run loop:ledger -- sync                     # advance entries from GitHub and Git facts (reads only)
+npm run loop:ledger -- set <id> <status> --ref <ref> [--pr <n>] [--note "<text>"]
+npm run loop:ledger -- track <target-id> [--check discovery --metric top1_rate [--tool t]] [--base <sha>]
+```
+
+`sync` reads `gh pr view <n> --json state,mergedAt,mergeCommit,baseRefName`, `git fetch --tags` and `git tag --contains <sha> 'live-*'`. It writes nothing outside the ledger. Per entry:
+
+- `fix_pr_open`: merged into `dev` moves to `merged` with the merge commit; closed without merging moves back to `brief_written`; merged into another branch stays, with a note.
+- `merged`: the earliest `live-*` tag that contains the merge commit moves it to `released`, with the tag, its time and its commit.
+- `released` finding: reads `field-window.json`, which every `loop:triage` run writes next to the ledger (`{window: {from, to}, regressed: [ids], findings, at}`). A window that began after the release, with the finding not among the regressed, moves it to `verified_in_field`.
+- `released` target: the check and metric come from `scripts/loop/targets.mjs` (`TARGETS`) when it has the id, otherwise from the entry's `target`. Scores come from `dist/scores` (`--scores-dir`) and the score store. The pre-fix base is the entry's `base_commit` (`loop:fix` records it) or the merge commit's first parent.
+
+It exits 0, or 2 when a fact could not be read (it still applies what it could). Run it after merges and releases, or on the loop's schedule.
+
+`list --json` prints `{v, ledger, at, entries: [...]}`. The status page reads these entry fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `kind` | Finding or target id; `finding` or `target` |
+| `status` | One of the statuses above |
+| `waiting_on` | `brief`, `fixer`, `owner review`, `release`, `field window`, `scores`, or `null` when finished |
+| `since`, `age_hours` | When it entered this status, and hours since |
+| `ref`, `by` | Evidence of the last move and who made it (`triage`, `fix`, `sync`, `manual`, `auto`, `migrate`) |
+| `pr`, `merge_commit`, `release` | Pull request number, merge sha and `live-*` tag, when known |
+| `metric`, `tool`, `severity` | From the finding's metric and cohort, or the target's check |
+| `fix_runs`, `last_fix` | Number of `loop:fix` runs and the last one's `{verdict, step, at}` |
+
+`show <id> --json` prints the whole entry plus `waiting_on`. Entries hold labels, shas, tags, counts and times only; a note is a short fixed text the loop wrote, never an error message or user text.
 
 ## Rules
 
