@@ -1,6 +1,8 @@
-// Replay with the PostHog connector. Validate each TrendsQuery before saving.
+// Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
+import { pathToFileURL } from "node:url";
+import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
-const dashboard = {
+export const dashboard = {
   name: "ToolDrawer MCP activity",
   description:
     "Agent requests and opted-in panel actions. Counts cover different stages. A host can read a resource without displaying it.",
@@ -20,7 +22,7 @@ function trend(name, description, event, property, filters = [], math = {}) {
           event,
           math: "total",
           ...math,
-          properties: [eq("release", "local", "is_not"), ...filters],
+          properties: [...ADOPTION_FILTERS, ...filters],
         },
       ],
       breakdownFilter: { breakdowns: [{ type: "event", property }] },
@@ -29,7 +31,7 @@ function trend(name, description, event, property, filters = [], math = {}) {
 }
 const call = "$mcp_tool_call";
 const panel = [eq("surface", "panel")];
-const insights = [
+export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Clean Audio"]]
     .map(([id, title]) => trend(title + " calls", "Direct and open_tool requests by initial input. Rejected requests appear as none. Panel starts are measured separately.",
       call, "audio_start", [eq("audio_tool", id)])),
@@ -127,4 +129,5 @@ const insights = [
     panel,
   ),
 ];
-console.log(JSON.stringify({ dashboard, insights }, null, 2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  console.log(JSON.stringify({ dashboard, insights }, null, 2));

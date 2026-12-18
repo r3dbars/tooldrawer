@@ -1,7 +1,8 @@
-// Offline PostHog MCP payloads. This script does not read credentials or write to a project.
-// Run each query through query-trends before saving its insight in the target project.
+// Offline PostHog payloads. This script does not read credentials or write to a project.
+// scripts/posthog-publish.mjs validates and saves them.
+import { pathToFileURL } from "node:url";
+import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
 const filter = (key, value, operator = "exact") => ({ type: "event", key, value, operator });
-const production = filter("release", "local", "is_not");
 
 function tile(name, description, event, property, filters = [], aggregate = {}) {
   const series = {
@@ -9,7 +10,7 @@ function tile(name, description, event, property, filters = [], aggregate = {}) 
     event: "td_" + event,
     math: "total",
     ...aggregate,
-    properties: [production, ...filters],
+    properties: [...ADOPTION_FILTERS, ...filters],
   };
   return {
     name: "ToolDrawer · " + name,
@@ -24,12 +25,12 @@ function tile(name, description, event, property, filters = [], aggregate = {}) 
   };
 }
 
-const dashboard = {
+export const dashboard = {
   name: "ToolDrawer usage and reliability",
   description:
-    "Opted-in website and panel activity. Cloudflare counts server requests separately. Local test events are excluded.",
+    "Opted-in website and panel activity. Cloudflare counts server requests separately. Local builds, audit probes and debug browsers are excluded.",
 };
-const insights = [
+export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Clean Audio"]]
     .map(([id, title]) => tile(title + " controls", "Opted-in control actions, including repeat taps. Compare with run outcomes and export confirmations.",
       "audio_control", "action", [filter("tool", id)])),
@@ -131,4 +132,5 @@ function ttfvTiles() {
     "run_finished", "host_app", [filter("tool", "voice"), filter("gaps", "is_set", "is_set")], { math: "p90", math_property: "gap_max_ms" }));
   return out;
 }
-console.log(JSON.stringify({ dashboard, insights }, null, 2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  console.log(JSON.stringify({ dashboard, insights }, null, 2));

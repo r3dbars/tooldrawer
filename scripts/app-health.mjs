@@ -2,8 +2,9 @@
 import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { pathToFileURL } from "node:url";
+import { NOT_DEBUG_SQL } from "./posthog-scope.mjs";
 const scope = `timestamp >= now() - INTERVAL 30 DAY AND properties.release != 'local'
-  AND properties.audit_release IS NULL AND ${outsideQa(QA_WINDOWS)}`;
+  AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL} AND ${outsideQa(QA_WINDOWS)}`;
 const tools = TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id);
 if (!tools.every(id=>/^[a-z0-9-]+$/.test(id))) throw Error("Unexpected tool ID");
 const usage = 2504998, mcp = 2505016, outcomes = 2505563;
@@ -61,7 +62,7 @@ export const health = [
 // Diagnostic insights for the td_error, td_model_load, td_panel and td_control events and the
 // $mcp_tool_call error fields. Definitions only: replay them with the PostHog connector.
 const within = days => `timestamp >= now() - INTERVAL ${days} DAY AND properties.release != 'local'
-  AND properties.audit_release IS NULL AND ${outsideQa(QA_WINDOWS)}`;
+  AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL} AND ${outsideQa(QA_WINDOWS)}`;
 function insight(dashboard,name,days,description,query) {
   return {dashboards:[dashboard],name,description:`Last ${days} days. `+description,
     query:{kind:"DataVisualizationNode",source:{kind:"HogQLQuery",query}}};
@@ -156,7 +157,7 @@ const gapCount = `multiIf(toFloat(properties.gaps)=0,'0',toFloat(properties.gaps
 const gapMs = `multiIf(toFloat(properties.gap_max_ms)=0,'0',toFloat(properties.gap_max_ms)<100,'1-99',toFloat(properties.gap_max_ms)<500,'100-499',toFloat(properties.gap_max_ms)<2000,'500-1999',toFloat(properties.gap_max_ms)<10000,'2000-9999','>=10000')`;
 const streamedVoice = `event='td_run_finished' AND properties.tool='voice' AND properties.gaps IS NOT NULL`;
 export const ttfv = [
-  insight(outcomes,"Time to first value · By tool and stage",30,"Basic diagnostics, on by default. One report per input: from the file, text, sample or prefilled request to the first useful result (first words, first audio, preview, result, captions or saved file). Warm means the model was already loaded in the page; cold_from_cache counts cold starts whose model bytes came from the browser cache. "+TTFV_BASELINE,
+  insight(outcomes,"Time to first value · By tool and stage",30,"Basic, on by default. One report per input, from file, text, sample or prefill to the first useful result. Warm: model already loaded. cold_from_cache: cold start, cached model bytes. "+TTFV_BASELINE,
     `SELECT properties.tool AS app_tool, properties.action AS stage, ${ttfvColumns}
     FROM events WHERE ${within(30)} AND event='td_ttfv'
     GROUP BY 1,2 ORDER BY inputs DESC LIMIT 500`),

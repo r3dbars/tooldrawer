@@ -23,6 +23,12 @@ export const QA_WINDOWS = [
   ["2026-12-14T22:25:36Z", "2026-12-14T22:27:36Z", "Nova 04c170b"],
   ["2026-12-14T22:27:42Z", "2026-12-14T22:29:01Z", "George 04c170b"],
   ["2026-12-14T22:29:01Z", "2026-12-14T22:30:17Z", "Bella 04c170b"],
+  // Added with --qa-window when the trend tiles were first saved on 2026-12-15.
+  ["2026-12-14T23:38:51Z", "2026-12-14T23:41:50Z", "saved session 1"],
+  ["2026-12-14T23:41:54Z", "2026-12-14T23:43:21Z", "saved session 2"],
+  ["2026-12-14T23:43:24Z", "2026-12-14T23:44:06Z", "saved session 3"],
+  ["2026-12-14T23:44:11Z", "2026-12-14T23:45:35Z", "saved session 4"],
+  ["2026-12-15T00:29:17Z", "2026-12-15T00:33:44Z", "saved session 5"],
 ].map(([from, to, label]) => ({ from, to, label }));
 
 const unix = (s) =>

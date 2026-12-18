@@ -1,10 +1,12 @@
-// Replay with the PostHog connector. Validate each TrendsQuery before saving.
+// Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
+import { pathToFileURL } from "node:url";
+import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
 // Offline scripts in scripts/analytics/ remain the source for cross-event joins,
 // retry recovery episodes and release regression comparisons.
-const dashboard = {
+export const dashboard = {
   name: "ToolDrawer outcomes and quality",
   description:
-    "Track what agents try, what goes wrong and how people rate the results. Browser and panel reports require opt-in. Local and audit events are excluded.",
+    "Track what agents try, what goes wrong and how people rate the results. Browser and panel reports require opt-in. Local builds, audit probes and debug browsers are excluded.",
 };
 const eq = (key, value, operator = "exact") => ({ key, value, operator, type: "event" });
 function trend(name, description, event, property, filters = [], math = {}) {
@@ -21,7 +23,7 @@ function trend(name, description, event, property, filters = [], math = {}) {
           event,
           math: "total",
           ...math,
-          properties: [eq("release", "local", "is_not"), ...filters],
+          properties: [...ADOPTION_FILTERS, ...filters],
         },
       ],
       breakdownFilter: { breakdowns: [{ type: "event", property }] },
@@ -29,7 +31,7 @@ function trend(name, description, event, property, filters = [], math = {}) {
   };
 }
 const call = "$mcp_tool_call";
-const insights = [
+export const insights = [
   trend(
     "Agent intent",
     "Classified task intent from MCP search queries and resolved tool calls. Excludes browse calls; counts requests, not people.",
@@ -103,4 +105,5 @@ const insights = [
     [eq("retry", "true")],
   ),
 ];
-console.log(JSON.stringify({ dashboard, insights }, null, 2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  console.log(JSON.stringify({ dashboard, insights }, null, 2));
