@@ -9,7 +9,8 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { shortenPauses } from "./pauses.js";
-import { firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
@@ -48,6 +49,25 @@ function reported(error) {
   return error;
 }
 const CLEAN = "clean-audio";
+// Telemetry for Caption and Clip presses: fixed control labels, counts, lengths
+// and positions only, never the words. Never throws.
+function ctl(ctx, id, data) {
+  try {
+    control(id, { tool: ctx.tool.id, ...data });
+  } catch {}
+}
+// One event per editing session: change fires once after a person edits a
+// field and leaves it. Programmatic value changes fire nothing.
+function editSession(input, onEdit) {
+  let before = input.value;
+  input.addEventListener("focus", () => (before = input.value));
+  input.addEventListener("change", () => {
+    try {
+      onEdit(editShape(before, input.value));
+    } catch {}
+    before = input.value;
+  });
+}
 const since = (start) => Math.round(performance.now() - start);
 function clearMedia(output) {
   for (const media of output.querySelectorAll("audio,video")) {
@@ -435,11 +455,27 @@ function clip(ctx, pcm, words) {
     field.style.textAlign = "center";
     field.style.paddingInline = "7px";
     field.setAttribute("aria-label", label);
+    // One event per typed change or run of arrow steps, with the new position.
+    const id = field === start ? "studio.clip_start" : "studio.clip_end";
+    let nudged = 0;
+    const report = (data) => {
+      const s = seconds(field);
+      ctl(ctx, id, { ...(Number.isFinite(s) && s >= 0 ? { position_s: s } : {}), ...data });
+    };
+    field.addEventListener("change", () => {
+      nudged = 0;
+      report();
+    });
+    field.addEventListener("blur", () => {
+      if (nudged) report({ count: nudged });
+      nudged = 0;
+    });
     field.onkeydown = (event) => {
       if (event.isComposing || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
       const value = seconds(field);
       if (!Number.isFinite(value)) return;
       event.preventDefault();
+      nudged++;
       const next = Math.round(value * 100) + (event.key === "ArrowUp" ? 1 : -1);
       field.value = (Math.max(0, Math.min(next, Math.floor(duration * 100))) / 100).toFixed(2);
       field.oninput();
@@ -463,6 +499,7 @@ function clip(ctx, pcm, words) {
     if (!player.paused) frame = requestAnimationFrame(tick);
   }
   const preview = button("Play clip", () => {
+    ctl(ctx, "video.clip_play", { position_s: from });
     seekTo(player, from);
     play(player);
     player.ontimeupdate = checkEnd;
@@ -471,7 +508,10 @@ function clip(ctx, pcm, words) {
   });
   const download = button(
     "Save clip WAV",
-    () => save(wav(pcm.subarray(Math.floor(from * 16000), Math.ceil(to * 16000)), 16000), "clip.wav"),
+    () => {
+      ctl(ctx, "studio.save_wav", { position_s: from });
+      return save(wav(pcm.subarray(Math.floor(from * 16000), Math.ceil(to * 16000)), 16000), "clip.wav");
+    },
     true,
   );
   function sync() {
@@ -538,7 +578,10 @@ function clip(ctx, pcm, words) {
     for (let i = 0; i < hits.length; i++) {
       let row = buttons[i];
       if (!row) {
-        row = button("", () => selectHit(i));
+        row = button("", () => {
+          ctl(ctx, "studio.clip_pick", { index: i, count: hits.length, position_s: hits[i]?.start });
+          selectHit(i);
+        });
         mark(row, false);
         row.append(el("small"), el("span"));
         if (i >= 20) deferRow(row, 54);
@@ -553,6 +596,7 @@ function clip(ctx, pcm, words) {
     selectHit(0);
   }
   search.oninput = render;
+  editSession(search, (shape) => ctl(ctx, "studio.clip_search", { ...shape, count: hits.length }));
   render();
   const trim = el("div", "trim");
   for (const [label, field] of [
@@ -560,6 +604,7 @@ function clip(ctx, pcm, words) {
     ["End", end],
   ]) {
     const set = button("Set " + label.toLowerCase(), () => {
+      ctl(ctx, field === start ? "video.clip_set_start" : "video.clip_set_end", { position_s: player.currentTime });
       player.pause();
       field.value = Math.min(player.currentTime, Math.floor(duration * 100) / 100).toFixed(2);
       sync();
@@ -586,13 +631,15 @@ function captions(ctx, file, rows, duration) {
   const result = el("div"),
     label = "Send to chat";
   const saveText = button("Save TXT", () => {
+    ctl(ctx, "video.caption_save_txt", { count: rows.length });
     const text = rows.map((row) => row.text.trim()).filter(Boolean).join("\n");
     if (text) return save(new Blob([text], { type: "text/plain" }), "captions.txt");
   });
   const timed = ["srt", "vtt"].map((ext) =>
-    button("Save " + ext.toUpperCase(), () =>
-      save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext),
-    ),
+    button("Save " + ext.toUpperCase(), () => {
+      ctl(ctx, "studio.save_" + ext, { count: rows.length });
+      return save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext);
+    }),
   );
   const updateExports = () => {
     const empty = !rows.some((row) => row.text.trim());
@@ -609,6 +656,7 @@ function captions(ctx, file, rows, duration) {
     input.spellcheck = false;
     input.value = row.text;
     input.setAttribute("aria-label", "Caption at " + time);
+    editSession(input, (shape) => ctl(ctx, "studio.cue_edit", { ...shape, index: i, count: rows.length }));
     input.oninput = () => {
       const text = input.value.replace(/\s+/g, " ");
       if (row.text !== text) cue.text = row.text = text;
@@ -617,6 +665,7 @@ function captions(ctx, file, rows, duration) {
       if (result.firstElementChild?.tagName === "VIDEO") clearMedia(result);
     };
     const seek = button(time.slice(0, 8), () => {
+      ctl(ctx, "video.cue_seek", { index: i, position_s: row.start });
       seekTo(player, row.start);
       play(player);
     });
@@ -636,6 +685,7 @@ function captions(ctx, file, rows, duration) {
   if (!ctx.isStandalone()) {
     send = button(label, async () => {
       const text = subtitles(rows);
+      ctl(ctx, "host.send_context");
       if (!text) return (send.textContent = "No captions");
       send.disabled = true;
       let ok;
@@ -653,8 +703,9 @@ function captions(ctx, file, rows, duration) {
     bar.prepend(
       button(
         "Create video",
-        () =>
-          ctx.run(async (job) => {
+        () => {
+          ctl(ctx, "video.render", { count: rows.length });
+          return ctx.run(async (job) => {
             player.pause();
             clearMedia(result);
             const blob = await recordCaptions(job, player.src, rows);
@@ -664,9 +715,13 @@ function captions(ctx, file, rows, duration) {
             rendered.onplay = () => player.pause();
             result.append(
               rendered,
-              button("Save " + ext.toUpperCase(), () => save(blob, "captioned." + ext), true),
+              button("Save " + ext.toUpperCase(), () => {
+                ctl(ctx, "video.save_video");
+                return save(blob, "captioned." + ext);
+              }, true),
             );
-          }),
+          });
+        },
         true,
       ),
     );
