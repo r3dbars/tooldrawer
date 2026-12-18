@@ -12,11 +12,15 @@ import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.j
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { REF_CATS, VIA_LABELS } from "../telemetry/vocab.js";
+import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { runEnded, resultSaved, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
+// How a website visit arrived: closed lists only, on page_viewed only.
+const ENTRY_SETS = [["ref_cat", new Set(REF_CATS)], ["via", new Set(VIA_LABELS)]];
 
 const key = "td-metrics-v1";
 let panel = false,
@@ -49,6 +53,9 @@ let clientName = "", debug = false;
 // A probe may also name its QA run (?td_qa_run= with ?td_probe=audit, or the
 // collector's reply), so every later report joins that run. Only with the mark.
 let probe = false, qaRun;
+// True while this page holds a visit ID it minted itself (not one resumed from
+// tab storage), so only a visit's first page view carries how it arrived.
+let freshVisit = false;
 function markProbe(run) {
   probe = true;
   if (validQaRun(run)) qaRun = run;
@@ -292,6 +299,7 @@ function currentHostApp(ua = globalThis.navigator?.userAgent) {
 function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
+  freshVisit = false;
   lost = errors = seq = 0;
   collectorBlocked = false;
   activeRuns.clear();
@@ -321,6 +329,7 @@ function enable(on) {
     viewStart = performance.now();
     viewId = newId();
     visit = newId();
+    freshVisit = true;
     if (!panel) {
       // Basic and detailed visits never share an ID.
       const scope = basic ? "basic" : epoch;
@@ -331,7 +340,7 @@ function enable(on) {
         Date.now() >= prior.time &&
         Date.now() - prior.time < 1800000
       )
-        visit = prior.id;
+        { visit = prior.id; freshVisit = false; }
       try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch: scope, time: Date.now() })); } catch {}
     }
     device = readDevice();
@@ -370,6 +379,9 @@ function send(event, action, data) {
       };
       keep("tool", data.tool);
       for (const k of BASIC_DATA) keep(k, data[k]);
+      // How the visit arrived: website page_viewed only, closed lists only.
+      if (!panel && event === "page_viewed")
+        for (const [k, set] of ENTRY_SETS) if (set.has(data[k])) fields[k] = data[k];
       // The server's random call ID joins a card's run to its $mcp_tool_call.
       // Card run events only, and only in UUID form.
       if (panel && BASIC_LINK_EVENTS.includes(event) && typeof data.call_id === "string" && uuid.test(data.call_id) &&
@@ -821,6 +833,17 @@ export function firstValue(id, stage, extra = {}) {
 
 export function startMetrics(page, embedded = false) {
   panel = typeof __SITE_BUILD__ === "undefined" && embedded;
+  // How this website visit arrived, reduced to two fixed labels before
+  // anything else runs. Then `via` leaves the address bar so a copied link
+  // does not carry it on, whether or not reporting is on.
+  let entry;
+  if (!panel) {
+    try {
+      entry = entryFields({ referrer: globalThis.document?.referrer, search: globalThis.location?.search,
+        self: globalThis.location?.hostname });
+    } catch {}
+    stripVia();
+  }
   // On the website, ?td_debug=1 marks this browser's events for filtering and
   // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
   if (!panel) try {
@@ -885,7 +908,12 @@ export function startMetrics(page, embedded = false) {
       if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
     });
-  metric("page_viewed", page, visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {});
+  // Only a visit's first page view says how the visit arrived.
+  metric("page_viewed", page, {
+    ...(visit && !panel && freshVisit ? entry : {}),
+    ...(visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {}),
+  });
+  freshVisit = false;
   recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
 }

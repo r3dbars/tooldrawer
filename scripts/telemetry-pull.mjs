@@ -24,6 +24,7 @@ import { client, HOST, PROJECT } from "./posthog-publish.mjs";
 import { exportQuery } from "./analytics/export.mjs";
 import { MAX_EVENTS } from "./analytics/handoffs.mjs";
 import { funnelQuery, MAX_ROWS as FUNNEL_MAX_ROWS } from "./analytics/funnel.mjs";
+import { channelsQuery, MAX_ROWS as CHANNELS_MAX_ROWS } from "./analytics/channels.mjs";
 import { sessionsQuery, cfQuery, MAX_ROWS as SESSIONS_MAX_ROWS } from "./analytics/sessions.mjs";
 import { diagnosticsQuery, MAX_ROWS as DIAGNOSTICS_MAX_ROWS } from "./analytics/diagnostics-summary.mjs";
 
@@ -53,6 +54,8 @@ export const DATASETS = {
     window: () => ({ days: 7, offset_days: 7 }), time: null, reader: "npm run analytics:report -- <current> [baseline] --diagnostics <current> <file>" },
   funnel: { source: "posthog", sql: o => funnelQuery({ days: o.days ?? 7 }), limit: FUNNEL_MAX_ROWS, max: FUNNEL_MAX_ROWS - 1,
     window: o => ({ days: o.days ?? 7 }), time: null, reader: "npm run report:funnel -- <file>" },
+  channels: { source: "posthog", sql: () => channelsQuery(), limit: CHANNELS_MAX_ROWS, max: CHANNELS_MAX_ROWS - 1,
+    window: () => ({ days: 7, baseline_days: 7 }), time: null, reader: "npm run report:channels -- <file>" },
   sessions: { source: "posthog", sql: o => sessionsQuery({ since: o.since ?? "24h" }), limit: SESSIONS_MAX_ROWS + 1, max: SESSIONS_MAX_ROWS,
     window: o => ({ since: o.since ?? "24h" }), time: "timestamp", reader: "npm run analytics:sessions -- <file>" },
   "sentry-issues": { source: "sentry", max: SENTRY_MAX_ROWS, window: o => ({ since: o.since ?? "24h" }), time: null, emptyOk: true,
