@@ -566,6 +566,8 @@ npm run loop:triage -- --cohort audit --qa-run <current> --baseline-run <baselin
 node scripts/loop/audit-cohort.mjs scope --qa-run <baseline> --qa-run <current>   # exclusion proof
 ```
 
+For a planted-fault proof, set `TOOLDRAWER_LOOP_HOME` to a scratch folder for the triage step, so the planted finding does not stay in the audit ledger and suppress a later real brief with the same id.
+
 ### What a run sends
 
 | Session | Requests | What it does |
