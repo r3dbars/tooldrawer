@@ -91,7 +91,7 @@ https://tooldrawer.app/mcp
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Coding agents with a terminal can also run nine tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.5.2 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install).
+Coding agents with a terminal can also run nine tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.5.2 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
 
 Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 

@@ -82,6 +82,8 @@ Steps for Justin:
 
 Submit form at `https://mcp.so/submit`, type **Remote Server**. It asks for a public GitHub repository URL and reads the description and install config from that README. Use `https://github.com/r3dbars/tooldrawer`. Name: ToolDrawer. Use the one-liner if it asks for a description.
 
+On December 18, 2026 the form offered only paid publishing, $69 or $99 once, and needed a sign-in. No free review was shown. Paying needs Justin's approval.
+
 ## mcpservers.org
 
 Form at `https://mcpservers.org/submit`: name, category **Other**, the 97-character sentence, website `https://tooldrawer.app`, registry name `io.github.r3dbars/tooldrawer`, remote supported, a contact address Justin monitors. Choose the free review. The paid option buys faster review and placement.
@@ -92,9 +94,17 @@ Mirrors official registry entries. Its site blocked automated access, so check b
 
 ## Cline marketplace
 
-GitHub issue on `cline/mcp-marketplace` with a repository URL, a 400 × 400 PNG and a reason. Reviewers also check that Cline can install the server from the README or an `llms-install.md`. The repository is public, so this can be filed. Reason:
+GitHub issue on `cline/mcp-marketplace`, using its server submission form: the repository URL, a 400 × 400 PNG and a reason. The form requires two confirmations: that Cline set the server up using only the README or `llms-install.md`, and that the server is stable. Nobody has run that test in Cline yet, so do not file until Justin has. The repository root has an [llms-install.md](../../llms-install.md) for it, in the mirror from the next release. On December 18, 2026 the published package installed into an empty npm cache and listed its nine tools over stdio. Reason:
 
 > Coding agents often need to produce or check media: narrate a release note, transcribe a recording, cut out a product photo, OCR a screenshot or redact contact details before sharing. ToolDrawer runs these on local files with `npx -y tooldrawer mcp`, with no account or API key.
+
+## awesome-mcp-servers
+
+Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contributing guide requires a public repository and a backlink to the server's page under `glama.ai/mcp/servers`, from the README or the website. That page is separate from the connector page above and did not exist on December 18, 2026, the day the repository went public.
+
+1. Wait for Glama to index `r3dbars/tooldrawer`, or add it with **Add Server** while signed in as `r3dbars`. The repository root carries `glama.json` to claim it, in the mirror from the next release.
+2. Add the Glama badge for that page to the README, release and update the mirror.
+3. Open the pull request and name the backlink in its description.
 
 ## Smithery
 
