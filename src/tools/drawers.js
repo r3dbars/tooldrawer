@@ -214,7 +214,8 @@ export const DRAWERS = [
       "Choose a small photo",
       "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
     ),
-    size: "240 KB",
+    // A 240 KB model plus the 2 MB compressed ONNX runtime on first use.
+    size: "2.2 MB",
   },
   {
     ...drawer(
