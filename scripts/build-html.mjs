@@ -409,10 +409,14 @@ async function runBuild() {
         setup(build) {
           if (stripExamplePrompt) {
             // The app picker never displays the server's sample prompts.
-            build.onLoad({ filter: /\/src\/tools\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => ({
-              contents: patch(await fs.promises.readFile(p, "utf8"), p, "    examplePrompt,\n", ""),
-              loader: "js",
-            }));
+            // Drop the field and every entry's prompt text, which the minifier
+            // keeps because it sits in an options object.
+            build.onLoad({ filter: /\/src\/tools\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => {
+              let src = patch(await fs.promises.readFile(p, "utf8"), p, "    examplePrompt,\n", "");
+              src = patch(src, p, /^[ \t]*examplePrompt: "(?:[^"\\\n]|\\.)*",\n/gm, "");
+              if (/examplePrompt:/.test(src)) throw Error(`build-html: ${p} has an examplePrompt the app build could not strip.`);
+              return { contents: src, loader: "js" };
+            });
           }
           build.onLoad({ filter: /\/model-files\.json$/ }, () => ({ contents, loader: "js" }));
         },
