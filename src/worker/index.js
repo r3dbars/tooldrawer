@@ -1877,9 +1877,8 @@ const worker = {
     } catch (err) {
       try {
         const kind = serverRoute(new URL(request.url).pathname);
-        if (kind !== "mcp" || !(err && typeof err === "object" && observedRpcErrors.has(err))) {
-          observeServerError(reportingEnv(request, env), ctx, kind, err, 500);
-        }
+        const recorded = kind === "mcp" && !!err && typeof err === "object" && observedRpcErrors.has(err);
+        observeServerError(reportingEnv(request, env), ctx, kind, err, 500, "thrown", recorded);
       } catch {
         /* Reporting must never replace the original failure. */
       }

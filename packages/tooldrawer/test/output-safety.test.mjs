@@ -156,6 +156,22 @@ describe("model download redirects", () => {
     ]);
   });
 
+  it("lets a Hugging Face download move to its hf.co file CDN only", async () => {
+    const hf = "https://huggingface.co/example/model/resolve/abc/model.onnx";
+    const hops = [redirect("https://us.aws.cdn.hf.co/xet/model.onnx"), ok];
+    assert.equal(await fetchWithAllowedRedirects(hf, {}, async () => hops.shift()), ok);
+    for (const location of ["https://cdn.hf.co.example.net/model.onnx", "http://us.aws.cdn.hf.co/model.onnx"]) {
+      await assert.rejects(
+        fetchWithAllowedRedirects(hf, {}, async () => redirect(location)),
+        (err) => err instanceof ToolError && err.code === "network_error" && /unexpected host/.test(err.message),
+      );
+    }
+    await assert.rejects(
+      fetchWithAllowedRedirects("https://models.tooldrawer.app/v1/abc.bin", {}, async () => redirect("https://us.aws.cdn.hf.co/abc.bin")),
+      /unexpected host/,
+    );
+  });
+
   it("refuses redirects to other hosts, plain HTTP and endless loops", async () => {
     for (const location of ["https://elsewhere.example.net/abc.bin", "http://models.tooldrawer.app/v1/abc.bin"]) {
       await assert.rejects(

@@ -81,17 +81,20 @@ function isGzipBuffer(buf) {
 const MAX_REDIRECTS = 5;
 
 // Follow redirects only to the host that was asked for or the model mirror, over
-// HTTPS. The bytes are SHA-256 checked anyway; this keeps downloads from being
-// bounced to an unrelated server.
+// HTTPS. A Hugging Face download (originModels) may also move to its file CDN,
+// a subdomain of hf.co. The bytes are SHA-256 checked anyway; this keeps
+// downloads from being bounced to an unrelated server.
 export async function fetchWithAllowedRedirects(url, init = {}, fetchFn = fetch) {
   const allowedHosts = new Set([new URL(MODEL_ORIGIN).host, new URL(url).host]);
+  const fromHuggingFace = new URL(url).host === "huggingface.co";
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetchFn(current, { ...init, redirect: "manual" });
     const location = response.status >= 300 && response.status < 400 ? response.headers?.get?.("location") : null;
     if (!location) return response;
     const next = new URL(location, current);
-    if (next.protocol !== "https:" || !allowedHosts.has(next.host)) {
+    const allowed = allowedHosts.has(next.host) || (fromHuggingFace && next.hostname.endsWith(".hf.co"));
+    if (next.protocol !== "https:" || !allowed) {
       throw networkError(
         `Download redirected to an unexpected host (${next.host}).`,
         "Retry later. If it keeps happening, report it to ToolDrawer.",

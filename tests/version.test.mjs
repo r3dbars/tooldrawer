@@ -28,6 +28,8 @@ test("the Worker, panel diagnostics and local package report the package.json ve
   assert.equal((await res.json()).result.serverInfo.version, version);
 });
 
+// A line that names a fixed minimum release, which must not follow the bump,
+// ends with "// minimum release".
 test("source code never hard-codes the release version", () => {
   const literal = JSON.stringify(version);
   const walk = (dir) => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
@@ -36,6 +38,7 @@ test("source code never hard-codes the release version", () => {
     return /\.m?js$/.test(entry.name) && !entry.name.includes(".generated.") ? [file] : [];
   });
   const found = [...walk("src"), ...walk("packages/tooldrawer/src")]
-    .filter((file) => readFileSync(join(root, file), "utf8").includes(literal));
+    .filter((file) => readFileSync(join(root, file), "utf8").split("\n")
+      .some((line) => line.includes(literal) && !line.trimEnd().endsWith("// minimum release")));
   assert.deepEqual(found, [], "import the version from src/version.js or packages/tooldrawer/src/version.mjs instead");
 });
