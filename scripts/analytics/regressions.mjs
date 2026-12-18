@@ -218,7 +218,7 @@ const round = (x) => Math.round(x * 10000) / 10000;
 function advice(f) {
   const where = f.surface === "mcp" ? "through the MCP server" : f.surface === "panel" ? "in the host panel" : "on the website";
   const steps = [
-    `Find the ${f.tool} flow with \`npm run qa -- --list\` and reproduce a ${f.kind} run ${where} with synthetic input.`,
+    `Find the ${f.tool} flow with \`npm run qa -- --list --json\` (or \`node scripts/loop/repro.mjs <findings.json>\` for a finding) and reproduce a ${f.kind} run ${where} with synthetic input.`,
   ];
   if (f.problems.length) steps.push(`Check the most frequent problem code, ${f.problems[0].value}.`);
   if (f.browsers.length && f.browsers[0].count / f.current.count >= 0.8)
