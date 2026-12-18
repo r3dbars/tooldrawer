@@ -136,7 +136,10 @@ export function mountDrawer(tool, options) {
     retry.hidden = busy || !retry.onclick;
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
-    face.inert = body.inert = busy;
+    face.inert = busy;
+    // A live run keeps its results usable, such as chapters playing while
+    // the rest of a book renders. It locks its own inputs.
+    body.inert = busy && !job.live;
     if (clean) {
       hero.disabled = busy;
       face.setAttribute("aria-busy", busy);
@@ -193,16 +196,18 @@ export function mountDrawer(tool, options) {
     notice.textContent = "";
     view();
   }
-  async function run(work, source = "step", inputs) {
+  async function run(work, source = "step", inputs, { live = false } = {}) {
     if (job) return;
     container.querySelector(".td-feedback")?.remove();
     const finish = begin(tool.id, source, inputs),
       quality = outcome("quality", tool.id);
-    const local = (job = new AbortController()),
+    const local = (job = Object.assign(new AbortController(), { live })),
       signal = local.signal,
       start = urls.length;
+    // A run that streamed speech reports its gaps (Audiobook chapters).
+    const heard = () => ctx.continuity?.() || {};
     signal.onabort = () => {
-      finish("cancelled");
+      finish("cancelled", heard());
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
     const ctx = {
@@ -252,7 +257,7 @@ export function mountDrawer(tool, options) {
       valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
-      finish("step_complete", {warm:ctx.warm});
+      finish("step_complete", {warm:ctx.warm, ...heard()});
       if (clean && !container.hidden && document.activeElement === document.body)
         body.querySelector(".round")?.focus({preventScroll:true});
       options.onResult?.();

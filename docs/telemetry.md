@@ -508,7 +508,7 @@ A webview is an iOS WebKit agent without `Safari/`, an Android agent with `; wv)
 
 A chat prefill alone does not start the clock. Tools wait for the person. The clock starts at Generate, Continue, Set up chapters or Get transcript, and the input is labeled `prefill`. The drawer's `td_run_started` for that input also says `prefill`. Later workflow steps from buttons inside a result do not re-arm. Retry keeps an unfinished clock.
 
-Audiobook and Listening Queue wait for narration, so their clock stays open through those later steps. Their chapter or section list, the Make audiobook run and any save before listening do not end it. The first earlier milestone is kept as `setup_ms`. The clock ends when a chapter starts playing, so `ttfv_ms` includes time spent editing chapters and choosing a narrator. Its `run` is the narration run. An input that is never played sends no first value. Earlier releases reported `first_result` for these tools when the list appeared, after about 50 ms.
+Audiobook and Listening Queue wait for narration, so their clock stays open through those later steps. Their chapter or section list, the Make audiobook run and any save before listening do not end it. The first earlier milestone is kept as `setup_ms`. The clock ends when a chapter starts playing, so `ttfv_ms` includes time spent editing chapters and choosing a narrator. Chapters can play while Make audiobook is still rendering, so the value often arrives before that run finishes. The narrator starts loading when the chapter list appears, and the start of chapter 1 renders ahead, so the tool's `model_load` events can come before the narration run. Its `run` is the narration run. An input that is never played sends no first value. Earlier releases reported `first_result` for these tools when the list appeared, after about 50 ms, and until December 2026 a chapter could only play after the whole book was rendered.
 
 | Tool | Inputs | First value |
 | --- | --- | --- |
@@ -527,6 +527,8 @@ Text to Speech continuity is on `td_run_finished` for `ready` and `cancelled` ru
 * `gap_ms`: total gap time. `gap_max_ms`: the longest gap.
 
 Runs that did not stream omit them. Scheduling is unchanged. `first_ms` (first sentence ready) and the playback `started` `ms` keep their meaning.
+
+Audiobook and Listening Queue report the same three fields on the Make audiobook run's `td_run_finished` (`step_complete` or `cancelled`) when any chapter streamed before its WAV was ready. A stall counts when a playing chapter runs out of rendered sentences, or when the next chapter cannot start as the previous one ends. Waiting after Play or after a seek is not a gap. Playback after the run finishes uses each chapter's WAV and is not counted.
 
 Baseline for Text to Speech first sound, from the last 7 days before this change: ChatGPT desktop p50 0.37 s; Claude iPhone p50 3.6 s, p90 8.9 s; Grok iPhone on the CPU path 8.7 to 16 s.
 

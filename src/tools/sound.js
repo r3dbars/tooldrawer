@@ -1,6 +1,9 @@
 import { mixMono } from "./mono.js";
 import { transport, waveform, playFailed } from "./transport.js";
-import { createEngine } from "./engine.js";
+import { createEngine, deferVoiceDownload } from "./engine.js";
+import { canCompile } from "./capabilities.js";
+import { ChapterStream, continuity } from "./chapter-stream.js";
+import { Forecast } from "./voice-stream.mjs";
 import { encodeWav } from "./encode-wav.js";
 import { splitSentences } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
@@ -747,8 +750,69 @@ export function narrate(ctx, text) {
     count = el("div", "note");
   const engine = createEngine("voice", { tool: "audiobook" });
   engine.setSmallModel(true);
-  ctx.cleanup(() => engine.clear());
-  let chapters, audible = false;
+  // One audio clock for every chapter that plays before its WAV is ready.
+  const sound = {};
+  let chapters, audible = false, streams = [], narrating = false;
+  // Before Make audiobook: load the narrator and render the start of chapter
+  // 1, as Text to Speech does before Play. Stop once the forecast shows the
+  // chapter can start at once and continue without a gap, or after
+  // LOOKAHEAD_S of speech. Kept in memory for the same sentences and narrator.
+  const LOOKAHEAD_S = 30;
+  let ahead = null, aheadTimer, aheadFailed = false;
+  ctx.cleanup(() => {
+    clearTimeout(aheadTimer);
+    stopStreams();
+    engine.clear();
+    sound.ctx?.close().catch(() => {});
+  });
+  function stopStreams() {
+    for (const stream of streams) stream.release();
+    streams = [];
+  }
+  function lookAhead() {
+    clearTimeout(aheadTimer);
+    aheadTimer = setTimeout(() => {
+      if (narrating || aheadFailed || !chapters?.length || generate.disabled || deferVoiceDownload() ||
+          document.hidden || !output.isConnected || (self !== top && !canCompile())) return;
+      const texts = chapters[0], voiceId = voice.value;
+      // Still current: the same narrator and the same opening sentences.
+      const matches = (entry, n) => entry.voice === voice.value && chapters?.length &&
+        entry.texts.slice(0, n).every((text, k) => chapters[0][k] === text);
+      if (ahead && (!ahead.settled || matches(ahead, ahead.parts.length + 1))) return;
+      const entry = ahead = { texts, voice: voiceId, parts: [] };
+      const plan = new Forecast(texts.map((text) => text.length));
+      entry.done = (async () => {
+        let seconds = 0;
+        for (let k = 0; k < texts.length; k++) {
+          if (k && (ahead !== entry || entry.stop || narrating || !matches(entry, k + 1) ||
+              seconds >= LOOKAHEAD_S || plan.canStart(seconds, 1, 0))) return;
+          const part = await rendered(texts[k], voiceId, (e) => entry.report?.(e));
+          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * 0.18)) / rate;
+          plan.record(length, part.compute / 1000, false);
+          entry.parts.push(part);
+          seconds += length;
+        }
+      })().catch((error) => {
+        // A failed load is not retried before Make audiobook, which reports it.
+        if (error?.name !== "AbortError") aheadFailed = true;
+      }).finally(() => {
+        entry.settled = true;
+        if (ahead !== entry) return;
+        if (!entry.parts.length) ahead = null;
+        if (!aheadFailed) lookAhead();
+      });
+    }, 400);
+  }
+  // One sentence of speech and the time spent synthesizing it, model loading excluded.
+  async function rendered(text, voiceId, report) {
+    const started = performance.now();
+    let loaded = 0;
+    const out = await engine.run({ text, voice: voiceId }, (e) => {
+      if (e.phase === "ready") loaded = performance.now();
+      report?.(e);
+    });
+    return { out, compute: performance.now() - Math.max(started, loaded) };
+  }
   // Time to first value: narration is audible (a chapter's clock moved past
   // its start while playing). The input's clock started at paste, prefill or
   // file; the chapter list before it is setup. Never throws.
@@ -762,36 +826,38 @@ export function narrate(ctx, text) {
     "Make audiobook",
     () =>
       ctx.run(async (job) => {
+        stopStreams();
         clearMedia(output);
+        // The chapters stay playable during this run. The book and narrator wait.
+        narrating = area.readOnly = voice.disabled = generate.disabled = true;
+        clearTimeout(aheadTimer);
+        // Let a look-ahead finish only the sentence it is rendering.
+        let head = ahead;
+        ahead = null;
+        if (head) head.stop = true;
         job.signal.addEventListener("abort", () => {
           engine.cancel();
+          stopStreams();
           clearMedia(output);
         }, { once: true });
-        const book = [],
-          players = [];
-        let rate, empty = 0;
-        for (let i = 0; i < chapters.length; i++) {
-          const audio = [];
-          for (const [j, sentence] of chapters[i].entries()) {
-            job.status(
-              "Chapter " + (i + 1) + " of " + chapters.length + " · " + (j + 1) + " / " + chapters[i].length,
-              (i + j / chapters[i].length) / chapters.length,
-            );
-            const part = await engine.run({ text: sentence, voice: voice.value }, (e) => {
-              if (e.mb && !job.signal.aborted) job.status("Loading narrator · " + Math.round(e.mb) + " MB");
-            });
-            job.signal.throwIfAborted();
-            rate = part.sampling_rate;
-            audio.push(part.audio, new Uint8Array(Math.round(rate * 0.18) * 2));
-          }
-          if (!audio.some((a, k) => k % 2 === 0 && a?.length)) empty++;
-          const blob = encodeWav(audio, rate);
-          book.push(...audio);
-          const media = playFile(job, blob);
+        const book = chapters, voiceId = voice.value,
+          total = book.reduce((n, sentences) => n + sentences.length, 0);
+        // Every chapter gets its player at once. Play on a chapter that is not
+        // rendered yet streams its sentences as they arrive, and rendering
+        // moves to that chapter.
+        let focus = 0;
+        const players = [];
+        const items = book.map((sentences, i) => {
+          const media = el("audio");
+          media.playsInline = true;
+          const stream = new ChapterStream(media, sentences.map((s) => s.length), sound);
+          streams.push(stream);
           players.push(media);
+          const item = { sentences, next: 0, audio: [], stream, media };
           media.onended = () => {
             const next = players[i + 1];
             if (next) {
+              items[i + 1].stream.joining = true;
               next.currentTime = 0;
               play(next);
             }
@@ -800,6 +866,7 @@ export function narrate(ctx, text) {
           deck.role = "group";
           deck.ariaLabel = "Chapter " + (i + 1);
           media.onplay = () => {
+            focus = i;
             deck.ariaCurrent = "true";
             players.forEach((other) => {
               if (media !== other) other.pause();
@@ -807,21 +874,77 @@ export function narrate(ctx, text) {
           };
           media.onpause = () => (deck.ariaCurrent = null);
           media.addEventListener("timeupdate", heard);
-          output.append(
-            line(
-              el("b", "", deck.ariaLabel),
-              button("Save WAV", () => save(blob, "chapter-" + (i + 1) + ".wav")),
-            ),
-            deck,
-          );
+          item.save = button("Save WAV", () => save(item.blob, "chapter-" + (i + 1) + ".wav"));
+          item.save.disabled = true;
+          item.nodes = [line(el("b", "", deck.ariaLabel), item.save), deck];
+          output.append(...item.nodes);
+          return item;
+        });
+        // Gaps heard while chapters streamed, for this run's finish report.
+        job.continuity = () => {
+          try { return continuity(items.map((item) => item.stream)); } catch { return {}; }
+        };
+        // The chapter being heard first, then the ones after it, then the rest.
+        const pick = () => {
+          for (let k = 0; k < items.length; k++) {
+            const i = (focus + k) % items.length;
+            if (items[i].next < items[i].sentences.length) return i;
+          }
+        };
+        let rate, empty = 0, done = 0;
+        try {
+          while (done < total) {
+            const i = pick(), item = items[i], j = item.next++;
+            const status = () => job.status(
+              "Chapter " + (i + 1) + " of " + items.length + " · " + (j + 1) + " / " + item.sentences.length, done / total);
+            const loading = (e) => {
+              if (e.mb && !job.signal.aborted) job.status("Loading narrator · " + Math.round(e.mb) + " MB");
+              else if (e.phase === "ready" && !job.signal.aborted) status();
+            };
+            status();
+            if (head && !head.settled) {
+              // The engine runs one request at a time: finish the look-ahead first.
+              head.report = loading;
+              await head.done;
+              job.signal.throwIfAborted();
+            }
+            // Use each look-ahead sentence that still matches.
+            let part = head?.voice === voiceId && i === 0 && head.texts[j] === item.sentences[j] ? head.parts[j] : undefined;
+            part ??= await rendered(item.sentences[j], voiceId, loading);
+            job.signal.throwIfAborted();
+            const { out } = part;
+            rate = out.sampling_rate;
+            const pause = new Uint8Array(Math.round(rate * 0.18) * 2);
+            item.audio.push(out.audio, pause);
+            // The sentence queue plays 24 kHz. Anything else waits for its WAV.
+            if (rate === 24000) item.stream.add(out.audio, pause.byteLength / 2, part.compute / 1000);
+            done++;
+            if (item.next < item.sentences.length) continue;
+            if (!item.audio.some((a, k) => k % 2 === 0 && a?.length)) empty++;
+            item.blob = encodeWav(item.audio, rate);
+            item.save.disabled = false;
+            item.stream.finish(job.url(item.blob));
+          }
+        } catch (error) {
+          // Keep finished chapters. Drop players that can never finish.
+          if (!job.signal.aborted) for (const item of items) {
+            if (item.blob) continue;
+            item.stream.release();
+            item.media.removeAttribute("src");
+            for (const node of item.nodes) node.remove();
+          }
+          throw error;
+        } finally {
+          narrating = area.readOnly = voice.disabled = false;
+          generate.disabled = !chapters.length || area.value.length > 30000;
         }
-        if (players.length > 1)
+        if (items.length > 1)
           output.prepend(
-            button("Save full audiobook", () => save(encodeWav(book, rate), "audiobook.wav"), true),
+            button("Save full audiobook", () => save(encodeWav(items.flatMap((item) => item.audio), rate), "audiobook.wav"), true),
           );
-        job.measure?.("audiobook_chapters", chapters.length, empty);
+        job.measure?.("audiobook_chapters", items.length, empty);
         engine.deactivate();
-      }),
+      }, "step", undefined, { live: true }),
     true,
   );
   const update = () => {
@@ -844,7 +967,9 @@ export function narrate(ctx, text) {
           " · about " +
           Math.ceil(area.value.split(/\s+/).length / 150) +
           " min";
+    stopStreams();
     clearMedia(output);
+    lookAhead();
   };
   area.oninput = voice.onchange = update;
   // Telemetry: which narrator and how much the text changed, never the text.

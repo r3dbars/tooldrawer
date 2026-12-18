@@ -39,7 +39,10 @@ test.beforeEach(async ({ page }) => {
 // Synthetic markers. None of them may appear in any report.
 const NAME = "quillfeather-orchard-5821";
 const SCRIPT = "Marigold Pennington ordered forty lanterns for the harbor festival. The ferry left at noon.";
-const BOOK = "Chapter one. Marigold Pennington walked to the lighthouse at dawn. Chapter two. The lanterns glowed over the quiet harbor.";
+// Chapter one is long enough that narration can start before it is rendered.
+const BOOK = "Chapter one. Marigold Pennington walked to the lighthouse at dawn. The keeper waved from the gallery rail. " +
+  "She climbed the spiral stairs and counted every step. At the top the lamp was still warm. " +
+  "Chapter two. The lanterns glowed over the quiet harbor.";
 const LEAKS = [NAME, "Marigold", "Pennington", "lantern", "harbor", "lighthouse", ".wav", ".mp3", ".mp4", "blob:", "http"];
 
 // ---------- report capture ----------
@@ -166,16 +169,30 @@ function firstValue(events, tool, stage, kind) {
 }
 
 // Audiobook and Listening Queue: the first value is narration heard. The
-// chapter list, the narration run and a save before listening are only setup.
-// Play the first chapter until its clock moves, then check the milestone
-// against the runs: setup_ms is the first step, ttfv_ms ends after narration
-// was made, and the value belongs to the narration run.
-async function narrationHeard(panel, reports, tool, kind) {
+// chapter list and a save before listening are only setup. Press Play on the
+// first chapter right after Make audiobook, as a listener would, and note
+// whether narration was audible before that chapter finished rendering.
+async function playFirstChapter(panel, reports, tool) {
   expect(reports.events.filter(e => e.event === "ttfv" && e.tool === tool), "no value before narration plays").toEqual([]);
   const deck = panel.getByRole("group", { name: /^Chapter \d$/ }).first();
   await deck.getByRole("button", { name: "Play" }).click();
-  await expect.poll(() => reports.events.some(e => e.event === "ttfv" && e.tool === tool), { timeout: 30_000 }).toBe(true);
+  let early;
+  await expect.poll(async () => {
+    const state = await panel.evaluate(root => {
+      const audio = root.querySelector(".chapters audio");
+      const save = [...root.querySelectorAll(".chapters button")].find(b => b.textContent === "Save WAV");
+      return { playing: !!audio && !audio.paused && audio.currentTime > 0, rendered: !!save && !save.disabled };
+    });
+    if (state.playing) early ??= !state.rendered;
+    return state.playing;
+  }, { timeout: 240_000 }).toBe(true);
   await deck.getByRole("button", { name: "Pause" }).click();
+  return early;
+}
+// After the narration run: one first value, from the narration run, after
+// the setup step. When narration streamed, it arrived before the run ended.
+async function narrationHeard(reports, tool, kind, early) {
+  await expect.poll(() => reports.events.some(e => e.event === "ttfv" && e.tool === tool), { timeout: 30_000 }).toBe(true);
   const value = firstValue(reports.events, tool, "first_audio", kind);
   expect(reports.events.filter(e => e.event === "ttfv" && e.tool === tool)).toHaveLength(1);
   const starts = reports.events.filter(e => e.event === "run_started" && e.tool === tool);
@@ -184,11 +201,14 @@ async function narrationHeard(panel, reports, tool, kind) {
   expect(value.run, "the value belongs to the narration run").toBe(narration.run);
   expect(Number.isInteger(value.setup_ms) && value.setup_ms > 0, "setup_ms " + value.setup_ms).toBe(true);
   expect(value.setup_ms).toBeLessThan(value.ttfv_ms);
-  // Narration took made.ms after the setup step, so the wait to hear it is at least that long.
-  expect(value.ttfv_ms).toBeGreaterThan(value.setup_ms + made.ms);
+  if (early) {
+    expect(reports.events.indexOf(value), "first audio before the narration run finished").toBeLessThan(reports.events.indexOf(made));
+    expect(made, "a streamed run reports its gaps").toMatchObject({ gaps: expect.any(Number), gap_ms: expect.any(Number), gap_max_ms: expect.any(Number) });
+  }
   expect(starts[0].action, "the first run is labeled like the input").toBe(kind);
   test.info().annotations.push({ type: tool + " first_audio",
-    description: `input ${kind}, setup_ms ${value.setup_ms}, narration run ${made.ms} ms, ttfv_ms ${value.ttfv_ms}, warm ${value.warm}` });
+    description: `input ${kind}, setup_ms ${value.setup_ms}, narration run ${made.ms} ms, ttfv_ms ${value.ttfv_ms}, warm ${value.warm}, ` +
+      `streamed before chapter 1 was rendered ${!!early}, gaps ${made.gaps ?? "-"}, gap_ms ${made.gap_ms ?? "-"}` });
   return value;
 }
 
@@ -528,15 +548,17 @@ test("@e2e @audiobook website: pasted chapters narrate, play and export, with ru
   await click("Set up chapters");
   await ready();
   await click("Make audiobook");
-  await ready();
   const decks = panel.getByRole("group", { name: /^Chapter \d$/ });
   await expect(decks).toHaveCount(2);
+  const early = await playFirstChapter(panel, reports, "audiobook");
+  expect(early, "narration starts before chapter 1 is rendered").toBe(true);
+  await ready();
   const full = await download(page, panel.getByRole("button", { name: "Save full audiobook" }), /audiobook\.wav$/);
   const seconds = wav(full);
   expect(seconds).toBeGreaterThan(4);
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.tool === "audiobook")).toBe(true);
   await settle(reports, "audiobook");
-  await narrationHeard(panel, reports, "audiobook", "paste");
+  await narrationHeard(reports, "audiobook", "paste", early);
   const basic = reports.events.slice();
   basicOnly(basic, "web");
   runsPaired(basic, "audiobook");
@@ -825,12 +847,15 @@ test("@e2e @listening-queue website: pasted and sample articles become a narrate
   await click("Set up chapters");
   await ready();
   await click("Make audiobook");
+  // The sample's chapters are one short sentence each, so narration may
+  // wait for the whole chapter.
+  const early = await playFirstChapter(panel, reports, "listening-queue");
   await ready();
   const full = await download(page, panel.getByRole("button", { name: "Save full audiobook" }), /audiobook\.wav$/);
   expect(wav(full)).toBeGreaterThan(4);
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.tool === "listening-queue")).toBe(true);
   await settle(reports, "listening-queue");
-  await narrationHeard(panel, reports, "listening-queue", "sample");
+  await narrationHeard(reports, "listening-queue", "sample", early);
   const basic = reports.events.slice();
   basicOnly(basic, "web");
   runsPaired(basic, "listening-queue");
@@ -944,9 +969,12 @@ for (const [name, id, args, stage, kind] of cards) test(`@e2e @${id} card: the j
   };
   await click(id === "audiobook" ? "Set up chapters" : "Try a sample");
   await ready();
+  let early;
   if (id === "audiobook" || id === "listening-queue") {
     if (id === "listening-queue") { await click("Set up chapters"); await ready(); }
     await click("Make audiobook");
+    early = await playFirstChapter(panel, reports, id);
+    if (id === "audiobook") expect(early, "narration starts before chapter 1 is rendered").toBe(true);
     await ready();
   }
   if (id === "bleep" || id === "edit-audio") {
@@ -963,7 +991,7 @@ for (const [name, id, args, stage, kind] of cards) test(`@e2e @${id} card: the j
   await settle(reports, id);
   runsPaired(reports.events, id);
   // A chat-prefilled book starts its run and its first value as prefill.
-  if (stage === "first_audio") await narrationHeard(panel, reports, id, kind);
+  if (stage === "first_audio") await narrationHeard(reports, id, kind, early);
   else firstValue(reports.events, id, stage, kind);
   await cardChecks(reports, worker, id);
   // Card diagnostics off: the next run sends nothing.
