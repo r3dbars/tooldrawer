@@ -204,3 +204,10 @@ test("built chat and speech-frame bundles keep the decoder source self-contained
     assert.ok(code.includes('"x-tooldrawer-decoded"'), name);
   }
 });
+
+test("reports name a reused cached original Kokoro file", async () => {
+  const { eventSchema } = await import("../src/worker/observability.js");
+  assert.ok(eventSchema.options.compact.includes("cached"));
+  const runtime = readFileSync(new URL("../src/tools/engine-runtime.js", import.meta.url), "utf8");
+  assert.match(runtime, /stats\.compact = "cached"/);
+});

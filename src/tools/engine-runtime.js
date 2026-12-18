@@ -133,7 +133,12 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       fetched = true;
       stage = "model_session";
       mark(note, "fetch_done", { bytes_mb: Math.round(totalBytes / 1e6) });
-      if (startTransfer) mark(note, stats.transfer_kb > 0 ? "cache_miss" : "cache_hit");
+      if (!startTransfer) return;
+      const hit = !(stats.transfer_kb > 0);
+      mark(note, hit ? "cache_hit" : "cache_miss");
+      // A cached original Kokoro file wins before delivery runs, so say so
+      // instead of leaving compact empty.
+      if (hit && voice && !compact && stats.compact === undefined) stats.compact = "cached";
     }
     function flush(t) {
       if (!dirty) return;
