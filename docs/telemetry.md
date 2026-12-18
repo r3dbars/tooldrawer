@@ -140,6 +140,57 @@ The regression screen compares tool and surface groups with at least 30 observat
 
 The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `td_control`. No report module uses them, and control volume would fill the 200,000-row bound. The handoff and voice readers skip them if an older export contains them.
 
+## Funnel by host
+
+`npm run report:funnel` shows discovery, activation, result, export and return within seven days, by host and by tool. It is offline like the other readers: it prints one aggregate HogQL query and reads the saved response. The query returns only fixed labels and distinct counts. No visit, session or run ID leaves PostHog, and any label that is not a short fixed label becomes `other` in the query. The reader drops a row with an unknown stage, source or host, or a label that is not a fixed label, and reports how many it dropped.
+
+1. `npm run --silent report:funnel -- --demo` prints a synthetic example.
+2. `npm run --silent report:funnel -- --query [--days 7]` prints the query. The window is whole UTC days, excluding today, local builds, audit probes and debug browsers. Run it read-only through the PostHog connector on project 817129.
+3. Save the full response in ignored `dist/funnel.json`. Run `npm run --silent report:funnel -- dist/funnel.json [--by host|tool|client] [--source mcp|card|web|cli] [--json]`. A paged response or more than 50,000 rows stops the reader. Delete the export after review.
+
+Each source counts its own unit. Never add sources together, and never add distinct counts across tools or clients. The query returns an `all` row for each level.
+
+| Source | Unit | Discovery | Activation | Result | Export | Repeat |
+| --- | --- | --- | --- | --- | --- | --- |
+| `mcp` | MCP session (`$mcp_session_id`) | `$mcp_initialize` or `$mcp_tools_list` with `outcome = ok`, or a `find_tool` search | `$mcp_tool_call` that offered a panel, or returned a direct result | Direct result (`outcome_category = ok`) | None | Not measured |
+| `card` | Card visit | None. A card exists only after an offer. | `td_tool_opened` | `td_run_finished` `ready` or `step_complete`, `td_ttfv`, or a successful `td_export` | `td_export` `browser_started` or `host_confirmed` | Not measured |
+| `web` | Website visit | `td_page_viewed` | `td_tool_opened` | As cards | As cards | Detailed visits only: `return_band` `same_day` or `week` over all banded visits |
+| `cli` | One local run | None | Every `tooldrawer_local_run` | `ok = true` | None | `return_band` on opted-in local runs |
+
+Hosts are fixed buckets. Every input is self-reported, so treat them as hints:
+
+| Host | MCP server events | Card events | Local package |
+| --- | --- | --- | --- |
+| `claude` | `$mcp_client_name` `claude`, `claude-desktop` or `claude-code`; else an unknown client with a Claude HTTP agent or the `/mcp/claude` edition (`focused`) | `host_app` `claude_*`, else signed `mcp_family = claude` | stdio from `claude-code` or `claude` |
+| `chatgpt` | `openai` or `chatgpt`, else an OpenAI HTTP agent | `host_app` `chatgpt_*`, else `mcp_family = openai` | — |
+| `codex` | `codex` | `host_app = codex`, else `mcp_family = codex` | stdio from `codex` |
+| `other_mcp` | Cursor, VS Code, Windsurf, GitHub Copilot, Grok, T3 and unknown clients | Any other card | Any other stdio agent |
+| `web` | — | Website events (`surface = web`) | — |
+| `cli` | — | — | `surface = cli` (a terminal) |
+
+`--by client` shows the label inside each bucket, such as `claude-code` against `claude-desktop`, or `claude_ios` against `claude_web`. Local runs name the tool by its command (`speak`, `ocr`), not the web tool ID.
+
+Read the gaps before the rates:
+
+* MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
+* Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
+* Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample.
+
+### Return within seven days
+
+Repeat use needs something that survives between visits. The rules allow only a coarse band computed on the device from the last active UTC day. No ID is stored or sent.
+
+* **Website, detailed reports.** `return_band` on `td_page_viewed` (above). Basic visits never set it, so the web repeat rate covers only opted-in visitors.
+* **Local package, opted in.** With `TOOLDRAWER_DIAGNOSTICS=1`, each run reads and rewrites a `report-day` file in the cache directory (`TOOLDRAWER_CACHE_DIR`, else `$XDG_CACHE_HOME/tooldrawer`, else `~/.cache/tooldrawer`). The file holds only a UTC day number. The run sends `return_band` (`first`, `same_day`, `week`, `month`, `later` or `unknown`) on `tooldrawer_local_run`. Nothing is written when reporting is off. `cache clear` keeps the file, so delete it by hand. The collector accepts rows with or without the band, so packages up to 0.5.2 keep working. It ships with the next package release.
+* **Chat cards and remote MCP.** Not measured. Cards write nothing to web storage, and hosts give no stable, non-personal signal across conversations. A signed MCP session lasts 30 minutes.
+
+Proposals, not implemented. Each needs Justin's approval and a privacy page change:
+
+1. **Basic web return band.** Send `return_band` in basic reports and keep the last active day (a number, no ID) in `localStorage` by default. This changes the promise that basic reports store nothing in `localStorage`. Turning basic off would remove the key.
+2. **Card return band through the host.** Where a host offers per-app storage that the person controls, keep only the last day there and send the band. No supported host offers this today. Do not use web storage in cards.
+3. **Aggregate proxy for remote MCP.** Compare weekly distinct MCP sessions with activation per host over time. This shows trend, not return. Do not key on a host-provided user or account ID, even hashed, because that is a stable personal ID. Do not add server-side storage of last-seen days without approval, because that is new hosted state.
+
 ## Reading quality and performance
 
 * `td_quality` supports 51 fixed checks. Examples include blank OCR pages, malformed caption times, empty masks, changed spreadsheet rows and unmatched receipts. Check definitions live in [the event schema](../src/worker/observability.js) and the tool implementations. Compare the same check over time. A single row may have several blank cells, so `issues_per_item` can exceed one. A suggested merge or an unmatched receipt can be correct. Verify accuracy with known examples.

@@ -8,8 +8,14 @@ const labels = {
 };
 const limits = {hits:1000, attempts:1000, bytes:2**32, download_ms:86400000, ms:86400000};
 
+// return_band is optional: packages up to 0.5.2 send the 11 keys without it.
+export const RETURN_BANDS = ["first","same_day","week","month","later","unknown"];
+
 export function validLocalEvent(row) {
-  return row && typeof row === "object" && Object.keys(row).length === 11 &&
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  const banded = Object.hasOwn(row, "return_band");
+  if (banded && !RETURN_BANDS.includes(row.return_band)) return false;
+  return Object.keys(row).length === (banded ? 12 : 11) &&
     typeof row.ok === "boolean" && typeof row.version === "string" &&
     /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(row.version) &&
     Object.entries(labels).every(([k, values]) => values.includes(row[k])) &&
