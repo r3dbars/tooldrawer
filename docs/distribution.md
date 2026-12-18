@@ -7,7 +7,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- npm 0.6.0 provides ten tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
+- npm 0.6.0 provides ten tools and declares Node 20.10 or newer in `engines`, the real minimum (0.5.0 declared 20.9).
 - The public source is [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer), a mirror of the released commit. Development stays in the private `r3dbars/tooldrawer-dev`.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
@@ -53,11 +53,34 @@ git add -A && git commit -m "ToolDrawer <version>" && git push origin main
 
 Keep the list of names to search for outside Git. Author the commit with a GitHub no-reply address. Fix anything the scan finds in the development repository first, release again, then mirror.
 
-Still open:
+### Publishing workflows and the two repositories
 
-- `.github/workflows/publish-cli.yml` runs only in a repository named `r3dbars/tooldrawer`, which is now the mirror. Before the next CLI release, decide whether to publish from the mirror or to point the workflow and npm's trusted publisher at `tooldrawer-dev`.
+Checked December 18, 2026. Both workflows guard on `github.repository == 'r3dbars/tooldrawer'`, the name the development repository had when they were written. That name now belongs to the mirror. The mirror receives both files with every update because `git archive` includes `.github/`.
+
+| Workflow | In `tooldrawer-dev` | In the mirror |
+| --- | --- | --- |
+| `publish-cli.yml` (npm) | Skipped by the guard | Can run by manual dispatch on `main`. The `cli-v*` tag trigger never fires, because the mirror refuses tags. The offline test step passed on a `git archive` tree |
+| `publish-mcp.yml` (MCP Registry) | Skipped by the guard | Fails its first check. `/health` reports the development commit as `release` (`6086a8f7`), while the mirror's `main` is its own commit (`25df8e1a`) |
+
+So the MCP Registry workflow cannot publish from either repository as written, and the npm workflow can run only in the mirror. npm 0.5.2 and the registry entry were published before the rename.
+
+Decisions for Justin before the next package or registry release. Neither is changed here:
+
+- **npm.** npm trusted publishing matches the repository and workflow file in its settings. They were set before the rename, so check them on npmjs.com before relying on either repository. Publishing from `tooldrawer-dev` needs the guard and npm's trusted publisher changed together. Publishing from the public mirror could also turn provenance back on, since the `--provenance=false` comment applies only to private repositories.
+- **MCP Registry.** Either change the guard to `r3dbars/tooldrawer-dev`, where `main` is the commit `/health` reports, or keep the mirror and replace the commit check with a version check. The registry's GitHub OIDC login is expected to grant the `io.github.r3dbars` namespace from any repository the account owns. Confirm on the first run. Until then, use the manual publish below.
+
+Also still open:
+
 - Commit links in older notes point at development commits and do not open in the mirror.
-- Add a 1280 × 640 social preview under Settings → General with the drawer logo and "Give your AI a tool drawer."
+- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the drawer logo and "Give your AI a tool drawer." Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
+
+  ```sh
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+    --force-device-scale-factor=1 --window-size=1280,640 --virtual-time-budget=2000 \
+    --screenshot="$PWD/docs/listings/social-preview.png" "file://$PWD/docs/listings/social-preview.html"
+  ```
+
+  The chip count, five named tools plus 39, matches the 44 hosted tools in `/health`. Update it when the catalog changes.
 
 ## Official MCP Registry
 
@@ -65,8 +88,8 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
-1. Commit the 0.5.0 version bump and the workflow to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card says 0.5.0.
-2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. Run it in `r3dbars/tooldrawer-dev`, where `main` is the released commit. This run takes under a minute.
+1. Bump the versions on `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card matches `server.json`.
+2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. This run takes under a minute. It cannot pass in either repository until its guard is decided, as [above](#publishing-workflows-and-the-two-repositories) explains. Use the manual publish until then.
 3. Verify the listing from a signed-out shell:
 
    ```sh
@@ -88,7 +111,7 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 
 | # | Target | Who finds us there | Fits | Method | State | Next step |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | README install buttons for Cursor and VS Code | Developers reading the README or npm page | Remote, local | `https` install links that open the editor's review dialog | [Links ready](listings/install-links.md), round-trip checked | Paste the blocks. The npm README updates with the next package release |
+| 1 | README install buttons for Cursor and VS Code | Developers reading the README or npm page | Remote, local | `https` install links that open the editor's review dialog | In both READMEs on `dev`, [round-trip checked](listings/install-links.md) | The GitHub README shows them after the next mirror update, the npm page after the next package release |
 | 2 | [Glama](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) | Developers comparing servers by health and tool quality; feeds the awesome lists | Remote | Already listed from the official registry. Claim with `/.well-known/glama.json` | Listed: healthy, 46 tools, quality B. Claim route ready in the Worker | [Claim](listings/README.md#glama), which needs a secret and a release |
 | 3 | [awesome-remote-mcp-servers](https://github.com/punkpeye/awesome-remote-mcp-servers) | GitHub readers looking for hosted servers | Remote | Pull request with Glama badge; tooldrawer.app must link to the Glama listing | [Entry ready](listings/README.md#awesome-remote-mcp-servers) | Decide where the site links to Glama, release, then open the pull request |
 | 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/), passes the catalog validator | Test in Docker Desktop, then open the pull request |

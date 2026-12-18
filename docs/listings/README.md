@@ -23,7 +23,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. Cline wants 400 × 400: `npx -y sharp-cli -i plugin/assets/tooldrawer.png -o tooldrawer-400.png resize 400 400`, kept out of Git.
 
-**Images** · The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
+**Images** · A 1280 × 640 social card is at [social-preview.png](social-preview.png), for GitHub and any directory that wants a banner. The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
