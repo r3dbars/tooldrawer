@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getCacheDir } from "./assets.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
+import { modelIdentity } from "./model-identity.mjs";
 
 const active = new AsyncLocalStorage();
 // Every model file one command looked up, whether or not reporting is on, so
@@ -18,7 +19,9 @@ const agents = new Map([
   ["openclaw","openclaw"], ["t3","t3"],
 ]);
 
-export async function assetLookup(fn, args) {
+// `asset`: which manifest model and file the lookup is for ({key, file}), so
+// the diagnostics row can name the model that ran (noteModel).
+export async function assetLookup(fn, args, asset) {
   let result;
   try {
     result = await fn(...args);
@@ -27,6 +30,7 @@ export async function assetLookup(fn, args) {
     throw err;
   }
   if (result.cached && active.getStore()) active.getStore().hits++;
+  if (asset) noteModel(modelIdentity(asset.key, asset.file, result.source));
   const assets = delivery.getStore();
   if (assets && SOURCES.includes(result.source)) assets.push({ source: result.source, bytes: result.bytes?.length ?? 0 });
   noteFallbacks(result.fallbacks);
@@ -39,6 +43,21 @@ function noteFallbacks(list) {
   if (assets) assets.fallbacks.push(...list);
   const row = active.getStore();
   if (row && !row.fallback_reason && FALLBACK_REASONS.includes(list[0].reason)) row.fallback_reason = list[0].reason;
+}
+
+// Which model the command ran: model_rev, model_variant and runtime of the
+// largest model file it loaded (weights over tokenizer or voice files).
+const modelSize = new WeakMap();
+export function noteModel(identity) {
+  const row = active.getStore();
+  if (!row || !identity) return;
+  const { bytes = 0, ...labels } = identity;
+  if (modelSize.has(row) && modelSize.get(row) >= bytes) return;
+  modelSize.set(row, bytes);
+  for (const k of ["model_rev", "model_variant", "runtime"]) {
+    if (labels[k]) row[k] = labels[k];
+    else delete row[k];
+  }
 }
 
 // Run one command with its own record of model lookups.

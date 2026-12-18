@@ -1,4 +1,6 @@
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
+import { noteModel } from "../core/diagnostics.mjs";
+import { bundledRnnoise } from "../core/model-identity.mjs";
 import { decodeAudioToMono, writeMonoWav } from "../core/audio.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
@@ -59,6 +61,8 @@ async function loadRnnoiseModel() {
       throw error;
     });
   }
+  // Name the bundled model on this command's diagnostics row, warm or cold.
+  noteModel(bundledRnnoise());
   return rnnoiseModelPromise;
 }
 

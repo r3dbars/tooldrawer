@@ -107,7 +107,7 @@ Read the gaps before the rates:
 * MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
 * Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
 * Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
-* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. Both are optional, so older packages keep working.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` for Clean Audio's bundled weights, and `ort-node-<version>`, `tesseract-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Clean Audio sends no `model_variant`. All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`.
 
 ### Return within seven days
 
@@ -697,7 +697,7 @@ Known gaps:
 * A load that falls back reports under both backends, with one `load` ID. Count distinct `load` values for distinct loads. Earlier builds send no `load`.
 * A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
 * The tokenizer library that the embedding and name workers load (`@huggingface/tokenizers`) and the JavaScript Kokoro's dictionary are not named; `runtime` names the library that runs the model.
-* The local CLI (`packages/tooldrawer`) sends `tooldrawer_local_run`, not `td_model_load`, so it has no model labels.
+* The local CLI (`packages/tooldrawer`) sends `tooldrawer_local_run`, not `td_model_load`, so it has no load stages. Its row names the model with the same `model_rev`, `model_variant` and `runtime` labels.
 
 ## Panel lifecycle
 
@@ -1020,7 +1020,7 @@ What is never captured: typed or pasted text, transcripts, audio, images, file c
 Known gaps:
 
 * `backend_chosen` and `context_limit` panel actions are never emitted.
-* The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
+* Speech to Text engines send no `tool` on their model events unless the caller passes one. On a tool page the event takes the page's tool.
 * `backend` is per tool. An event that does not name its own backend carries the last one reported for its tool (`tool`, or the page's current tool), never another tool's. A tool that never set one sends none. The once-per-page Wasm block sets `javascript` for the current tool only. `gpu_vendor` describes the device and stays page-wide.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
 * Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
@@ -1029,5 +1029,27 @@ Known gaps:
 * Mirror failures that fall back to the backup model host report `mirror_fallback: true` and the first switch's fixed `fallback_reason` in a load; any later switch in the same load is not listed separately.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.
+
+### Coverage run: every tool sends the full set
+
+`npm run qa:coverage` (in a heavy-job slot) proves that no tool has quietly stopped reporting. It opens every live tool in the catalog on the website in Chrome, runs the tool's own sample (Try a sample; Text to Speech plays the Draft check example, Speech to Text its sample clip, YouTube Transcript a synthetic caption lookup, the review tools press their review button and Audiobook and Listening Queue play chapter 1), captures every `/api/events` body at the default basic level and judges it with [telemetry-coverage.mjs](../scripts/qa/telemetry-coverage.mjs). Then it runs every CLI command once with `TOOLDRAWER_DIAGNOSTICS=1` on a bundled or synthetic input, captures the `/api/local-events` request it would send and replays that exact request through the real Worker in memory. It writes `dist/telemetry-coverage/<port>/matrix.json` (tool × item → `ok`, `missing`, `invalid`, `allowlisted` or `exempt`) and score records with `check: "telemetry-coverage"` in `dist/scores/<commit>.jsonl`, and fails on any missing or invalid item.
+
+Required for each website tool run:
+
+| Item | Passes when |
+| --- | --- |
+| `valid` | Every event the page sent passes the collector's own `validEvent` unchanged, so a basic event with a field outside the contract fails instead of being trimmed |
+| `tool_opened` | The page named the tool |
+| `run_started`, `run_finished` | Every `run_started` of the tool has a `run_finished` with the same `run` |
+| `outcome` | Each `run_finished` action is a collector result and a failure (`failed`, `timeout`, `blocked`) names its `problem`; at least one run ends `ready` or `step_complete` |
+| `ttfv` | A `td_ttfv` for the tool with `ttfv_ms`, `ttfv_stage` and `input_kind` |
+| `model_load` | A load with `start` and `ready`, every event naming this tool |
+| `load`, `backend`, `model_rev`, `model_variant`, `runtime` | On every `td_model_load` event of the page; `other` counts as missing |
+
+The run outcome is the `run_finished` action, set by `begin()` in [metrics.js](../src/ui/metrics.js): `ready`, `step_complete`, `empty`, `cancelled`, `failed`, `timeout` or `blocked`. `problem` maps the error's name to a fixed label, and drawers add the last `stage` on a failure. A coverage run uses the tool's own sample, so it must succeed.
+
+Tools marked `noModel` in the [catalog](../src/worker/catalog.js) (YouTube Transcript, Clean Contacts, Fill Forms) are exempt from the five model items only. For each CLI command the row must be the only report, pass `validLocalEvent`, get 204 from the Worker and be stored with the run's `qa_run`, name the command, end `ok` with exit code 0, and carry `ms`, `download_ms`, `hits`, `attempts` and `bytes`. Commands that load a model must also carry `model_rev`, `model_variant` and `runtime`. The `ALLOWLIST` in telemetry-coverage.mjs may hold only `model_rev`, `model_variant` and `runtime` for named tools while their labels are being added, and must reach empty.
+
+Use `--tools voice,cutout` and `--cli-tools speak` for a subset, `--web-only` or `--cli-only` for one half, and `QA_MODEL_CACHE=1` to serve pinned weights from `dist/qa-models`. Tools share one browser context, so a model downloaded for one tool stays cached for the next, while each tool gets a fresh page and so still reports its load. The website half drives Chrome on desktop through the local Worker only. It does not cover chat cards, other browsers or phones.
 
 Before release, verify the vendor projects and retention settings, confirm synthetic events in each destination, check signed-in host origins and update disclosures for any changes. Keep raw Cloudflare request logging and request bodies out of this pipeline. To roll back collection, turn off the affected switch through an approved release.

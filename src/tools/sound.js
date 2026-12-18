@@ -758,7 +758,8 @@ export function narrate(ctx, text) {
     voice = select("Narrator", Object.fromEntries(KOKORO_VOICES.map(v => [v.id, v.name])));
   const output = el("div", "chapters"),
     count = el("div", "note");
-  const engine = createEngine("voice", { tool: "audiobook" });
+  // The narrator's model loads belong to the tool that narrates (Audiobook or Listening Queue).
+  const engine = createEngine("voice", { tool: ctx.tool?.id === "listening-queue" ? "listening-queue" : "audiobook" });
   engine.setSmallModel(true);
   // One audio clock for every chapter that plays before its WAV is ready.
   const sound = {};

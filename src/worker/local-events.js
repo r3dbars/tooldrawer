@@ -1,5 +1,5 @@
 import { auditRun, deliverPostHogRaw } from "./observability.js";
-import { ERROR_CODES, FALLBACK_REASONS } from "../telemetry/vocab.js";
+import { ERROR_CODES, FALLBACK_REASONS, MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 const labels = {
@@ -14,7 +14,19 @@ const limits = {hits:1000, attempts:1000, bytes:2**32, download_ms:86400000, ms:
 export const RETURN_BANDS = ["first","same_day","week","month","later","unknown"];
 // Optional fixed labels from newer packages: why a failed run failed, and why
 // a model download fell back to another path (src/telemetry/fallback.js).
-const optional = {return_band: RETURN_BANDS, err_code: ERROR_CODES, fallback_reason: FALLBACK_REASONS};
+const optional = {return_band: RETURN_BANDS, err_code: ERROR_CODES, fallback_reason: FALLBACK_REASONS,
+  model_variant: MODEL_VARIANTS};
+
+// Which model and library ran (packages/tooldrawer/src/core/model-identity.mjs):
+// the website's labels for the shared manifest, plus the package's own models
+// and libraries. tests/local-events.test.mjs checks that every label the
+// package can send is listed. A label-shaped value from a newer package that is
+// not listed yet is stored as "other", so the row still counts.
+export const LOCAL_MODEL_REVS = Object.freeze([...new Set([...MODEL_REV_LABELS,
+  "super-resolution-10-395472c", "rnnoise-weights-2025-1-5"])]);
+export const LOCAL_RUNTIMES = Object.freeze([...new Set([...RUNTIMES, "ort-node-1-24-3"])]);
+const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const identity = {model_rev: LOCAL_MODEL_REVS, runtime: LOCAL_RUNTIMES};
 
 export function validLocalEvent(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return false;
@@ -22,6 +34,11 @@ export function validLocalEvent(row) {
   for (const [k, values] of Object.entries(optional)) {
     if (!Object.hasOwn(row, k)) continue;
     if (!values.includes(row[k])) return false;
+    extra++;
+  }
+  for (const k of Object.keys(identity)) {
+    if (!Object.hasOwn(row, k)) continue;
+    if (typeof row[k] !== "string" || !LABEL.test(row[k])) return false;
     extra++;
   }
   if (Object.hasOwn(row, "err_code") && row.ok !== false) return false;
@@ -44,6 +61,7 @@ export async function localEvents(request, env, ctx) {
     return reply(429);
   const row = await request.json().catch(() => null);
   if (!validLocalEvent(row)) return reply(400);
+  for (const [k, known] of Object.entries(identity)) if (Object.hasOwn(row, k) && !known.includes(row[k])) row[k] = "other";
   // A QA run id belongs only on probe traffic and only in the strict format.
   const runHeader = request.headers.get("X-ToolDrawer-QA-Run");
   if (runHeader !== null && (!env.PROBE || !validQaRun(runHeader))) return reply(400);
