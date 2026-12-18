@@ -27,6 +27,7 @@ import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, car
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
+import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -1287,6 +1288,7 @@ const HTML_NO_STORE_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
 const HTML_CACHE_300_INIT = Object.freeze({
@@ -1294,6 +1296,7 @@ const HTML_CACHE_300_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "public, max-age=300",
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
 const HOME_HTML_INIT = Object.freeze({
@@ -1303,6 +1306,7 @@ const HOME_HTML_INIT = Object.freeze({
     "cache-control": "public, max-age=300",
     vary: "Accept",
     link: agentLinks("/"),
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
 const TOOL_HTML_INITS = new Map();
@@ -1318,6 +1322,7 @@ for (const tool of LIVE_TOOLS) {
         link: agentLinks(tool.path),
         "cross-origin-opener-policy": "same-origin",
         "cross-origin-embedder-policy": "require-corp",
+        ...SITE_HTML_SECURITY_HEADERS,
       }),
     })
   );
@@ -1332,6 +1337,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
+    ...BASE_SECURITY_HEADERS,
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
       "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +

@@ -1,5 +1,6 @@
 import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
+import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
 import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
@@ -173,6 +174,7 @@ export async function compareApps(url, worker) {
       "x-robots-tag": "noindex",
       "cross-origin-embedder-policy": "require-corp",
       "cross-origin-opener-policy": "same-origin",
+      ...SITE_HTML_SECURITY_HEADERS,
     },
   });
 }
