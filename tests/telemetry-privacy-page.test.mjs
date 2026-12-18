@@ -35,6 +35,12 @@ const DISCLOSED = {
   model_rev: "version of the app’s model file", model_variant: "weight format", runtime: "model library version",
   load: "random ID for each model load",
   elapsed_band: "rough band for how long ago it started",
+  wasm_simd: "WebAssembly SIMD", wasm_threads: "threads support", sab: "shared memory",
+  persisted: "storage is persistent",
+  rec_audio: "recording formats", rec_mp4: "recording formats", rec_webm: "recording formats", canvas_stream: "recording formats",
+  gpu_adapter: "GPU adapter", gpu_probe: "GPU adapter", gpu_fallback: "software GPU", gpu_f16: "two GPU features",
+  gpu_subgroups: "two GPU features",
+  cpu_reason: "why a model ran on the processor",
 };
 
 test("the privacy page discloses every basic data field", () => {

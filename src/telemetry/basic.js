@@ -13,6 +13,7 @@ export const BASIC_EVENTS = Object.freeze([
   // A run still active when the page hid or closed, or found unfinished on the
   // next load in the same tab: last stage and fixed labels only.
   "run_hidden", "run_closed", "run_interrupted",
+  "capability",
 ]);
 export const BASIC_HOST_ACTIONS = Object.freeze(["connected", "failed", "launch_failed"]);
 
@@ -53,6 +54,12 @@ export const BASIC_DATA = Object.freeze([
   "model_rev", "model_variant", "runtime", "load",
   // How long before the next load an unfinished run started, as a band.
   "elapsed_band",
+  // Device capability bands (td_capability): Wasm features, WebGPU adapter
+  // facts, whether storage is persistent, recording formats and why a model ran on
+  // the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
+  "wasm_simd", "wasm_threads", "sab", "persisted",
+  "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "cpu_reason",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

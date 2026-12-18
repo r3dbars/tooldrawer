@@ -151,6 +151,19 @@ export function modelLabels(repo, model_variant, runtime) {
 export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
+// Device capabilities (`td_capability`, src/telemetry/capabilities.js).
+export const CAPABILITY_ACTIONS = ["snapshot", "adapter", "backend"];
+// Why the app ran a model on the CPU (`cpu_reason`), at the decision point.
+export const CPU_REASONS = [
+  "low_ram", "mobile", "ipad", "save_data", "slow_net", "no_webgpu", "no_adapter",
+  "gpu_failed", "small_model", "cpu_only", "policy_other",
+];
+// Power-of-two bands for WebGPU adapter limits (`gpu_buf`, `gpu_bind`).
+export const GPU_LIMIT_BANDS = ["lt128m", "128m", "256m", "512m", "1g", "2g", "4g"];
+// Why a WebGPU adapter request gave no adapter (`gpu_probe`).
+export const GPU_PROBES = ["null", "timeout", "error"];
+// Order-of-magnitude storage quota bands (`storage_band`).
+export const STORAGE_BANDS = ["lt1g", "1g", "10g", "100g"];
 
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.
 import { MAX_MSG, scrubMessage, isScrubbedMessage } from "./scrub.js";
