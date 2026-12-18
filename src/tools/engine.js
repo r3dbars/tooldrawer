@@ -1,6 +1,6 @@
-import { reportError, modelTimer, setBackend } from "../ui/metrics.js";
+import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorStatus, scrubMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -308,7 +308,14 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     });
   }
   function workerFallback(reason, input, gpu, attemptNo) {
-    report("worker", reason, { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo, fallback: true });
+    const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo, fallback: true };
+    // Chrome never starts a module worker from an opaque origin, so a
+    // sandboxed card runs the model in the page by design. Record that as a
+    // fallback with its fixed name and code, not as an error.
+    if (!relay && !frame && globalThis.origin === "null")
+      return safe(() => metric("model_load", "fallback", withTool({ ...fields, execution: "main",
+        err_name: errorName(reason), err_code: failureCode(reason) })));
+    report("worker", reason, fields);
   }
 
   function attempt(input, gpu, onProgress, attemptNo = 1, retryable = false, timed = true) {

@@ -294,3 +294,38 @@ test("a tool option labels the engine's load timeline and errors", async t => {
   await assert.rejects(createEngine("transcribe").run(new Float32Array(4)));
   for (const e of log.entries.slice(before)) assert.equal(e.fields.tool, undefined);
 });
+
+test("an opaque card's refused module worker is a recorded fallback, not an error", async t => {
+  for (const opaque of [true, false]) {
+    const log = capture(t);
+    const engine = createEngine("voice");
+    const { workers } = harness(t, () => {}, { gpu: null });
+    // The worker never starts: Chrome refuses module workers from an opaque origin.
+    Object.defineProperty(globalThis, "Worker", { configurable: true, value: class {
+      constructor() {
+        workers.push(this);
+        queueMicrotask(() => this.onerror({ message: "", preventDefault() {} }));
+      }
+      postMessage() {}
+      terminate() {}
+    } });
+    const old = Object.getOwnPropertyDescriptor(globalThis, "origin");
+    Object.defineProperty(globalThis, "origin", { value: opaque ? "null" : "https://tooldrawer.app", configurable: true });
+    t.after(() => old ? Object.defineProperty(globalThis, "origin", old) : delete globalThis.origin);
+    // Stop before the in-page runtime loads its library.
+    const stop = onDiagnostic(e => ["fallback", "worker"].includes(e.action) && engine.cancel());
+    await assert.rejects(engine.run(voice), { name: "AbortError" });
+    stop();
+    const fallback = log.entries.find(e => e.event === "model_load" && e.action === "fallback");
+    const error = log.errors().find(e => e.action === "worker");
+    if (opaque) {
+      assert.equal(error, undefined);
+      assert.deepEqual([fallback.fields.err_code, fallback.fields.err_name, fallback.fields.execution, fallback.fields.fallback],
+        ["worker_failed", "ErrorEvent", "main", true]);
+    } else {
+      assert.equal(fallback, undefined);
+      assert.equal(error.fields.err_code, "worker_failed");
+      assert.equal(error.fields.fallback, true);
+    }
+  }
+});

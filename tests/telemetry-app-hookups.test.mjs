@@ -126,3 +126,15 @@ test("Send to chat and a host-routed tool link are each counted once", async () 
   assert.equal(errors[0].fields.err_code, "host_refused");
   assert.equal(opened.length, 2);
 });
+
+test("an opaque card's refused storage estimate is a recorded condition, not an error", async () => {
+  assert.match(app, /if \(globalThis\.origin === "null"\) metric\("lifecycle", "storage_blocked", errorFields\(err\)\);\n\s+else reportError\("storage", err\);/);
+  // The collector accepts both expected conditions as basic, non-error events.
+  const { validEvent } = await import("../src/worker/observability.js");
+  const { randomUUID: id } = await import("node:crypto");
+  const base = { tool: "voice", surface: "panel", edition: "full", basic: true, visit: id(), id: id() };
+  assert.ok(validEvent({ ...base, event: "lifecycle", action: "storage_blocked", err_name: "TypeError", err_code: "unknown" }));
+  assert.ok(validEvent({ ...base, event: "model_load", action: "fallback", model_id: "kokoro", backend: "wasm", attempt: 1,
+    fallback: true, execution: "main", err_name: "ErrorEvent", err_code: "worker_failed" }));
+  assert.equal(validEvent({ ...base, event: "lifecycle", action: "storage_refused" }), false);
+});

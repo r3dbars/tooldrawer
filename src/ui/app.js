@@ -1,7 +1,7 @@
 import { transcribe as transcriptIcon } from "./atelier/icons.json";
 import { browseTools } from "./browse-tools.js";
 import { opened, startMetrics, metric, outcome, reporting, reportError, control } from "./metrics.js";
-import { classifyError } from "../telemetry/vocab.js";
+import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/asset-base.js";
 import { remember } from "./recent-tools.js";
@@ -140,7 +140,10 @@ async function refreshCacheInfo() {
     cacheInfoEl.textContent =
       mb < 1 ? "Local cache: empty" : mb >= 1000 ? `Local cache: ${(mb / 1000).toFixed(1)} GB` : `Local cache: ${mb.toFixed(0)} MB`;
   } catch (err) {
-    reportError("storage", err);
+    // A sandboxed card with an opaque origin may not read storage estimates.
+    // That is expected there: record it without counting it as an error.
+    if (globalThis.origin === "null") metric("lifecycle", "storage_blocked", errorFields(err));
+    else reportError("storage", err);
     cacheInfoEl.textContent = "Local cache";
   }
 }

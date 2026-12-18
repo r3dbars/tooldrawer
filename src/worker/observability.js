@@ -340,7 +340,7 @@ const actions = {
   demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
   voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
   interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
-  lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored"],
+  lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored", "storage_blocked"],
   action_taken: [
     "tour_complete", "moment_shown", "setup_seen", "handoff", "commands_open",
     "tour_skip",

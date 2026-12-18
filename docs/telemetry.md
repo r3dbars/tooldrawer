@@ -452,7 +452,8 @@ Related errors outside the timeline:
 
 * WebGPU: once per page, on devices that would otherwise use the GPU, `model_session` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter). `gpu_vendor` comes from the adapter info.
 * Wasm compile blocked: once per page, `model_session` with `wasm_compile`, and the backend becomes `javascript`.
-* Worker errors: `worker_failed` before boot (the page falls back to in-page work), `worker_crashed` after boot.
+* Worker errors: `worker_failed` before boot (the page falls back to in-page work), `worker_crashed` after boot. In an opaque card, where Chrome never starts a module worker, the in-page fallback is expected: it is a `model_load` `fallback` with `execution: main`, `err_name` and `err_code`, not an error.
+* Storage estimate refused in an opaque card: a `lifecycle` `storage_blocked` with `err_name` and `err_code`, not an error. Elsewhere it stays a `storage` error.
 * Cached files: a bad cached entry is deleted and reported as `model_verify` with `hash_mismatch` or `size_mismatch`. Cache open and write failures are `model_cache`.
 * Cancels and skipped uncached downloads are never errors.
 
