@@ -9,8 +9,10 @@ async function openWithoutAssets(page, path) {
   await page.context().route("**/*", route => {
     const request = route.request();
     const { hostname, pathname } = new URL(request.url());
-    if (request.resourceType() === "font" || /\.webp$/i.test(pathname)) {
-      blocked.add(request.resourceType() === "font" ? "font" : "webp");
+    // Tool artwork moved from WebP to SVG, so block every image as well as WebP fetches.
+    const type = request.resourceType();
+    if (type === "font" || type === "image" || /\.webp$/i.test(pathname)) {
+      blocked.add(type === "font" ? "font" : "image");
       return route.abort();
     }
     if (["models.tooldrawer.app", "huggingface.co"].includes(hostname) ||
@@ -22,9 +24,7 @@ async function openWithoutAssets(page, path) {
   });
   await page.goto(path);
   await page.evaluate(() => document.fonts.ready.then(() => true));
-  // Clean Audio uses an SVG and no longer requests a WebP illustration.
-  await expect.poll(() => blocked.has("font")).toBe(true);
-  if (path !== "/clean-audio") await expect.poll(() => blocked.has("webp")).toBe(true);
+  await expect.poll(() => [...blocked].sort()).toEqual(["font", "image"]);
   return models;
 }
 
@@ -47,7 +47,7 @@ async function checkFileControls(page, panel, chooseName) {
     .toBe(await panel.getAttribute("data-panel"));
 }
 
-test("@design @mobile home search opens Transcribe without fonts or WebP at 390px", async ({ page }) => {
+test("@design @mobile home search opens Transcribe without fonts or images at 390px", async ({ page }) => {
   const models = await openWithoutAssets(page, "/?classic=1#drawer");
   const search = page.locator("#toolSearch");
   await onScreen(page, search);
@@ -62,7 +62,7 @@ test("@design @mobile home search opens Transcribe without fonts or WebP at 390p
 });
 
 for (const tool of DRAWERS) {
-  test(`@design @mobile @${tool.id} file controls work without fonts or WebP at 390px`, async ({ page }) => {
+  test(`@design @mobile @${tool.id} file controls work without fonts or images at 390px`, async ({ page }) => {
     const models = await openWithoutAssets(page, tool.path);
     const panel = page.locator(`main[data-panel="${tool.id}"]`);
     await checkFileControls(page, panel, tool.pick);
