@@ -101,11 +101,11 @@ export async function returnBand(dir = getCacheDir(), now = Date.now()) {
   return band;
 }
 
-// QA audit mode: a test runner that turns diagnostics on and sets QA_RUN to a
+// QA audit mode: a test runner that turns diagnostics on and sets TOOLDRAWER_QA_RUN to a
 // run id in this exact format (src/telemetry/qa-run.js in the ToolDrawer repo)
 // sends its reports as audit rows for that run, kept out of usage counts.
 const QA_RUN_RE = /^[a-z0-9]{10}(?:-[a-z0-9]{2,16})?$/;
-export const qaRun = () => QA_RUN_RE.test(process.env.QA_RUN || "") ? process.env.QA_RUN : undefined;
+export const qaRun = () => QA_RUN_RE.test(process.env.TOOLDRAWER_QA_RUN || "") ? process.env.TOOLDRAWER_QA_RUN : undefined;
 
 export async function measure(tool, version, client, offline, run) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;

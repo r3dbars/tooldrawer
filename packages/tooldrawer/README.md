@@ -220,6 +220,6 @@ UTC day number of the last reported run in a `report-day` file in the cache
 directory; delete it at any time. They exclude arguments, file names,
 contents, output, raw client names and persistent identifiers. The endpoint
 receives the network address as part of the connection. Counts measure runs.
-Test runners that also set `QA_RUN` to a ToolDrawer QA run id (ten lowercase
+Test runners that also set `TOOLDRAWER_QA_RUN` to a ToolDrawer QA run id (ten lowercase
 letters or digits, optionally `-` and a host label) send their reports marked
 as audit traffic for that run, so they never count as usage.

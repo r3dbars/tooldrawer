@@ -109,7 +109,7 @@ cd ${id}`;
 // QA_RUN is a validated label (lowercase letters, digits and one dash), safe to inline.
 const bootstrapFor = (run) => `set -eu
 umask 077
-export QA_RUN=${run}
+export QA_RUN=${run} TOOLDRAWER_QA_RUN=${run}
 cat > inputs.tar.gz
 node -e 'if(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync("inputs.tar.gz")).digest("hex")!=="${sha}")process.exit(1)'
 tar -xzf inputs.tar.gz
@@ -148,7 +148,7 @@ async function dispatch(target, index) {
   const fd = openSync(archive, "r");
   const proc = spawn(linked ? process.execPath : local ? "sh" : "ssh", args, {
     cwd: dir,
-    env: { ...process.env, QA_RUN: run },
+    env: { ...process.env, QA_RUN: run, TOOLDRAWER_QA_RUN: run },
     stdio: [linked ? "ignore" : fd, "pipe", "pipe"],
   });
   closeSync(fd);
