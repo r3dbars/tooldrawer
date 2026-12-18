@@ -407,6 +407,43 @@ Not offered: Use the local server on the machine that holds the files.
 
 <!-- clients:end -->
 
+## Evidence, December 18, 2026
+
+### Clients run here
+
+`node scripts/verify-client-configs.mjs` on macOS arm64. Each client added both servers from `CLIENT_SETUP` in a throwaway HOME. The script read back what the client wrote, connected and listed the tools:
+
+```
+- claude-code 2.1.352 (Claude Code): pass
+    tooldrawer {"type":"http","url":"https://tooldrawer.app/mcp"} → 46 tools · ✔ Connected
+    tooldrawer-local {"type":"stdio","command":"npx","args":["-y","tooldrawer","mcp"],"env":{}} → 10 tools · ✔ Connected
+- codex codex-cli 0.178.0: pass
+    tooldrawer {"url":"https://tooldrawer.app/mcp"} → 46 tools · enabled: true
+    tooldrawer-local {"command":"npx","args":["-y","tooldrawer","mcp"]} → 10 tools · enabled: true
+- cursor-agent 2026.09.02-c22c1a3: pass
+    tooldrawer {"url":"https://tooldrawer.app/mcp"} → 46 tools
+    tooldrawer-local {"command":"npx","args":["-y","tooldrawer","mcp"]} → 10 tools
+```
+
+`cursor-agent` reads the same `~/.cursor/mcp.json` as the Cursor editor, and `cursor-agent mcp list-tools` listed each server's tools.
+
+### Checked against docs only
+
+- **VS Code, Windsurf, Goose, LM Studio, Cline and Zed** are not installed on the test machine. Their entries follow the docs linked in the table, and every link decodes back to the config in `tests/install-configs.test.mjs`.
+- **VS Code**: the current reference documents `~/.copilot/mcp-config.json` and `.mcp.json` with `mcpServers`. It calls `.vscode/mcp.json` with `servers` the older format. The page read did not document the `vscode:mcp/install` handler, so the VS Code buttons are checked only by decoding.
+- **Cursor**: cursor.com's MCP docs pages now redirect to another host. The config and deeplink formats shown there are unchanged, and the Cursor CLI ran the config here.
+- **Claude Desktop** and **ChatGPT** need a signed-in account to add a connector, so they were not added headlessly. ChatGPT's help page says custom MCP servers are for Business, Enterprise and Edu on the web.
+- **Zed**: its docs say a remote server without an `Authorization` header triggers an MCP OAuth sign-in, and ToolDrawer has no sign-in. Only the local server is offered.
+- **Gemini CLI** and **OpenClaw** are not installed here. The `/install` page records earlier runs.
+
+### npx -y on every OS
+
+`.github/workflows/local-package.yml` runs `scripts/verify-local-package.mjs` on ubuntu x64 and arm64, macOS and Windows with Node 22 and 24, plus Node 20.10.0 on ubuntu. Each run includes `npx -y file:<tarball> --version`, `list --json` and `npx -y file:<tarball> mcp` with `initialize` and `tools/list`, from an empty npm cache. The **Clean container** job runs `scripts/container-npx-check.sh` in `node:22-bookworm-slim` as the non-root `node` user, with an empty HOME and npm cache. It speaks a sentence and transcribes it back. See the PR checks for run links.
+
+### Discovery files
+
+`tests/agent-discovery.test.mjs` renders `/llms.txt`, `/llms-full.txt`, `/tools.json`, `/mcp/server-card`, `/.well-known/ai-catalog.json` and the agent skill from the Worker. It checks them against both tool catalogs, the CLI's argument parser, `src/connectors.js` and `server.json`.
+
 ## Regenerate
 
 The links come from `INSTALL_LINKS` in `src/connectors.js`. After a change, run `node scripts/render-install-links.mjs` and `node --test tests/install-configs.test.mjs`. To check a link by hand, decode it:

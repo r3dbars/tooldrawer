@@ -61,7 +61,7 @@ test("the catalog covers every client, cites official docs and says how each ent
       assert.ok(entry.command || entry.config || entry.steps || entry.links || entry.yaml, `${client.id}.${side} gives something to copy`);
     }
   }
-  // The four clients whose CLIs ran here stay marked as run.
+  // The three clients whose CLIs ran here stay marked as run.
   for (const id of ["claude-code", "cursor", "codex"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
   assert.equal(clientSetup("chatgpt").local, null, "ChatGPT has no local servers");
 });
