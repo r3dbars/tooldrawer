@@ -85,6 +85,7 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   // The newer ledger shape: a fix_runs list and a reverted status.
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
   assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro command");
+  assert.match(skipReason(c, { ...base, running: [{ id: "target.holdout", run: "r9", pid: 42 }] }), /fix run is in progress \(r9, pid 42\)/);
   const [best] = targetCandidates(latestOf([rec("discovery", null, "top1_rate", 1, { op: ">=", value: 0.9 })]), [T("t", "top1_rate")]);
   assert.equal(best.at_best, true);
   assert.equal(skipReason(best, base), "already at its best possible value");
@@ -127,7 +128,7 @@ test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with so
   const deps = { latest: () => latestOf([rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }), rec("discovery", null, "top1_rate", 0.97, { op: ">=", value: 0.9 })]),
     openPrs: () => [], newCommits: () => false };
   const targets = [T("discovery-top1", "top1_rate"), T("holdout", "holdout_top1_rate")];
-  const p = plan({ ledger, root, max: 1, targets, metrics: {}, now: NOW, deps });
+  const p = plan({ ledger, root, home: root, max: 1, targets, metrics: {}, now: NOW, deps });
   assert.deepEqual(p.picks.map(c => c.id), ["target.holdout"]);
   assert.equal(p.candidates.length, 2);
   assert.deepEqual(writeBriefs(p.picks, { root, ledger, now: NOW }), ["dist/loop/briefs/target.holdout.md"]);
@@ -139,10 +140,10 @@ test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with so
   assert.equal(e.status, "brief_written");
   assert.equal(e.fix_run.verdict, "revert");
   // The revert now cools the target down, and --only narrows the plan.
-  const again = plan({ ledger, root, max: 3, targets, metrics: {}, now: NOW, deps });
+  const again = plan({ ledger, root, home: root, max: 3, targets, metrics: {}, now: NOW, deps });
   assert.match(again.candidates.find(c => c.id === "target.holdout").skip, /cooldown/);
   assert.deepEqual(again.picks.map(c => c.id), ["target.discovery-top1"]);
-  assert.deepEqual(plan({ ledger, root, only: ["holdout"], targets, metrics: {}, now: NOW, deps }).candidates.map(c => c.id), ["target.holdout"]);
+  assert.deepEqual(plan({ ledger, root, home: root, only: ["holdout"], targets, metrics: {}, now: NOW, deps }).candidates.map(c => c.id), ["target.holdout"]);
 });
 
 test("fixArgs: repro, port, protected paths and pass-through flags; default scores are not repeated", () => {

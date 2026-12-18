@@ -173,8 +173,10 @@ const branchStem = id => "loop/fix-" + id.replace(/[^a-z0-9_-]+/g, "-").replace(
 
 // Why a candidate cannot run now, or null. openPrs: head branch names of open loop PRs, or null
 // when GitHub could not be asked. newCommits(since, scope) -> true when the base has commits there.
-export function skipReason(c, { entry, openPrs, newCommits, cooldownDays = DEFAULTS.cooldownDays, now = new Date() }) {
+export function skipReason(c, { entry, openPrs, newCommits, running = [], cooldownDays = DEFAULTS.cooldownDays, now = new Date() }) {
   if (entry?.status === "wont_fix") return "wont_fix";
+  const live = running.find(r => r.id === c.id);
+  if (live) return `a fix run is in progress (${live.run}, pid ${live.pid})`;
   if (c.source === "finding" && DONE_STATUSES.includes(entry?.status)) return "already fixed (" + entry.status + ")";
   if (entry?.status === "fix_pr_open") return "fix pull request open";
   const stem = branchStem(c.id);
@@ -275,14 +277,16 @@ export function defaultDeps({ root = REPO, base = DEFAULTS.base } = {}) {
   };
 }
 
-export function plan({ ledger: ledgerFile = ledgerPath(), root = REPO, max = DEFAULTS.max, only, cooldownDays = DEFAULTS.cooldownDays,
+export function plan({ ledger: ledgerFile = ledgerPath(), root = REPO, home = loopHome(), max = DEFAULTS.max, only, cooldownDays = DEFAULTS.cooldownDays,
   targets = TARGETS, metrics = TOOL_METRICS, now = new Date(), deps = defaultDeps({ root }) } = {}) {
   const latest = deps.latest();
   const ledger = readLedger(ledgerFile);
   let candidates = mergeCandidates([findingCandidates(ledger, { root }), targetCandidates(latest, targets), benchCandidates(latest, metrics)]);
   if (only?.length) candidates = candidates.filter(c => only.includes(c.id) || only.includes(c.target));
   const openPrs = deps.openPrs();
-  for (const c of candidates) c.skip = skipReason(c, { entry: ledger.get(c.id), openPrs, newCommits: deps.newCommits, cooldownDays, now });
+  // Fix runs still going, from this loop or a loop:fix started by hand.
+  const running = listRuns({ home }).filter(r => !r.summary && r.state.status === "running" && ownerLive(r.state)).map(r => r.state);
+  for (const c of candidates) c.skip = skipReason(c, { entry: ledger.get(c.id), openPrs, newCommits: deps.newCommits, running, cooldownDays, now });
   const picks = candidates.filter(c => !c.skip).slice(0, max);
   return { candidates, picks, open_prs_checked: openPrs !== null };
 }
@@ -364,7 +368,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
   const say = o.json ? () => {} : m => out("loop:auto " + m);
 
   if (o.dryRun) {
-    const p = plan({ ledger, root, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
+    const p = plan({ ledger, root, home, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
     const briefs = Object.fromEntries(p.picks.filter(c => c.source !== "finding").map(c => [`dist/loop/briefs/${c.id}.md`, renderTargetBrief(c)]));
     if (o.json) out(JSON.stringify({ dry_run: true, candidates: p.candidates.map(brief), picks: p.picks.map(c => c.id), briefs, open_prs_checked: p.open_prs_checked }, null, 2));
     else {
@@ -422,7 +426,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
     }
 
     // 2 and 3. Plan, briefs, ledger.
-    const p = plan({ ledger, root, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
+    const p = plan({ ledger, root, home, max, only: o.only, cooldownDays: o.cooldownDays, now, deps });
     summary.candidates = p.candidates.map(brief);
     summary.open_prs_checked = p.open_prs_checked;
     writeBriefs(p.picks, { root, ledger, now });
