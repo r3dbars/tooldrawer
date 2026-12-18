@@ -1,0 +1,81 @@
+import { test, expect } from "../fixture.mjs";
+
+async function follow(page, link, path) {
+  const destination = new URL(path, page.url());
+  await expect(link).toHaveAttribute("href", path);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().isNavigationRequest() && r.url() === destination.href),
+    link.click(),
+  ]);
+  expect(response.status(), path).toBe(200);
+  await expect(page).toHaveURL(destination.href);
+}
+
+async function checkReadingLayout(page) {
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText(/\S/);
+  await expect(main.locator("h2").first()).toBeVisible();
+  await expect(main.locator("p.lead")).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const problems = await page.evaluate(() => {
+    const root = document.documentElement;
+    const issues = [];
+    if (root.scrollWidth > root.clientWidth + 1) issues.push("Horizontal page scroll");
+    // Long commands may scroll inside their code boxes. Prose must wrap.
+    for (const node of document.querySelectorAll("main :is(h1,h2,h3,p,li,.codebox code), header nav a, footer a")) {
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const text = node.textContent.trim().slice(0, 60);
+      if (!text || (node.closest("nav") && style.display === "none")) continue;
+      if (!rect.width || !rect.height || style.visibility !== "visible" || style.opacity === "0")
+        issues.push("Hidden: " + text);
+      if (rect.left < -1 || rect.right > root.clientWidth + 1 ||
+          node.scrollWidth > node.clientWidth + 1 || (style.overflowY === "hidden" && node.scrollHeight > node.clientHeight + 1))
+        issues.push("Overflow: " + text);
+      if (node.matches("p:not(.meta,.slogan,.eyebrow), li")) {
+        const size = parseFloat(style.fontSize);
+        if (size < 14 || parseFloat(style.lineHeight) < 1.4 * size)
+          issues.push("Small or crowded text: " + text);
+      }
+    }
+    return issues;
+  });
+  expect(problems, page.url()).toEqual([]);
+}
+
+for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 900]]) {
+  test.describe(`@design @site @${device} public pages at ${width}px`, () => {
+    test.use({ viewport: { width, height }, hasTouch: device === "mobile" });
+
+    for (const [label, path, title] of [
+      ["Docs", "/docs", /Documentation/i],
+      ["Terms", "/terms", /Terms of Use/i],
+      ["Privacy", "/privacy", /Privacy Policy/i],
+    ]) {
+      test(`${label} is readable from the landing footer and links home`, async ({ page }) => {
+        await page.goto("/");
+        await follow(page, page.locator("footer").getByRole("link", { name: label, exact: true }), path);
+        await expect(page).toHaveTitle(title);
+        const nav = page.getByRole("navigation", { name: "Primary" });
+        await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", path);
+        await checkReadingLayout(page);
+        await follow(page, page.getByRole("link", { name: "ToolDrawer home" }), "/");
+        await expect(page.getByRole("button", {name:"Search tools"})).toBeVisible();
+      });
+    }
+
+    test("Docs links to sharing details, terms and working tools", async ({ page }) => {
+      await page.goto("/docs");
+      await follow(page, page.locator('main a[href="/privacy"]'), "/privacy");
+      await follow(page, page.locator(device === 'mobile' ? 'footer a[href="/terms"]' : 'header nav a[href="/terms"]'), "/terms");
+      await follow(page, page.locator('footer a[href="/docs"]'), "/docs");
+      for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Speech to Text"]]) {
+        await follow(page, page.locator(`main a[href="${path}"]`), path);
+        await expect(page.locator("#toolSwitchName")).toHaveText(label);
+        await expect(page.getByRole("main")).toBeVisible();
+        await page.goBack();
+        await expect(page).toHaveURL("/docs");
+      }
+    });
+  });
+}

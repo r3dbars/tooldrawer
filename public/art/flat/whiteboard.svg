@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Whiteboard Rescue">
+  <rect x="3" y="6" width="58" height="42" rx="5" fill="#5915BD"/>
+  <rect x="8" y="11" width="48" height="31" rx="2" fill="#FFFFFF"/>
+  <path d="M14 33L25 24 33 30 49 16" fill="none" stroke="#FF591F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23 48L16 58M41 48L48 58" fill="none" stroke="#5915BD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

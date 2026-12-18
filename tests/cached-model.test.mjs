@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { modelBytes } from "../src/tools/cached-model.js";
+
+const key = "https://models.tooldrawer.app/v1/example";
+const bytes = Uint8Array.of(4, 5, 6);
+const hash = createHash("sha256").update(bytes).digest("hex");
+const get = signal => modelBytes(key, hash, bytes.length, signal);
+
+function replace(t, target, name, value) {
+  const descriptor = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, { configurable: true, ...value });
+  t.after(() => descriptor ? Object.defineProperty(target, name, descriptor) : delete target[name]);
+}
+
+function fixture(t) {
+  const saved = new Map();
+  const store = {
+    match: async url => saved.get(url)?.clone(),
+    delete: async url => saved.delete(url),
+    put: async (url, response) => saved.set(url, response),
+  };
+  replace(t, globalThis, "caches", { value: { open: async () => store } });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push(url);
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.referrerPolicy, "no-referrer");
+    assert.equal(options.integrity, "sha256-" + Buffer.from(hash, "hex").toString("base64"));
+    return new Response(bytes);
+  });
+  return { requests, store, saved };
+}
+
+test("verified public bytes survive a new loader, corrupt or cleared entries refetch", async t => {
+  const { requests, saved } = fixture(t);
+  assert.deepEqual(await get(), bytes);
+  assert.deepEqual(await get(), bytes);
+  assert.deepEqual(requests, [key]);
+  assert.deepEqual([...saved.keys()], [key]);
+  saved.set(key, new Response(Uint8Array.of(9, 9, 9)));
+  assert.deepEqual(await get(), bytes);
+  saved.clear();
+  assert.deepEqual(await get(), bytes);
+  assert.equal(requests.length, 3);
+});
+
+test("cards serialize concurrent misses without retrying a failed load", async t => {
+  const { requests, saved } = fixture(t);
+  let pending = Promise.resolve();
+  replace(t, navigator, "locks", { value: {
+    request: (_name, _options, fn) => (pending = pending.then(fn)),
+  } });
+  await Promise.all([get(), get(), get()]);
+  assert.deepEqual(requests, [key]);
+  saved.clear();
+  fetch.mock.mockImplementation(async () => { requests.push(key); throw Error("integrity"); });
+  await assert.rejects(get(), /integrity/);
+  assert.equal(requests.length, 2);
+  assert.equal(saved.size, 0);
+});
+
+test("denied locks, full disk, blocked Cache Storage and absent Web Crypto are nonfatal", async t => {
+  const { store, saved } = fixture(t);
+  const deny = () => { throw Error("denied"); };
+  replace(t, navigator, "locks", { get: deny });
+  store.put = deny;
+  assert.deepEqual(await get(), bytes);
+  replace(t, globalThis, "caches", { get: deny });
+  assert.deepEqual(await get(), bytes);
+  replace(t, globalThis, "crypto", { value: {} });
+  assert.deepEqual(await get(), bytes);
+  assert.equal(saved.size, 0);
+});
+
+test("truncation and cancellation cannot write partial assets or retry after abort", async t => {
+  const { saved } = fixture(t);
+  fetch.mock.mockImplementation(async () => new Response(bytes.slice(1)));
+  await assert.rejects(get(), /incomplete/);
+  const source = new AbortController();
+  fetch.mock.mockImplementation(async () => { source.abort(); return new Response(bytes); });
+  await assert.rejects(get(source.signal), { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(saved.size, 0);
+});

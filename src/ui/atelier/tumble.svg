@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="td-opening" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="td-g-lid" x2=".3" y2="1"><stop stop-color="#c4c4c7"/><stop offset=".8" stop-color="#f0f0ee"/><stop offset="1" stop-color="#d7d7d8"/></linearGradient>
+    <linearGradient id="td-g-wall" x2=".85" y2=".55"><stop stop-color="#838388"/><stop offset="1" stop-color="#b8b8be"/></linearGradient>
+    <linearGradient id="td-g-well" x2=".12" y2="1"><stop stop-color="#141417"/><stop offset="1" stop-color="#5b5b61"/></linearGradient>
+    <linearGradient id="td-g-shade" gradientUnits="userSpaceOnUse" x2="0" y2="5"><stop stop-color="#151517" stop-opacity=".88"/><stop offset="1" stop-color="#151517" stop-opacity="0"/></linearGradient>
+    <linearGradient id="td-g-glint" x2=".1" y2="1"><stop stop-color="#fff" stop-opacity=".16"/><stop offset=".52" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#080809" stop-opacity=".22"/></linearGradient>
+    <linearGradient id="td-g-porcelain" x2=".24" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#f4f4f2"/><stop offset="1" stop-color="#d2d2d6"/></linearGradient>
+    <clipPath id="td-c-mouth"><path d="M-15.55 .1H14.35Q15.55 .1 15.55 1.3V9L4 21H-35V20Z"/></clipPath>
+    <clipPath id="td-c-behind" clipPathUnits="userSpaceOnUse"><path id="td-behindPath" d="M0 0Z"/></clipPath>
+  </defs>
+  <g id="td-all">
+    <g id="td-dBack">
+      <g id="td-case" stroke-linejoin="round">
+        <path id="td-shell" fill="url(#td-g-wall)" stroke="#85858a" stroke-width=".25"/>
+        <path id="td-top" fill="url(#td-g-lid)" stroke="#b9b9be" stroke-width=".23"/>
+        <path id="td-edge" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width=".28"/>
+        <rect x="-17" y="-1" width="34" height="11" rx="2" fill="#c6c6ca" stroke="#929297" stroke-width=".22"/>
+        <rect id="td-opening" x="-16" width="32" height="9" rx="1.45" fill="#19191c"/>
+        <g clip-path="url(#td-c-mouth)">
+          <g id="td-tray">
+            <path d="M-14.8 1 -5 -8.8H24.6L14.8 1V8H-14.8Z" fill="url(#td-g-well)"/>
+            <path d="M-14.8 1 2.2 -16V-9.2L-14.8 7.8Z" fill="#797a80"/>
+            <path d="M-14.8 1 -5 -8.8H-3.7L-13.5 1Z" fill="#d5d5da"/>
+            <path d="M13.5 1 23.3 -8.8H24.8L15 1Z" fill="#e3e3e6"/>
+            <path d="M15 1 24.8 -8.8V-2L15 7.8Z" fill="#88888e"/>
+            <path d="M15 4.2 24.8 -5.6" stroke="#47474d" stroke-width="1.45"/>
+            <path d="M15 4.2 21.9 -2.7" stroke="#e1e1e4" stroke-width=".72"/>
+            <circle cx="17.3" cy="1.9" r=".52" fill="#494950"/>
+            <path d="M-14.8 1 2.2 -16H32L15 1V8H-14.8Z" fill="url(#td-g-shade)" id="td-shade"/>
+          </g>
+        </g>
+      </g>
+    </g>
+    <g id="td-tilesBehind" clip-path="url(#td-c-behind)"></g>
+    <g id="td-dFront">
+      <g id="td-front">
+        <path id="td-stem" fill="#fffaf0"/>
+        <g id="td-lip">
+          <path id="td-rim" fill="#67676b"/>
+          <path id="td-face" fill="#fffaf0"/>
+          <g id="td-bevel">
+            <path id="td-glint" fill="url(#td-g-glint)"/>
+            <path id="td-hilite" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".24"/>
+            <path id="td-hshadow" fill="#a56809"/>
+          </g>
+          <path id="td-pull" fill="#f3c443" stroke="#f3c443"/>
+          <path id="td-pullHi" fill="none" stroke="#fff0ad" stroke-linecap="round" stroke-width=".26"/>
+        </g>
+      </g>
+    </g>
+    <g id="td-tilesFront"></g>
+    <g id="td-word"></g>
+  </g>
+</svg>

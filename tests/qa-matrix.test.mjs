@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
+import { CONTROLS } from "../src/telemetry/controls/index.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+
+function spec(id, status, control) {
+  return { id: id.repeat(40), file: "e2e-audio.spec.mjs", title: "@voice card: private-example.xyz",
+    ok: true, tests: [{ status, results: [{ status: "passed", duration: 9, error: "private-example.xyz",
+      attachments: [{ name:"qa-control-labels", body:Buffer.from(JSON.stringify(["panel/"+control])).toString("base64") }]
+    }] }] };
+}
+test("QA keeps skipped and flaky cases separate and only credits controls from a passing journey",()=>{
+  const cases=[spec("a","expected",CONTROLS[0]),spec("b","flaky",CONTROLS[1]),spec("c","skipped",CONTROLS[2])];
+  const data=browserMatrix({suites:[{specs:cases}]});
+  const batch=eventsFor(data,"browser","a".repeat(40),"mac_arm64");
+  assert.equal(batch.at(-1).properties.observed,1);
+  assert.equal(batch.at(-1).properties.failed,1);
+  assert.equal(batch.at(-1).properties.skipped,1);
+  assert.equal(data.controls[0].panel,true);
+  assert(!JSON.stringify(batch).includes("private-example"));
+  assert(batch.every(e=>e.properties.synthetic && e.properties.release==="local" && !e.properties.$process_person_profile));
+  assert.throws(()=>browserMatrix({specs:[cases[0],cases[0]]}));
+  assert.throws(()=>browserMatrix({specs:[spec("a","expected","unknown.text")]}));
+});
+test("QA never infers tool coverage from an empty, partial or skipped report",()=>{
+  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.length*2+1);
+  assert(protocolMatrix("").rows.every(r=>r.qa_status==="blocked"));
+  assert.equal(stdioMatrix("").rows.length,9);
+  assert.equal(stdioMatrix("ok 1 - runs cutout on a synthetic PNG # SKIP").rows.find(r=>r.tool==="cutout").qa_status,"skipped");
+  assert(hourlyMatrix({}).rows.every(r=>r.qa_status==="blocked"));
+  assert.throws(()=>eventsFor(browserMatrix({}),"browser","0.5.2","mac_arm64"));
+});
+test("QA publishing is opt-in, respects DNT and reports partial delivery",async()=>{
+  const env={POSTHOG_PROJECT_TOKEN:"phc_example",POSTHOG_HOST:"https://us.i.posthog.com"};
+  const events=eventsFor(browserMatrix({specs:[spec("a","expected",CONTROLS[0])]}),"browser","0.5.2","mac_arm64");
+  let calls=0;
+  const send=async()=>new Response(null,{status:++calls===1?200:503});
+  await assert.rejects(post(events,env,send),/disabled/);
+  env.TOOLDRAWER_DIAGNOSTICS="1";
+  await assert.rejects(post(events,{...env,DO_NOT_TRACK:"1"},send),/disabled/);
+  assert.equal(calls,0);
+  await assert.rejects(post(events,env,send),/503/);
+  assert.equal(calls,2);
+});
+test("a partial browser report cannot pass the full web and panel matrix",()=>{
+  const a=spec("a","expected",CONTROLS[0]), b=spec("b","expected",CONTROLS[1]);
+  const {rows}=fullMatrix({specs:[a]},{specs:[a,b]});
+  assert(rows.some(r=>r.qa_id===b.id && r.qa_status==="blocked"));
+  assert(rows.some(r=>r.tool==="voice" && r.qa_surface==="web" && r.qa_case==="missing"));
+  assert(rows.some(r=>r.qa_surface==="web" && r.qa_case==="capture"));
+  assert(!rows.some(r=>r.qa_surface==="panel" && r.qa_case==="capture"));
+});
+
+test("a skipped journey or a privacy suppression check cannot fill a tool slot", () => {
+  const skipped = spec("a","skipped",CONTROLS[0]);
+  const off = spec("b","expected",CONTROLS[1]);
+  off.title = "@voice card switch stops every report through save";
+  const failed = spec("c","unexpected",CONTROLS[2]);
+  failed.tests[0].results = [{status:"failed"}, {status:"timedOut"}];
+  const report = {specs:[skipped, off, failed]};
+  const {rows} = fullMatrix(report, report);
+  assert.equal(rows.find(r => r.qa_id === failed.id).qa_status, "failed");
+  assert.equal(rows.find(r => r.qa_id === off.id).qa_case, "off");
+  assert(rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+  off.title = "@voice card: saves through the host with basic diagnostics, then the off switch stops them";
+  assert(!fullMatrix(report, report).rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+});

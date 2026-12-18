@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Background Remover">
+  <path fill="#309DE3" d="M18 32 142 11 161 113Q162 119 157 124L127 150Q124 152 117 153L35 165Z"/>
+  <path fill="#FFFFFF" d="M124 150Q126 121 146 120Q154 119 159 116L127 148Z"/>
+  <path fill="#FFC416" stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" d="M72 61C67 25 113 25 111 61C143 48 156 89 124 97C149 123 111 146 91 123C72 146 35 123 58 97C26 88 39 46 72 61Z"/>
+  <path fill="#FF591F" d="M75 88a16 16 0 1 0 32 0 16 16 0 1 0-32 0Z"/>
+</svg>

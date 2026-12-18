@@ -1,0 +1,98 @@
+// Only public, pinned model assets. Use the same keys as the model libraries
+// so the web and embedded loaders can share a copy within a storage partition.
+//
+// `note` (optional) receives bounded {type:"td"} notes in the shape engine.js
+// forwards: a cache_hit or cache_miss mark and storage errors this function
+// swallows. No imports, so a worker can pass `m => self.postMessage(m)`.
+// Cache hit or miss: exactly one model_load note per call has stage
+// "cache_hit" or "cache_miss" and `fields.cache` true or false, so a caller
+// learns it with `n => n.kind === "model_load" && "cache" in n.fields && (hit = n.fields.cache)`.
+// A miss is also noted when the Cache API is unavailable. The return value is
+// always the model bytes.
+export async function cachedModel(key, integrity, size, signal, load, bucket = "tooldrawer-compact-v1", note) {
+  signal?.throwIfAborted();
+  const tell = hit => { try { note?.({ type: "td", kind: "model_load", stage: hit ? "cache_hit" : "cache_miss", fields: { cache: hit } }); } catch {} };
+  const failed = (stage, error, code) => {
+    try {
+      note?.({ type: "td", kind: "error", stage, fields: {}, err: {
+        name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error",
+        code: error?.name === "QuotaExceededError" ? "quota_exceeded" : code,
+        msg: String(error?.message ?? "").slice(0, 200) } });
+    } catch {}
+  };
+  let cache;
+  try {
+    if (globalThis.crypto?.subtle) cache = await globalThis.caches?.open(bucket);
+  } catch (error) { failed("model_cache", error, "cache_unavailable"); /* Sandboxed cards may deny even the getter. */ }
+  async function download() {
+    signal?.throwIfAborted();
+    const bytes = await load();
+    signal?.throwIfAborted();
+    if (bytes.length !== size) throw Error("Model download incomplete");
+    return bytes;
+  }
+  if (!cache) {
+    tell(false);
+    return download();
+  }
+
+  async function read() {
+    try {
+      const hit = await cache.match(key);
+      if (!hit) return;
+      const bytes = new Uint8Array(await hit.arrayBuffer());
+      if (hit.ok && bytes.length === size) {
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        if ("sha256-" + btoa(String.fromCharCode(...hash)) === integrity) return bytes;
+        failed("model_verify", { message: "Cached model failed its checksum" }, "hash_mismatch");
+      } else failed("model_verify", { message: "Cached model has an unexpected size" }, "size_mismatch");
+      await cache.delete(key);
+    } catch (error) { failed("model_cache", error, "cache_unavailable"); /* A broken entry must not prevent a fresh load. */ }
+  }
+
+  // The loader verifies downloaded bytes via native fetch integrity or a
+  // streaming reader with its own digest. Never store a partial response.
+  async function fill() {
+    const bytes = await download();
+    try {
+      await cache.put(key, new Response(bytes, { headers: { "Content-Length": String(size) } }));
+    } catch (error) { failed("model_cache", error, "cache_unavailable"); /* A full disk must not block inference. */ }
+    return bytes;
+  }
+
+  const hit = await read();
+  signal?.throwIfAborted();
+  tell(!!hit);
+  if (hit) return hit;
+  // Two cards opening concurrently should download once. A denied lock
+  // falls back to an ordinary load, never retry an error from the loader.
+  let entered = false;
+  try {
+    const locks = globalThis.navigator?.locks;
+    if (!locks || !AbortSignal.any) return fill();
+    // A frozen tab must not hold up every other card indefinitely.
+    const limit = AbortSignal.timeout(30000);
+    const wait = signal ? AbortSignal.any([signal, limit]) : limit;
+    return await locks.request("tooldrawer:" + integrity, { signal: wait }, async () => {
+      entered = true;
+      const saved = await read();
+      signal?.throwIfAborted();
+      return saved || fill();
+    });
+  } catch (error) {
+    if (entered) throw error;
+  }
+  return fill();
+}
+
+export function modelBytes(url, sha, size, signal, note) {
+  const integrity = "sha256-" + btoa(String.fromCharCode(...sha.match(/../g).map(x => parseInt(x, 16))));
+  return cachedModel(url, integrity, size, signal, async () => {
+    const response = await fetch(url, {
+      integrity, credentials: "omit", referrerPolicy: "no-referrer", signal,
+    });
+    // The status tells a refused download from a lost connection.
+    if (!response.ok) throw Object.assign(Error("Model download failed"), { status: response.status });
+    return new Uint8Array(await response.arrayBuffer());
+  }, undefined, note);
+}

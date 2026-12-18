@@ -1,0 +1,235 @@
+import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
+import { directoryBuild } from "../edition.js";
+export function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+// A thumb that lands on a slider and then scrolls the page has not changed it. Some phones move
+// a slider to the finger as it lands, so the value goes back when the browser takes the touch
+// for a scroll (pointercancel). The slider's own input handler sees the restored value.
+export function scrollSafe(field) {
+  let landed = null;
+  field.addEventListener("pointerdown", (e) => { landed = e.pointerType === "touch" ? field.value : null; });
+  field.addEventListener("pointerup", () => { landed = null; });
+  field.addEventListener("pointercancel", () => {
+    if (landed != null && field.value !== landed) {
+      field.value = landed;
+      field.dispatchEvent(new Event("input"));
+    }
+    landed = null;
+  });
+  return field;
+}
+export function button(label, fn, primary = false) {
+  const node = el("button", primary ? "studio-btn primary" : "studio-btn", label);
+  node.type = "button";
+  node.onclick = fn;
+  return node;
+}
+export function line(...children) {
+  const node = el("div", "rail");
+  node.append(...children);
+  return node;
+}
+
+// Keep the current word in view during playback, but never fight a reader's
+// swipe, including the momentum after they lift their finger.
+export function followWords(scroller) {
+  let resume = 0, touching = false, following = null;
+  function hold(event) {
+    if (event.touches) touching = event.touches.length > 0;
+    following = null;
+    resume = performance.now() + 2500;
+  }
+  for (const event of ["touchstart", "touchend", "touchcancel", "wheel", "keydown", "focusin", "pointerdown"])
+    scroller.addEventListener(event, hold, { passive: true });
+  scroller.addEventListener("scroll", event => {
+    // Assistive navigation and scrollbar drags can start with a bare scroll.
+    // Ignore only the scroll that this player just requested.
+    if (following !== null && Math.abs(scroller.scrollTop - following) < 1) following = null;
+    else hold(event);
+  }, { passive: true });
+  return word => {
+    if (!word || touching || performance.now() < resume || scroller.scrollHeight <= scroller.clientHeight) return;
+    const box = scroller.getBoundingClientRect(), rect = word.getBoundingClientRect();
+    if (rect.top < box.top || rect.bottom > box.bottom) {
+      const target = scroller.scrollTop + rect.top - box.top - scroller.clientHeight / 3;
+      following = Math.max(0, Math.min(target, scroller.scrollHeight - scroller.clientHeight));
+      scroller.scrollTop = following;
+    }
+  };
+}
+
+export function select(label, options) {
+  const node = el("select", "studio-btn");
+  node.setAttribute("aria-label", label);
+  for (let [value, text] of Object.entries(options)) node.add(new Option(text, value));
+  return node;
+}
+export function editor(text, label) {
+  const area = el("textarea", "paper");
+  area.value = text;
+  area.placeholder = label;
+  area.setAttribute("aria-label", label);
+  area.spellcheck = false;
+  return area;
+}
+let hostSave, noticeTimer;
+export function setHostSave(fn) {
+  hostSave = fn;
+}
+// File tools share a status message. Voice and Transcribe confirm on the button.
+function showSave(ok) {
+  if (ok && document.querySelector("main:not([hidden]) > .studio:not([hidden])")) {
+    const notice = document.getElementById("saveNotice");
+    if (notice) {
+      clearTimeout(noticeTimer);
+      notice.textContent = hostSave ? "Saved" : "Download started";
+      noticeTimer = setTimeout(() => notice.textContent = "", 2000);
+    }
+  }
+  return ok;
+}
+export function save(blob, name) {
+  // Time to first value, when a saved file is the first result after an input.
+  firstValue(undefined, "export_ready");
+  const report = outcome("export");
+  const kind = (blob?.type || "").split("/")[0];
+  const info = {
+    format: ["audio", "video", "image", "text", "application"].includes(kind) ? kind : "other",
+    bytes_mb: Math.min(1024, Math.ceil(blob.size / 1e6)),
+  };
+  if (hostSave) return hostSave(blob, name, report, info).then(showSave);
+  const start = performance.now();
+  report("requested", info);
+  const a = el("a");
+  a.download = name;
+  try {
+    a.href = URL.createObjectURL(blob);
+    document.body.append(a);
+    a.click();
+  } catch (err) {
+    // A sandboxed frame can refuse the download outright.
+    const framed = (() => { try { return self !== top; } catch { return false; } })();
+    reportError("export", framed && err?.name === "SecurityError"
+      ? { name: err.name, message: err.message, code: "download_blocked" } : err, info);
+    a.remove();
+    if (a.href) URL.revokeObjectURL(a.href);
+    throw err;
+  }
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
+  return showSave(true);
+}
+// A native chooser can return after host cancellation or a panel switch.
+// Detach that chooser and keep a fresh input for the next selection.
+export function resetPicker(input) {
+  const next = input.cloneNode();
+  next.onchange = input.onchange;
+  next.oncancel = input.oncancel;
+  input.onchange = input.oncancel = null;
+  input.replaceWith(next);
+  return next;
+}
+
+export function playFile(ctx, blob, video = false) {
+  const media = el(video ? "video" : "audio");
+  media.controls = true;
+  media.playsInline = true;
+  media.src = ctx.url(blob);
+  return media;
+}
+// Results may be ready before a slow host advertises text sharing.
+export function appendShare(ctx, bar, send) {
+  if (ctx.isStandalone()) return;
+  send.dataset.share = "";
+  send.hidden = !ctx.isConnected();
+  bar.append(send);
+}
+
+export async function copyResult(text, target = "result") {
+  const report = outcome("action_taken");
+  try {
+    await navigator.clipboard.writeText(text);
+    report("copied", {target});
+  } catch (err) {
+    report("copy_failed", {target});
+    reportError("output", err);
+    throw err;
+  }
+}
+
+export function actions(ctx, area, name) {
+  let revision = 0, timer;
+  function resetCopy() {
+    revision++;
+    clearTimeout(timer);
+    copy.textContent = "Copy";
+  }
+  const copy = button("Copy", async () => {
+    resetCopy();
+    const attempt = revision;
+    try {
+      await copyResult(area.value);
+      if (attempt !== revision) return;
+      copy.textContent = "Copied";
+    } catch {
+      if (attempt !== revision) return;
+      area.hidden = false;
+      area.select();
+      copy.textContent = "Select & copy";
+    }
+    timer = setTimeout(resetCopy, 1800);
+  });
+  const bar = line(
+    button("Save TXT", () => save(new Blob([area.value], { type: "text/plain" }), name + ".txt"), true),
+    copy,
+  );
+  const send = button("Send to chat", async () => {
+    if (send.ariaBusy === "true") return;
+    control("host.send_context", { tool: ctx.tool?.id });
+    send.ariaBusy = "true";
+    send.textContent = "Sending…";
+    const text = area.value;
+    const ok = await ctx.onSendToHost({ summary: text, structured: { text } });
+    send.ariaBusy = "false";
+    if (text !== area.value) return;
+    send.textContent = ok ? "Sent" : "Use Copy";
+  });
+  appendShare(ctx, bar, send);
+  return { bar, resetFeedback() {
+    resetCopy();
+    send.textContent = "Send to chat";
+  } };
+}
+
+// Only pass a tool path to the host, never the selected file or editor contents.
+export function browserLink(app, id) {
+  const link = el("a", "note", "tooldrawer.app/" + (directoryBuild ? "claude/" : "") + id);
+  link.href = "https://" + link.textContent;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  const toolUrl = link.href;
+  link.onclick = async event => {
+    if (!app?.getHostCapabilities()?.openLinks) return;
+    event.preventDefault();
+    // Callers that reuse this link for another address or tag it count the press themselves.
+    if (link.href === toolUrl && !link.dataset?.tdControl) control("host.open_link", { tool: id });
+    try {
+      const result = await app.openLink({ url: link.href }, { timeout: 8000 });
+      if (!result.isError) return;
+      reportError("host", { name: "Error", message: "open link refused", code: "host_refused" });
+    } catch (err) {
+      // Sandboxes can deny navigation. Leave a selectable URL.
+      reportError("host", err);
+    }
+    const address = el("span", "note", "Copy this address into your browser. " + link.href);
+    address.setAttribute("role", "status");
+    address.style.userSelect = "text";
+    link.replaceWith(address);
+  };
+  return link;
+}

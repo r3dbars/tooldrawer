@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import test from "node:test";
+import { gunzipSync } from "node:zlib";
+import { runInNewContext, Script } from "node:vm";
+import { fileURLToPath } from "node:url";
+import { minifyCss, compactHtml } from "../scripts/build-html.mjs";
+import { compactChat } from "../scripts/compact-chat.mjs";
+import { injectAppRouteMeta } from "../src/worker/pages.js";
+import { directoryIds } from "../src/edition.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("minifyCss preserves calc spacing, custom properties, strings, data URIs and selector combinators", () => {
+  const input = `
+    /* Leading comment */
+    :root {
+      --safe-top: 0px;
+      --gutter: clamp(16px, 4vw, 32px);
+      --light: color-mix(in srgb, var(--wash) 65%, white);
+    }
+    .stage :is(h1, h2) {
+      width: calc(100% - 2 * var(--gutter));
+      margin: -0.025em 0.5rem 10.5px 0px;
+      color: #ffffff;
+      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E") no-repeat center / contain;
+    }
+    .stage :focus-visible { outline: 2px solid #5421e2 !important; }
+    .studio .output > .rail + .note ~ .item { content: "a : b { c; } /* keep */"; }
+    @media screen and (max-width: 560px) {
+      @container drawer (max-height: 260px) {
+        .dr-sheet { padding: 0.5rem 1rem; }
+      }
+    }
+    @supports not (field-sizing: content) {
+      .fallback { display: block; }
+    }
+  `;
+  const out = minifyCss(input);
+  assert.ok(out.length < input.length);
+  assert.ok(!out.includes("Leading comment"));
+  assert.ok(out.includes("--safe-top:0px"), "preserves 0px in custom property");
+  assert.ok(out.includes("calc(100% - 2 * var(--gutter))"), "preserves calc() operator spacing");
+  assert.ok(out.includes("color-mix(in srgb,var(--wash) 65%,white)"), "preserves color-mix token spacing");
+  assert.ok(out.includes(".stage :is(h1,h2){"), "preserves descendant space before :is()");
+  assert.ok(out.includes(".stage :focus-visible{"), "preserves descendant space before :focus-visible");
+  assert.ok(out.includes("margin:-.025em .5rem 10.5px 0px"), "strips leading zero without touching 10.5 or 0px");
+  assert.ok(out.includes("color:#fff;"), "shortens #ffffff to #fff");
+  assert.ok(out.includes('url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E")'), "preserves data URI verbatim");
+  assert.ok(out.includes('content:"a : b { c; } /* keep */"'), "preserves quoted strings verbatim");
+  assert.ok(out.includes("outline:2px solid #5421e2!important}"), "strips space before !important and trailing ;");
+  assert.ok(out.includes(".studio .output>.rail+.note~.item{"), "compacts selector combinators");
+  assert.ok(out.includes("@media screen and (max-width:560px){"), "preserves space between and and (");
+  assert.ok(out.includes("@container drawer (max-height:260px){"), "preserves space between container name and (");
+  assert.ok(out.includes("@supports not (field-sizing:content){"), "preserves space between not and (");
+});
+
+test("compactHtml strips inter-block indentation while preserving inline spacing and placeholders", () => {
+  const input = `<!doctype html>
+<html>
+  <body>
+    <div class="author">
+      <svg></svg> ChatGPT <span>· Demo</span>
+    </div>
+    <!--TOOL_GUIDE-->
+    <p>Hello <strong>world</strong> <span>now</span></p>
+  </body>
+</html>`;
+  const out = compactHtml(input);
+  assert.ok(out.length < input.length);
+  assert.ok(out.includes("<svg></svg> ChatGPT <span>· Demo</span>"));
+  assert.ok(out.includes("<!--TOOL_GUIDE-->"));
+  assert.ok(out.includes("<strong>world</strong> <span>now</span>"));
+});
+
+test("compactChat prioritizes highest-savings strings, protects workers and escapes script tags", () => {
+  const source = [
+    '"use strict";',
+    'const $0 = "collide";',
+    'function standaloneWorker() { return "very-frequent-shared-token"; }',
+    'const arrowWorker = () => "very-frequent-shared-token";',
+    'function compactMarker() { const k = "tooldrawer-compact-v1"; return "very-frequent-shared-token" + k; }',
+    'const rare = ["rare-long-string-one", "rare-long-string-one"];',
+    'const freq = Array.from({length: 1}, () => [' +
+      Array(8).fill('"very-frequent-shared-token"').join(",") + ']);',
+    'const html = ["</script><!--tag-->", "</script><!--tag-->", "</script><!--tag-->"];',
+    'const kept = ["ui/notifications/tool-result", "ui/notifications/tool-result", "__KOKORO_JS_PATH__", "__KOKORO_JS_PATH__"];',
+    'JSON.stringify({ $0, w1: standaloneWorker.toString(), w2: arrowWorker.toString(), cm: compactMarker(), rare, freq, html, kept });',
+  ].join("\n");
+
+  const packed = compactChat(source);
+  assert.ok(packed.length < source.length);
+  assert.equal(runInNewContext(packed), runInNewContext(source));
+  assert.ok(!packed.includes("</script>"), "escapes </script> in constant pool");
+  assert.ok(!packed.includes("<!--"), "escapes <!-- in constant pool");
+  assert.ok(packed.includes('"$1"'.replace("$1", "ui/notifications/tool-result")), "keeps ui/ strings literal");
+  assert.ok(packed.includes('"__KOKORO_JS_PATH__"'), "keeps __KOKORO placeholders literal");
+  // Highest-frequency string gets the very first non-colliding 2-char ID ($1 since $0 is taken).
+  assert.ok(packed.includes('$1="very-frequent-shared-token"'), "assigns shortest ID to highest-savings string");
+  // Serialized workers must still execute standalone without outer constant pool.
+  const parsed = JSON.parse(runInNewContext(packed));
+  assert.equal(runInNewContext("(" + parsed.w1 + ")()"), "very-frequent-shared-token");
+  assert.equal(runInNewContext("(" + parsed.w2 + ")()"), "very-frequent-shared-token");
+});
+
+test("compactChat handles string literal at offset 0 without undefined boundary bug", () => {
+  const source = '["repeated-boundary-literal","repeated-boundary-literal","repeated-boundary-literal"].join(",")';
+  const packed = compactChat(source);
+  assert.equal(runInNewContext(packed), runInNewContext(source));
+});
+
+const generatedPath = path.join(root, "src/worker/html.generated.js");
+test("generated bundle exports preserve all invariants, budgets, hashes and syntax", { skip: !fs.existsSync(generatedPath) }, async () => {
+  const gen = await import("../src/worker/html.generated.js");
+  const required = [
+    "APP_BUILD", "ENGINE_PATH", "DIRECTORY_HTML", "DIRECTORY_HASH", "CHUNKS",
+    "GUIDE_JS", "GUIDE_VERSION", "STORY_HTML", "HOME_CSS", "HOME_VERSION",
+    "CLIENT_JS", "TOOLS_JS", "JS_VERSION", "TOOLS_CSS", "CSS_VERSION",
+    "UI_HASH", "UI_HTML", "STANDALONE_HTML",
+  ];
+  for (const key of required) {
+    assert.ok(Object.hasOwn(gen, key), `missing export ${key}`);
+  }
+
+  const sha = (s, len) => crypto.createHash("sha256").update(s).digest("hex").slice(0, len);
+  assert.equal(gen.UI_HASH, sha(gen.UI_HTML, 8));
+  assert.equal(gen.DIRECTORY_HASH, sha(gen.DIRECTORY_HTML, 8));
+  assert.equal(gen.CSS_VERSION, sha(gen.TOOLS_CSS, 12));
+  assert.equal(gen.JS_VERSION, sha(gen.TOOLS_JS, 12));
+  assert.equal(gen.GUIDE_VERSION, sha(gen.GUIDE_JS, 12));
+  assert.equal(gen.HOME_VERSION, sha(gen.HOME_CSS + gen.CLIENT_JS, 12));
+
+  // Self-contained chat documents stay well under host budget with valid compressed CSS and inline JS.
+  for (const [name, html] of [["UI_HTML", gen.UI_HTML], ["DIRECTORY_HTML", gen.DIRECTORY_HTML]]) {
+    // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
+    assert.ok(Buffer.byteLength(html) < 540_000, `${name} exceeds 540 KB budget`);
+    assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
+    const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
+    assert.ok(b64, `${name} missing compressed CSS payload`);
+    const cssText = gunzipSync(Buffer.from(b64, "base64")).toString("utf8");
+    assert.ok(cssText.includes(".studio") && cssText.includes(".transport"), `${name} decompressed CSS incomplete`);
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+    assert.equal(scripts.length, 2, `${name} should have style loader + inline app script`);
+    // embedded.js reads globalThis.toolDrawerStyles. A top-level const would not
+    // be visible there, so the panel would report its unstyled 0 px height first.
+    assert.match(scripts[0], /^globalThis\.toolDrawerStyles=/, `${name} style loader must publish its promise`);
+    for (const s of scripts) new Script(s);
+  }
+
+  // Focused directory build excludes non-directory Kokoro voice manifest while keeping all directoryIds.
+  if (!directoryIds.includes("voice")) {
+    assert.ok(!gen.DIRECTORY_HTML.includes("voices/af_heart.bin"), "DIRECTORY_HTML should omit unused Kokoro manifest entries");
+    assert.ok(gen.DIRECTORY_HTML.length < gen.UI_HTML.length - 50_000, "DIRECTORY_HTML should prune non-directory tools");
+  }
+
+  // Worker chunks carry only their needed model entries.
+  const engineChunk = gen.CHUNKS[gen.ENGINE_PATH];
+  assert.ok(engineChunk && engineChunk.includes("Kokoro-82M-v1.0-ONNX"));
+  assert.ok(!engineChunk.includes("whisper-tiny.en"), "voice-engine should not bundle Whisper manifest");
+  const localKey = Object.keys(gen.CHUNKS).find(k => k.startsWith("/kokoro-local-"));
+  assert.ok(localKey, "missing kokoro-local chunk");
+  const localChunk = gen.CHUNKS[localKey];
+  new Script(localChunk);
+  assert.ok(localChunk.includes("voices/af_heart.bin") && localChunk.includes("onnx/model_quantized.onnx"));
+  assert.ok(!localChunk.includes("whisper-tiny.en"), "kokoro-local should not bundle Whisper manifest");
+  assert.ok(!localChunk.includes("moonshine-tiny-ONNX"), "kokoro-local should not bundle Moonshine manifest");
+
+  // Standalone HTML preserves all injectAppRouteMeta hooks.
+  for (const route of ["/voice", "/transcribe"]) {
+    const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
+    assert.ok(page.includes('<body class="standalone">'));
+    assert.ok(page.includes('id="tool-guide"'));
+    assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
+  }
+});
+
+test("chat data key interning preserves literal semantics and standalone workers", () => {
+  const source = [
+    'const frequentProperty = 42;',
+    'function worker() { return {frequentProperty: 5}; }',
+    'const items = [' + Array(15).fill('{frequentProperty: 1}').join(",") + '];',
+    'const obj = {__proto__: null, frequentProperty, get getterProperty(){return 1}, methodProperty(){return 2}};',
+    'const { frequentProperty: value } = obj;',
+    'JSON.stringify([value, Object.getPrototypeOf(obj), obj.getterProperty, obj.methodProperty(), items, worker.toString()]);',
+  ].join("\n");
+  const packed = compactChat(source, { dataKeys: true });
+  assert.ok(packed.length < source.length);
+  assert.equal(runInNewContext(packed), runInNewContext(source));
+});

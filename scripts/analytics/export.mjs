@@ -1,0 +1,165 @@
+// Generate a narrow HogQL projection. Exclude free-form properties and person data.
+// Fetch one more row than the scorer accepts so a full window can't be silently cut.
+import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
+import { MAX_EVENTS } from "./handoffs.mjs";
+import { eventSchema } from "../../src/worker/observability.js";
+import { isDiagnostic } from "./diagnostic-events.mjs";
+
+const keys = [
+  "release", "audit_release", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
+  "session_evidence", "route", "outcome", "top_match", "batch", "intent", "intent_source", "missing_capability",
+  "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
+  "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
+  "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
+  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
+  ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
+];
+
+export function exportQuery(previous = false) {
+  // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
+  // td_control is high volume, so they would only use up the bounded export.
+  const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
+    .filter(name => !isDiagnostic(name));
+  return [
+    "SELECT uuid, timestamp, distinct_id, event,",
+    keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    "FROM events",
+    "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
+    "  AND properties.release != 'local' AND properties.audit_release IS NULL",
+    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
+    "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+    "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),
+  ].join("\n");
+}
+
+const NUM_RE = /^\d+(?:\.0+)?$/;
+const BOOL_RE = /^(true|false)$/i;
+const CRLF_RE = /\r?\n/;
+const KEY_COUNT = keys.length;
+const KEY_KINDS = new Uint8Array(KEY_COUNT);
+const KEY_KIND_MAP = Object.create(null);
+const KEY_INDEX_MAP = Object.create(null);
+for (let i = 0; i < KEY_COUNT; i++) {
+  const k = keys[i];
+  const kind = Object.hasOwn(eventSchema.numeric, k) ? 1
+    : (eventSchema.binary.has(k) || k === "batch" || k === "$mcp_is_error") ? 2 : 0;
+  KEY_KINDS[i] = kind;
+  KEY_KIND_MAP[k] = kind;
+  KEY_INDEX_MAP[k] = i;
+}
+const scratchIdx = new Int32Array(KEY_COUNT);
+const scratchVal = new Array(KEY_COUNT);
+
+function coerceString(value, kind) {
+  if (kind === 1) {
+    const c = value.charCodeAt(0);
+    if (c >= 48 && c <= 57 && NUM_RE.test(value)) return Number(value);
+  } else if (kind === 2) {
+    if (value === "true" || value === "True" || value === "TRUE") return true;
+    if (value === "false" || value === "False" || value === "FALSE") return false;
+    const len = value.length;
+    if ((len === 4 || len === 5) && BOOL_RE.test(value)) {
+      const c = value.charCodeAt(0);
+      return c === 116 || c === 84;
+    }
+  }
+  return value;
+}
+
+// The PostHog connector can return pipe-delimited rows after taxonomy warnings.
+// This parser accepts only our fixed projection, which contains no free text.
+export const columns = ["uuid", "timestamp", "distinct_id", "event", ...keys];
+const DEFAULT_HEADER = columns.join("|");
+const DEFAULT_NULL_ROW = Object.fromEntries(columns.map(k => [k, null]));
+
+export function connectorRows(text, projection = columns) {
+  const lines = text.trimEnd().split(CRLF_RE);
+  const isDefault = projection === columns;
+  const header = isDefault ? DEFAULT_HEADER : projection.join("|");
+  const start = lines.indexOf(header);
+  const rowCount = lines.length - start - 1;
+  if (start < 0 || rowCount > MAX_EVENTS) throw Error("Invalid connector export");
+  const projLen = projection.length;
+  const tpl = isDefault ? DEFAULT_NULL_ROW : Object.fromEntries(projection.map(k => [k, null]));
+  const out = new Array(rowCount);
+  for (let r = start + 1, o = 0; r < lines.length; r++, o++) {
+    const line = lines[r];
+    const obj = { ...tpl };
+    let pos = 0, col = 0;
+    while (true) {
+      const next = line.indexOf("|", pos);
+      const end = next < 0 ? line.length : next;
+      if (col >= projLen) throw Error("Incomplete connector export");
+      if (!(end - pos === 6 && line.charCodeAt(pos) === 40 && line.charCodeAt(pos + 1) === 110 &&
+            line.charCodeAt(pos + 2) === 117 && line.charCodeAt(pos + 3) === 108 &&
+            line.charCodeAt(pos + 4) === 108 && line.charCodeAt(pos + 5) === 41)) {
+        obj[projection[col]] = line.slice(pos, end);
+      }
+      col++;
+      if (next < 0) break;
+      pos = next + 1;
+    }
+    if (col !== projLen) throw Error("Incomplete connector export");
+    out[o] = obj;
+  }
+  return out;
+}
+
+export function normalizeProperties(properties) {
+  let n = 0;
+  let last = -1;
+  let sorted = true;
+  for (const key in properties) {
+    const idx = KEY_INDEX_MAP[key];
+    if (idx === undefined) continue;
+    let value = properties[key];
+    if (value == null) continue;
+    if (typeof value === "string") {
+      const kind = KEY_KINDS[idx];
+      if (kind !== 0) value = coerceString(value, kind);
+    }
+    if (idx < last) sorted = false;
+    last = idx;
+    scratchIdx[n] = idx;
+    scratchVal[n] = value;
+    n++;
+  }
+  if (!sorted) {
+    for (let i = 1; i < n; i++) {
+      const k = scratchIdx[i], v = scratchVal[i];
+      let j = i - 1;
+      while (j >= 0 && scratchIdx[j] > k) {
+        scratchIdx[j + 1] = scratchIdx[j];
+        scratchVal[j + 1] = scratchVal[j];
+        j--;
+      }
+      scratchIdx[j + 1] = k;
+      scratchVal[j + 1] = v;
+    }
+  }
+  const out = {};
+  for (let i = 0; i < n; i++) {
+    out[keys[scratchIdx[i]]] = scratchVal[i];
+    scratchVal[i] = null;
+  }
+  if (!out.$mcp_session_id && properties.$session_id) out.$mcp_session_id = properties.$session_id;
+  return out;
+}
+
+// Fast property normalizer for internal consumers that do not depend on key order.
+export function normalizePropertiesFast(properties) {
+  const out = {};
+  for (const key in properties) {
+    const kind = KEY_KIND_MAP[key];
+    if (kind === undefined) continue;
+    let value = properties[key];
+    if (value == null) continue;
+    if (typeof value === "string" && kind !== 0) value = coerceString(value, kind);
+    out[key] = value;
+  }
+  if (!out.$mcp_session_id && properties.$session_id) out.$mcp_session_id = properties.$session_id;
+  return out;
+}
+
+export { KEY_KIND_MAP, coerceString };

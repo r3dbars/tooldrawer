@@ -1,0 +1,33 @@
+/* Size the initial against the cap height of the rest of the name. */
+.atelier-name {
+  --pull: #f3c443;
+  font: 670 21px/1 Inter, InterLocal, system-ui, sans-serif;
+  letter-spacing: -.058em;
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  isolation: isolate;
+}
+@media (prefers-color-scheme: dark) {
+  .atelier-name { --pull: #ac7700; }
+}
+.atelier-name > svg {
+  width: .73em;
+  height: .73em;
+  margin-right: -.155em;
+  flex: none;
+  z-index: 1;
+  pointer-events: none;
+}
+.atelier-name > span { display: block; }
+
+nav a[aria-label="ToolDrawer home"] {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+}
+nav a[aria-label="ToolDrawer home"] .atelier-name > svg { width: .73em; height: .73em }
+@media (max-width:380px) { nav .atelier-name { font-size:18px } }

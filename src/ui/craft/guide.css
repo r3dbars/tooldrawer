@@ -1,0 +1,29 @@
+/* Standalone guide: neutral links, steady headings, calm disclosures. */
+:where(body.standalone) #tool-guide a:not(nav a) {
+  color: var(--td-ink);
+  text-decoration-color: var(--td-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+:where(body.standalone) #tool-guide :is(h2, h3) {
+  text-wrap: balance;
+  scroll-margin-top: 16px;
+}
+@media (hover: hover) {
+  :where(body.standalone) #tool-guide a:not(nav a):hover {
+    text-decoration-color: var(--td-gold);
+  }
+  :where(body.standalone) #tool-guide details:not([hidden]) > summary:hover::before {
+    border-color: var(--td-gold);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) #tool-guide a:not(nav a) {
+    transition: text-decoration-color var(--td-fast) var(--td-ease);
+  }
+  :where(body.standalone) #tool-guide details:not([hidden]) > summary::before {
+    transition:
+      transform var(--td-fast) var(--td-ease),
+      border-color var(--td-fast) var(--td-ease);
+  }
+}

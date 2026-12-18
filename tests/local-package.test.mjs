@@ -1,0 +1,265 @@
+// Fast checks for the package verifier's helpers (scripts/verify-local-package.mjs).
+// No network and no model downloads; the verifier itself runs in CI
+// (.github/workflows/local-package.yml).
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import {
+  classifyPrepareProbe,
+  coverageProblems,
+  encodeWav16,
+  evaluateBudget,
+  parseWav,
+  readTarGz,
+  syntheticVoice,
+  tarballProblems,
+  versionProblems,
+} from "./local-package/checks.mjs";
+import { FIXTURES, REQUIRED_TOOLS } from "./local-package/fixtures.mjs";
+import { StdioMcpClient } from "./local-package/stdio-client.mjs";
+
+const PRELOAD = fileURLToPath(new URL("./local-package/no-network.mjs", import.meta.url));
+
+function tarGz(files) {
+  const blocks = [];
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content);
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100, "utf8");
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+    header.write("00000000000\0", 136);
+    header.write("        ", 148);
+    header.write("0", 156);
+    header.write("ustar\0" + "00", 257);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    blocks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+const GOOD_PACKAGE = {
+  "package/package.json": JSON.stringify({
+    name: "tooldrawer",
+    version: "1.2.3",
+    bin: { tooldrawer: "bin/tooldrawer.mjs" },
+    exports: { ".": "./src/index.mjs" },
+  }),
+  "package/bin/tooldrawer.mjs": '#!/usr/bin/env node\nimport "../src/index.mjs";\n',
+  "package/src/index.mjs": 'export * from "./tools/a.mjs";\nexport const later = () => import("./tools/a.mjs");\n',
+  "package/src/tools/a.mjs": "export const a = 1;\n",
+  "package/src/shared/model-files.json": "{}",
+  "package/README.md": "# tooldrawer\n",
+  "package/LICENSE": "MIT\n",
+};
+
+describe("tarball checks", () => {
+  it("reads a packed tarball and accepts a well-formed package", () => {
+    const entries = readTarGz(tarGz(GOOD_PACKAGE));
+    assert.deepEqual(entries.map((entry) => entry.path).sort(), Object.keys(GOOD_PACKAGE).sort());
+    assert.deepEqual(tarballProblems(entries), []);
+  });
+
+  it("flags tests, secrets, weights, missing imports and a broken bin", () => {
+    const entries = readTarGz(tarGz({
+      ...GOOD_PACKAGE,
+      "package/bin/tooldrawer.mjs": "console.log(1)\n",
+      "package/src/index.mjs": 'import "./gone.mjs";\n',
+      "package/test/cli.test.mjs": "",
+      "package/.env": "TOKEN=x",
+      "package/model.onnx": "x",
+    }));
+    const problems = tarballProblems(entries).join("\n");
+    assert.match(problems, /lacks a "#!\/usr\/bin\/env node"/);
+    assert.match(problems, /imports \.\/gone\.mjs/);
+    assert.match(problems, /test\/cli\.test\.mjs looks like test files/);
+    assert.match(problems, /\.env looks like secrets/);
+    assert.match(problems, /model\.onnx looks like model weights/);
+  });
+
+  it("flags oversized files and missing exports targets", () => {
+    const pkg = JSON.parse(GOOD_PACKAGE["package/package.json"]);
+    const entries = readTarGz(tarGz({
+      ...GOOD_PACKAGE,
+      "package/package.json": JSON.stringify({ ...pkg, exports: { ".": "./src/index.mjs", "./mcp": "./src/mcp.mjs" } }),
+      "package/src/big.js": "x".repeat(2048),
+    }));
+    const problems = tarballProblems(entries, { maxFileBytes: 1024 }).join("\n");
+    assert.match(problems, /exports target \.\/src\/mcp\.mjs is missing/);
+    assert.match(problems, /src\/big\.js is 2048 bytes/);
+  });
+});
+
+describe("version checks", () => {
+  it("passes when every version agrees", () => {
+    const serverJson = { version: "1.2.3", packages: [{ registryType: "npm", identifier: "tooldrawer", version: "1.2.3" }] };
+    assert.deepEqual(versionProblems({ packageVersion: "1.2.3", rootVersion: "1.2.3", serverJson }), []);
+  });
+
+  it("names each mismatch", () => {
+    const serverJson = { version: "1.2.4", packages: [{ registryType: "npm", identifier: "tooldrawer", version: "1.2.2" }] };
+    const problems = versionProblems({ packageVersion: "1.2.3", rootVersion: "1.2.0", serverJson });
+    assert.equal(problems.length, 3);
+  });
+});
+
+describe("tool coverage", () => {
+  it(`the catalog keeps the ${REQUIRED_TOOLS.length} required tools and every tool has a fixture`, () => {
+    assert.deepEqual(coverageProblems(LOCAL_TOOLS, FIXTURES, REQUIRED_TOOLS), []);
+  });
+
+  it("asks for a fixture when a tool is added", () => {
+    const added = [...LOCAL_TOOLS, { cliName: "new-tool", mcpName: "new_tool" }];
+    assert.match(coverageProblems(added, FIXTURES, REQUIRED_TOOLS).join("\n"), /new-tool \(new_tool\) has no fixture/);
+  });
+
+  it("fails when a required tool disappears", () => {
+    const without = LOCAL_TOOLS.filter((tool) => tool.mcpName !== "speak");
+    assert.match(coverageProblems(without, FIXTURES, REQUIRED_TOOLS).join("\n"), /Required tool speak is missing/);
+  });
+
+  it("classifies offline prepare probes", () => {
+    assert.equal(classifyPrepareProbe(0, { ok: true }).kind, "bundled");
+    assert.equal(classifyPrepareProbe(2, { ok: false, error: { code: "invalid_input" } }).kind, "not-preparable");
+    assert.equal(classifyPrepareProbe(3, { ok: false, error: { code: "network_error" } }).kind, "download");
+    assert.equal(classifyPrepareProbe(1, { ok: false, error: { code: "runtime_error" } }).kind, "unexpected");
+  });
+});
+
+describe("budgets and audio helpers", () => {
+  it("scales budgets, shares them across labels and ignores unknown keys", () => {
+    assert.deepEqual(evaluateBudget("cli.version", 900, { budgets: { "cli.version": 750 }, scale: 1 }).ok, false);
+    assert.deepEqual(evaluateBudget("cli.version", 900, { budgets: { "cli.version": 750 }, scale: 1.5 }).ok, true);
+    assert.equal(evaluateBudget("warm:speak", 10, { budgets: { warm: 5 } }).budget, 5);
+    assert.equal(evaluateBudget("speak.rtf", 2.5, { budgets: { "speak.rtf": 2 }, scale: 1.5 }).budget, 3);
+    assert.equal(evaluateBudget("unknown.key", 1e9).ok, true);
+  });
+
+  it("round-trips a WAV", () => {
+    const samples = syntheticVoice(16000, 0.5);
+    const wav = parseWav(encodeWav16(samples, 16000));
+    assert.equal(wav.sampleRate, 16000);
+    assert.equal(wav.sampleCount, samples.length);
+    assert.ok(wav.rms > 0.05);
+  });
+});
+
+function runNode(args, env) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, args, { env: { ...process.env, ...env } }, (error, stdout, stderr) =>
+      resolve({ code: error?.code ?? 0, stdout, stderr }));
+  });
+}
+
+describe("network guard preload", () => {
+  let dir;
+  let server;
+  let port;
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), "td-net-guard-"));
+    server = createServer((req, res) => res.end("ok"));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = server.address().port;
+  });
+  after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const probe = (port) => `
+    import http from "node:http";
+    import { Worker } from "node:worker_threads";
+    const out = {};
+    out.fetch = await fetch("http://127.0.0.1:${port}/").then((r) => r.text(), (e) => "blocked");
+    out.http = await new Promise((resolve) => http.get("http://127.0.0.1:${port}/", (r) => { r.resume(); r.on("end", () => resolve("ok")); }).on("error", () => resolve("blocked")));
+    out.worker = await new Promise((resolve) => {
+      const w = new Worker("fetch('http://127.0.0.1:${port}/').then(r => r.text(), () => 'blocked').then(async (v) => (await import('node:worker_threads')).parentPort.postMessage(v))", { eval: true });
+      w.once("message", (v) => { resolve(v); w.terminate(); });
+    });
+    console.log(JSON.stringify(out));
+  `;
+
+  it("blocks fetch, sockets and worker threads, and logs each attempt", async () => {
+    const log = path.join(dir, "block.jsonl");
+    const { stdout, stderr } = await runNode(["--input-type=module", "-e", probe(port)], {
+      NODE_OPTIONS: `--import=${pathToFileURL(PRELOAD).href}`,
+      TD_VERIFY_NET_LOG: log,
+      TD_VERIFY_NET_MODE: "block",
+    });
+    assert.ok(stdout.trim(), stderr);
+    assert.deepEqual(JSON.parse(stdout), { fetch: "blocked", http: "blocked", worker: "blocked" }, stderr);
+    const kinds = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line).kind);
+    assert.ok(kinds.filter((kind) => kind === "fetch").length >= 2, `log: ${kinds}`);
+    assert.ok(kinds.includes("socket"), `log: ${kinds}`);
+  });
+
+  it("observe mode lets connections through and records them", async () => {
+    const log = path.join(dir, "observe.jsonl");
+    const { stdout, stderr } = await runNode(["--input-type=module", "-e", probe(port)], {
+      NODE_OPTIONS: `--import=${pathToFileURL(PRELOAD).href}`,
+      TD_VERIFY_NET_LOG: log,
+      TD_VERIFY_NET_MODE: "observe",
+    });
+    assert.ok(stdout.trim(), stderr);
+    assert.deepEqual(JSON.parse(stdout), { fetch: "ok", http: "ok", worker: "ok" }, stderr);
+    const entries = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.ok(entries.every((entry) => entry.mode === "observe"));
+    assert.ok(entries.some((entry) => entry.target.includes(`127.0.0.1:${port}`)));
+  });
+});
+
+describe("stdio MCP client", () => {
+  let dir;
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), "td-stdio-client-"));
+  });
+  after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("initializes, calls a tool, records stdout noise and closes on stdin end", async () => {
+    const server = path.join(dir, "server.mjs");
+    await writeFile(server, `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+      rl.on("line", (line) => {
+        const m = JSON.parse(line);
+        if (m.method === "initialize") {
+          process.stdout.write("debug: not json\\n");
+          send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0.0.1" } } });
+          send({ jsonrpc: "2.0", id: 99, method: "roots/list" });
+        } else if (m.method === "tools/list") {
+          send({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } });
+        } else if (m.method === "tools/call") {
+          send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: m.params.arguments.say }] } });
+        } else if (m.id === 99) {
+          send({ jsonrpc: "2.0", method: "notifications/message", params: { declined: m.error?.code } });
+        }
+      });
+      rl.on("close", () => process.exit(0));
+    `);
+    const client = new StdioMcpClient({ command: process.execPath, args: [server] }).start();
+    const init = await client.initialize();
+    assert.equal(init.serverInfo.name, "fake");
+    assert.deepEqual((await client.listTools()).map((tool) => tool.name), ["echo"]);
+    const reply = await client.callTool("echo", { say: "hello" });
+    assert.equal(reply.content[0].text, "hello");
+    assert.deepEqual(client.stdoutNoise, ["debug: not json"]);
+    const exit = await client.close();
+    assert.equal(exit.code, 0);
+    assert.equal(exit.forced, false);
+  });
+});

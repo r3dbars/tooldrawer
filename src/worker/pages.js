@@ -1,0 +1,836 @@
+import { pageData, renderGuide } from "../guides.js";
+import { HOSTED_MCP_URL, CLI_COMMANDS, SETUP, listed } from "../connectors.js";
+import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
+import { websiteApps } from "../website.js";
+import { BRAND, TOOLS_CATALOG } from "./catalog.js";
+import * as build from "./html.generated.js";
+
+const EM_DASH = /\u2014/g;
+const ESC_TEST = /[\u2014&<>"']/;
+const ESC_ALL = /[\u2014&<>"']/g;
+const ESC_MAP = {
+  "\u2014": " - ",
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+function clean(value) {
+  return String(value ?? "").replace(EM_DASH, " - ");
+}
+
+function escapeHtml(value) {
+  const s = String(value ?? "");
+  return ESC_TEST.test(s) ? s.replace(ESC_ALL, (c) => ESC_MAP[c]) : s;
+}
+
+const ORIGIN_SPECIAL_RE = /[\u2014&<>"'\\\u0000-\u001f\ud800-\udfff]/;
+const JSON_ESC_TEST = /[\\"<\u0000-\u001f\ud800-\udfff]/;
+function jsonEscapeFragment(str) {
+  return JSON_ESC_TEST.test(str) ? JSON.stringify(str).slice(1, -1).replaceAll("<", "\\u003c") : str;
+}
+
+const BRAND_NAME = typeof BRAND?.name === "string" && BRAND.name ? clean(BRAND.name) : "ToolDrawer";
+const BRAND_SLOGAN =
+  typeof BRAND?.slogan === "string" && BRAND.slogan
+    ? clean(BRAND.slogan)
+    : "Your AI is the brain. ToolDrawer is the hands.";
+const ESC_BRAND_NAME = escapeHtml(BRAND_NAME);
+const ESC_BRAND_SLOGAN = escapeHtml(BRAND_SLOGAN);
+const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
+
+// Precompute catalog partitions and path lookup once at module load.
+const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
+const LIVE_TOOLS = [];
+const UPCOMING_TOOLS = [];
+const LIVE_BY_PATH = new Map();
+for (let i = 0; i < CATALOG.length; i++) {
+  const tool = CATALOG[i];
+  if (tool.status === "live") {
+    LIVE_TOOLS.push(tool);
+    if (!LIVE_BY_PATH.has(tool.path)) LIVE_BY_PATH.set(tool.path, tool);
+  } else if (tool.status === "soon") {
+    UPCOMING_TOOLS.push(tool);
+  }
+}
+
+const ORIGIN_TOKEN = "__TOOLDRAWER_ORIGIN__";
+const HEAD_RE = /<title>.*?<\/title>\s*<meta name="description"[^>]*>/;
+const ICON_RE = /<link rel="icon"[^>]*>/;
+const BEFORE_HEAD_CONFLICT_RE =
+  /<link rel="icon"|<body>|id="topbar" aria-label="ToolDrawer" hidden|class="intro" id="intro" hidden|<h1><\/h1>|<p><\/p>|aria-label="Switch tool\. Text to Speech is open\."|<span class="sw-name" id="toolSwitchName">Text to Speech<\/span>|<!--TOOL_GUIDE-->/;
+
+const toolRouteMetaCache = Object.create(null);
+
+function getToolRouteMeta(tool) {
+  let meta = toolRouteMetaCache[tool.id];
+  if (meta) return meta;
+  const { title, description, schema } = pageData(tool.id, ORIGIN_TOKEN);
+  const escTitle = escapeHtml(title);
+  const escDesc = escapeHtml(description);
+  const escName = escapeHtml(websiteApps[tool.id] || tool.name);
+  const escTagline = escapeHtml(tool.tagline);
+  const escPath = escapeHtml("/" + tool.id);
+  const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
+  const [j0, j1, j2, j3, j4] = JSON.stringify(schema).replaceAll("<", "\\u003c").split(ORIGIN_TOKEN);
+  const kind = tool.id === "voice" ? "voice" : (tool.id === "transcribe" || tool.id === "youtube") ? "transcribe" : "studio";
+  const chunkMap = build.SITE_TOOL_CHUNKS;
+  const preloads = chunkMap
+    ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
+    : "";
+  meta = {
+    h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
+    h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
+    h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
+    h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">${j0}`,
+    j1,
+    j2,
+    j3,
+    h5: `${j4}</script>\n<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`,
+    preloads,
+    h1Tag: `<h1>${escName}</h1>`,
+    pTag: `<p>${escTagline}</p>`,
+    switchAria: `aria-label="Switch tool. ${escName} is open."`,
+    switchName: `<span class="sw-name" id="toolSwitchName">${escName}</span>`,
+    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
+      <section id="tool-guide" data-tool="${tool.id}">
+      ${renderGuide(tool.id)}</section>`,
+  };
+  toolRouteMetaCache[tool.id] = meta;
+  return meta;
+}
+
+function buildToolHead(meta, escOrigin, jsonOrigin) {
+  return (
+    meta.h0 +
+    escOrigin +
+    meta.h1 +
+    escOrigin +
+    meta.h2 +
+    escOrigin +
+    meta.h3 +
+    escOrigin +
+    meta.h4 +
+    jsonOrigin +
+    meta.j1 +
+    jsonOrigin +
+    meta.j2 +
+    jsonOrigin +
+    meta.j3 +
+    jsonOrigin +
+    meta.h5
+  );
+}
+
+const TEMPLATE_CACHE_HALF = 4;
+const ROUTE_ORIGIN_HALF = 4;
+let tplCurr = new Map();
+let tplPrev = new Map();
+let lastTemplateHtml;
+let lastTemplate;
+
+const BODY_OPEN = "<body>";
+const BODY_STANDALONE = '<body class="standalone">';
+const TOPBAR_HIDDEN = 'id="topbar" aria-label="ToolDrawer" hidden';
+const TOPBAR_SHOWN = 'id="topbar" aria-label="ToolDrawer"';
+const INTRO_HIDDEN = 'class="intro" id="intro" hidden';
+const INTRO_SHOWN = 'class="intro" id="intro"';
+const ICON_PREFIX = '<link rel="icon"';
+const SWITCH_ARIA_DEFAULT = 'aria-label="Switch tool. Text to Speech is open."';
+const SWITCH_NAME_DEFAULT = '<span class="sw-name" id="toolSwitchName">Text to Speech</span>';
+
+function splitSwitchSlots(s3) {
+  const iAria = s3.indexOf(SWITCH_ARIA_DEFAULT);
+  const iName =
+    iAria !== -1
+      ? s3.indexOf(SWITCH_NAME_DEFAULT, iAria + SWITCH_ARIA_DEFAULT.length)
+      : s3.indexOf(SWITCH_NAME_DEFAULT);
+  if (iAria !== -1 && iName !== -1) {
+    return {
+      s3a: s3.slice(0, iAria),
+      s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length, iName),
+      s3c: s3.slice(iName + SWITCH_NAME_DEFAULT.length),
+      switchMode: 3,
+    };
+  }
+  if (iAria !== -1) {
+    return { s3a: s3.slice(0, iAria), s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length), s3c: "", switchMode: 1 };
+  }
+  if (iName !== -1) {
+    return { s3a: s3.slice(0, iName), s3b: s3.slice(iName + SWITCH_NAME_DEFAULT.length), s3c: "", switchMode: 2 };
+  }
+  return { s3a: s3, s3b: "", s3c: "", switchMode: 0 };
+}
+
+function compileAppTemplate(html) {
+  const mHead = HEAD_RE.exec(html);
+  if (mHead) {
+    const beforeHead = html.slice(0, mHead.index);
+    if (!BEFORE_HEAD_CONFLICT_RE.test(beforeHead)) {
+      const afterHead = html.slice(mHead.index + mHead[0].length);
+      const iIcon = afterHead.indexOf(ICON_PREFIX);
+      const iIconEnd = iIcon !== -1 ? afterHead.indexOf(">", iIcon + ICON_PREFIX.length) : -1;
+      const iBody = iIconEnd !== -1 ? afterHead.indexOf(BODY_OPEN, iIconEnd + 1) : -1;
+      const iTopbar = iBody !== -1 ? afterHead.indexOf(TOPBAR_HIDDEN, iBody + BODY_OPEN.length) : -1;
+      const iIntro = iTopbar !== -1 ? afterHead.indexOf(INTRO_HIDDEN, iTopbar + TOPBAR_HIDDEN.length) : -1;
+      const iH1 = iIntro !== -1 ? afterHead.indexOf("<h1></h1>", iIntro + INTRO_HIDDEN.length) : -1;
+      if (iH1 !== -1) {
+        const iP = afterHead.indexOf("<p></p>", iH1 + 9);
+        if (iP !== -1) {
+          const iGuide = afterHead.indexOf("<!--TOOL_GUIDE-->", iP + 7);
+          if (iGuide !== -1) {
+            const s1Full =
+              afterHead.slice(0, iIcon) +
+              iconLinks +
+              afterHead.slice(iIconEnd + 1, iBody) +
+              BODY_STANDALONE +
+              afterHead.slice(iBody + BODY_OPEN.length, iTopbar) +
+              TOPBAR_SHOWN +
+              afterHead.slice(iTopbar + TOPBAR_HIDDEN.length, iIntro) +
+              INTRO_SHOWN +
+              afterHead.slice(iIntro + INTRO_HIDDEN.length, iH1);
+            const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
+            const s3Parts = splitSwitchSlots(afterHead.slice(iP + 7, iGuide));
+            return {
+              fast: true,
+              s0: beforeHead,
+              s1a: iPreload !== -1 ? s1Full.slice(0, iPreload) : s1Full,
+              s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
+              hasPreload: iPreload !== -1,
+              s2: afterHead.slice(iH1 + 9, iP),
+              ...s3Parts,
+              s4: afterHead.slice(iGuide + 17),
+              tails: Object.create(null),
+              curr: null,
+              prev: null,
+              lastOrigin: undefined,
+              lastOriginMap: null,
+            };
+          }
+        }
+      }
+      const staticAfterHead = afterHead
+        .replace(ICON_RE, iconLinks)
+        .replace(BODY_OPEN, BODY_STANDALONE)
+        .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
+        .replace(INTRO_HIDDEN, INTRO_SHOWN);
+      const fH1 = staticAfterHead.indexOf("<h1></h1>");
+      if (fH1 !== -1) {
+        const fP = staticAfterHead.indexOf("<p></p>", fH1 + 9);
+        if (fP !== -1) {
+          const fGuide = staticAfterHead.indexOf("<!--TOOL_GUIDE-->", fP + 7);
+          if (fGuide !== -1) {
+            const s1Full = staticAfterHead.slice(0, fH1);
+            const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
+            const s3Parts = splitSwitchSlots(staticAfterHead.slice(fP + 7, fGuide));
+            return {
+              fast: true,
+              s0: beforeHead,
+              s1a: iPreload !== -1 ? s1Full.slice(0, iPreload) : s1Full,
+              s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
+              hasPreload: iPreload !== -1,
+              s2: staticAfterHead.slice(fH1 + 9, fP),
+              ...s3Parts,
+              s4: staticAfterHead.slice(fGuide + 17),
+              tails: Object.create(null),
+              curr: null,
+              prev: null,
+              lastOrigin: undefined,
+              lastOriginMap: null,
+            };
+          }
+        }
+      }
+    }
+  }
+  return {
+    fast: false,
+    raw: html,
+    curr: null,
+    prev: null,
+    lastOrigin: undefined,
+    lastOriginMap: null,
+  };
+}
+
+function storeTemplate(html, tpl) {
+  if (tplCurr.size >= TEMPLATE_CACHE_HALF) {
+    tplPrev = tplCurr;
+    tplCurr = new Map();
+  }
+  tplCurr.set(html, tpl);
+}
+
+function getAppTemplate(html) {
+  if (html === lastTemplateHtml) return lastTemplate;
+  let tpl = tplCurr.get(html);
+  if (tpl === undefined) {
+    tpl = tplPrev.get(html);
+    if (tpl !== undefined) {
+      storeTemplate(html, tpl);
+    } else {
+      tpl = compileAppTemplate(html);
+      storeTemplate(html, tpl);
+    }
+  }
+  lastTemplateHtml = html;
+  lastTemplate = tpl;
+  return tpl;
+}
+
+function getOriginRouteMap(tpl, origin) {
+  if (origin === tpl.lastOrigin) return tpl.lastOriginMap;
+  let curr = tpl.curr;
+  let originMap;
+  if (curr === null) {
+    if (tpl.lastOrigin !== undefined) {
+      curr = new Map();
+      curr.set(tpl.lastOrigin, tpl.lastOriginMap);
+      tpl.curr = curr;
+      originMap = Object.create(null);
+      curr.set(origin, originMap);
+    } else {
+      originMap = Object.create(null);
+    }
+  } else {
+    originMap = curr.get(origin);
+    if (originMap === undefined) {
+      originMap = tpl.prev !== null ? tpl.prev.get(origin) : undefined;
+      if (originMap === undefined) originMap = Object.create(null);
+      if (curr.size >= ROUTE_ORIGIN_HALF) {
+        tpl.prev = curr;
+        curr = new Map();
+        tpl.curr = curr;
+      }
+      curr.set(origin, originMap);
+    }
+  }
+  tpl.lastOrigin = origin;
+  tpl.lastOriginMap = originMap;
+  return originMap;
+}
+
+export function injectAppRouteMeta(html, pathname, origin) {
+  if (html === lastTemplateHtml && typeof origin === "string" && typeof pathname === "string") {
+    if (origin === lastTemplate.lastOrigin) {
+      const hit = lastTemplate.lastOriginMap[pathname];
+      if (hit !== undefined) return hit;
+    } else if (lastTemplate.curr !== null) {
+      const map = lastTemplate.curr.get(origin);
+      if (map !== undefined) {
+        const hit = map[pathname];
+        if (hit !== undefined) {
+          lastTemplate.lastOrigin = origin;
+          lastTemplate.lastOriginMap = map;
+          return hit;
+        }
+      }
+    }
+  }
+
+  const tool = LIVE_BY_PATH.get(pathname);
+  if (!tool) {
+    // Preserve exact error behavior for unknown pathnames.
+    pageData(tool.id, origin);
+  }
+  const tpl = getAppTemplate(html);
+  let originMap = null;
+  if (typeof origin === "string") {
+    originMap = getOriginRouteMap(tpl, origin);
+    const cached = originMap[pathname];
+    if (cached !== undefined) return cached;
+  }
+
+  const meta = getToolRouteMeta(tool);
+  const rawOrigin = String(origin);
+  let escOrigin;
+  let jsonOrigin;
+  if (!ORIGIN_SPECIAL_RE.test(rawOrigin)) {
+    escOrigin = rawOrigin;
+    jsonOrigin = rawOrigin;
+  } else {
+    escOrigin = escapeHtml(rawOrigin);
+    jsonOrigin = jsonEscapeFragment(rawOrigin);
+  }
+  const head = buildToolHead(meta, escOrigin, jsonOrigin);
+
+  // The embedded MCP document never passes through this renderer.
+  let rendered;
+  if (tpl.fast) {
+    let tail = tpl.tails[tool.id];
+    if (tail === undefined) {
+      const mid =
+        tpl.switchMode === 3
+          ? tpl.s3a + meta.switchAria + tpl.s3b + meta.switchName + tpl.s3c
+          : tpl.switchMode === 1
+            ? tpl.s3a + meta.switchAria + tpl.s3b
+            : tpl.switchMode === 2
+              ? tpl.s3a + meta.switchName + tpl.s3b
+              : tpl.s3a;
+      tail = tpl.s1a + (tpl.hasPreload ? meta.preloads : "") + tpl.s1b + meta.h1Tag + tpl.s2 + meta.pTag + mid + meta.guideBlock + tpl.s4;
+      tpl.tails[tool.id] = tail;
+    }
+    rendered = tpl.s0 + head + tail;
+  } else {
+    rendered = tpl.raw
+      .replace(HEAD_RE, () => head)
+      .replace(ICON_RE, iconLinks)
+      .replace("<!--TOOL_PRELOADS-->", () => meta.preloads)
+      .replace(BODY_OPEN, BODY_STANDALONE)
+      .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
+      .replace(INTRO_HIDDEN, INTRO_SHOWN)
+      .replace("<h1></h1>", () => meta.h1Tag)
+      .replace("<p></p>", () => meta.pTag)
+      .replace(SWITCH_ARIA_DEFAULT, () => meta.switchAria)
+      .replace(SWITCH_NAME_DEFAULT, () => meta.switchName)
+      .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
+  }
+
+  if (originMap) originMap[pathname] = rendered;
+  return rendered;
+}
+
+// Pro stays in the footer only. Home and the legal pages collapse on small
+// screens, where the brand and footer already link to them.
+const NAV_ITEMS = [
+  { href: "/", label: "Home", key: "home" },
+  { href: "/voice", label: websiteApps.voice, key: "voice" },
+  { href: "/transcribe", label: websiteApps.transcribe, key: "transcribe" },
+  { href: "/tools", label: "All tools", key: "tools" },
+  { href: "/docs", label: "Docs", key: "docs" },
+  { href: "/privacy", label: "Privacy", key: "privacy" },
+  { href: "/terms", label: "Terms", key: "terms" },
+];
+
+function buildNavLinks(activeNav) {
+  return NAV_ITEMS.map(
+    (item) =>
+      `<a href="${item.href}"${
+        item.key === activeNav ? ' aria-current="page"' : ""
+      }>${escapeHtml(item.label)}</a>`
+  ).join("");
+}
+
+const DEFAULT_NAV_HTML = buildNavLinks("");
+const NAV_BY_ACTIVE = new Map([
+  ...NAV_ITEMS.map((item) => [item.key, buildNavLinks(item.key)]),
+  ["pro", DEFAULT_NAV_HTML],
+  ["support", DEFAULT_NAV_HTML],
+]);
+
+const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
+<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--paper:#fffaf0;--surface:#fffdf9;--well:#f2edff;--pill:#eee8ff;--ink:#432f62;--soft:#3c3454;--mute:#5e5478;--violet:#5421e2;--violet-hi:#7443fd;--violet-deep:#4312c6;--violet-ink:#4d21c7;--signal:#ff5b1d;--accent:#c5370a;--line:#e4dcf7;--line-strong:#d3c6f5;--sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--gutter:clamp(16px,4vw,32px)}*,*::before,*::after{box-sizing:border-box}html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:84px}body{margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}::selection{color:var(--ink);background:#dfd3ff}a{color:var(--violet-ink);text-decoration-color:rgba(84,33,226,.36);text-underline-offset:.22em;text-decoration-thickness:1.5px;transition:color .14s,text-decoration-color .14s}a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decoration-thickness:2px}:focus-visible{outline:2.5px solid #e0440a;outline-offset:3px;border-radius:4px}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 14px;font-weight:620;text-decoration:none;box-shadow:0 8px 20px -8px rgba(43,9,134,.35)}.skip:focus{top:10px}.topbar{position:sticky;top:0;z-index:10;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:radial-gradient(110% 240% at 22% -35%,var(--violet-hi),var(--violet) 64%,var(--violet-deep));color:#fffaf0;border-bottom:1px solid rgba(43,9,134,.26);box-shadow:inset 0 -1px 0 rgba(255,250,240,.12),0 10px 26px -18px rgba(43,9,134,.55)}.topbar :focus-visible{outline-color:#ff8548}.topbar-inner,.foot-inner{width:min(100% - 2 * var(--gutter),960px);margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px}.topbar-inner{padding:10px 0}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;color:#fffaf0;font-size:1.375rem;font-weight:820;letter-spacing:-.046em;font-feature-settings:"ss01";text-decoration:none}.brand:hover{color:#fffaf0}.brand .td-handle{stroke-width:8}.brand .td-wordmark{width:6.7em;height:auto;display:block}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}.nav a,.foot-links a{display:inline-flex;align-items:center;min-height:44px;font-size:.875rem;font-weight:560;text-decoration:none}.nav a{color:#efe9ff}.nav a:hover{color:#fffaf0;text-decoration:underline 2px rgba(255,250,240,.58);text-underline-offset:6px}.nav a[aria-current]{color:#fffaf0;font-weight:700;text-decoration:underline 2.5px #ff7d35;text-underline-offset:7px}.content{width:min(100% - 2 * var(--gutter),720px);margin:auto;padding:clamp(32px,5vw,60px) env(safe-area-inset-right) clamp(32px,5vw,60px) env(safe-area-inset-left)}.eyebrow,.tag,.meta{font:550 .78rem/1.45 var(--mono);letter-spacing:0}.eyebrow{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--violet-ink)}.eyebrow::before{content:"";flex:none;width:24px;height:3px;border-radius:99px;background:linear-gradient(90deg,#ff7d35,#ff4712)}strong{color:var(--ink)}h1,h2,h3{color:var(--violet-ink);text-wrap:balance}h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.35rem);line-height:1.05;letter-spacing:-.052em;font-weight:800;font-feature-settings:"ss01"}.lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.02em}h2{margin:34px 0 12px;padding-top:24px;border-top:1px solid var(--line);font-size:clamp(1.25rem,3.2vw,1.5rem);line-height:1.24;letter-spacing:-.036em;font-weight:720}h3{margin:24px 0 6px;font-size:1.125rem;line-height:1.35;letter-spacing:-.024em;font-weight:680}p{margin:0 0 12px;text-wrap:pretty}strong{font-weight:650}code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1px solid var(--line);padding:2px 5px;border-radius:6px;letter-spacing:0}.codebox{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:14px;padding:6px 6px 6px 16px;border:1px solid var(--line-strong);border-radius:16px;background:var(--well);box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 2px 0 rgba(84,33,226,.08)}.codebox code{min-width:0;padding:6px 0;border:0;background:transparent;user-select:all;-webkit-user-select:all}.codebox .copy{flex:none;margin-left:auto}.copy-status{margin:6px 0 0;font-size:.875rem;color:var(--soft)}.copy-status:empty{margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;margin-top:22px}.card{min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg,var(--surface),#fff9ef);box-shadow:inset 0 1px 0 #fff,0 2px 0 #e6def8,0 10px 22px -18px rgba(43,9,134,.28)}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--pill);color:var(--violet-ink);font-weight:600}.availability{font-size:.75rem;font-weight:600;color:var(--mute)}.card h3{margin:10px 0 0}.card h3 a{color:var(--ink);text-decoration-color:rgba(84,33,226,.3)}.card h3 a:hover{color:var(--violet-ink);text-decoration-color:var(--signal)}.card p{margin:8px 0 0;font-size:.9375rem;line-height:1.5}.card .prompt{color:var(--ink);padding-left:12px;border-left:2.5px solid rgba(84,33,226,.34)}.card .meta{font-size:.75rem;color:var(--mute);margin-top:12px}.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:0;border-radius:14px;cursor:pointer;font:650 .875rem/1.3 var(--sans);letter-spacing:-.018em;text-decoration:none;transition:filter .14s,transform .1s,background .14s,border-color .14s,color .14s}.btn{background:linear-gradient(155deg,#e2490d,#c83305 82%);color:#fff;box-shadow:inset 0 1px 1px rgba(255,210,178,.55),0 2px 0 #9c2503,0 8px 18px -8px rgba(200,51,5,.42)}.btn:hover{filter:brightness(1.06);color:#fff}.btn:active{transform:translateY(1px);box-shadow:0 1px 0 #9c2503}.btn.secondary{background:var(--pill);color:var(--violet-ink);border:1px solid var(--line-strong);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 2px 0 rgba(84,33,226,.1)}.btn.secondary:hover{filter:none;background:#e4daff;border-color:#bfb0f4;color:var(--violet-deep)}.btn.secondary:active{transform:translateY(1px);box-shadow:none}.copy{border-radius:11px;min-width:6.5rem;color:#fffaf0;background:linear-gradient(155deg,#6533f2,var(--violet) 82%);box-shadow:inset 0 1px 1px rgba(255,255,255,.26),0 2px 0 #3a12a8}.copy:hover{filter:brightness(1.08);color:#fffaf0}.copy:active{transform:translateY(1px);box-shadow:0 1px 0 #3a12a8}.copy.command{min-width:9.25rem}.copy[hidden]{display:none}.callout,.slogan{margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--signal);border-radius:14px;background:linear-gradient(160deg,var(--surface),#f7f3ff);font-size:.9375rem;box-shadow:0 2px 0 rgba(84,33,226,.06)}.callout p{margin:0}.foot{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--paper),#f6f1ff)}.foot-inner{padding:18px 0 26px;font-size:.8125rem;color:var(--mute)}.foot-brand{display:inline-flex;align-items:center;gap:10px}.foot-brand svg{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}.foot-links a{color:var(--mute);font-size:inherit}.foot-links a:hover{color:var(--violet-ink);text-decoration:underline 1.5px var(--signal);text-underline-offset:5px}@media (max-width:720px){html{scroll-padding-top:12px}.topbar{position:static}.topbar-inner{padding:8px 0}.nav,.foot-links{width:100%;justify-content:space-between;gap:0 8px}.nav a{font-size:.8125rem}.foot-inner{row-gap:8px}.nav :is([href="/privacy"],[href="/terms"]){display:none}}@media (max-width:420px){.nav [href="/"]{display:none}.btn{flex:1 1 auto;font-size:.8125rem;padding-inline:10px}.codebox{padding:10px;border-radius:14px;flex-direction:column;align-items:stretch}.codebox code{font-size:.8125rem}.copy{width:100%}.card{padding:16px}}@media (prefers-reduced-motion:reduce){*{transition:none!important}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
+
+const SHELL_AFTER_BODY = `
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <span class="foot-brand">${iconSvg}<span>${ESC_BRAND_SLOGAN}</span></span>
+    <div class="foot-links">
+      <a href="/">Home</a>
+      <a href="/docs">Docs</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/pro">Pro</a>
+      <a href="/support">Support</a>
+      <a href="/terms">Terms</a>
+      <a href="/llms.txt">llms.txt</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>`;
+
+const PAGE_ORIGIN_HALF = 8;
+
+function makeOriginPageRenderer({ title, description, pathname, activeNav, bodyParts }) {
+  const escTitle = escapeHtml(title);
+  const escDescription = escapeHtml(description);
+  const escPath = escapeHtml(pathname);
+  const navLinks = NAV_BY_ACTIVE.get(activeNav) ?? DEFAULT_NAV_HTML;
+
+  const s0 = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
+<title>${escTitle}</title>
+<meta name="description" content="${escDescription}">
+<link rel="canonical" href="`;
+
+  const s1 = `${escPath}">
+<meta property="og:title" content="${escTitle}">
+<meta property="og:description" content="${escDescription}">
+<meta property="og:url" content="`;
+
+  const s2 = `${escPath}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToolDrawer">
+<meta property="og:image" content="`;
+
+  const midPrefix = `${shareImage}">
+<meta property="og:image:alt" content="${ESC_SHARE_ALT}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
+<meta name="twitter:title" content="${escTitle}">
+<meta name="twitter:description" content="${escDescription}">
+${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
+  </div>
+</header>
+<main class="content" id="main" tabindex="-1">
+  `;
+
+  const s3 = midPrefix + bodyParts[0] + (bodyParts.length === 1 ? SHELL_AFTER_BODY : "");
+  const s4 = bodyParts.length >= 2 ? bodyParts[1] + (bodyParts.length === 2 ? SHELL_AFTER_BODY : "") : "";
+  const s5 = bodyParts.length >= 3 ? bodyParts[2] + SHELL_AFTER_BODY : "";
+  const partCount = bodyParts.length;
+
+  let curr = new Map();
+  let prev = new Map();
+  let lastOrigin;
+  let lastHtml = "";
+
+  function store(origin, html) {
+    if (curr.size >= PAGE_ORIGIN_HALF) {
+      prev = curr;
+      curr = new Map();
+    }
+    curr.set(origin, html);
+  }
+
+  return function renderPage(origin) {
+    if (typeof origin === "string") {
+      if (origin === lastOrigin) return lastHtml;
+      let hit = curr.get(origin);
+      if (hit !== undefined) {
+        lastOrigin = origin;
+        lastHtml = hit;
+        return hit;
+      }
+      hit = prev.get(origin);
+      if (hit !== undefined) {
+        store(origin, hit);
+        lastOrigin = origin;
+        lastHtml = hit;
+        return hit;
+      }
+    }
+    const escOrigin = escapeHtml(origin);
+    const escCanonOrigin = origin == null ? String(origin) : escOrigin;
+    let html;
+    if (partCount === 1) {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3;
+    } else if (partCount === 2) {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4;
+    } else {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4 + escOrigin + s5;
+    }
+    if (typeof origin === "string") {
+      store(origin, html);
+      lastOrigin = origin;
+      lastHtml = html;
+    }
+    return html;
+  };
+}
+
+function renderCatalogCard(tool) {
+  const isLive = tool.status === "live";
+  const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
+  const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
+  return `<div class="card">
+        <div class="card-head">
+          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
+          <span class="availability">${isLive ? "Ready now" : "Coming soon"}</span>
+        </div>
+        <h3>${isLive ? `<a href="${escapeHtml(href)}">${escapeHtml(tool.fullName || tool.name)}</a>` : escapeHtml(tool.fullName || tool.name)}</h3>
+        <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
+        ${isLive && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
+        ${meta ? `<p class="meta">${meta}</p>` : ""}
+      </div>`;
+}
+
+function copyBlock(value, kind) {
+  return `<div class="codebox">
+      <code>${escapeHtml(value)}</code>
+      <button type="button" class="copy ${escapeHtml(kind)}" aria-live="polite" hidden>Copy ${escapeHtml(kind)}</button>
+    </div>
+    <p class="copy-status" role="status"></p>`;
+}
+
+// The same steps as the homepage setup. They switch to the directory listing
+// once its URL is set in src/connectors.js.
+function setupSteps(host) {
+  const { href, action, steps, phone, limits } = SETUP[host];
+  return `<p><a class="btn secondary" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(action)}</a></p>
+    <ol>${steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    <p>${escapeHtml(phone)}</p>
+    <p>${escapeHtml(limits)}</p>`;
+}
+
+const DOCS_CARDS_HTML = [...LIVE_TOOLS, ...UPCOMING_TOOLS].map(renderCatalogCard).join("\n      ");
+const DOCS_CLI_HTML = CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("");
+
+export const renderDocsPage = makeOriginPageRenderer({
+  title: "Claude & ChatGPT MCP Server Documentation | ToolDrawer",
+  description:
+    "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
+  pathname: "/docs",
+  activeNav: "docs",
+  bodyParts: [
+    `
+    <p class="eyebrow">Documentation</p>
+    <h1>How ToolDrawer works</h1>
+    <p class="lead">Open a tool in your browser or ask your assistant to open it in chat. Choose your file inside the tool to process it on your device.</p>
+    <div class="cta-row">
+      <a class="btn" href="/#add-claude">Add to Claude</a>
+      <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
+    </div>
+
+    <h2>Connect to your AI client</h2>
+    <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
+    ${copyBlock(HOSTED_MCP_URL, "URL")}
+    <h3>Claude</h3>
+    ${setupSteps("claude")}
+    <p>Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>. <a href="https://claude.com/docs/connectors/custom/add-unlisted">Claude setup guide</a></p>
+    <p>For a smaller set of transcription and document tools, use <code>https://tooldrawer.app/mcp/claude</code> instead. Ask Claude to open ToolDrawer home to browse the tools.</p>
+    <h3>ChatGPT</h3>
+    ${setupSteps("chatgpt")}
+    <p><a href="${listed("chatgpt") ? "https://help.openai.com/en/articles/20001256-plugins-in-chatgpt" : "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"}">ChatGPT setup and availability</a></p>
+    <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
+
+    <div class="callout">
+      <p><strong>Working with private files?</strong> Ask to open the tool first. Your chat provider receives anything you put in chat. ToolDrawer’s remote server receives tool arguments, including any text your assistant sends. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
+    </div>
+
+    <h2 id="tools">MCP tools and example prompts</h2>
+    <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
+    <p>Ask for a tool by name, or use these two shortcuts.</p>
+    <div class="grid">
+      <div class="card">
+        <span class="tag">find_tool</span>
+        <p>Search the catalog without opening a tool.</p>
+        <p class="prompt">"Does ToolDrawer have a tool to transcribe a voice memo?"</p>
+      </div>
+      <div class="card">
+        <span class="tag">open_tool</span>
+        <p>Open a ready tool by its <code>tool_id</code>, such as <code>voice</code>.</p>
+        <p class="prompt">"Open Text to Speech in ToolDrawer so I can paste my draft."</p>
+      </div>
+      ${DOCS_CARDS_HTML}
+    </div>
+
+    <h2>How local model caching works</h2>
+    <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
+
+    <h2>Other MCP clients</h2>
+    <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above with Streamable HTTP and no authentication. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
+    ${DOCS_CLI_HTML}
+    <script>
+      for (const button of document.querySelectorAll(".copy")) {
+        const code = button.previousElementSibling;
+        const status = button.parentElement.nextElementSibling;
+        const label = button.textContent;
+        let timer;
+        button.hidden = false;
+        button.addEventListener("click", async () => {
+          clearTimeout(timer);
+          status.textContent = "";
+          button.textContent = label;
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            button.dispatchEvent(new CustomEvent("docs-copy",{bubbles:true,detail:true}));
+            button.textContent = "Copied";
+            timer = setTimeout(() => { button.textContent = label; }, 2400);
+          } catch {
+            button.dispatchEvent(new CustomEvent("docs-copy",{bubbles:true,detail:false}));
+            status.textContent = "Use the Copy menu, ⌘C or Ctrl+C to copy the selected text.";
+            window.getSelection()?.selectAllChildren(code);
+          }
+        });
+      }
+    </script>
+  `,
+  ],
+});
+
+export const renderProPage = makeOriginPageRenderer({
+  title: "Pro is coming soon | ToolDrawer",
+  description: "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.",
+  pathname: "/pro",
+  activeNav: "pro",
+  bodyParts: [
+    `<h1>ToolDrawer Pro is coming soon.</h1>
+    <p>ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.</p>
+    <p><a href="/#drawer">Explore the free tools</a></p>`,
+  ],
+});
+
+export const renderSupportPage = makeOriginPageRenderer({
+  title: "Support | ToolDrawer",
+  description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+  pathname: "/support",
+  activeNav: "support",
+  bodyParts: [
+    `<h1>ToolDrawer support</h1>
+    <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device and the step that failed. Keep recordings, private documents and account details out of your message.</p>
+    <h2>Get started in chat</h2>
+    <p><a href="/docs">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
+    <h2>A tool will not start</h2>
+    <p>First use downloads a model. Keep the panel open until it finishes. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
+    <h2>I cannot save or share a result</h2>
+    <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
+    <h2>Check your device</h2>
+    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
+  ],
+});
+
+export const renderPrivacyPage = makeOriginPageRenderer({
+  title: "Privacy Policy | ToolDrawer",
+  description:
+    "Learn which files ToolDrawer processes locally, what the remote MCP server receives, and how you can share results with your chat provider.",
+  pathname: "/privacy",
+  activeNav: "privacy",
+  bodyParts: [
+    `
+    <p class="eyebrow">Privacy Policy</p>
+    <h1>What stays on your device?</h1>
+    <p class="lead">Effective December 18, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
+
+    <div class="callout">
+      <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
+    </div>
+
+    <h2>1. Accounts and tracking</h2>
+    <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
+
+    <h3 id="usage">Basic diagnostics (on by default)</h3>
+    <p>To find out why a tool fails or loads slowly, the website and chat cards that receive a reporting ticket send basic diagnostics unless your browser signals Global Privacy Control or Do Not Track. They go through Cloudflare to PostHog, and error categories go to Sentry.</p>
+    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled or empty) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, and whether the smaller model file was used; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; error types with a fixed error code, status and stage; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band. App build and a debug flag are included.</p>
+    <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or chat request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. A card uses random IDs that last only as long as the card.</p>
+    <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
+    <p id="basic-state" role="status"></p>
+    <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
+    <h3 id="detailed">Detailed usage (opt-in)</h3>
+    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs) and delivery gaps. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error message with links, paths, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
+    <p id="usage-state" role="status"></p>
+    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
+    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report puts it on your clipboard, so you decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
+    <script>
+      (() => {
+        const key = "td-metrics-v1", off = "td-basic-v1";
+        const basic = document.getElementById("basic-choice"), box = document.getElementById("usage-choice");
+        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
+        function unavailable() {
+          basic.checked = box.checked = false;
+          basic.disabled = box.disabled = true;
+          document.getElementById("usage-state").textContent = "Storage unavailable. Reports are off.";
+        }
+        function show() {
+          box.checked = localStorage.getItem(key) === "on";
+          basic.checked = box.checked || (!signal && localStorage.getItem(off) !== "off");
+          document.getElementById("basic-state").textContent = signal && !box.checked ?
+            "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
+        }
+        try { show(); } catch { unavailable(); }
+        basic.disabled ||= signal;
+        // Listeners run before metrics.js syncs, so storage is current when it reads it.
+        basic.onchange = () => {
+          try {
+            if (basic.checked) localStorage.removeItem(off);
+            else {
+              localStorage.setItem(off, "off");
+              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); localStorage.removeItem("td-debug");
+              sessionStorage.removeItem(key);
+            }
+            show();
+          } catch { unavailable(); }
+        };
+        box.onchange = () => {
+          try {
+            if (box.checked) { localStorage.removeItem(off); localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
+            else { localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
+            show();
+          } catch { unavailable(); }
+        };
+      })();
+    </script>
+    <h2>2. Local processing</h2>
+    <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>
+    <p>Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
+
+    <h2>3. Remote MCP requests</h2>
+    <p>When your assistant calls a tool, it sends the tool name and arguments to <code>`,
+    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code>, <code>audiobook</code>, <code>compare</code>, <code>client_check</code>, <code>cluster</code> or <code>fit_thread</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
+
+    <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
+
+    <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, advertised tools, recognized argument names, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections. If you opt in inside a panel, a random call ID can link a chat request to the first run you start. Read Aloud keeps that ID in memory while you decide. The link expires after 30 minutes. If you edit the draft, start a run before opting in or turn reporting off, the panel drops the link. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
+    <h2>4. Model and library downloads</h2>
+    <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
+
+    <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
+    <h2>5. Browser cache storage</h2>
+    <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
+
+    <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
+    <h2>6. Local-only microphone usage</h2>
+    <p>Microphone access is only requested if you explicitly press Record inside Speech to Text. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
+
+    <h2>7. Sharing results with chat</h2>
+    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
+
+    <h2>8. Infrastructure</h2>
+    <p>The static web shell and stateless MCP endpoint (<code>`,
+    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report or caption lookup fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, and counts rejected reports by reason. These records never include the address, query, request content or error message.</p>
+
+    <h2>9. Contact</h2>
+    <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
+  `,
+  ],
+});
+
+const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
+const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
+  .map((model) => `<code>${escapeHtml(model)}</code>`)
+  .join(", ");
+
+export const renderTermsPage = makeOriginPageRenderer({
+  title: "Terms of Use | ToolDrawer",
+  description:
+    "ToolDrawer Terms of Use: MIT open-source license, as-is free local AI tools, and user responsibility.",
+  pathname: "/terms",
+  activeNav: "terms",
+  bodyParts: [
+    `
+    <p class="eyebrow">Terms of Use</p>
+    <h1>Simple terms for a free local tool drawer.</h1>
+    <p class="lead">Effective date: December 11, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
+    `.</p>
+    <p class="slogan"><strong>${ESC_BRAND_NAME}:</strong> ${ESC_BRAND_SLOGAN}</p>
+
+    <h2>1. Open-source license</h2>
+    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
+
+    <h2>2. Provided as is</h2>
+    <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
+
+    <h2>3. Your content and responsibility</h2>
+    <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load.</p>
+
+    <h2>4. Acceptable use</h2>
+    <p>Do not abuse the hosted Worker endpoint with automated denial-of-service traffic or use ToolDrawer to violate applicable laws.</p>
+
+    <h2>5. Limitation of liability</h2>
+    <p>To the maximum extent permitted by law, ToolDrawer and its maintainers are not liable for any direct, indirect, incidental, or consequential damages arising out of your use of, or inability to use, the site, MCP connector, or locally cached models.</p>
+
+    <h2>6. Changes and contact</h2>
+    <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
+  `,
+  ],
+});

@@ -1,0 +1,181 @@
+import { test, expect, download } from "./fixture.mjs";
+
+test.use({ viewport: { width: 320, height: 680 }, hasTouch: true });
+
+test("@cluster @mobile real groups, editable drafts and private TXT export", async ({ page }) => {
+  const requests = [];
+  page.on("request", r => requests.push(r.url()));
+  await page.goto("/cluster");
+  const panel = page.getByRole("main");
+  const source = [
+    "Book a flight to Rome", "Send the invoice", "Reserve a hotel in Rome", "Send the invoice",
+  ];
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "private-47a6.md", mimeType: "text/markdown", buffer: Buffer.from(source.join("\r\n")),
+  });
+  await panel.getByText("Group notes", { exact: true }).click();
+  const output = panel.getByLabel("Grouped notes");
+  await expect(output).toBeVisible({ timeout: 115000 });
+  const grouped = await output.inputValue();
+  expect(grouped).toContain(source[0] + "\n" + source[2]);
+  expect(grouped).toContain("Send the invoice\nSend the invoice");
+  const edit = grouped.replace(/^# .*/, "# Travel plans");
+  await output.fill(edit);
+  const count = panel.getByLabel("Number of groups");
+  await count.selectOption("1");
+  expect((await output.inputValue()).split("\n").slice(1)).toEqual(source);
+  await count.selectOption("auto");
+  await expect(output).toHaveValue(edit);
+  await panel.getByText("Copy", { exact: true }).click();
+  expect(await page.evaluate(() => window.copied)).toBe(edit);
+  const save = panel.getByText("Save TXT", { exact: true });
+  expect((await download(page, save, /\.txt$/)).toString()).toBe(edit);
+  await panel.locator("summary").filter({ hasText: "Source notes" }).click();
+  await panel.getByLabel("Source notes").fill("Only one note");
+  await expect(save).toHaveCount(0);
+  await panel.getByText("Group notes", { exact: true }).click();
+  await expect(panel.locator(".readout")).toContainText("2 to 120 notes");
+  expect(decodeURIComponent(requests.join(" "))).not.toMatch(/private-47a6|Rome|Travel plans|Send the invoice/);
+});
+
+test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha", async ({ page }) => {
+  await page.goto("/upscale");
+  const panel = page.getByRole("main");
+  // Cross both tile boundaries. Keep a transparent margin, two contrasting
+  // color blocks and a flat patch straddling the overlap.
+  const data = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 237;
+    c.height = 219;
+    const g = c.getContext("2d");
+    g.fillStyle = "#dc5925";
+    g.fillRect(10, 10, 97, 209);
+    g.fillStyle = "#386c86";
+    g.fillRect(107, 10, 130, 209);
+    return c.toDataURL().split(",")[1];
+  });
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "blocks.png", mimeType: "image/png", buffer: Buffer.from(data, "base64"),
+  });
+  const save = panel.getByText("Save PNG", { exact: true });
+  await expect(save).toBeVisible({ timeout: 115000 });
+  const viewport = panel.locator(".enlargement");
+  // A transparent input previews on a checkerboard so people can see the alpha survive.
+  await expect(viewport).toHaveClass(/\balpha\b/);
+  expect(await viewport.evaluate(e => getComputedStyle(e).backgroundImage)).toContain("conic-gradient");
+  await panel.getByText("View at 100%").tap();
+  expect(await viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
+  await panel.getByText("Original", { exact: true }).tap();
+  await expect(save).toBeDisabled();
+  const preview = panel.locator("canvas");
+  const edge = () => preview.evaluate(c => Array.from(c.getContext("2d").getImageData(312, 160, 18, 1).data));
+  const original = await edge();
+  await panel.getByText("Enhanced", { exact: true }).tap();
+  const detail = panel.getByRole("slider", { name: "Detail" });
+  await detail.press("Home");
+  expect(await edge()).toEqual(original);
+  await detail.press("End");
+  const enhanced = await edge();
+  expect(enhanced).not.toEqual(original);
+  const bytes = await download(page, save, /\.png$/);
+  const result = await page.evaluate(async base64 => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + base64;
+    await image.decode();
+    const { width, height } = image;
+    const g = new OffscreenCanvas(width, height).getContext("2d");
+    g.drawImage(image, 0, 0);
+    const pixel = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data);
+    const patch = g.getImageData(612, 612, 26, 26).data;
+    return { width, height, alpha: pixel(0, 0)[3], red: pixel(100, 100), blue: pixel(710, 656),
+      edge: Array.from(g.getImageData(312, 160, 18, 1).data),
+      spread: Math.max(...patch.filter((_, i) => i % 4 === 0)) - Math.min(...patch.filter((_, i) => i % 4 === 0)) };
+  }, bytes.toString("base64"));
+  expect(result).toMatchObject({ width: 711, height: 657, alpha: 0, edge: enhanced });
+  expect(result.red[0]).toBeGreaterThan(190);
+  expect(result.blue[2]).toBeGreaterThan(result.blue[0] + 50);
+  expect(result.spread).toBeLessThan(10);
+  await panel.getByText("Fit image").click();
+  expect(await panel.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("@upscale @error an oversized image never starts the model or silently shrinks", async ({ page }) => {
+  const models = [];
+  page.on("request", r => { if (r.url().includes("super-resolution")) models.push(r.url()); });
+  await page.goto("/upscale");
+  const panel = page.getByRole("main");
+  const data = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1025;
+    return c.toDataURL().split(",")[1];
+  });
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "banner.png", mimeType: "image/png", buffer: Buffer.from(data, "base64"),
+  });
+  await expect(panel.locator(".readout")).toContainText("Try a smaller crop");
+  await expect(panel.getByText("Save PNG")).toHaveCount(0);
+  expect(models).toEqual([]);
+});
+
+test("@upscale @mobile sample improves fidelity to the original drawer artwork", async ({ page }) => {
+  await page.goto("/upscale");
+  const panel = page.getByRole("main");
+  await panel.getByText("Try a sample").click();
+  await expect(panel.getByText("Save PNG")).toBeVisible({ timeout: 115000 });
+  // The opaque sample keeps the plain well.
+  await expect(panel.locator(".enlargement")).not.toHaveClass(/\balpha\b/);
+  const canvas = panel.locator("canvas");
+  await canvas.evaluate(async c => {
+    const image = new Image();
+    image.src = "/art/drawer.webp";
+    await image.decode();
+    const g = new OffscreenCanvas(c.width, c.height).getContext("2d");
+    g.fillStyle = "#c8dce7";
+    g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(image, 0, 0, c.width, c.height);
+    window.reference = g.getImageData(0, 0, c.width, c.height).data;
+  });
+  const psnr = () => canvas.evaluate(c => {
+    const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let error = 0;
+    for (let i = 0; i < pixels.length; i++) error += (pixels[i] - window.reference[i]) ** 2;
+    return 10 * Math.log10(255 ** 2 * 3 * c.width * c.height / error);
+  });
+  const enhanced = await psnr();
+  await panel.getByText("Original", { exact: true }).click();
+  const baseline = await psnr();
+  expect(enhanced).toBeGreaterThan(baseline);
+  await test.info().attach("drawer-psnr.json", { contentType: "application/json",
+    body: JSON.stringify({ enhanced, baseline }) });
+});
+
+test("@cluster @mobile cancelled model load preserves pasted notes for retry", async ({ page, context }) => {
+  await page.goto("/cluster");
+  const panel = page.getByRole("main");
+  const notes = "Pick up a library book\nReserve a library book\nPlan a train trip";
+  await panel.getByLabel(/Or paste notes/).fill(notes);
+  await panel.getByText("Continue", { exact: true }).click();
+  const group = panel.getByText("Group notes", { exact: true });
+  const url = "**/TaylorAI/bge-micro-v2/**/model_quantized.onnx";
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  // Terminating the worker already cancels its in-flight request in Chrome.
+  await context.route(url, () => gate, { times: 1 });
+  try {
+    const started = page.waitForRequest(url);
+    const worker = page.waitForEvent("worker");
+    await group.click();
+    await started;
+    const closed = (await worker).waitForEvent("close");
+    await panel.getByText("Cancel", { exact: true }).click();
+    await closed;
+    await expect(panel.getByLabel("Source notes")).toHaveValue(notes);
+    await expect(panel.getByLabel("Grouped notes")).toHaveCount(0);
+  } finally {
+    release();
+    await context.unroute(url);
+  }
+  await group.click();
+  await expect(panel.getByLabel("Grouped notes")).toHaveValue(/Reserve a library book/, { timeout: 115000 });
+});

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Fit This Thread">
+  <rect x="4" y="7" width="48" height="37" rx="10" fill="#279EEB"/>
+  <path d="M13 42v12l16-12Z" fill="#279EEB"/>
+  <path d="M15 19h25M15 28h13" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(26 25) scale(.65)">
+  <rect x="4" y="7" width="48" height="37" rx="10" fill="#FF591F"/>
+  <path d="M13 42v12l16-12Z" fill="#FF591F"/>
+  </g>
+  <circle cx="38" cy="41" r="2" fill="#FFFFFF"/>
+  <circle cx="45" cy="41" r="2" fill="#FFFFFF"/>
+  <circle cx="52" cy="41" r="2" fill="#FFFFFF"/>
+</svg>

@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// Keep the pure-JS files shared between the browser/Worker bundle and
+// packages/tooldrawer in exact byte-for-byte sync.
+//
+// Usage:
+//   node scripts/sync-cli-shared.mjs          Copy all shared files into packages/tooldrawer
+//   node scripts/sync-cli-shared.mjs --check  Exit nonzero if any file is missing or drifted
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
+
+export const SHARED_FILES = Object.freeze([
+  ["src/tools/model-files.json", "packages/tooldrawer/src/shared/model-files.json"],
+  ["src/tools/kokoro-js/english.js", "packages/tooldrawer/src/shared/english.js"],
+  ["src/tools/kokoro-compact.js", "packages/tooldrawer/src/shared/kokoro-compact.js"],
+  ["src/tools/encode-wav.js", "packages/tooldrawer/src/shared/encode-wav.js"],
+  ["src/tools/voice-pcm.js", "packages/tooldrawer/src/shared/voice-pcm.js"],
+  ["src/tools/pauses.js", "packages/tooldrawer/src/shared/pauses.js"],
+  ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
+  ["src/youtube.js", "packages/tooldrawer/src/shared/youtube-url.js"],
+  ["src/tools/pasted-captions.js", "packages/tooldrawer/src/shared/pasted-captions.js"],
+  ["LICENSE", "packages/tooldrawer/LICENSE"],
+]);
+
+async function readFileOrNull(filePath) {
+  try {
+    return await readFile(filePath);
+  } catch (error) {
+    if (error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+const TRANSFORMS = {
+  "src/tools/pasted-captions.js": (buf) =>
+    Buffer.from(
+      buf
+        .toString("utf8")
+        .replace(
+          'import { reportError } from "../ui/metrics.js";',
+          "const reportError = () => {};",
+        ),
+      "utf8",
+    ),
+};
+
+export async function syncSharedFiles({ check = false, root = REPO_ROOT } = {}) {
+  const missingSource = [];
+  const drifted = [];
+  const updated = [];
+  let inSync = 0;
+
+  for (const [srcRel, dstRel] of SHARED_FILES) {
+    const srcPath = path.resolve(root, srcRel);
+    const dstPath = path.resolve(root, dstRel);
+    const rawSrcBytes = await readFileOrNull(srcPath);
+    if (rawSrcBytes === null) {
+      missingSource.push(srcRel);
+      continue;
+    }
+    const transform = TRANSFORMS[srcRel];
+    const srcBytes = transform ? transform(rawSrcBytes) : rawSrcBytes;
+
+    const dstBytes = await readFileOrNull(dstPath);
+    const matches = dstBytes !== null && srcBytes.equals(dstBytes);
+    if (matches) {
+      inSync++;
+      continue;
+    }
+
+    if (check) {
+      drifted.push({
+        src: srcRel,
+        dst: dstRel,
+        reason: dstBytes === null ? "missing" : "modified",
+      });
+    } else {
+      await mkdir(path.dirname(dstPath), { recursive: true });
+      await writeFile(dstPath, srcBytes);
+      updated.push({ src: srcRel, dst: dstRel });
+    }
+  }
+
+  return {
+    total: SHARED_FILES.length,
+    inSync,
+    updated,
+    drifted,
+    missingSource,
+  };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  let check = false;
+
+  for (const arg of args) {
+    if (arg === "--check") {
+      check = true;
+    } else if (arg === "-h" || arg === "--help") {
+      console.log(
+        "Usage: node scripts/sync-cli-shared.mjs [--check]\n" +
+          "Syncs shared pure-JS modules and LICENSE into packages/tooldrawer.",
+      );
+      return;
+    } else {
+      console.error(`Unknown argument: ${arg}`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+
+  const result = await syncSharedFiles({ check });
+
+  if (result.missingSource.length > 0) {
+    for (const src of result.missingSource) {
+      console.error(`Missing source file: ${src}`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  if (check) {
+    if (result.drifted.length > 0) {
+      console.error(
+        `Shared CLI files out of sync (${result.drifted.length}/${result.total}):`,
+      );
+      for (const item of result.drifted) {
+        console.error(`  - ${item.dst} (${item.reason}; source: ${item.src})`);
+      }
+      console.error("Run `node scripts/sync-cli-shared.mjs` to update them.");
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`All ${result.total} shared CLI files are in sync.`);
+    return;
+  }
+
+  if (result.updated.length === 0) {
+    console.log(`All ${result.total} shared CLI files are already in sync.`);
+  } else {
+    for (const item of result.updated) {
+      console.log(`Synced ${item.src} -> ${item.dst}`);
+    }
+    console.log(
+      `Updated ${result.updated.length} file(s); ${result.inSync} already in sync.`,
+    );
+  }
+}
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectRun) {
+  await main();
+}

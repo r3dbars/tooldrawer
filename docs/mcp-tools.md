@@ -1,0 +1,111 @@
+# Adding a tool to MCP and the chat panel
+
+This page covers one stage of [the new tool playbook](new-tool-playbook.md): exposing a tool over MCP and opening it in the chat panel. Build and check the tool on the website first. For the terminal and stdio server see [the agent CLI guide](agent-cli.md). For host checks see [host acceptance](host-acceptance.md).
+
+## How it works
+
+- One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
+- Every live tool has one direct MCP call. Its name is the tool id with `-` changed to `_`. Two more calls exist: `find_tool` returns text only, and `open_tool` opens any tool by `tool_id`.
+- A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`. The host then shows the panel. The person chooses files in the panel and the work runs on their device.
+- There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
+- Today: 44 live tools and 46 calls on `/mcp`; 16 tools and 18 calls on `/mcp/claude`.
+
+## Steps
+
+`npm run new-tool -- <id> --kind drawer|workflow ...` does the declaration and every contract list below in one step ([playbook stage 6](new-tool-playbook.md#6-build-the-panel-from-shared-components)). The steps stay here as the reference for what it touches. After `npm run new-tool -- <id> --remove`, restore the snapshot with `git checkout -- tests/fixtures/mcp-responses.json`.
+
+1. **Declare the tool.** Add `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) or `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js). Both set `status: "live"`, `path` and `mcpToolName`. The registry, catalog, `find_tool`, `open_tool`, `/docs` and the panel pick it up from there.
+2. **Write the MCP description.**
+   - Workflow: nothing to write. The description is `tagline + " Choose " + inputs + " in the panel. Files are processed locally. " + limit`. `inputs` is the plain phrase beside each type in [src/tools/workflow-list.js](../src/tools/workflow-list.js). `limit` comes from the guide entry in [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry crashes the Worker at load.
+   - Drawer: add `drawerTool(name, description, textDescription?)` to `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js). Nothing adds it for you.
+3. **Decide whether chat may pass text.** Most tools take no arguments. Files are never arguments. If the panel has a paste field and chat text is useful, do all four:
+   - pass `textDescription` to `drawerTool`;
+   - add the id to `TEXT_CAPABLE_TOOL_IDS` in [src/worker/index.js](../src/worker/index.js);
+   - add the id to `acceptsText` in [src/ui/host-input.js](../src/ui/host-input.js);
+   - add the tool name to the `text` description of `open_tool` in [src/worker/index.js](../src/worker/index.js).
+   No test checks that these four agree. Miss one and chat text is dropped without an error.
+4. **Update the hand-written contracts.** These lists do not read the catalog on purpose. Each fails until you add the tool.
+   - `calls` in [tests/catalog.test.mjs](../tests/catalog.test.mjs).
+   - `FILE_DRAWERS` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs), with `fields: ["text"]` if it takes text.
+   - Drawers only: `calls` in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs), with the label and first button name. Workflows are added from `workflow-list.js`.
+   - Ten unique discovery phrases each in `tests/queries/<id>.json` and `tests/holdout/<id>.json`. [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) fails on a missing file. See [search measurement](search-measurement.md).
+5. **Focused Claude build (optional).** Add the id to `directoryIds` in [src/edition.js](../src/edition.js) only if it belongs in the Claude directory edition. If it uses a model from the lock file, add it to the matching `anyInDir([...])` list near `dirModels` in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs). Never add narration or other speech generation there (see [connector submission](connector-submission.md#claude)).
+6. **Rebuild and run the tests.**
+
+   ```sh
+   npm run build:ui
+   node --test tests/catalog.test.mjs tests/perf-build-bundle.test.mjs tests/mcp-snapshot.test.mjs
+   ```
+
+   The snapshot test fails because `tools/list` changed. Read the diff, then update it (step 7).
+7. **Update the MCP snapshot.** [tests/mcp-snapshot.test.mjs](../tests/mcp-snapshot.test.mjs) hashes every reply, header and analytics payload into [tests/fixtures/mcp-responses.json](../tests/fixtures/mcp-responses.json).
+
+   ```sh
+   MCP_SNAPSHOT_DUMP=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs   # optional: full replies to read
+   UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
+   ```
+
+   Only update after the build. Without `src/worker/html.generated.js` the test is skipped and passes. Commit the fixture with the change that caused it. A changed hash you did not expect is a bug, not a snapshot to refresh. Rebuilding the panel alone does not change the hashes.
+8. **Run the panel in simulated hosts.**
+
+   ```sh
+   QA_PORT=8977 npm run qa -- tests/qa/embedded.spec.mjs --grep '@mcp'
+   QA_SEED=826 npm run qa -- --grep @connector-fuzz
+   ```
+
+   Also run the tool's own `@<id>` spec. Then `npm run check`, which builds and runs `tests/mcp-smoke.mjs` and `tests/mcp-client.mjs` against a local Worker.
+9. **Check a real client before calling it done.** Use [signed-in checks](host-acceptance.md#signed-in-checks). Add a row to the prompt table in [connector submission](connector-submission.md#manual-acceptance).
+
+## Rules and what enforces them
+
+| Rule | Enforced by |
+| --- | --- |
+| Server instructions: open the panel with one call, files are chosen privately in the panel, never ask for an upload or invent content, omit optional arguments unless supplied. Do not weaken this text. | `instructions` in [src/worker/index.js](../src/worker/index.js); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) checks key phrases; the snapshot pins the text |
+| Descriptions say what the person gets, that files are chosen locally, and when to use a sibling tool instead ("For a transcript use transcribe_audio"). Plain words, no em dashes. | Review; routing by [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) `--check` (run by `npm run check`) |
+| No file, URL or blob arguments. Only optional string `text`, plus the listed exceptions (`voice`, `youtube_url` on `youtube_transcript` only, `query`, `tool_id`). Every schema sets `additionalProperties: false`. Add no "just in case" fields: OpenAI review rejects inputs the tool does not use. | `assertSchema` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs); `tools/call` rejects unknown keys and non-strings without echoing the value. It ignores the retired `hint` and points a `youtube_url` on `transcribe_audio` to `youtube_transcript`, so older cached tool lists still work. |
+| Every call is `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `openWorldHint` is `false` except `youtube_transcript`, which reads public YouTube captions. A new tool that fetches public or arbitrary destinations sets `true` ([OpenAI guidelines §6.3](https://developers.openai.com/plugins/plugin-guidelines)). | `TOOL_ANNOTATIONS`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| Every call except `find_tool` carries `_meta.ui.resourceUri`, `ui/resourceUri` and `openai/outputTemplate`, all equal to the listed resource. `find_tool` carries none. | `UI_TOOL_META`; `assertUiMeta` and `assertTextOnly` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| A call never says a file was processed. Its `note` says nothing ran yet and offers `webUrl` if the host shows no panel. | Notes in [src/worker/index.js](../src/worker/index.js); snapshot |
+| A job no tool can finish (PDF to Word, format conversion, compression, document translation) lists no tool. `find_tool` returns an empty `readyNow`, an `unsupported` label and an `instead` list of related tools; the website search shows the same message. A new tool that does one of these jobs must remove its rule. | [src/tools/search-boundary.js](../src/tools/search-boundary.js); [tests/search-boundary.test.mjs](../tests/search-boundary.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| Arguments and queries never reach analytics. | [tests/mcp-no-content.test.mjs](../tests/mcp-no-content.test.mjs) |
+| Each live tool has exactly one MCP call and one catalog entry. | [tests/catalog.test.mjs](../tests/catalog.test.mjs) |
+| The panel is one self-contained HTML file: no `<script src>`, CSS inlined as gzip. Both builds stay under 540,000 bytes. | [tests/perf-build-bundle.test.mjs](../tests/perf-build-bundle.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| The resource URI contains the HTML hash. Older URIs and `ui://pocketgpu/...` return the current HTML, so a host cache can't pin an old panel. `/mcp/claude` does the same for any older `ui://tooldrawer/claude-<hash>.html` and serves nothing else. | `isSupportedUiUri`, `FOCUSED_UI_URI_RE`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| Models and runtimes load only from the hosts in `CSP_CONFIG`. A new host goes there, in `connectDomains` or `resourceDomains`. Never use unpkg. | `CSP_CONFIG` in [src/worker/index.js](../src/worker/index.js); `assertNoUnpkg` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| The panel sends nothing to the chat until the person presses Send (`ui/update-model-context`). Opening a tool sends no message, download or link. | `@connector-fuzz` and `@embedded` tests in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs) |
+| The chat build uses [src/ui/directory-app.js](../src/ui/directory-app.js) in place of the SDK `App`. It must behave the same. | [tests/directory-app.test.mjs](../tests/directory-app.test.mjs) |
+| `serverInfo.version`, `package.json` and `server.json` match. | [tests/server-manifest.test.mjs](../tests/server-manifest.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) pins the number |
+
+### The panel size budget
+
+Both chat resources (`UI_HTML` and `DIRECTORY_HTML`) must stay under 540,000 bytes. The full panel is about 475 KB today and the focused one about 335 KB. The host fetches this file through `resources/read` before anything shows, so every byte delays the first panel. The limit was 535 KB and rose to 540 KB for the inline compact Kokoro decoder, which saves about 270 MB of model download. The repo does not record a host's hard limit; treat 540 KB as our own ceiling. To raise it, change both tests and say why in the comment beside each assertion, as was done before. Prefer loading tool code lazily over raising it. The focused check at the end of `tests/mcp-smoke.mjs` still uses 535,000.
+
+## How the panel talks to the host
+
+The panel uses the MCP Apps messages over `postMessage`:
+
+- In: `ui/notifications/tool-input` (arguments) and `ui/notifications/tool-result` (the call result). Either may come first, twice or late. [src/ui/host-input.js](../src/ui/host-input.js) keeps the newest request and the person's own choice. ChatGPT may also deliver through `window.openai`.
+- Out: `ui/notifications/size-changed`, `ui/open-link` (open the website), `ui/download-file` (save a result, 60 s timeout) and `ui/update-model-context` (Send to chat). The panel checks `getHostCapabilities()` before each one. If a host lacks download, the panel offers the tool's web link.
+- `_meta["tooldrawer/call"]` and `tooldrawer/report` link a call to panel analytics. Keep them on results.
+
+## Host differences
+
+Hosts are detected from the `User-Agent` of `resources/list` and `resources/read` (`resourceHost`). It is a hint only.
+
+| Host | What the Worker returns | Watch for |
+| --- | --- | --- |
+| Claude (web, desktop, iPhone) | `_meta.ui.domain` = first 32 hex of SHA-256 of the MCP URL + `.claudemcpcontent.com`. The focused endpoint always uses this. | |
+| ChatGPT | `domain` `https://tooldrawer.app`, plus `openai/widgetDomain`, `openai/widgetCSP` and related keys | May block WebAssembly. Text to Speech then runs in `/voice-engine.html` through a `frameDomains` entry, which only `/mcp` sends. |
+| Grok Bot and links-only hosts | Neutral metadata | Opaque sandbox (`sand-mcp-app:`), often only `openLinks`. Speech and Transcribe use the plain-JavaScript engines in [src/ui/grok-voice.js](../src/ui/grok-voice.js). |
+| Unknown or mixed agents | Neutral metadata, no `domain` | Must still open the panel or offer `webUrl`. |
+| Codex plugin | Same as unknown | Codex 0.177.1 skips a server with a per-server `extensions` field. Only the review ZIP adds it (`npm run package:plugin`). |
+
+## Names
+
+| Name | Where |
+| --- | --- |
+| `tooldrawer` | `serverInfo.name`, the plugin name and the CLI install commands in [src/connectors.js](../src/connectors.js) |
+| `tooldrawer-local` | The local stdio server (`npx -y tooldrawer mcp`) |
+| `ToolDrawer` | Display name and the Claude prefilled connector name |
+| `io.github.r3dbars/tooldrawer` | MCP Registry name in [server.json](../server.json) |
+| `https://tooldrawer.app/mcp` | `HOSTED_MCP_URL`. Setup always points here, even from a local preview. |

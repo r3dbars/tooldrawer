@@ -1,0 +1,242 @@
+/* The tool selector and drawings share the player's ink and amber playhead. */
+:root {
+  --paper-dot: #f8f8f7;
+  --accent-dot: #d9a31a;
+  --glyph: grayscale(1) contrast(1.2);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper-dot: #1b1b1c;
+    --accent-dot: #f0c451;
+    --glyph: grayscale(1) brightness(1.65);
+  }
+}
+#results img,
+#tools .tool img,
+.standalone .switcher .sw-ico img,
+.standalone .dr-ico img {
+  filter: var(--glyph);
+}
+#chooser {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  margin-bottom: 14px;
+}
+#chooser button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 40px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 490;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+#chooser button:hover {
+  color: var(--fg);
+  background: var(--panel);
+}
+#chooser button[aria-pressed="true"] {
+  background: var(--fg);
+  color: var(--bg);
+}
+#chooser button svg {
+  width: 17px;
+  height: 17px;
+}
+#demo .art,
+#demo .compare {
+  display: block;
+  width: 100%;
+  height: clamp(156px, 34vw, 208px);
+  overflow: hidden;
+  background: var(--paper-dot);
+  border-radius: 14px;
+  position: relative;
+  isolation: isolate;
+}
+#demo .art {
+  touch-action: pan-y pinch-zoom;
+}
+#demo .art:active {
+  scale: 1;
+}
+.compare canvas,
+.original {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.original {
+  background: var(--paper-dot);
+  clip-path: inset(0 calc(100% - var(--cut)) 0 0);
+}
+.compare canvas {
+  transition: transform 0.225s;
+}
+.enlarged canvas {
+  transform: scale(1.85);
+}
+#demo .description {
+  padding: 16px 0 0;
+  display: grid;
+  align-items: center;
+  gap: 8px 14px;
+  grid-template-columns: 1fr auto;
+}
+#demo .description h3 {
+  grid-column: 1;
+  grid-row: 1;
+}
+#demo .description p {
+  margin: 0;
+  min-height: 0;
+  grid-column: 1/-1;
+  font-size: 15px;
+}
+#demo .description .player {
+  grid-column: 1/-1;
+  margin-top: 4px;
+}
+#demo .legend,
+#demo .options {
+  display: flex;
+  min-height: 0;
+  margin: 0;
+  grid-column: 2;
+  grid-row: 1;
+}
+#demo .description:has(.legend) {
+  grid-template-columns: 1fr auto auto;
+}
+#demo .description:has(.legend) p {
+  grid-column: 1/-1;
+  grid-row: 2;
+}
+#demo #zoom {
+  grid-column: 3;
+  grid-row: 1;
+}
+#demo .track {
+  height: 38px;
+}
+#stage .bar {
+  margin-bottom: 9px;
+}
+.actions a.in-chat {
+  padding: 0 6px;
+  border: 0;
+  color: var(--mid);
+  font-weight: 440;
+  font-size: 13px;
+}
+.actions a.in-chat:hover {
+  text-decoration: underline;
+}
+@media (max-width: 590px) {
+  #chooser button {
+    flex-direction: column;
+    gap: 4px;
+    height: 54px;
+    font-size: 12.5px;
+  }
+  #chooser button svg {
+    width: 19px;
+    height: 19px;
+  }
+  #chooser {
+    gap: 1px;
+    margin-inline: -4px;
+    margin-bottom: 10px;
+  }
+  #demo .description {
+    gap: 10px 6px;
+  }
+  #demo .description p {
+    font-size: 14px;
+  }
+  #demo .options button {
+    padding: 5px 9px;
+    font-size: 12px;
+    height: 38px;
+  }
+  #demo .description:has(.legend) {
+    grid-template-columns: 1fr auto;
+  }
+  #demo .legend {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  #demo #zoom {
+    grid-column: 2;
+    grid-row: 3;
+    height: 38px;
+  }
+  #demo .compare {
+    height: 177px;
+  }
+  #demo .description:has(.legend) h3 {
+    grid-column: 1/-1;
+  }
+  #demo .track {
+    height: 32px;
+  }
+  .actions {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .actions a.in-chat {
+    padding: 0 2px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 400px) {
+  /* Size each demo tab to its label so 12px+ captions fit on one line down to 320px. */
+  #chooser {
+    grid-template-columns: repeat(5, auto);
+  }
+  #chooser button {
+    min-width: max-content;
+    padding-inline: 3px;
+  }
+  .actions a:not(.in-chat) {
+    padding-inline: 9px;
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  #chooser button {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+  #demo .options button {
+    padding: 5px 6px;
+  }
+  #demo .options {
+    gap: 2px;
+  }
+  #demo h3 {
+    font-size: 14px;
+  }
+  .actions a.in-chat {
+    height: 25px;
+  }
+}
+
+#demo .try-example {
+  grid-column: 1/-1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 5px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+}
+#demo .try-example:hover { text-decoration: underline; text-underline-offset: 3px }

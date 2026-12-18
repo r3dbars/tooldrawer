@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="color-scheme" content="light dark">
+<title>Install ToolDrawer for your coding agent</title>
+<meta name="description" content="Copy one command to add ToolDrawer's nine local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
+<link rel="canonical" href="https://tooldrawer.app/install">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:image" content="https://tooldrawer.app/art/minimal/share.png?v=5">
+<meta property="og:image:alt" content="ToolDrawer. Give your AI a tool drawer. An open drawer holds photo, audio and spreadsheet tools.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tooldrawer.app/art/minimal/share.png?v=5">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/install/install.css">
+<script type="module" src="/install/install.js"></script>
+</head>
+<body>
+<a class="skip" href="#setup">Skip to setup</a>
+<header class="top">
+  <a class="brand" href="/">ToolDrawer</a>
+</header>
+
+<main id="main">
+  <section class="intro" aria-labelledby="title">
+    <h1 id="title">Give your coding agent nine local tools</h1>
+    <p class="lede">Copy one command. Your agent can then speak, transcribe, cut out backgrounds, clean audio, read text from images, redact private details and fetch YouTube captions. Everything runs on your computer.</p>
+    <ul class="facts" aria-label="Release facts">
+      <li><strong>tooldrawer 0.5.2</strong></li>
+      <li>Node.js 20.10 or newer</li>
+      <li>No account or API key</li>
+      <li>ToolDrawer processes files locally</li>
+    </ul>
+    <p class="note">Using Claude or ChatGPT instead? <a href="#chat-apps">Add ToolDrawer to your chat app</a>. Nothing to install.</p>
+  </section>
+
+  <section id="setup" class="step" aria-labelledby="step-1">
+    <h2 id="step-1"><span class="num" aria-hidden="true">1</span>Add ToolDrawer to your agent</h2>
+
+    <p class="note">Run <code>npx -y tooldrawer --version</code> once to finish the first download before connecting your app.</p>
+    <div class="tabs" role="tablist" aria-label="Agent or editor" hidden>
+      <button type="button" role="tab" id="tab-claude-code" aria-controls="claude-code">Claude Code</button>
+      <button type="button" role="tab" id="tab-codex" aria-controls="codex">Codex</button>
+      <button type="button" role="tab" id="tab-gemini" aria-controls="gemini">Gemini CLI</button>
+      <button type="button" role="tab" id="tab-vscode" aria-controls="vscode">VS Code</button>
+      <button type="button" role="tab" id="tab-cursor" aria-controls="cursor">Cursor</button>
+      <button type="button" role="tab" id="tab-windsurf" aria-controls="windsurf">Windsurf</button>
+      <button type="button" role="tab" id="tab-openclaw" aria-controls="openclaw">OpenClaw</button>
+      <button type="button" role="tab" id="tab-cli" aria-controls="cli">Terminal</button>
+    </div>
+
+    <section class="panel" id="claude-code" data-client="Claude Code" aria-labelledby="h-claude-code">
+      <h3 id="h-claude-code">Claude Code</h3>
+      <p>Run this in your terminal. It adds ToolDrawer for every project.</p>
+      <div class="code"><pre id="cmd-claude-code"><code>claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp</code></pre></div>
+      <p class="check">Check it with <code>claude mcp list</code>. Look for <code>tooldrawer-local … ✔ Connected</code>.</p>
+      <p class="tested">Tested with Claude Code 2.1.352 on December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="codex" data-client="Codex" aria-labelledby="h-codex">
+      <h3 id="h-codex">Codex CLI</h3>
+      <p>Run this in your terminal. The Codex IDE extension reads the same settings.</p>
+      <div class="code"><pre id="cmd-codex"><code>codex mcp add tooldrawer-local -- npx -y tooldrawer mcp</code></pre></div>
+      <p class="check">Check it with <code>codex mcp list</code>. The <code>tooldrawer-local</code> row says <code>enabled</code>.</p>
+      <p class="tested">Tested with codex-cli 0.179.0 on December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="gemini" data-client="Gemini CLI" aria-labelledby="h-gemini">
+      <h3 id="h-gemini">Gemini CLI</h3>
+      <p>Run this in your terminal. <code>-s user</code> adds ToolDrawer for every folder.</p>
+      <div class="code"><pre id="cmd-gemini"><code>gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp</code></pre></div>
+      <p class="check">Check it with <code>gemini mcp list</code> in a trusted folder. Look for <code>✓ tooldrawer-local … Connected</code>. Gemini turns servers off in folders you have not trusted.</p>
+      <p class="tested">Tested with Gemini CLI 0.74.1 on December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="vscode" data-client="VS Code" aria-labelledby="h-vscode">
+      <h3 id="h-vscode">VS Code with Copilot</h3>
+      <p>Add this to <code>~/.copilot/mcp-config.json</code> for every workspace, or to <code>.mcp.json</code> at the root of one workspace. Merge it into <code>mcpServers</code> if the file already has servers.</p>
+      <div class="code"><pre id="cmd-vscode"><code>{
+  "mcpServers": {
+    "tooldrawer-local": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "tooldrawer", "mcp"],
+      "tools": ["*"]
+    }
+  }
+}</code></pre></div>
+      <p class="check">Open Copilot Chat in Agent mode. ToolDrawer's nine tools appear in the tools list.</p>
+      <p class="tested">Follows VS Code's MCP configuration reference as of December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="cursor" data-client="Cursor" aria-labelledby="h-cursor">
+      <h3 id="h-cursor">Cursor</h3>
+      <p>Add this to <code>~/.cursor/mcp.json</code> for every project, or to <code>.cursor/mcp.json</code> in one project. Merge it into <code>mcpServers</code> if the file already has servers.</p>
+      <div class="code"><pre id="cmd-cursor"><code>{
+  "mcpServers": {
+    "tooldrawer-local": {
+      "command": "npx",
+      "args": ["-y", "tooldrawer", "mcp"]
+    }
+  }
+}</code></pre></div>
+      <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and nine tools.</p>
+      <p class="tested">Matches the setup published with tooldrawer 0.5.2.</p>
+    </section>
+
+    <section class="panel" id="windsurf" data-client="Windsurf" aria-labelledby="h-windsurf">
+      <h3 id="h-windsurf">Windsurf (Devin Desktop)</h3>
+      <p>Windsurf's Cascade settings now live in Devin Desktop. Add this to <code>~/.config/devin/mcp_config.json</code>, or <code>%APPDATA%\devin\mcp_config.json</code> on Windows. Merge it into <code>mcpServers</code> if the file already has servers.</p>
+      <div class="code"><pre id="cmd-windsurf"><code>{
+  "mcpServers": {
+    "tooldrawer-local": {
+      "command": "npx",
+      "args": ["-y", "tooldrawer", "mcp"]
+    }
+  }
+}</code></pre></div>
+      <p class="check">Refresh the MCP list in Cascade. <code>tooldrawer-local</code> appears with nine tools.</p>
+      <p class="tested">Follows the Cascade MCP docs as of December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="openclaw" data-client="OpenClaw" aria-labelledby="h-openclaw">
+      <h3 id="h-openclaw">OpenClaw</h3>
+      <p>Run this in your terminal. It saves ToolDrawer in <code>~/.openclaw/openclaw.json</code>.</p>
+      <div class="code"><pre id="cmd-openclaw"><code>openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60</code></pre></div>
+      <p class="check">Check it with <code>openclaw mcp probe</code>. Look for <code>tooldrawer-local</code>.</p>
+      <p class="tested">Tested with OpenClaw 2026.12.15 on December 18, 2026.</p>
+    </section>
+
+    <section class="panel" id="cli" data-client="Terminal" aria-labelledby="h-cli">
+      <h3 id="h-cli">Terminal, scripts and other agents</h3>
+      <p>Run any tool directly. This one needs no model download and answers in a few seconds.</p>
+      <div class="code"><pre id="cmd-cli"><code>npx -y tooldrawer redact --text "Email ana@example.com or call 555-019-2834" --json</code></pre></div>
+      <p class="check">The reply includes <code>"redactedText":"Email [redacted] or call [redacted]"</code>.</p>
+      <p>For any other MCP client, register this stdio command:</p>
+      <div class="code"><pre id="cmd-stdio"><code>npx -y tooldrawer mcp</code></pre></div>
+      <p class="tested">Tested with tooldrawer 0.5.2 on Node.js 26 on December 18, 2026.</p>
+    </section>
+  </section>
+
+  <section class="step" aria-labelledby="step-2">
+    <h2 id="step-2"><span class="num" aria-hidden="true">2</span>Get your first result</h2>
+    <p>Restart your agent if it was open. Then ask it:</p>
+    <div class="code"><pre id="ask-redact"><code>Use ToolDrawer to redact "Email ana@example.com or call 555-019-2834".</code></pre></div>
+    <p class="check">You should see <samp>Email [redacted] or call [redacted]</samp>. No model download is needed.</p>
+    <p>Then try a tool that writes a file:</p>
+    <div class="code"><pre id="ask-speak"><code>Use ToolDrawer to say "Hello from ToolDrawer." and save it as hello.wav.</code></pre></div>
+    <p class="check">The first run downloads the 35 MB voice model once and checks its SHA-256. Play <code>hello.wav</code> to hear it.</p>
+  </section>
+
+  <section class="step" aria-labelledby="step-3">
+    <h2 id="step-3"><span class="num" aria-hidden="true">3</span>What your agent can use</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="step-3">
+      <table>
+        <thead>
+          <tr><th scope="col">Tool</th><th scope="col">MCP name</th><th scope="col">Terminal</th><th scope="col">First download</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Text to Speech</th><td><code>speak</code></td><td><code>speak</code></td><td>35 MB</td></tr>
+          <tr><th scope="row">Speech to Text</th><td><code>transcribe</code></td><td><code>transcribe</code></td><td>21 MB</td></tr>
+          <tr><th scope="row">Background Remover</th><td><code>cutout</code></td><td><code>cutout</code></td><td>30 MB</td></tr>
+          <tr><th scope="row">Audio Enhancer</th><td><code>clean_<wbr>audio</code></td><td><code>clean-audio</code></td><td>None</td></tr>
+          <tr><th scope="row">Read Text (OCR)</th><td><code>ocr</code></td><td><code>ocr</code></td><td>3 MB</td></tr>
+          <tr><th scope="row">Redact</th><td><code>redact</code></td><td><code>redact</code></td><td>3 MB for images, none for text</td></tr>
+          <tr><th scope="row">YouTube Transcript</th><td><code>youtube_<wbr>transcript</code></td><td><code>youtube</code></td><td>None</td></tr>
+          <tr><th scope="row">Convert Image</th><td><code>convert_<wbr>image</code></td><td><code>convert-<wbr>image</code></td><td>None</td></tr>
+          <tr><th scope="row">Image Info</th><td><code>image_<wbr>info</code></td><td><code>image-<wbr>info</code></td><td>None</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Models download once to <code>~/.cache/tooldrawer</code>. YouTube links request public captions. Optional usage reporting is off by default. Run <code>npx -y tooldrawer list --json</code> to see every tool and its options.</p>
+  </section>
+
+  <section class="step" id="chat-apps" aria-labelledby="chat-title">
+    <h2 id="chat-title">Using Claude or ChatGPT instead</h2>
+    <p>Add ToolDrawer as a connector. There is nothing to install and no account or API key. Paste this URL when the app asks for one:</p>
+    <div class="code"><pre id="mcp-url"><code>https://tooldrawer.app/mcp</code></pre></div>
+    <div class="hosts">
+      <div class="host">
+        <h3 id="h-claude-app">Claude on desktop, web and iPhone</h3>
+        <ol>
+          <li>On claude.ai or in Claude Desktop, <a href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" rel="noopener">open the connector form</a>. ToolDrawer’s name and URL are filled in.</li>
+          <li>Choose Continue. Keep No sign-in, then choose Add.</li>
+          <li>In a chat, select + → Connectors and turn on ToolDrawer.</li>
+        </ol>
+        <p>On a phone, add it once on claude.ai or in the desktop app. It then appears in the Claude app for iPhone and Android under + → Connectors.</p>
+      </div>
+      <div class="host">
+        <h3 id="h-chatgpt-app">ChatGPT on the web and iPhone</h3>
+        <ol>
+          <li>In <a href="https://chatgpt.com/plugins" rel="noopener">Plugins</a> on chatgpt.com, choose + → Add custom MCP server.</li>
+          <li>Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install.</li>
+          <li>In a new chat, type @ and select ToolDrawer.</li>
+        </ol>
+        <p>On a phone, the ChatGPT app can’t add custom servers. Add it on chatgpt.com in a browser.</p>
+      </div>
+    </div>
+    <p class="check"><strong>Keep files private.</strong> Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>No chat app? <a href="/">Use ToolDrawer on the web</a>.</p>
+  <p><a href="https://www.npmjs.com/package/tooldrawer" rel="noopener">tooldrawer on npm</a> · MIT license</p>
+</footer>
+<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
+</body>
+</html>

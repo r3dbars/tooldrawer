@@ -1,0 +1,42 @@
+// Control IDs for the studio area. Fixed developer labels only, each "studio.<name>".
+// Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
+// The shared file drawer (src/tools/studio.js) and the audio workflows
+// (src/tools/workflow-audio.js: bleep, edit-audio, clip-proof, find-sound,
+// speaker-turns, translate-subtitles) and the narrator shared by Audiobook and
+// Listening Queue (src/tools/sound.js). Every event carries `tool`.
+export default [
+  "studio.book_edit",
+  "studio.cancel",
+  "studio.clip_end",
+  "studio.clip_pick",
+  "studio.clip_search",
+  "studio.clip_start",
+  "studio.cue_edit",
+  "studio.find_open",
+  "studio.layout",
+  "studio.mark_numbers",
+  "studio.mark_phrase",
+  "studio.mark_repeats",
+  "studio.narrator",
+  "studio.paste_continue",
+  "studio.paste_edit",
+  "studio.pick",
+  "studio.preview_edit",
+  "studio.replace_accept",
+  "studio.replace_keep",
+  "studio.replacement",
+  "studio.reset_marks",
+  "studio.retry",
+  "studio.sample",
+  "studio.save_srt",
+  "studio.save_vtt",
+  "studio.save_wav",
+  "studio.speaker_filter",
+  "studio.speaker_name",
+  "studio.speaker_pick",
+  "studio.start_over",
+  "studio.suggest_fillers",
+  "studio.turn_edit",
+  "studio.turn_play",
+  "studio.word_toggle",
+];

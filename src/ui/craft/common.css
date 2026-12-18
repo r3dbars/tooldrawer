@@ -1,0 +1,84 @@
+button.td-sound {
+  background: none;
+  border: 0;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--td-quiet);
+  padding: 0;
+  width: 32px;
+  height: 36px;
+  border-radius: 8px;
+}
+.td-sound svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.td-sound[aria-pressed="true"] path:last-child,
+.td-sound[aria-pressed="false"] path:nth-child(2) {
+  display: none;
+}
+@media (hover: hover) {
+  button.td-sound:hover {
+    color: var(--td-ink);
+    background: var(--td-soft);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-sound:active svg {
+    transform: scale(0.9);
+  }
+  .td-sound svg {
+    transition: transform var(--td-fast) var(--td-ease);
+  }
+}
+/* Give standalone mobile footers, bottom actions and notices clearance above Safari's floating bottom bar. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 520px) {
+  html:has(body.standalone) {
+    scroll-padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone {
+    padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone .standalone-bar {
+    scroll-margin-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone .studio .activity:has(progress:not([hidden])),
+  body.standalone #saveNotice:not(:empty) {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+@media screen and (max-width: 640px) {
+  body.standalone #app:has([data-panel="voice"]:not([hidden])) .tool-info:not(:has(> :not(.status, [hidden]))) {
+    display: none;
+  }
+  body.standalone:has([data-panel="voice"]:not([hidden])) .topbar {
+    margin-bottom: 4px;
+  }
+  body.standalone:has([data-panel="voice"]:not([hidden])) #app .hd {
+    padding-top: 10px;
+  }
+  body.standalone #app [data-panel="voice"] .stage {
+    padding-block: 6px;
+  }
+  body.standalone #app [data-panel="voice"] :is(.voices, .deck, .transport) {
+    margin-block: 10px;
+  }
+  body.standalone #tool-guide[data-tool="voice"] {
+    margin-top: 4px;
+  }
+  body.standalone:has([data-panel="voice"]:not([hidden])) .standalone-bar {
+    margin-top: 2px;
+  }
+}
+@media screen and (pointer: coarse) and (max-height: 520px) {
+  body.standalone .studio .activity:has(progress:not([hidden])),
+  body.standalone #saveNotice:not(:empty) {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+}

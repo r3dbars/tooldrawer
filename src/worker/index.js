@@ -1,0 +1,1829 @@
+import { localEvents } from "./local-events.js";
+import { issueTicket } from "./panel-ticket.js";
+import { sample } from "./sample.js";
+import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
+import * as build from "./html.generated.js";
+import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
+import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
+import { buildVoiceWebUrl } from "../voice-url.js";
+import { videoUrl, youtubeId } from "../youtube.js";
+import { youtubeResponse } from "./youtube.js";
+import { directoryIds } from "../edition.js";
+import { workflows } from "../tools/workflow-list.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
+import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import {
+  injectAppRouteMeta,
+  renderDocsPage,
+  renderSupportPage,
+  renderProPage,
+  renderPrivacyPage,
+  renderTermsPage,
+} from "./pages.js";
+import { renderToolsPage } from "./tools-page.js";
+import { renderLandingPage } from "./landing.js";
+import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
+import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
+import { serverCard } from "./server-card.js";
+import { prefersMarkdown } from "./accept.js";
+import { examples } from "../examples.js";
+import { guides } from "../guides.js";
+
+const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
+const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
+const SERVER_INFO = {
+  name: "tooldrawer",
+  title: serverCard.title,
+  version: "0.5.2",
+  websiteUrl: serverCard.websiteUrl,
+  icons: serverCard.icons,
+};
+
+const CSP_CONFIG = {
+  connectDomains: [
+    "https://storage.googleapis.com",
+    "https://models.tooldrawer.app",
+    "https://huggingface.co",
+    "https://*.huggingface.co",
+    "https://*.hf.co",
+    "https://*.xethub.hf.co",
+    "https://cdn.jsdelivr.net",
+    "https://fastly.jsdelivr.net",
+  ],
+  resourceDomains: [
+    "https://i.ytimg.com",
+    "https://storage.googleapis.com",
+    "https://models.tooldrawer.app",
+    "https://cdn.jsdelivr.net",
+    "https://fastly.jsdelivr.net",
+    "https://huggingface.co",
+    "https://*.huggingface.co",
+    "https://*.hf.co",
+    "https://*.xethub.hf.co",
+  ],
+};
+
+// The focused Claude edition loads runtimes from jsDelivr and models from
+// models.tooldrawer.app with a pinned Hugging Face fallback. It needs neither
+// MediaPipe's Google Cloud Storage models nor YouTube thumbnails.
+const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com", "https://i.ytimg.com"]);
+const FOCUSED_CSP_CONFIG = {
+  connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
+  resourceDomains: CSP_CONFIG.resourceDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
+};
+
+const TOOL_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const UI_TOOL_META = {
+  ui: { resourceUri: UI_RESOURCE_URI },
+  "ui/resourceUri": UI_RESOURCE_URI,
+  "openai/outputTemplate": UI_RESOURCE_URI,
+};
+
+const KOKORO_VOICES = ["af_heart", "af_bella", "af_nova", "af_sky", "am_michael", "am_adam", "bf_emma", "bm_george"];
+const DEFAULT_VOICE = "af_heart";
+
+// Only drawers with a paste field can accept text from chat. Files stay in the panel.
+function drawerTool(name, description, textDescription) {
+  return {
+    name,
+    title: getToolById(name).name,
+    description,
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      properties: textDescription ? { text: { type: "string", description: textDescription } } : {},
+      additionalProperties: false,
+    },
+    _meta: { ...UI_TOOL_META },
+  };
+}
+
+const DRAWER_TOOLS = [
+  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Choose " + t.inputs + " in the panel. Files are processed locally. " + guides[t.id].limit)),
+  drawerTool(
+    "redact",
+    "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel.",
+    "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
+  ),
+  drawerTool(
+    "clean_audio",
+    "Reduce fan noise, hiss and background sounds in speech. In the local panel, choose audio or video, optionally select Shorten pauses and save a mono WAV. For a transcript use transcribe_audio."
+  ),
+  drawerTool(
+    "cutout",
+    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact."
+  ),
+  drawerTool(
+    "extract",
+    "Copy printed text from a screenshot, photo or scanned PDF using local OCR. In the panel, use Check a quote to compare wording with the extracted text. For rows and columns use spreadsheet."
+  ),
+  drawerTool(
+    "spreadsheet",
+    "Open a spreadsheet to convert receipts or photographed tables to editable rows and CSV. Call with {} before the user picks images or PDFs locally. Receipts yield one total per page. For plain text use extract."
+  ),
+  drawerTool(
+    "caption",
+    "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media."
+  ),
+  drawerTool(
+    "audiobook",
+    "Narrate a PDF, article or long draft in chapters and export WAV audio. Pick a file locally or use text already in chat. For a short script use read_aloud.",
+    "Optional article or book text already in chat to narrate."
+  ),
+  drawerTool(
+    "clip",
+    "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only."
+  ),
+  drawerTool(
+    "upscale",
+    "Enlarge a small photo to 3× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering."
+  ),
+  drawerTool(
+    "cluster",
+    "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT.",
+    "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
+  ),
+  drawerTool("attention", "See what might catch the eye first. Choose a screenshot, poster or photo. Adjust the overlay to compare hot spots with your headline or call to action. Warm colors indicate stronger predicted attention. This estimate cannot measure eye movements or clicks. Files are chosen locally."),
+  drawerTool("charts", "Save figures and tables from a PDF as images. Choose an unlocked PDF with up to 30 pages. Review the figures in page order. Check each crop. The detector can miss figures or their captions. Table images keep the original layout as pixels. Files are chosen locally."),
+  drawerTool("grab", "Tap one object to lift it out of a photo. Open a photo containing the object you want. Tap inside the object. Use Choose another to try a different point. Choose a clear object. Fine details and overlapping items can merge into the selection. Files are chosen locally."),
+  drawerTool("whiteboard", "Straighten a board photo and soften shadows. Choose a photo with the whole board visible. Drag the four corners to the board edges. Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup. Files are chosen locally."),
+  drawerTool("takes", "Find video takes marked with a thumbs-up. Open a video with a thumbs-up after each good take. Choose a take and adjust its start and end in seconds. Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate. Files are chosen locally."),
+  drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
+  drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
+  drawerTool("compare", "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("client_check", "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("fit_thread", "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),
+];
+
+const TOOLS = [
+  {
+    name: "read_aloud",
+    title: "Text to Speech",
+    description:
+      "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        text: {
+          type: "string",
+          description: "The text to read aloud using Kokoro voice.",
+        },
+        voice: {
+          type: "string",
+          enum: KOKORO_VOICES,
+          description: "Optional voice ID (default: af_heart).",
+        },
+      },
+      required: ["text"],
+    },
+    _meta: { ...UI_TOOL_META },
+  },
+  {
+    name: "transcribe_audio",
+    title: "Transcribe Audio",
+    description:
+      "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only. For YouTube links use youtube_transcript.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    _meta: { ...UI_TOOL_META },
+  },
+  {
+    name: "youtube_transcript",
+    title: "YouTube Transcript",
+    description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
+    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
+    },
+    _meta: { ...UI_TOOL_META },
+  },
+  ...DRAWER_TOOLS,
+  {
+    name: "find_tool",
+    title: "Find a Local Tool in ToolDrawer",
+    description:
+      "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        query: {
+          type: "string",
+          description: "What the user wants to do, or leave empty to list all tools.",
+        },
+      },
+    },
+  },
+  {
+    name: "open_tool",
+    title: "Open a ToolDrawer Tool",
+    description:
+      "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        tool_id: {
+          type: "string",
+          description: "Use home for the interactive library, or a tool ID from find_tool.",
+        },
+        text: {
+          type: "string",
+          description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
+        },
+        voice: {
+          type: "string",
+          description: "Optional voice ID or name (for voice).",
+        },
+      },
+      required: ["tool_id"],
+    },
+    _meta: { ...UI_TOOL_META },
+  },
+];
+
+const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
+const directoryMeta = {
+  ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
+};
+const DIRECTORY_ID_SET = new Set(directoryIds);
+const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
+const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
+  .map(t => {
+    if (t.name === "find_tool") return t;
+    const entry = { ...t, _meta: directoryMeta };
+    if (t.name === "transcribe_audio") {
+      // The focused edition has no YouTube lookup, so it takes no video link.
+      const { youtube_url, ...properties } = t.inputSchema.properties;
+      entry.description = t.description.replace(/ For YouTube links use youtube_transcript\.$/, "");
+      entry.inputSchema = { ...t.inputSchema, properties };
+    }
+    if (t.name === "open_tool") {
+      entry.description = "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool.";
+      entry.inputSchema = { ...t.inputSchema, properties: {
+        tool_id: { type: "string", enum: ["home", ...directoryIds] },
+        text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
+      }};
+    }
+    return entry;
+  });
+
+// O(1) module-load dispatch tables and static catalog projections.
+const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
+const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
+const LIVE_TOOL_BY_PATH = new Map();
+const LIVE_TOOL_BY_MD_PATH = new Map();
+const TOOL_BY_KEY = new Map();
+const TOOL_HOW_TO_OPEN = new Map();
+const TOOL_PATH_BY_ID = new Map();
+const TOOL_STATIC_NOTE = new Map();
+
+for (const tool of CATALOG_LIST) {
+  if (!tool) continue;
+  const idKey = String(tool.id ?? "").toLowerCase().trim();
+  if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
+  for (const name of [tool.name, ...(tool.aliases ?? [])]) {
+    const nameKey = String(name ?? "").toLowerCase().trim();
+    if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  }
+  if (tool.mcpToolName) {
+    const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
+    if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
+  }
+}
+
+for (const tool of LIVE_TOOLS) {
+  const path = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id || ""}`;
+  TOOL_PATH_BY_ID.set(tool.id, path);
+  LIVE_TOOL_BY_PATH.set(tool.path, tool);
+  LIVE_TOOL_BY_MD_PATH.set(tool.path + ".md", tool);
+  const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
+  TOOL_HOW_TO_OPEN.set(
+    tool.id,
+    tool.mcpToolName
+      ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
+      : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`
+  );
+  if (tool.id === "youtube") {
+    TOOL_STATIC_NOTE.set(tool.id, "Paste a YouTube link to look up public captions. If lookup fails, paste the transcript from YouTube. No transcript has been fetched yet. Sharing with chat is optional. If the panel doesn’t open, share the webUrl.");
+  } else if (tool.id !== "voice" && tool.id !== "transcribe") {
+    const next =
+      tool.id === "cutout"
+        ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "spreadsheet"
+          ? "Try a sample or select all receipts together, one per page. Review totals and Save CSV before starting over."
+          : "Select “" + tool.pick + "” inside the panel or try a sample.";
+    TOOL_STATIC_NOTE.set(
+      tool.id,
+      `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`
+    );
+  }
+}
+
+const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+const DIRECTORY_TOOLS_BY_NAME = new Map(directoryTools.map((t) => [t.name, t]));
+const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, TOOL_BY_KEY.get(t.name.toLowerCase())]));
+const TEXT_CAPABLE_TOOL_IDS = new Set(["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"]);
+const VOICE_TOOL = { id: "voice" };
+const TRANSCRIBE_TOOL = { id: "transcribe" };
+
+const VOICE_NAME_ALIASES = new Map([
+  ...KOKORO_VOICES.map(id => [id, id]),
+  ...KOKORO_VOICES.map(id => [id.split("_")[1], id]),
+]);
+const VOICE_PREFIX_RE = /^[ab][fm]_/;
+const OPENAI_UA_RE = /openai|chatgpt/i;
+const CLAUDE_UA_RE = /anthropic|claude/i;
+const UTF8_ENCODER = new TextEncoder();
+
+const MAX_ORIGINS = 16;
+function boundedSet(map, key, value, max = MAX_ORIGINS) {
+  if (map.size >= max) {
+    map.delete(map.keys().next().value);
+  }
+  map.set(key, value);
+  return value;
+}
+
+const claudeDomainCache = new Map();
+const resourceMetaCache = new Map();
+const healthCache = new Map();
+const robotsCache = new Map();
+const sitemapCache = new Map();
+const toolsJsonCache = new Map();
+const landingHtmlCache = new Map();
+const staticPageCache = new Map();
+const toolHtmlCache = new Map();
+const mdInitCache = new Map();
+const findAllCache = new Map();
+const toolSummaryCache = new Map();
+const defaultLaunchCache = new Map();
+
+let cachedUiHtmlJsonBytes = null;
+let cachedDirectoryHtmlJsonBytes = null;
+let cachedDirectoryHtmlBytes = null;
+let cachedToolsListTailBytes = null;
+let cachedDirectoryToolsListTailBytes = null;
+
+function getUiHtmlJsonBytes(focused) {
+  if (focused) {
+    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(DIRECTORY_HTML)));
+  }
+  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(UI_HTML)));
+}
+
+function getDirectoryHtmlBytes() {
+  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(DIRECTORY_HTML));
+}
+
+function getToolsListTailBytes(focused) {
+  if (focused) {
+    return cachedDirectoryToolsListTailBytes ?? (cachedDirectoryToolsListTailBytes = UTF8_ENCODER.encode(',"result":' + DIRECTORY_TOOLS_LIST_RESULT_JSON + "}"));
+  }
+  return cachedToolsListTailBytes ?? (cachedToolsListTailBytes = UTF8_ENCODER.encode(',"result":' + TOOLS_LIST_RESULT_JSON + "}"));
+}
+
+const EMPTY_OK_RESULT = Object.freeze({});
+const PANEL_OFFERED_TAG = Object.freeze({ _meta: Object.freeze({ ui: true }) });
+const RPC_PREFIX_BYTES = UTF8_ENCODER.encode('{"jsonrpc":"2.0","id":');
+const READ_RESULT_PREFIX_BYTES = UTF8_ENCODER.encode(',"result":{"contents":[{"uri":');
+const READ_MIME_TEXT_BYTES = UTF8_ENCODER.encode(',"mimeType":"text/html;profile=mcp-app","text":');
+const READ_META_KEY_BYTES = UTF8_ENCODER.encode(',"_meta":');
+const READ_SUFFIX_BYTES = UTF8_ENCODER.encode("}]}}");
+
+const FULL_UI_META_JSON = JSON.stringify(UI_TOOL_META);
+const FULL_UI_META_PREFIX = FULL_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
+const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
+const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
+
+const INITIALIZE_TAIL_BYTES = new Map(
+  ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
+    protocolVersion,
+    UTF8_ENCODER.encode(
+      ',"result":' +
+        JSON.stringify({
+          protocolVersion,
+          capabilities: {
+            tools: {},
+            resources: {},
+            extensions: {
+              "io.modelcontextprotocol/ui": {
+                mimeTypes: [RESOURCE_MIME_TYPE],
+              },
+            },
+          },
+          serverInfo: SERVER_INFO,
+          instructions:
+            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}. Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
+        }) +
+        "}"
+    ),
+  ])
+);
+const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get("2025-06-18");
+const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
+const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
+const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
+const DIRECTORY_TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: directoryTools });
+
+function lookupTool(id) {
+  if (!id) return null;
+  const key = id.trim().toLowerCase();
+  return key ? TOOL_BY_KEY.get(key) ?? null : null;
+}
+
+function normalizeVoice(voice = DEFAULT_VOICE) {
+  const exact = VOICE_NAME_ALIASES.get(voice);
+  if (exact !== undefined) return exact;
+  // Older clients send display names or a name with a different voice prefix.
+  return VOICE_NAME_ALIASES.get(voice.trim().toLowerCase().replace(VOICE_PREFIX_RE, ""));
+}
+
+function toolWebUrl(tool, origin) {
+  const path = TOOL_PATH_BY_ID.get(tool?.id) ??
+    (typeof tool?.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool?.id || ""}`);
+  return origin + path;
+}
+
+function howToOpen(tool) {
+  const cached = TOOL_HOW_TO_OPEN.get(tool.id);
+  if (cached !== undefined) return cached;
+  const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
+  return tool.mcpToolName
+    ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
+    : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
+}
+
+const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
+
+function localCliFor(toolId, focused = false) {
+  if (focused && !DIRECTORY_ID_SET.has(toolId)) return undefined;
+  return LOCAL_CLI_EXAMPLES[toolId];
+}
+
+function getSummaryMap(origin, focused) {
+  const key = focused ? origin + "\0f" : origin;
+  let byId = toolSummaryCache.get(key);
+  if (byId !== undefined) return byId;
+  byId = new Map();
+  for (let i = 0; i < LIVE_TOOLS.length; i++) {
+    const tool = LIVE_TOOLS[i];
+    const localCli = localCliFor(tool.id, focused);
+    byId.set(tool.id, {
+      id: tool.id,
+      mcpToolName: tool.mcpToolName,
+      openArgs: { tool_id: tool.id },
+      name: tool.name,
+      model: tool.model,
+      size: tool.size,
+      tagline: tool.tagline,
+      webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+      howToOpen: howToOpen(tool),
+      ...(localCli ? { localCli } : {}),
+    });
+  }
+  return boundedSet(toolSummaryCache, key, byId, MAX_ORIGINS * 2);
+}
+
+function summarizeLiveTool(tool, origin, focused = false) {
+  const cached = getSummaryMap(origin, focused).get(tool.id);
+  if (cached !== undefined) return cached;
+  const localCli = localCliFor(tool.id, focused);
+  return {
+    id: tool.id,
+    mcpToolName: tool.mcpToolName,
+    openArgs: { tool_id: tool.id },
+    name: tool.name,
+    model: tool.model,
+    size: tool.size,
+    tagline: tool.tagline,
+    webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+    howToOpen: howToOpen(tool),
+    ...(localCli ? { localCli } : {}),
+  };
+}
+
+function summarizeUpcomingTool(tool) {
+  return {
+    id: tool.id,
+    name: tool.name,
+    model: tool.model,
+    size: tool.size,
+    tagline: tool.tagline,
+    status: "soon",
+  };
+}
+
+function getDefaultLaunchEntry(origin, focused, tool) {
+  const originKey = focused ? origin + "\0f" : origin;
+  let byTool = defaultLaunchCache.get(originKey);
+  if (byTool !== undefined) {
+    const hit = byTool.get(tool.id);
+    if (hit !== undefined) return hit;
+  } else {
+    byTool = boundedSet(defaultLaunchCache, originKey, new Map(), MAX_ORIGINS * 2);
+  }
+  let payload;
+  if (tool.id === "home") {
+    payload = {
+      tab: "home",
+      webUrl: focused ? origin + "/claude/home" : origin + "/tools",
+      note: "Choose a task in ToolDrawer. If you cannot confirm the panel is visible, share webUrl as a clickable link to the tool library. Only say the panel opened if you can see it. Files selected in ToolDrawer stay on this device. No files were accessed.",
+    };
+  } else if (tool.id === "voice") {
+    const localCli = localCliFor("voice", focused);
+    payload = {
+      tab: "voice",
+      text: "",
+      voice: DEFAULT_VOICE,
+      webUrl: focused ? origin + "/claude/voice" : origin + "/voice",
+      ...(localCli ? { localCli } : {}),
+      note: "This opens the Text to Speech player. No audio has been generated yet. Paste a script in Edit or choose a sample and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl." + (localCli ? LOCAL_CLI_NOTE : ""),
+    };
+  } else if (tool.id === "transcribe") {
+    const localCli = localCliFor("transcribe", focused);
+    payload = {
+      tab: "transcribe",
+      webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
+      ...(localCli ? { localCli } : {}),
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
+    };
+  } else {
+    const localCli = localCliFor(tool.id, focused);
+    const baseNote = TOOL_STATIC_NOTE.get(tool.id) ??
+      `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`;
+    payload = {
+      tab: tool.id,
+      webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+      ...(localCli ? { localCli } : {}),
+      note: localCli ? baseNote + LOCAL_CLI_NOTE : baseNote,
+    };
+  }
+  const resultObj = {
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    structuredContent: payload,
+    _meta: focused ? { ...directoryMeta } : { ...UI_TOOL_META },
+  };
+  const noCallJson = JSON.stringify(resultObj);
+  const entry = {
+    tailBytes: UTF8_ENCODER.encode(',"result":' + noCallJson + "}"),
+    prefixWithCall: noCallJson.slice(0, -2) + ',"tooldrawer/call":',
+  };
+  byTool.set(tool.id, entry);
+  return entry;
+}
+
+function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
+  if (tool.id === "voice") {
+    const text = typeof args.text === "string" ? args.text : "";
+    const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
+    const webUrl = buildVoiceWebUrl(origin, text, voice);
+    const hasText = text.trim().length > 0;
+    const localCli = localCliFor("voice", focused);
+    return {
+      tab: "voice",
+      text,
+      voice,
+      webUrl: focused ? origin + "/claude/voice" : webUrl,
+      ...(localCli ? { localCli } : {}),
+      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}${localCli ? LOCAL_CLI_NOTE : ""}`,
+    };
+  }
+
+  if (tool.id === "transcribe") {
+    const ytId = resolvedYtId !== undefined ? resolvedYtId : youtubeId(args.youtube_url);
+    if (ytId) {
+      const localCli = localCliFor("youtube", focused);
+      return {
+        tab: "youtube",
+        youtube_url: videoUrl(ytId),
+        webUrl: (focused ? origin + "/claude/youtube#youtube=" : origin + "/youtube#youtube=") + ytId,
+        ...(localCli ? { localCli } : {}),
+        note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet." + (localCli ? LOCAL_CLI_NOTE : ""),
+      };
+    }
+    const localCli = localCliFor("transcribe", focused);
+    return {
+      tab: "transcribe",
+      webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
+      ...(localCli ? { localCli } : {}),
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
+    };
+  }
+
+  const localCli = localCliFor(tool.id, focused);
+  const payload = {
+    tab: tool.id,
+    webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+    ...(localCli ? { localCli } : {}),
+  };
+  if (TEXT_CAPABLE_TOOL_IDS.has(tool.id) && typeof args.text === "string" && args.text) {
+    payload.text = args.text;
+    if (args.text.trim()) {
+      const next =
+        "In the panel, review the prefilled text and select " +
+        (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.");
+      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
+      return payload;
+    }
+  }
+  const baseNote = TOOL_STATIC_NOTE.get(tool.id) ??
+    `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`;
+  payload.note = localCli ? baseNote + LOCAL_CLI_NOTE : baseNote;
+  return payload;
+}
+
+function getFindAllCached(origin, focused) {
+  const key = focused ? origin + "\0f" : origin;
+  const cached = findAllCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const result = searchCatalog("") || {};
+  if (focused) {
+    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
+    result.upcomingMatches = [];
+    result.totalLive = result.totalCatalog = directoryIds.length;
+  }
+  const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
+  const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
+  const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
+  const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
+
+  let note;
+  if (liveMatches.length > 0) {
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+  } else if (upcomingMatches.length > 0) {
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
+  } else {
+    note = `No ToolDrawer tool matches yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
+  }
+
+  const readyNow = liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused));
+  const payload = {
+    query: "",
+    readyNow,
+    comingSoon: upcomingMatches.map(summarizeUpcomingTool),
+    totalLive,
+    totalCatalog,
+    note,
+  };
+  const payloadJson = JSON.stringify(payload);
+  const tailBytes = UTF8_ENCODER.encode(
+    ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+    '}],"structuredContent":' + payloadJson + "}}"
+  );
+  const entry = {
+    tailBytes,
+    tagValue: { structuredContent: payload },
+  };
+  return boundedSet(findAllCache, key, entry, MAX_ORIGINS * 2);
+}
+
+function buildFindToolPayload(query, origin, focused) {
+  const result = searchCatalog(query) || {};
+  if (focused) {
+    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
+    result.upcomingMatches = [];
+    result.totalLive = result.totalCatalog = directoryIds.length;
+  }
+  const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
+  const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
+  const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
+  const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
+  const drawerLink = focused ? origin + "/claude/home" : origin + "/#drawer";
+
+  // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
+  // model cannot present a loosely related tool as the answer.
+  const boundary = result.boundary;
+  const instead = boundary
+    ? boundary.instead
+      .map(id => LIVE_TOOLS.find(t => t.id === id))
+      .filter(t => t && (!focused || DIRECTORY_ID_SET.has(t.id)))
+    : [];
+
+  let note;
+  if (boundary) {
+    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse ${drawerLink} for everything ToolDrawer can do.`;
+  } else if (liveMatches.length > 0) {
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+  } else if (upcomingMatches.length > 0) {
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${drawerLink}.`;
+  } else {
+    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
+  }
+
+  const payload = {
+    query,
+    readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
+    comingSoon: upcomingMatches.map(summarizeUpcomingTool),
+    totalLive,
+    totalCatalog,
+    note,
+  };
+  if (boundary) {
+    payload.unsupported = boundary.id;
+    payload.instead = instead.map((tool) => summarizeLiveTool(tool, origin, focused));
+  }
+  return payload;
+}
+
+function buildOpenToolPayload(args, origin, focused, resolvedTool) {
+  const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
+  const tool = resolvedTool !== undefined ? resolvedTool : lookupTool(toolId);
+
+  if (tool && tool.status === "live") {
+    return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
+  }
+
+  const liveTools = LIVE_TOOLS.map((t) => summarizeLiveTool(t, origin, false));
+  const drawerUrl = `${origin}/#drawer`;
+
+  if (tool && tool.status === "soon") {
+    return {
+      withUi: false,
+      payload: {
+        status: "soon",
+        tool_id: tool.id,
+        name: tool.name,
+        tagline: tool.tagline,
+        message: `${tool.name || tool.id} is still in the ToolDrawer workshop and is not live yet. Offer the user one of the ready tools below instead, or point them to ${drawerUrl} to see what is coming.`,
+        liveTools,
+        drawerUrl,
+      },
+    };
+  }
+
+  const search = searchCatalog(toolId) || {};
+  const liveMatches = Array.isArray(search.liveMatches) ? search.liveMatches : [];
+  const upcomingMatches = Array.isArray(search.upcomingMatches) ? search.upcomingMatches : [];
+  return {
+    withUi: false,
+    payload: {
+      status: "not_found",
+      tool_id: toolId,
+      message: toolId
+        ? `ToolDrawer has no tool with id "${toolId}". Call open_tool again with one of the suggested tool_id values, or call find_tool to search.`
+        : "open_tool needs a tool_id. Pick one of the suggested tool_id values, or call find_tool to search.",
+      suggestions: (liveMatches.length > 0 ? liveMatches.map((t) => summarizeLiveTool(t, origin, false)) : liveTools),
+      comingSoon: upcomingMatches.map(summarizeUpcomingTool),
+      drawerUrl,
+    },
+  };
+}
+
+async function computeClaudeDomain(mcpUrl) {
+  const cached = claudeDomainCache.get(mcpUrl);
+  if (cached !== undefined) return cached;
+  const digest = await crypto.subtle.digest("SHA-256", UTF8_ENCODER.encode(mcpUrl));
+  const bytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < 16; i++) {
+    const b = bytes[i];
+    hex += (b < 16 ? "0" : "") + b.toString(16);
+  }
+  return boundedSet(claudeDomainCache, mcpUrl, `${hex}.claudemcpcontent.com`, MAX_ORIGINS * 2);
+}
+
+function resourceHost(request) {
+  const ua = request.headers.get("user-agent");
+  if (!ua) return null;
+  const openai = OPENAI_UA_RE.test(ua);
+  const claude = CLAUDE_UA_RE.test(ua);
+  if (openai === claude) return null;
+  return openai ? "openai" : "claude";
+}
+
+async function buildUiMeta(origin, pathname, host) {
+  const mcpUrl = origin + pathname;
+  const csp = pathname === "/mcp/claude" ? FOCUSED_CSP_CONFIG : CSP_CONFIG;
+  const meta = {
+    prefersBorder: true,
+    csp: {
+      ...(pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
+      connectDomains: [...new Set([...csp.connectDomains, "https://tooldrawer.app", origin])],
+      resourceDomains: [...new Set([...csp.resourceDomains, "https://tooldrawer.app", origin])],
+    },
+    permissions: {
+      microphone: {},
+      clipboardWrite: {},
+    },
+  };
+  if (host === "openai") meta.domain = "https://tooldrawer.app";
+  if (host === "claude") meta.domain = await computeClaudeDomain(mcpUrl);
+  return meta;
+}
+
+function buildResourceMeta(uiMeta, isOpenAI) {
+  return {
+    ui: uiMeta,
+    ...(isOpenAI
+      ? {
+          "openai/widgetPrefersBorder": uiMeta.prefersBorder,
+          "openai/widgetDomain": uiMeta.domain,
+          "openai/widgetDescription": "ToolDrawer opens the selected tool for on-device processing. The user can choose local files in the panel.",
+          "openai/widgetCSP": {
+            ...(uiMeta.csp.frameDomains && { frame_domains: uiMeta.csp.frameDomains }),
+            connect_domains: uiMeta.csp.connectDomains,
+            resource_domains: uiMeta.csp.resourceDomains,
+          },
+        }
+      : {}),
+  };
+}
+
+function concatBytes(chunks) {
+  let total = 0;
+  for (let i = 0; i < chunks.length; i++) total += chunks[i].byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset);
+    offset += chunks[i].byteLength;
+  }
+  return out;
+}
+
+async function getResourceEntry(origin, pathname, host, focused) {
+  const key = origin + "\0" + pathname + "\0" + (host || "");
+  const cached = resourceMetaCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host), host === "openai");
+  const metaJson = JSON.stringify(resourceMeta);
+  const metaBytes = UTF8_ENCODER.encode(metaJson);
+  const uri = focused ? directoryUri : UI_RESOURCE_URI;
+  const listResultJson = JSON.stringify({
+    resources: [
+      {
+        uri,
+        name: "ToolDrawer Interactive App",
+        description: focused
+          ? "ToolDrawer local document and transcription tools."
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, and every ready tool in the drawer).",
+        mimeType: RESOURCE_MIME_TYPE,
+        _meta: resourceMeta,
+      },
+    ],
+  });
+  const entry = {
+    metaBytes,
+    listTailBytes: UTF8_ENCODER.encode(',"result":' + listResultJson + "}"),
+    canonicalUri: uri,
+    canonicalReadTailBytes: null,
+  };
+  return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
+}
+
+// The focused edition only serves its own panel. A host that cached tools/list
+// before a deploy rereads an older claude-<hash> URI and gets the current panel.
+const FOCUSED_UI_URI_RE = /^ui:\/\/tooldrawer\/claude-[0-9a-f]{1,64}\.html$/;
+
+function isSupportedUiUri(uri) {
+  if (!uri) return false;
+  const normalized = String(uri);
+  return (
+    normalized.startsWith("ui://tooldrawer/") ||
+    normalized.startsWith("ui://pocketgpu/")
+  );
+}
+
+const CORS_HEADER_OBJ = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
+  "access-control-allow-headers":
+    "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
+  "access-control-expose-headers": "mcp-session-id",
+};
+
+const CORS_HEADERS = new Headers(CORS_HEADER_OBJ);
+const CORS_202_INIT = Object.freeze({ status: 202, headers: CORS_HEADERS });
+const CORS_204_INIT = Object.freeze({ status: 204, headers: CORS_HEADERS });
+const CORS_404_INIT = Object.freeze({ status: 404, headers: CORS_HEADERS });
+const METHOD_NOT_ALLOWED_GET_INIT = Object.freeze({ status: 405, headers: new Headers({ allow: "GET" }) });
+const METHOD_NOT_ALLOWED_MCP_INIT = Object.freeze({
+  status: 405,
+  headers: new Headers({ allow: "POST, OPTIONS", ...CORS_HEADER_OBJ }),
+});
+const JSON_CORS_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
+});
+const JSON_RPC_OK_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    ...CORS_HEADER_OBJ,
+  }),
+});
+const CHALLENGE_HEADERS = new Headers({
+  "content-type": "text/plain; charset=utf-8",
+  "cache-control": "no-store",
+});
+const CHALLENGE_200_INIT = Object.freeze({ status: 200, headers: CHALLENGE_HEADERS });
+const CHALLENGE_404_INIT = Object.freeze({ status: 404, headers: CHALLENGE_HEADERS });
+const GLAMA_CLAIM_HEADERS = new Headers({
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+});
+
+// Glama shows the exact claim JSON for a remote connector. Serve it only when it parses.
+function glamaClaimBody(env) {
+  const raw = typeof env?.GLAMA_CONNECTOR_CLAIM === "string" ? env.GLAMA_CONNECTOR_CLAIM.trim() : "";
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? JSON.stringify(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+const HOME_TOOL = Object.freeze({ id: "home" });
+
+function stringifyRpcId(id) {
+  return typeof id === "number" && Number.isFinite(id) ? String(id) : JSON.stringify(id);
+}
+
+function jsonRpcOkTail(id, tailBytes, tagValue = EMPTY_OK_RESULT) {
+  const idStr = stringifyRpcId(id);
+  const idLen = idStr.length;
+  const prefixLen = RPC_PREFIX_BYTES.byteLength;
+  let ascii = true;
+  for (let i = 0; i < idLen; i++) {
+    if (idStr.charCodeAt(i) >= 128) {
+      ascii = false;
+      break;
+    }
+  }
+  let out;
+  if (ascii) {
+    out = new Uint8Array(prefixLen + idLen + tailBytes.byteLength);
+    out.set(RPC_PREFIX_BYTES, 0);
+    for (let i = 0; i < idLen; i++) out[prefixLen + i] = idStr.charCodeAt(i);
+    out.set(tailBytes, prefixLen + idLen);
+  } else {
+    const idBytes = UTF8_ENCODER.encode(idStr);
+    out = new Uint8Array(prefixLen + idBytes.byteLength + tailBytes.byteLength);
+    out.set(RPC_PREFIX_BYTES, 0);
+    out.set(idBytes, prefixLen);
+    out.set(tailBytes, prefixLen + idBytes.byteLength);
+  }
+  return tagReply(new Response(out, JSON_RPC_OK_INIT), tagValue);
+}
+
+function jsonRpcOkRaw(id, resultJson, tagValue = EMPTY_OK_RESULT) {
+  return tagReply(
+    new Response('{"jsonrpc":"2.0","id":' + stringifyRpcId(id) + ',"result":' + resultJson + '}', JSON_RPC_OK_INIT),
+    tagValue
+  );
+}
+
+function launchMeta(ref) {
+  return JSON.stringify(ref.id) + (ref.ticket ? ',"tooldrawer/report":' + JSON.stringify(ref.ticket) : "");
+}
+
+function jsonRpcOkPayload(id, payload, withUi, focused, callId) {
+  const payloadJson = JSON.stringify(payload);
+  const idStr = stringifyRpcId(id);
+  if (withUi) {
+    const metaJson = focused
+      ? (callId ? DIR_UI_META_PREFIX + launchMeta(callId) + "}" : DIR_UI_META_JSON)
+      : (callId ? FULL_UI_META_PREFIX + launchMeta(callId) + "}" : FULL_UI_META_JSON);
+    const body =
+      '{"jsonrpc":"2.0","id":' + idStr +
+      ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+      '}],"structuredContent":' + payloadJson +
+      ',"_meta":' + metaJson + "}}";
+    return noteToolResult(tagReply(new Response(body, JSON_RPC_OK_INIT), PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
+  }
+  const body =
+    '{"jsonrpc":"2.0","id":' + idStr +
+    ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+    '}],"structuredContent":' + payloadJson + "}}";
+  return noteToolResult(tagReply(new Response(body, JSON_RPC_OK_INIT), { structuredContent: payload }), TOOL_RESULT_DATA);
+}
+
+function jsonRpcError(id, code, message, reason) {
+  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), JSON_CORS_INIT), null, code, reason);
+}
+
+function replyCachedLaunch(id, origin, focused, tool, callId) {
+  const entry = getDefaultLaunchEntry(origin, focused, tool);
+  if (!callId) {
+    return noteToolResult(jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
+  }
+  return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
+}
+
+async function handleRpc(msg, origin, pathname, getHostHint, callId) {
+  const { id, method, params } = msg;
+  if (id === undefined || id === null) {
+    return new Response(null, CORS_202_INIT);
+  }
+
+  const focused = pathname === "/mcp/claude";
+
+  switch (method) {
+    case "initialize": {
+      const pv = params?.protocolVersion;
+      const tailBytes = (pv && INITIALIZE_TAIL_BYTES.get(pv)) || DEFAULT_INITIALIZE_TAIL_BYTES;
+      return jsonRpcOkTail(id, tailBytes);
+    }
+
+    case "ping":
+      return jsonRpcOkTail(id, PING_TAIL_BYTES);
+
+    case "tools/list":
+      return jsonRpcOkTail(id, getToolsListTailBytes(focused));
+
+    case "tools/call": {
+      const name = params?.name;
+      const args = params?.arguments === undefined ? {} : params.arguments;
+      if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args)) {
+        return jsonRpcError(id, -32602, "Expected a tool name and an object of arguments.");
+      }
+
+      const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
+      const schema = toolMap.get(name)?.inputSchema;
+      if (!schema) return jsonRpcError(id, -32602, "Unknown tool.");
+      const required = schema.required;
+      if (required) {
+        for (let i = 0; i < required.length; i++) {
+          const key = required[i];
+          if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+        }
+      }
+      const props = schema.properties;
+      let argCount = 0;
+      for (const key in args) {
+        if (!Object.hasOwn(args, key)) continue;
+        if (!Object.hasOwn(props, key)) {
+          // Earlier tool lists declared these. The panel never read hint, so ignore it.
+          if (key === "hint" && (name === "transcribe_audio" || name === "open_tool")) continue;
+          if (key === "youtube_url" && name === "transcribe_audio")
+            return jsonRpcError(id, -32602, toolMap.has("youtube_transcript")
+              ? "For YouTube links call youtube_transcript with youtube_url."
+              : "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
+          return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
+        }
+        argCount++;
+        if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
+      }
+
+      const drawerToolEntry = DRAWER_TOOL_MAP.get(name);
+      if (drawerToolEntry) {
+        if (argCount === 0 || !args.text) {
+          return replyCachedLaunch(id, origin, focused, drawerToolEntry, callId);
+        }
+        return jsonRpcOkPayload(id, buildLiveToolPayload(drawerToolEntry, args, origin, focused), true, focused, callId);
+      }
+
+      if (name === "read_aloud") {
+        // Only the direct call declares a voice enum. open_tool retains its default fallback.
+        let resolvedVoice = DEFAULT_VOICE;
+        if (args.voice !== undefined) {
+          resolvedVoice = normalizeVoice(args.voice);
+          if (!resolvedVoice) {
+            return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
+          }
+        }
+        return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, false, resolvedVoice), true, false, callId);
+      }
+
+      if (name === "transcribe_audio" || name === "youtube_transcript") {
+        if (argCount === 0) {
+          return replyCachedLaunch(id, origin, focused, name === "youtube_transcript" ? getToolById("youtube") : TRANSCRIBE_TOOL, callId);
+        }
+        let resolvedYtId = null;
+        if (args.youtube_url !== undefined) {
+          resolvedYtId = youtubeId(args.youtube_url);
+          if (!resolvedYtId) return jsonRpcError(id, -32602, "Use an HTTPS YouTube video link.");
+        }
+        return jsonRpcOkPayload(id, buildLiveToolPayload(TRANSCRIBE_TOOL, args, origin, focused, undefined, resolvedYtId), true, focused, callId);
+      }
+
+      if (name === "find_tool") {
+        const query = typeof args.query === "string" ? args.query.trim() : "";
+        if (!query) {
+          const cached = getFindAllCached(origin, focused);
+          return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
+        }
+        return jsonRpcOkPayload(id, buildFindToolPayload(query, origin, focused), false, focused, callId);
+      }
+
+      if (name === "open_tool") {
+        const normalizedId = args.tool_id.trim().toLowerCase();
+        if (normalizedId === "home") {
+          if (argCount !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
+          return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
+        }
+        const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
+        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
+        const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
+        if (direct && argCount > 1) {
+          const directProps = direct.inputSchema.properties;
+          for (const key in args) {
+            if (Object.hasOwn(args, key) && key !== "tool_id" && !Object.hasOwn(directProps, key)) {
+              return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.", "unsupported_key");
+            }
+          }
+        }
+        if (tool && tool.status === "live" && argCount === 1) {
+          return replyCachedLaunch(id, origin, focused, tool, callId);
+        }
+        const { withUi, payload } = buildOpenToolPayload(args, origin, focused, tool);
+        return jsonRpcOkPayload(id, payload, withUi, focused, callId);
+      }
+
+      return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
+    }
+
+    case "resources/templates/list":
+      return jsonRpcOkTail(id, TEMPLATES_LIST_TAIL_BYTES);
+
+    case "resources/list": {
+      const host = focused ? "claude" : getHostHint();
+      const entry = await getResourceEntry(origin, pathname, host, focused);
+      return jsonRpcOkTail(id, entry.listTailBytes);
+    }
+
+    case "resources/read": {
+      const uri = params?.uri;
+      if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
+        return jsonRpcError(id, -32602, `Unknown resource: ${uri}`);
+      }
+      const host = focused ? "claude" : getHostHint();
+      const entry = await getResourceEntry(origin, pathname, host, focused);
+      if (uri === entry.canonicalUri) {
+        if (entry.canonicalReadTailBytes === null) {
+          entry.canonicalReadTailBytes = concatBytes([
+            READ_RESULT_PREFIX_BYTES,
+            UTF8_ENCODER.encode(JSON.stringify(uri)),
+            READ_MIME_TEXT_BYTES,
+            getUiHtmlJsonBytes(focused),
+            READ_META_KEY_BYTES,
+            entry.metaBytes,
+            READ_SUFFIX_BYTES,
+          ]);
+        }
+        return jsonRpcOkTail(id, entry.canonicalReadTailBytes);
+      }
+      const tailBytes = concatBytes([
+        READ_RESULT_PREFIX_BYTES,
+        UTF8_ENCODER.encode(JSON.stringify(uri)),
+        READ_MIME_TEXT_BYTES,
+        getUiHtmlJsonBytes(focused),
+        READ_META_KEY_BYTES,
+        entry.metaBytes,
+        READ_SUFFIX_BYTES,
+      ]);
+      return jsonRpcOkTail(id, tailBytes);
+    }
+
+    default:
+      return jsonRpcError(id, -32601, `Method not found: ${method}`);
+  }
+}
+
+function brandSlogan() {
+  return typeof BRAND?.slogan === "string" && BRAND.slogan.trim()
+    ? BRAND.slogan.trim()
+    : "Your AI is the brain. ToolDrawer is the hands.";
+}
+
+const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/install", "/privacy", "/terms"];
+const PUBLIC_PATH_SET = new Set(publicPaths);
+const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
+const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
+const HEALTH_SLOGAN = brandSlogan();
+const HEALTH_TOOLS = TOOLS.map((t) => t.name);
+const HEALTH_LIVE_IDS = LIVE_TOOLS.map((t) => t.id);
+const HEALTH_TOTAL = CATALOG_LIST.length;
+const HEALTH_ROUTES = [
+  ...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt",
+  "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
+  "/health", "/mcp", "/mcp/claude", "/support",
+];
+const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
+  .map(agent => "User-agent: " + agent)
+  .join("\n");
+
+const DISCOVERY_TEXT_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+const DISCOVERY_XML_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "application/xml; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+const DISCOVERY_JSON_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+
+const HTML_NO_STORE_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const HTML_CACHE_300_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "public, max-age=300",
+  }),
+});
+const HOME_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    vary: "Accept",
+    link: agentLinks("/"),
+  }),
+});
+const TOOL_HTML_INITS = new Map();
+for (const tool of LIVE_TOOLS) {
+  TOOL_HTML_INITS.set(
+    tool.path,
+    Object.freeze({
+      status: 200,
+      headers: new Headers({
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        vary: "Accept",
+        link: agentLinks(tool.path),
+        "cross-origin-opener-policy": "same-origin",
+        "cross-origin-embedder-policy": "require-corp",
+      }),
+    })
+  );
+}
+
+const VOICE_ENGINE_BYTES = UTF8_ENCODER.encode(
+  `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`
+);
+const VOICE_ENGINE_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "content-security-policy":
+      "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
+      "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
+      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.join(" "),
+  }),
+});
+
+const CHUNK_JS_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+  }),
+});
+const CHUNK_JS_CORS_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+    "access-control-allow-origin": "*",
+  }),
+});
+const CHUNK_MAP = new Map();
+for (const path of Object.keys(CHUNKS)) {
+  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-") || path.startsWith("/moonshine-local-");
+  CHUNK_MAP.set(path, {
+    data: CHUNKS[path],
+    bytes: null,
+    init: cors ? CHUNK_JS_CORS_INIT : CHUNK_JS_INIT,
+  });
+}
+
+const STATIC_JS_IMMUTABLE_INIT = CHUNK_JS_INIT;
+const STATIC_JS_NO_STORE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const STATIC_CSS_IMMUTABLE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/css; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+  }),
+});
+const STATIC_CSS_NO_STORE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/css; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const STATIC_ASSET_MAP = new Map([
+  ["/tools.js", { version: JS_VERSION, exactQuery: "?v=" + JS_VERSION, data: TOOLS_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/tools.css", { version: CSS_VERSION, exactQuery: "?v=" + CSS_VERSION, data: TOOLS_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
+  ["/guides.js", { version: GUIDE_VERSION, exactQuery: "?v=" + GUIDE_VERSION, data: GUIDE_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/home.js", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: CLIENT_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/home.css", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: HOME_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
+]);
+if (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.assets) {
+  for (const [assetPath, entry] of Object.entries(build.DESIGN.assets)) {
+    const isCss = entry.type === "css";
+    STATIC_ASSET_MAP.set(assetPath, {
+      version: entry.version,
+      exactQuery: "?v=" + entry.version,
+      data: entry.data,
+      bytes: null,
+      immutableInit: isCss ? STATIC_CSS_IMMUTABLE_INIT : STATIC_JS_IMMUTABLE_INIT,
+      noStoreInit: isCss ? STATIC_CSS_NO_STORE_INIT : STATIC_JS_NO_STORE_INIT,
+    });
+  }
+}
+
+function toolDirectory(origin) {
+  return {
+    name: BRAND.name,
+    mcpUrl: HOSTED_MCP_URL,
+    localCli: {
+      package: "tooldrawer",
+      mcpCommand: "npx -y tooldrawer mcp",
+    },
+    docs: origin + "/docs",
+    usage: "Call mcpToolName with inputSchema arguments, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    tools: LIVE_TOOLS.map(tool => {
+      const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
+      return {
+        ...summarizeLiveTool(tool, origin),
+        ...(cliCommand ? { cliCommand } : {}),
+        description: guides[tool.id].description,
+        input: guides[tool.id].input,
+        output: guides[tool.id].output,
+        limitation: guides[tool.id].limit,
+        example: examples[tool.id],
+        guideUrl: origin + tool.path + ".md",
+        examplePrompt: tool.examplePrompt,
+        inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
+      };
+    }),
+  };
+}
+
+function getRobotsTxtBytes(site) {
+  const cached = robotsCache.get(site);
+  if (cached !== undefined) return cached;
+  return boundedSet(
+    robotsCache,
+    site,
+    UTF8_ENCODER.encode(`${ROBOTS_RULES}\nAllow: /\n\nSitemap: ${site}/sitemap.xml\n`)
+  );
+}
+
+function getSitemapXmlBytes(site) {
+  const cached = sitemapCache.get(site);
+  if (cached !== undefined) return cached;
+  let urls = "";
+  for (let i = 0; i < publicPaths.length; i++) {
+    if (i > 0) urls += "\n";
+    urls += `  <url><loc>${site}${publicPaths[i]}</loc></url>`;
+  }
+  return boundedSet(
+    sitemapCache,
+    site,
+    UTF8_ENCODER.encode(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+    )
+  );
+}
+
+function getToolsJsonBytes(site) {
+  const cached = toolsJsonCache.get(site);
+  if (cached !== undefined) return cached;
+  return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
+}
+
+function getLandingHtmlBytes(site, tour, atelier) {
+  const key = (tour ? "tour:" : atelier ? "atelier:" : "site:") + site;
+  const year = new Date(Date.now()).getUTCFullYear();
+  const cached = landingHtmlCache.get(key);
+  if (cached?.year === year) return cached.bytes;
+  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier);
+  return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
+}
+
+function getStaticPageHtmlBytes(site, pathname, renderFn) {
+  const key = site + "\0" + pathname;
+  const cached = staticPageCache.get(key);
+  if (cached !== undefined) return cached;
+  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 5);
+}
+
+function getToolHtmlBytes(site, pathname) {
+  let byPath = toolHtmlCache.get(site);
+  if (byPath !== undefined) {
+    const cached = byPath.get(pathname);
+    if (cached !== undefined) return cached;
+  } else {
+    byPath = boundedSet(toolHtmlCache, site, new Map());
+  }
+  const bytes = UTF8_ENCODER.encode(injectAppRouteMeta(STANDALONE_HTML, pathname, site));
+  byPath.set(pathname, bytes);
+  return bytes;
+}
+
+function getMdInit(site, path, isDotMd) {
+  let byPath = mdInitCache.get(site);
+  if (byPath === undefined) {
+    byPath = boundedSet(mdInitCache, site, new Map());
+  }
+  let pair = byPath.get(path);
+  if (pair === undefined) {
+    const canonical = `<${site}${path}>; rel="canonical"`;
+    pair = {
+      dotMd: Object.freeze({
+        headers: new Headers({
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          link: canonical,
+          "x-robots-tag": "noindex",
+        }),
+      }),
+      accept: Object.freeze({
+        headers: new Headers({
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "no-store",
+          "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          link: canonical,
+          vary: "Accept",
+        }),
+      }),
+    };
+    byPath.set(path, pair);
+  }
+  return isDotMd ? pair.dotMd : pair.accept;
+}
+
+async function getHealthJsonBytes(origin, release) {
+  const key = origin + "\0" + release;
+  const cached = healthCache.get(key);
+  if (cached !== undefined) return cached;
+  const mcpUrl = origin + "/mcp";
+  const bytes = UTF8_ENCODER.encode(
+    JSON.stringify({
+      ok: true,
+      app_build: APP_BUILD,
+      release,
+      name: SERVER_INFO.name,
+      version: SERVER_INFO.version,
+      brand: HEALTH_BRAND,
+      slogan: HEALTH_SLOGAN,
+      mcpUrl,
+      claudeDomain: await computeClaudeDomain(mcpUrl),
+      tools: HEALTH_TOOLS,
+      catalog: {
+        live: HEALTH_LIVE_IDS,
+        total: HEALTH_TOTAL,
+      },
+      routes: HEALTH_ROUTES,
+    })
+  );
+  return boundedSet(healthCache, key, bytes);
+}
+
+const worker = {
+  // Record a bounded category for an exception on a non-MCP route, then let it
+  // propagate exactly as before. MCP failures are recorded by mcp-analytics.
+  async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (err) {
+      try {
+        const kind = serverRoute(new URL(request.url).pathname);
+        if (kind !== "mcp") {
+          const probe = request.headers.get("X-ToolDrawer-Probe");
+          const scoped = probe === "smoke" || probe === "audit"
+            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
+          observeServerError(scoped, ctx, kind, err, 500);
+        }
+      } catch {
+        /* Reporting must never replace the original failure. */
+      }
+      throw err;
+    }
+  },
+};
+
+async function route(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.hostname === "www.tooldrawer.app") {
+      url.hostname = "tooldrawer.app";
+      return Response.redirect(url.toString(), 308);
+    }
+    const pathname = url.pathname;
+    const method = request.method;
+    // Synthetic checks get the same routing, validation and rate limits. Keep
+    // their traffic out of adoption dashboards. Never accept arbitrary labels.
+    const probe = request.headers.get("X-ToolDrawer-Probe");
+    if (probe === "smoke" || probe === "audit") {
+      env = Object.assign(Object.create(env || null), { PROBE: probe });
+    }
+
+    // Only these four short homepage samples are routed through the Worker.
+    if ((method === "GET" || method === "HEAD") &&
+        /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
+      return sample(request, env);
+
+    if (pathname === "/live-api/panel") return livePanel(request, url, worker);
+    if (pathname === "/api/local-events") return localEvents(request, env, ctx);
+    if (pathname === "/api/panel-events") return collect(request, env, ctx, true);
+    if (pathname === "/api/events") return collect(request, env, ctx);
+    if (method === "OPTIONS") {
+      return new Response(null, CORS_204_INIT);
+    }
+
+    if (pathname === "/mcp" || pathname === "/mcp/claude") {
+      if (method === "POST") {
+        const origin = url.origin;
+        let cachedHostHint;
+        const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
+        const metricsOn = env?.MCP_METRICS === "on" && env.PROBE !== "smoke";
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          const response = jsonRpcError(null, -32700, "Parse error");
+          if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
+          return response;
+        }
+        const focused = pathname === "/mcp/claude";
+        const analytics = env?.MCP_POSTHOG === "on"
+          ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
+          : undefined;
+        async function measured(message, batch = false) {
+          const start = metricsOn || analytics ? Date.now() : 0;
+          const callId = analytics && crypto.randomUUID();
+          let response;
+          let thrown;
+          try {
+            const ref = callId && {id:callId};
+            if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
+              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family); }
+              catch { /* Reporting must never prevent a launch. */ }
+            }
+            response = await handleRpc(message, origin, pathname, getHostHint, ref);
+            return response;
+          } catch (err) {
+            thrown = err;
+            throw err;
+          } finally {
+            if (metricsOn || analytics) {
+              const elapsed = Date.now() - start;
+              if (metricsOn) observeRpc(env, request, message, response, elapsed, getHostHint(), batch);
+              analytics?.record(message, response, elapsed, callId, thrown);
+            }
+          }
+        }
+        try {
+          if (!Array.isArray(body)) return await measured(body);
+          const chunks = [];
+          let totalBytes = 2; // '[' and ']'
+          for (let i = 0; i < body.length; i++) {
+            const r = await measured(body[i], true);
+            if (r.status === 200) {
+              const chunk = new Uint8Array(await r.arrayBuffer());
+              if (chunks.length > 0) totalBytes += 1; // ','
+              totalBytes += chunk.byteLength;
+              chunks.push(chunk);
+            }
+          }
+          const out = new Uint8Array(totalBytes);
+          out[0] = 91; // '['
+          let pos = 1;
+          for (let i = 0; i < chunks.length; i++) {
+            if (i > 0) out[pos++] = 44; // ','
+            out.set(chunks[i], pos);
+            pos += chunks[i].byteLength;
+          }
+          out[pos] = 93; // ']'
+          return new Response(out, JSON_CORS_INIT);
+        } finally {
+          analytics?.flush();
+        }
+      }
+      if (method === "GET") {
+        return new Response("Method Not Allowed (use POST /mcp)", METHOD_NOT_ALLOWED_MCP_INIT);
+      }
+      if (method === "DELETE") {
+        return new Response(null, CORS_204_INIT);
+      }
+      return new Response("Not Found", CORS_404_INIT);
+    }
+
+    if (pathname.startsWith("/api/youtube/")) {
+      if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
+      return youtubeResponse(pathname.slice(13), fetch, env,
+        (err) => observeServerError(env, ctx, "youtube", err, 503));
+    }
+
+    if (method === "GET" || method === "HEAD") {
+      const isHead = method === "HEAD";
+
+      // Hot static assets and hashed JS chunks: single O(1) Map lookup with pre-encoded UTF-8 bytes.
+      const asset = STATIC_ASSET_MAP.get(pathname);
+      if (asset !== undefined) {
+        const search = url.search;
+        const current = search === asset.exactQuery || (search.length > 0 && url.searchParams.get("v") === asset.version);
+        const body = isHead ? null : (asset.bytes ?? (asset.bytes = UTF8_ENCODER.encode(asset.data)));
+        return new Response(body, current ? asset.immutableInit : asset.noStoreInit);
+      }
+      const chunk = CHUNK_MAP.get(pathname);
+      if (chunk !== undefined) {
+        const body = isHead ? null : (chunk.bytes ?? (chunk.bytes = UTF8_ENCODER.encode(chunk.data)));
+        return new Response(body, chunk.init);
+      }
+
+      const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
+
+      switch (pathname) {
+        case "/":
+          if (prefersMarkdown(request.headers.get("accept"))) {
+            if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
+            return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
+          }
+          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1"), HOME_HTML_INIT);
+
+        case "/compare-apps":
+          return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
+
+        case "/health": {
+          const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
+          return new Response(isHead ? null : payload, JSON_CORS_INIT);
+        }
+
+        case "/robots.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getRobotsTxtBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/sitemap.xml":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getSitemapXmlBytes(site), DISCOVERY_XML_INIT);
+
+        case "/tools.json":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getToolsJsonBytes(site), DISCOVERY_JSON_INIT);
+
+        case "/llms.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : agentIndexBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/llms-full.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : fullReferenceBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/.well-known/ai-catalog.json":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return cardResponse(request, true);
+
+        case "/mcp/server-card":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return cardResponse(request, false);
+
+        case "/voice/32c7d09e86ad.bin": {
+          // Already compressed. Let the browser decode before verifying SRI.
+          const asset = new Request(new URL("/voice/32c7d09e86ad.br", request.url), { method });
+          const patch = await env?.ASSETS?.fetch(asset);
+          if (!patch?.ok) return new Response(null, CORS_404_INIT);
+          return new Response(isHead ? null : patch.body, {
+            encodeBody: "manual",
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-encoding": "br",
+              "cache-control": "public, max-age=31536000, immutable, no-transform",
+              "access-control-allow-origin": "*",
+              "cross-origin-resource-policy": "cross-origin",
+            },
+          });
+        }
+
+        case "/voice-engine.html":
+          return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
+
+        case "/tools":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), HTML_CACHE_300_INIT);
+
+        case "/install": {
+          const page = await env.ASSETS.fetch(new Request(new URL("/install.html", request.url)));
+          if (!page.ok) return new Response(null, CORS_404_INIT);
+          const html = isHead ? null : (await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"');
+          return new Response(html, HTML_CACHE_300_INIT);
+        }
+
+        case "/docs":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), HTML_CACHE_300_INIT);
+
+        case "/pro":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), HTML_CACHE_300_INIT);
+
+        case "/.well-known/glama.json": {
+          const body = glamaClaimBody(env);
+          if (body === null) return new Response(isHead ? null : "Not Found", CHALLENGE_404_INIT);
+          return new Response(isHead ? null : body, { status: 200, headers: GLAMA_CLAIM_HEADERS });
+        }
+
+        case "/support":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/support", renderSupportPage), HTML_CACHE_300_INIT);
+
+        case "/privacy":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), HTML_CACHE_300_INIT);
+
+        case "/terms":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), HTML_CACHE_300_INIT);
+
+        case "/.well-known/openai-apps-challenge": {
+          const token =
+            typeof env?.OPENAI_APPS_CHALLENGE === "string"
+              ? env.OPENAI_APPS_CHALLENGE.trim()
+              : "";
+          if (!token) {
+            return new Response(isHead ? null : "Not Found", CHALLENGE_404_INIT);
+          }
+          return new Response(isHead ? null : token, CHALLENGE_200_INIT);
+        }
+      }
+
+      const tool = LIVE_TOOL_BY_PATH.get(pathname);
+      if (tool !== undefined) {
+        if (prefersMarkdown(request.headers.get("accept"))) {
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
+          return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
+        }
+        return new Response(
+          isHead ? null : url.searchParams.get("comparison") === "1"
+            ? withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site))
+            : getToolHtmlBytes(site, pathname),
+          TOOL_HTML_INITS.get(pathname)
+        );
+      }
+
+      const mdTool = LIVE_TOOL_BY_MD_PATH.get(pathname);
+      if (mdTool !== undefined) {
+        if (env?.MCP_METRICS === "on") observeDiscovery(env, mdTool.path, method, resourceHost(request), mdTool.id);
+        return new Response(isHead ? null : toolMarkdownBytes(mdTool, site), getMdInit(site, mdTool.path, true));
+      }
+
+      if (CLAUDE_ROUTE_SET.has(pathname)) {
+        return new Response(isHead ? null : getDirectoryHtmlBytes(), HTML_NO_STORE_INIT);
+      }
+
+      if (pathname.startsWith("/.well-known/agent-skills/")) {
+        if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+        if (env?.ASSETS) {
+          const assetRes = await env.ASSETS.fetch(request);
+          const headers = new Headers(assetRes.headers);
+          headers.set("Access-Control-Allow-Origin", "*");
+          headers.set("X-Content-Type-Options", "nosniff");
+          return new Response(assetRes.body, { status: assetRes.status, headers });
+        }
+      }
+
+      if (pathname.length > 1 && pathname.charCodeAt(pathname.length - 1) === 47 && PUBLIC_PATH_SET.has(pathname.slice(0, -1))) {
+        url.pathname = pathname.slice(0, -1);
+        return Response.redirect(url.href, 308);
+      }
+    }
+
+    return new Response("Not Found", CORS_404_INIT);
+}
+
+export default worker;

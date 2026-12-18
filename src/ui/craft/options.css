@@ -1,0 +1,26 @@
+/* Choices: selected is a filled tint plus ink; hover only firms the edge. */
+:where(body.standalone) :is(.studio .studio-btn, .chip)[aria-pressed="true"]:not(.primary) {
+  background: color-mix(in srgb, var(--td-gold) 16%, var(--td-paper));
+  border-color: var(--td-ink);
+  color: var(--td-ink);
+  box-shadow: inset 0 0 0 1px var(--td-ink);
+}
+:where(body.standalone) .chip:focus-visible,
+:where(body.standalone) .studio :is(input[type="radio"], input[type="checkbox"]):focus-visible {
+  outline: 2px solid var(--td-ring);
+  outline-offset: 2px;
+}
+:where(body.standalone) .studio :is(input[type="radio"], input[type="checkbox"]) {
+  accent-color: var(--td-ink);
+}
+@media (hover: hover) {
+  :where(body.standalone) .chip:not([aria-pressed="true"], :disabled):hover {
+    border-color: color-mix(in srgb, var(--td-ink) 28%, var(--td-line));
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) :is(.studio .studio-btn, .chip)[aria-pressed="true"] {
+    border-color: Highlight;
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+}

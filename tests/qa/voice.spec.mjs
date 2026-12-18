@@ -1,0 +1,359 @@
+import { capture } from "./capture-metrics.mjs";
+import { test, expect, wav, download, fits } from "./fixture.mjs";
+
+async function open(page, query = "") {
+  await page.addInitScript(() => { if (location.protocol === "http:") localStorage.setItem("tooldrawer:voice-model", "small"); });
+  await page.goto("/voice" + query);
+  await expect(page.locator("#v-model")).toHaveValue("small");
+}
+
+const play = page => page.locator("#v-playBtn").click();
+const media = page => page.evaluate(() => ({
+  src: player.src, time: player.currentTime, duration: player.duration,
+  paused: player.paused, ended: player.ended, speed: player.playbackRate,
+}));
+async function playing(page, after = 0.08) {
+  await page.waitForFunction(t => {
+    if (!document.querySelector("#v-err").hidden) throw Error(document.querySelector("#v-err").innerText);
+    return !player.paused && player.src.startsWith("blob:") && player.currentTime > t;
+  }, after, { timeout: 120_000 });
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  return media(page);
+}
+
+test("@voice pause, resume, export while playing, finish and replay", async ({ page }) => {
+  const events = await capture(page);
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+  await open(page);
+  await play(page);
+  const first = await playing(page);
+  await play(page);
+  const paused = await media(page);
+  expect(paused.src).toBe(first.src);
+  expect(paused.paused).toBe(true);
+  expect(paused.time).toBeGreaterThanOrEqual(first.time);
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
+  await play(page);
+  await playing(page, paused.time + 0.1);
+  const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+  expect(wav(bytes)).toBeCloseTo(first.duration, 2);
+  expect((await playing(page)).src).toBe(first.src);
+  await page.locator("#v-speed").click({clickCount:2});
+  await page.waitForFunction(() => player.ended);
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
+  await play(page);
+  expect((await playing(page)).src).toBe(first.src);
+  const actions = () => events.filter(e => e.event === "playback").map(e => e.action);
+  await expect.poll(actions).toContain("replayed");
+  expect(actions().filter(a => a === "started")).toHaveLength(1);
+  expect(actions()).toEqual(expect.arrayContaining(["paused", "resumed", "speed", "ended"]));
+});
+
+test("@voice @mobile switch samples during loading, playback and replay, latest wins", async ({ page }, info) => {
+  await page.route("**/examples/speech/**", route => route.abort());
+  await open(page);
+  await page.locator("#v-examples").click();
+  const sample = id => page.locator('[data-sample="' + id + '"]').tap();
+  const button = page.locator("#v-playBtn");
+  const cancel = page.locator("#v-cancel");
+  await info.attach("voice.png", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  await sample("draft");
+  await expect(button).toHaveAccessibleName("Play");
+  await button.tap();
+  await expect(cancel).toBeVisible();
+  await expect(button).toBeDisabled();
+  await sample("pitch");
+  await expect(cancel).toBeHidden();
+  await expect(page.locator("#v-reader")).toContainText("ToolDrawer gives");
+  await button.tap();
+  const pitch = await playing(page);
+  // A second Add to chat link used to appear on completion and wrap the footer under Safari's toolbar.
+  await expect(page.locator("#standaloneBar .sb-add")).toBeHidden();
+  await expect(page.locator(".topbar [data-open-add]")).toBeVisible();
+  await sample("story");
+  expect(await media(page)).toMatchObject({ paused: true, src: "" });
+  await button.tap();
+  const story = await playing(page);
+  expect(story.src).not.toBe(pitch.src);
+  await expect(page.locator("#v-voiceMeta")).toContainText("George");
+  await expect(page.locator("#v-reader")).toContainText("lighthouse");
+  for (const id of ["draft", "pitch", "story", "draft", "pitch"]) {
+    await sample(id);
+    await button.tap();
+  }
+  expect((await playing(page)).src).toBe(pitch.src);
+  await expect(page.locator("#v-voiceMeta")).toContainText("Adam");
+  await expect(page.locator("#v-err")).toBeHidden();
+  await fits(page);
+});
+
+test("@voice @keyboard edit, blanks, decimals, links, copy, error and retry", async ({ page }) => {
+  await open(page);
+  await page.locator("#v-reader .sent").first().click();
+  const editor = page.locator("#v-editor");
+  for (const value of ["", "   ", "!!!"]) {
+    await editor.fill(value);
+    await expect(page.locator("#v-playBtn")).toBeDisabled();
+    await expect(page.locator("#v-wavBtn")).toBeDisabled();
+  }
+  const text = "Dr. Ada paid $3.50 at example.com. Next up!";
+  await editor.fill(text);
+  await editor.press("Escape");
+  await expect(page.locator("#v-reader")).toHaveText(text);
+  await page.getByRole("button", { name: "Copy text" }).click();
+  expect(await page.evaluate(() => window.copied)).toBe(text);
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Blocked"); }; });
+  await page.getByRole("button", { name: "Copy text" }).click();
+  await expect(page.locator("#v-err")).toContainText("blocked");
+  await page.locator("#v-editBtn").click();
+  await editor.fill("A new script. This one is ready.");
+  await editor.press("Control+Enter");
+  await playing(page);
+  await page.locator("#v-editBtn").click();
+  expect((await media(page)).paused).toBe(true);
+});
+
+test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Space");
+  const first = await playing(page);
+  await page.keyboard.press("Space");
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
+  for (const rate of ["1.25", "1.5", "0.8", "1"]) {
+    await page.locator("#v-speed").click();
+    expect((await media(page)).speed).toBe(+rate);
+  }
+  const wave = page.locator("#v-wave");
+  const box = await wave.boundingBox();
+  await wave.click({ position: { x: box.width * 0.5, y: 15 } });
+  expect((await media(page)).time).toBeCloseTo(first.duration * 0.5, 1);
+  await wave.press("Home");
+  await wave.press("ArrowRight");
+  expect((await media(page)).time).toBeCloseTo(1, 1);
+  await wave.press("Shift+ArrowRight");
+  expect((await media(page)).time).toBeCloseTo(6, 1);
+  await wave.press("Shift+ArrowLeft");
+  expect((await media(page)).time).toBeCloseTo(1, 1);
+  await page.locator("#v-reader .sent").nth(1).press("Enter");
+  await playing(page, 1.5);
+  await page.locator("#toolSwitch").click();
+  await page.locator('.dr-item[data-tool="transcribe"]').click();
+  await expect(page.locator("#tx-sampleBtn")).toBeVisible();
+  expect((await media(page)).paused).toBe(true);
+  await page.locator("#toolSwitch").click();
+  await page.locator('.dr-item[data-tool="voice"]').click();
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await play(page);
+  await playing(page);
+});
+
+test("@voice export before play, all twelve voices, cached selection and clear", async ({ page }) => {
+  await open(page, "?text=Hello%20from%20the%20sea.&voice=Bella");
+  const keys = page.locator("#v-keys .key");
+  await expect(page.locator("#v-voiceMeta")).toContainText("Bella");
+  await page.locator(".voices summary").click();
+  await expect(keys).toHaveCount(12);
+  await keys.nth(1).press("ArrowLeft");
+  await fits(page);
+  const urls = new Set();
+  for (let i = 0; i < 12; i++) {
+    if (i) await page.locator(".voices summary").click();
+    await keys.nth(i).click();
+    await expect(keys.nth(i)).toHaveAttribute("aria-checked", "true");
+    const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+    expect(wav(bytes)).toBeGreaterThan(0.3);
+    const take = await media(page);
+    expect(take.paused).toBe(true);
+    urls.add(take.src);
+  }
+  expect(urls.size).toBe(12);
+  await page.locator(".voices summary").click();
+  await keys.nth(10).click();
+  expect((await media(page)).src).toBe([...urls][10]);
+  await play(page);
+  await playing(page);
+  await page.locator("#standaloneBar summary").click();
+  const clear = page.locator("#clearCacheBtn");
+  const clearWith = async accept => {
+    let message;
+    page.once("dialog", async dialog => {
+      message = dialog.message();
+      await (accept ? dialog.accept() : dialog.dismiss());
+    });
+    await clear.click();
+    expect(message).toContain("discard Text to Speech audio");
+  };
+  await clearWith(false);
+  expect((await media(page)).src).toBe([...urls][10]);
+  await clearWith(true);
+  await expect(page.locator("#clearCacheBtn")).toBeEnabled();
+  expect((await media(page)).src).toBe("");
+  expect(await page.evaluate(() => caches.keys())).toEqual([]);
+});
+
+test("@voice @error cancel, change voice during generation, retry and replay without network", async ({ page }) => {
+  await open(page, "?text=Cancel%20this%20draft.");
+  await play(page);
+  await page.locator("#v-cancel").click();
+  await expect(page.locator("#v-playBtn")).toBeEnabled();
+  await page.locator(".voices summary").click();
+  await play(page);
+  await page.locator("#v-keys .key").nth(2).click();
+  await expect(page.locator("#v-playBtn")).toBeEnabled();
+  await play(page);
+  await playing(page);
+  await play(page);
+  await page.context().setOffline(true);
+  await play(page);
+  await playing(page);
+});
+
+test("@voice @connect Voice plays the requested text when the main runtime host is unreachable", async ({ page, context }) => {
+  const urls = [];
+  context.on("request", request => urls.push(request.url()));
+  await context.route("https://cdn.jsdelivr.net/**", route => route.abort("namenotresolved"));
+  const script = "The red kite sailed over the dunes.";
+  await open(page, "#text=" + encodeURIComponent(script));
+  await expect(page.locator("#v-reader")).toHaveText(script);
+  await play(page);
+  const first = await playing(page);
+  const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+  expect(wav(bytes)).toBeCloseTo(first.duration, 2);
+  expect(urls.some(url => url.startsWith("https://fastly.jsdelivr.net/npm/kokoro-js@"))).toBe(true);
+  expect(urls.some(url => url.startsWith("https://fastly.jsdelivr.net/") && url.endsWith(".wasm"))).toBe(true);
+});
+
+test("@voice @error blocked model download shows a recoverable error", async ({ page, context }) => {
+  const runtime = "**/kokoro-js@*/dist/kokoro.web.js";
+  let blocked = 0;
+  await context.route(runtime, route => { blocked++; return route.abort("failed"); });
+  await open(page, "?text=Read%20my%20script.");
+  await play(page);
+  // A blocked runtime script is a code-load failure: the message offers a retry and names the code.
+  await expect(page.locator("#v-err")).toContainText(/\bretry\b|try again/i, { timeout: 30000 });
+  await expect(page.locator("#v-err")).toContainText("(Code: module_load_failed)");
+  expect(blocked).toBeGreaterThan(0);
+  await context.unroute(runtime);
+  await expect(page.locator("#v-playBtn")).toBeEnabled();
+  await play(page);
+  await playing(page);
+  await expect(page.locator("#v-err")).toBeHidden();
+});
+
+test("@voice @error autoplay denied once, recover without generating twice", async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let denied = false;
+    HTMLMediaElement.prototype.play = function () {
+      if (!denied && this.src.startsWith("blob:")) {
+        denied = true;
+        return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      }
+      return play.call(this);
+    };
+  });
+  await open(page);
+  await play(page);
+  await expect(page.locator("#v-deckLeft")).toHaveText(/Tap Play/, { timeout: 90000 });
+  const first = await media(page);
+  expect(first.paused).toBe(true);
+  await play(page);
+  expect((await playing(page)).src).toBe(first.src);
+  await expect(page.locator("#v-deckLeft")).toBeHidden();
+});
+
+test("@voice @mobile long text, editing during synthesis, keyboard cancel and play", async ({ page }) => {
+  await open(page);
+  await page.locator("#v-editBtn").click();
+  const editor = page.locator("#v-editor");
+  await editor.fill("A long sentence full of words. ".repeat(100) + "x".repeat(400));
+  await editor.press("Escape");
+  await expect(page.locator("#v-reader .sent")).toHaveCount(102);
+  await fits(page);
+  await play(page);
+  await expect(page.locator("#v-cancel")).toBeVisible();
+  await page.locator("#v-editBtn").click();
+  await expect(page.locator("#v-cancel")).toBeHidden();
+  await editor.fill("A short replacement.");
+  await editor.press("Meta+Enter");
+  await playing(page);
+  await expect(page.locator("#v-reader")).toHaveText("A short replacement.");
+});
+
+// Optional focused repro, using a sanitized local example. Never put customer text in a URL.
+if (process.env.QA_TEXT_FILE) {
+  test("@voice @repro speak a custom script, export it and replay", async ({ page }, info) => {
+    const { readFile } = await import("node:fs/promises");
+    const text = await readFile(process.env.QA_TEXT_FILE, "utf8");
+    const width = Number(process.env.QA_WIDTH || 390);
+    const voice = process.env.QA_VOICE || "Heart";
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    await page.locator("#v-editBtn").click();
+    await page.locator("#v-editor").fill(text);
+    await page.locator("#v-editBtn").click();
+    await page.locator(".voices summary").click();
+    await page.locator("#v-keys .key").getByText(voice, { exact: true }).click();
+    for (let i = 0; i < ["1","1.25","1.5","0.8"].indexOf(process.env.QA_SPEED || "1"); i++) await page.locator("#v-speed").click();
+    const seconds = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
+    await play(page);
+    expect((await playing(page)).duration).toBeCloseTo(seconds, 2);
+    await info.attach("script-playback.png", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await play(page);
+    await play(page);
+    await playing(page);
+  });
+}
+
+test.describe("Touch playback", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 700 } });
+
+  test("@voice @mobile speed notice sits above Save when changed and hides at 1x", async ({ page }) => {
+    await open(page);
+    const speed = page.locator("#v-speed"), note = page.locator("#v-rate"), save = page.locator("#v-wavBtn");
+    await expect(note).toBeHidden();
+    await speed.tap();
+    await expect(note).toBeVisible();
+    await expect(note).toHaveText("Listening at 1.25× · WAV saves at 1×");
+    const [n, s] = [await note.boundingBox(), await save.boundingBox()];
+    expect(n.y + n.height).toBeLessThanOrEqual(s.y);
+    for (let i = 0; i < 3; i++) await speed.tap();
+    await expect(speed).toHaveAttribute("value", "1");
+    await expect(note).toBeHidden();
+  });
+
+  test("@voice @mobile vertical swipes scroll and horizontal gestures seek", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "This test sends touch input via CDP");
+    await open(page);
+    await play(page);
+    const { duration } = await playing(page);
+    await play(page);
+    const wave = page.locator("#v-wave");
+    await wave.press("Home");
+    const session = await page.context().newCDPSession(page);
+    const swipe = async (from, to, dy) => {
+      const box = await wave.boundingBox();
+      const point = t => ({
+        x: box.x + (from + (to - from) * t) * box.width,
+        y: box.y + box.height / 2 + dy * t, id: 1,
+      });
+      const send = (type, t) => session.send("Input.dispatchTouchEvent", {
+        type, touchPoints: t == null ? [] : [point(t)],
+      });
+      await send("touchStart", 0);
+      for (const t of [.04, .16, .34, .61, .8, .93, .99, 1]) await send("touchMove", t);
+      await send("touchEnd");
+    };
+    await swipe(.75, .78, -116);
+    expect((await media(page)).time).toBeCloseTo(0, 1);
+    const offset = () => page.evaluate(() => scrollY);
+    await expect.poll(offset).toBeGreaterThan(40);
+    const { width } = await wave.boundingBox();
+    await wave.tap({ position: { x: width * .4, y: 18 } });
+    expect((await media(page)).time).toBeCloseTo(duration * .4, 1);
+    const scrolled = await offset();
+    await swipe(.1, .67, -5);
+    expect((await media(page)).time).toBeCloseTo(duration * .67, 1);
+    expect(await offset()).toBe(scrolled);
+  });
+});

@@ -1,0 +1,5 @@
+<rect x="22" y="28" width="76" height="14" rx="7" fill="url(#main)"/>
+<rect x="22" y="51" width="42" height="14" rx="7" fill="url(#main)"/>
+<rect x="22" y="74" width="42" height="14" rx="7" fill="url(#main)"/>
+<polygon points="73,54 73,85 97,69.5" fill="url(#accent)" stroke="url(#accent)" stroke-width="7" stroke-linejoin="round"/>
+<rect x="29" y="31" width="30" height="3" rx="1.5" fill="#ffffff" opacity=".35"/>

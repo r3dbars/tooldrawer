@@ -1,0 +1,7 @@
+<path d="M26 59Q30 46 44 37Q48 33 46 25Q51 21 57 26Q61 18 66 25L74 24Q72 33 76 36C97 50 106 76 91 86C81 95 38 96 27 85Q16 77 26 59Z" fill="url(#main)"/>
+<path d="M49 38Q42 43 39 50M60 38V48M71 38Q78 43 81 50" stroke="url(#soft)" stroke-width="5.5" fill="none"/>
+<ellipse cx="37" cy="74" rx="7" ry="4.5" fill="url(#accent)"/>
+<ellipse cx="83" cy="74" rx="7" ry="4.5" fill="url(#accent)"/>
+<circle cx="47" cy="66" r="4.5" fill="url(#base)"/>
+<circle cx="73" cy="66" r="4.5" fill="url(#base)"/>
+<path d="M54 74Q60 80 66 74" stroke="url(#base)" stroke-width="5" fill="none"/>

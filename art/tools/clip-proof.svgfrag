@@ -1,0 +1,8 @@
+<path d="M33 24L33 92L95 58Z" fill="url(#main)" stroke="url(#main)" stroke-width="9" stroke-linejoin="round"/>
+<g fill="url(#accent)" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round">
+<circle cx="46" cy="53" r="6.5" stroke="none"/>
+<path d="M51.5 55Q51 64 42.5 67.5" fill="none"/>
+<circle cx="62" cy="53" r="6.5" stroke="none"/>
+<path d="M67.5 55Q67 64 58.5 67.5" fill="none"/>
+</g>
+<line x1="30" y1="34" x2="30" y2="70" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity=".35"/>

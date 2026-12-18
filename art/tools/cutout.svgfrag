@@ -1,0 +1,16 @@
+<g transform="translate(60 56.5)">
+<g transform="scale(-1 1) rotate(-29)">
+<path d="M-7 6V-8C-7-24-3-33 2-38Q5.5-41 5.8-36L6.5 6Z" fill="url(#main)"/>
+<rect x="-5" y="0" width="10" height="24" rx="5" fill="url(#main)"/>
+<circle cy="30" r="11" fill="url(#accent)"/>
+<circle cy="30" r="5.2" fill="url(#base)"/>
+</g>
+<g transform="rotate(-29)">
+<path d="M-7 6V-8C-7-24-3-33 2-38Q5.5-41 5.8-36L6.5 6Z" fill="url(#main)" stroke="url(#base)" stroke-width="3" paint-order="stroke"/>
+<rect x="-5" y="0" width="10" height="24" rx="5" fill="url(#main)"/>
+<circle cy="30" r="11" fill="url(#accent)"/>
+<circle cy="30" r="5.2" fill="url(#base)"/>
+<path d="M3.6-30L4.2 0" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity=".3"/>
+</g>
+<circle r="3" fill="url(#base)"/>
+</g>

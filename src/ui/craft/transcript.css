@@ -1,0 +1,298 @@
+/* The file and microphone are the only primary actions on the web tool. */
+body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]):not([hidden])) {
+  --page-width: 624px;
+  :is(#allToolsLink, #toolSwitchKbd, #td-actions, .sb-add, .tb-link) {
+    display: none;
+  }
+  #topbar {
+    border: none;
+    margin-bottom: clamp(12px, 12vh - 42px, 100px);
+  }
+  #topbar .add-btn {
+    background: transparent;
+    border: 1px solid var(--td-line);
+    color: var(--soft);
+  }
+  #topbar .add-btn:hover { background: var(--td-soft) }
+  #app {
+    --pad: clamp(16px, 4vw, 28px);
+    max-width: var(--page-width);
+    background: light-dark(white, #171718);
+    border: 1px solid var(--td-line);
+    border-radius: 18px;
+    box-shadow: 0 2px 4px #00000004, 0 8px 28px light-dark(#15152108, #0002);
+  }
+  #app .hd {
+    align-items: center;
+    padding: calc(var(--pad) - 6px) var(--pad) 8px;
+  }
+  #intro h1 {
+    font-size: clamp(17px, 4vw, 21px);
+    font-weight: 610;
+    letter-spacing: -.035em;
+  }
+  #toolSwitchIcon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    color: var(--td-accent);
+    background: color-mix(in srgb, var(--td-gold) 12%, transparent);
+  }
+  /* Keep the file tool artwork inside its tile even at desktop widths. */
+  #intro:has(#toolSwitchIcon img) { padding-left: 0 }
+  #toolSwitchIcon > :is(svg, img) { position: static; width: 26px; height: 26px }
+  #sound { margin-right: -10px }
+  #standaloneBar {
+    margin-top: 10px;
+    padding: 0 4px;
+    justify-content: space-between;
+  }
+  #standaloneBar .sb-link { line-height: 32px; padding-block: 6px }
+  #standaloneBar .sb-right { gap: 16px }
+}
+
+.standalone [data-panel="transcribe"] {
+  .tx { padding-bottom: calc(var(--pad) - 8px) }
+  #tx-drop {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  #tx-drop > .transport, #tx-progDeck { grid-area: 2 / 1 }
+  #tx-drop:has(#tx-progDeck:not([hidden])) {
+    .transport, #tx-sampleBtn { visibility: hidden }
+  }
+  #tx-drop .tx-screen {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    background: transparent;
+    padding: 0;
+    margin-bottom: 20px;
+    text-align: left;
+    color: var(--soft);
+    font: 400 15px/1.5 var(--sans);
+    letter-spacing: -.012em;
+  }
+  #tx-formats {
+    grid-area: 1 / 1 / 2 / -1;
+    margin: 0;
+    text-wrap: pretty;
+  }
+  .tx-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    min-height: 44px;
+    width: 100%;
+    margin-top: 6px;
+    color: var(--td-quiet);
+    font: 400 13px/1.4 var(--sans);
+    letter-spacing: -.01em;
+  }
+  .tx-foot span { display: inline-flex; gap: 6px; align-items: center }
+  .tx-foot svg { width: 15px; height: 15px }
+  #tx-sampleBtn {
+    padding: 0;
+    margin: 0;
+    color: var(--soft);
+    font: 500 13px var(--sans);
+    cursor: pointer;
+  }
+  #tx-sampleBtn::before { display: none }
+  #tx-sampleBtn:hover { text-decoration: underline; text-underline-offset: 3px }
+  .tx:has(#tx-result:not([hidden])) .tx-foot { display: none }
+  #tx-progDeck {
+    gap: 12px;
+    padding: 4px 12px 6px;
+    text-align: left;
+    background-image: none;
+  }
+  #tx-progLabel { flex: 1; min-width: 0 }
+  #tx-progPct { position: absolute; clip-path: inset(50%) }
+  #tx-progDeck .deck-prog { border-radius: 5px; bottom: 3px; left: 12px; right: 12px }
+  #tx-result {
+    padding: 16px 0 8px;
+    border-top: 1px solid var(--td-line);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .td-review {
+    background: none;
+    padding: 0;
+    gap: 10px;
+    margin: 0 0 10px -5px;
+  }
+  .td-listen {
+    flex: none;
+    padding: 0;
+    border: 5px solid transparent;
+    background-clip: padding-box;
+  }
+  .td-listen:hover { --face: var(--action-hover) }
+  .td-listen:active svg { transform: scale(.9) }
+  .td-listen svg { width: 16px }
+  .td-review span {
+    color: var(--td-quiet);
+    font: 500 12px var(--sans);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .td-review .tx-seek canvas {
+    height: 26px;
+    filter: none;
+    color: var(--gold);
+  }
+  .tx-seek input {
+    inset: -9px 0;
+    touch-action: pan-y;
+    border-radius: 6px;
+    outline-offset: -2px;
+  }
+  .tx-seek input::-webkit-slider-thumb { width: 2px; height: 32px }
+  .tx-seek input::-moz-range-thumb { width: 2px; height: 32px }
+  @media (min-width: 600px) and (max-height: 510px) {
+    .tx { gap: 8px; padding-bottom: 12px }
+    #tx-result { padding: 8px 0 0 }
+    .td-review { margin-bottom: 4px }
+    #tx-result .tx-deck-bar { margin-bottom: 0 }
+    #tx-result .tx-deck-acts { margin-top: 8px }
+  }
+}
+.standalone #app.recording #tx-formats { display: block; visibility: hidden }
+.standalone #app.recording .tx-sub {
+  grid-area: 1 / 1;
+  color: var(--text);
+  font-weight: 550;
+}
+.standalone #app.recording .meter {
+  grid-area: 1 / 2;
+  height: 22px;
+  margin: 0 0 0 14px;
+  gap: 2px;
+  overflow: hidden;
+}
+.standalone #app.recording .meter i { background: var(--gold); max-height: 22px }
+.standalone #app.recording #tx-cancel { color: var(--soft) }
+
+@media (max-width: 380px) {
+  .standalone [data-panel="transcribe"] .tx-foot,
+  .standalone [data-panel="transcribe"] #tx-sampleBtn { font-size: 12px }
+  .standalone [data-panel="transcribe"] .tx-actions .cap svg { display: block; width: 16px }
+}
+
+#tx-help {
+  width: min(440px, 94vw);
+  padding: 24px;
+  border: 1px solid var(--td-line);
+  border-radius: 16px;
+  background: var(--td-paper);
+  color: var(--td-ink);
+  font: 400 14px/1.5 var(--sans);
+  box-shadow: 0 16px 60px #0003;
+}
+#tx-help::backdrop { background: #0006 }
+#tx-help form { float: right; margin: -12px -12px 0 0 }
+#tx-help form button {
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--td-quiet);
+  background: transparent;
+  font-size: 24px;
+}
+#tx-help form button:hover { background: var(--td-soft) }
+#tx-help #tool-guide { margin: 0; padding: 0; border: none; font: inherit; color: var(--soft) }
+#tx-help #tool-guide :is(dl, details, nav) { display: none }
+#tx-help #tool-guide h2 { font-size: 20px }
+#tx-help #tool-guide h3 { font-size: 15px }
+#tx-help #tool-guide li { margin-block: 8px }
+#tx-help > p { margin: 8px 0; color: var(--td-quiet); font-size: 13px }
+#tx-help .sb-left {
+  border-top: 1px solid var(--td-line);
+  padding-top: 8px;
+  justify-content: space-between;
+  color: var(--td-quiet);
+  font-size: 13px;
+}
+#tx-help #clearCacheBtn { min-height: 44px; font-size: inherit }
+#tx-help :focus-visible { outline: 2px solid var(--td-ring); outline-offset: 2px }
+
+.standalone [data-panel="transcribe"] .tx-deck-bar {
+  display: block;
+  padding: 0;
+  margin-bottom: 6px;
+  border: none;
+}
+.standalone [data-panel="transcribe"] .tx-deck-acts {
+  margin-top: 12px;
+}
+.standalone .tx-deck-acts.td-exports {
+  .act { flex: auto }
+  .td-copy { color: var(--td-paper); background: var(--td-ink); border-color: transparent }
+  .td-copy:hover { background: var(--action-hover) }
+  .td-download { background: none }
+  .td-download:hover { background: var(--hover) }
+}
+
+/* Transcribe: calm reading, clear edit focus, steady reveal. */
+:where(body.standalone) :is(#tx-output, #tx-draft, #tx-editor) {
+  text-wrap: pretty;
+}
+:where(body.standalone) #tx-draft {
+  color: var(--td-quiet);
+}
+:where(body.standalone) #tx-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 8lh;
+  padding: 8px 10px;
+  resize: vertical;
+  font: 400 17px/1.55 var(--sans);
+  color: var(--td-ink);
+  background: var(--td-paper);
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius);
+}
+:where(body.standalone) #tx-editor[hidden] {
+  display: none;
+}
+:where(body.standalone) :is(#tx-editor, #tx-output, .tx-edit-actions .ghost, .tx-deck-acts .act):focus-visible {
+  outline: 2px solid var(--td-ring);
+  outline-offset: 2px;
+}
+:where(body.standalone) #tx-editor:focus {
+  border-color: var(--td-gold);
+}
+:where(body.standalone) .tx-deck-acts .act.done {
+  color: var(--td-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) #tx-result:not([hidden]) {
+    animation: td-tx-in 180ms var(--td-ease) both;
+  }
+  :where(body.standalone) .tx-deck-acts .act {
+    transition:
+      color var(--td-fast) var(--td-ease),
+      border-color var(--td-fast) var(--td-ease);
+  }
+}
+@keyframes td-tx-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) :is(#tx-editor, #tx-output, .tx-edit-actions .ghost, .tx-deck-acts .act):focus-visible {
+    outline-color: Highlight;
+  }
+}

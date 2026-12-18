@@ -1,0 +1,66 @@
+/* Embedded library (home) only. Uses the apps.css tokens and prefix, so host light/dark still applies. */
+@media screen {
+  .standalone .library {
+    padding: 14px clamp(12px, 4%, 24px);
+  }
+  .standalone .library h2 {
+    font-size: 17px;
+    font-weight: 550;
+    letter-spacing: -0.025em;
+  }
+  .standalone .library p {
+    margin: 3px 0 12px;
+  }
+  .standalone .library input {
+    padding: 10px 12px;
+    border-color: var(--line);
+    border-radius: var(--control-radius);
+    background: var(--field);
+    box-shadow: none;
+  }
+  .standalone .library .lib-filters button {
+    font-weight: 500;
+  }
+  .standalone .library .lib-open {
+    gap: 10px;
+    padding: 7px 6px;
+    border-radius: var(--control-radius);
+  }
+  /* Flat icons fill their viewBox, so inset them to match the row text. */
+  .standalone .lib-open img {
+    flex: none;
+    box-sizing: border-box;
+    width: 34px;
+    height: 34px;
+    padding: 6px;
+    object-fit: contain;
+    filter: var(--glyph, grayscale(1));
+  }
+  .standalone .lib-open strong {
+    font-weight: 500;
+  }
+  .standalone .library .lib-star[aria-pressed="true"] {
+    color: var(--text);
+  }
+  .standalone .library button:hover strong {
+    color: inherit;
+  }
+  .standalone .app:has([data-panel="home"]:not([hidden])) .sw-ico img {
+    filter: var(--glyph, grayscale(1));
+  }
+  @media (hover: hover) {
+    .standalone .library .lib-open:hover {
+      background: var(--hover);
+    }
+  }
+  /* Subtle press feedback; no layout shift. */
+  .standalone
+    .library
+    :is(.lib-open, .lib-filters button, details button):active {
+    background: var(--hover);
+    opacity: 0.8;
+  }
+  .standalone .library .lib-star:active {
+    scale: 0.88;
+  }
+}

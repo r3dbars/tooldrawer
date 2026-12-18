@@ -1,0 +1,54 @@
+/* Shared studio buttons: calm states, clear hierarchy, short press. */
+:where(body.standalone) .studio .studio-btn {
+  transition:
+    background-color var(--td-fast) var(--td-ease),
+    border-color var(--td-fast) var(--td-ease),
+    color var(--td-fast) var(--td-ease),
+    box-shadow var(--td-fast) var(--td-ease),
+    transform var(--td-fast) var(--td-ease);
+}
+:where(body.standalone) .studio .studio-btn.primary {
+  font-weight: 600;
+}
+:where(body.standalone) .studio .studio-btn:focus-visible {
+  outline: 2px solid var(--td-ring);
+  outline-offset: 2px;
+}
+:where(body.standalone) .studio .studio-btn:is(:disabled, [aria-disabled="true"]) {
+  cursor: not-allowed;
+  opacity: 0.45;
+  transform: none;
+  box-shadow: none;
+}
+:where(body.standalone) .studio .studio-btn[aria-busy="true"] {
+  cursor: progress;
+}
+@media (hover: hover) {
+  :where(body.standalone)
+    .studio
+    .studio-btn:not(.primary, [aria-pressed="true"], :disabled, [aria-disabled="true"]):hover {
+    border-color: color-mix(in srgb, var(--td-ink) 28%, var(--td-line));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) .studio .studio-btn:active:enabled:not([aria-disabled="true"]) {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: 40ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.standalone .studio .studio-btn {
+    transition: none;
+    transform: none;
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) .studio .studio-btn:focus-visible {
+    outline-color: Highlight;
+  }
+  :where(body.standalone) .studio .studio-btn:disabled {
+    opacity: 1;
+    color: GrayText;
+    border-color: GrayText;
+  }
+}

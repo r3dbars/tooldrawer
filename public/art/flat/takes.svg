@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Keep That Take">
+  <rect x="3" y="8" width="58" height="40" rx="8" fill="#5915BD"/>
+  <path d="M26 16L44 28L26 40Z" fill="#FFFFFF"/>
+  <rect x="3" y="5" width="58" height="12" rx="3" fill="#FF591F"/>
+  <path d="M14 8l-4 6M28 8l-4 6M42 8l-4 6M56 8l-4 6" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="46" cy="46" r="16" fill="#FF591F"/>
+  <path d="M38 46l5 5 10-11" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

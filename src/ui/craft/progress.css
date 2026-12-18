@@ -1,0 +1,52 @@
+:where(body.standalone) .studio .activity {
+  border-color: var(--td-line);
+  border-radius: var(--td-radius);
+  background: var(--td-paper);
+  color: var(--td-ink);
+}
+:where(body.standalone) .studio progress {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--td-soft);
+}
+:where(body.standalone) .studio progress::-webkit-progress-bar {
+  background: none;
+}
+:where(body.standalone) .studio progress::-webkit-progress-value {
+  background: var(--td-gold);
+}
+:where(body.standalone) .studio progress::-moz-progress-bar {
+  background: var(--td-gold);
+}
+:where(body.standalone) .studio progress:not([value]) {
+  background: linear-gradient(90deg, transparent, var(--td-gold), transparent) 0 0/40% 100% no-repeat
+    var(--td-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) .studio progress::-webkit-progress-value {
+    transition: width 0.3s var(--td-ease);
+  }
+  :where(body.standalone) .studio progress:not([value]):not([hidden]) {
+    animation: td-run 1.4s var(--td-ease) infinite;
+  }
+  @keyframes td-run {
+    from {
+      background-position: -70% 0;
+    }
+    to {
+      background-position: 170% 0;
+    }
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) .studio progress {
+    appearance: auto;
+    -webkit-appearance: auto;
+    background: none;
+    animation: none;
+  }
+}

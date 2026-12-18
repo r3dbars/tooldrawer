@@ -1,0 +1,211 @@
+// Shared by the benchmark and the serialized inference worker. Only public,
+// digest-verified files are cached. No script text crosses the network.
+// `report` optionally receives bounded load records for the page to forward
+// (src/tools/kokoro-js/forward.js). This function is serialized into a
+// worker, so everything it uses must be defined inside it.
+export function kittenRuntime(persist = false, report) {
+  const cdn = "https://cdn.jsdelivr.net/npm/";
+  let cachePromise;
+  const noop = () => {};
+  // Telemetry: fixed labels, timings and sizes only. The page scrubs the
+  // message before anything leaves the device.
+  const now = () => performance.now();
+  const where = new WeakMap();
+  const coded = (err, code, status) => {
+    try {
+      if (code && err.code === undefined) err.code = code;
+      if (status >= 100 && status <= 599 && err.status === undefined) err.status = status;
+    } catch {}
+    return err;
+  };
+  const tag = (err, stage) => {
+    if (err && typeof err === "object" && !where.has(err)) where.set(err, stage);
+    return err;
+  };
+  const note = (kind, stage, ms, fields, err) => {
+    if (typeof report !== "function") return;
+    try {
+      const record = { type: "td", kind, model_id: "kitten", stage, fields: { backend: "wasm", ...fields } };
+      if (ms !== undefined) record.ms = Math.max(0, Math.round(ms));
+      if (err) {
+        record.err = { name: String(err.name || "Error").slice(0, 40), msg: String(err.message ?? err).slice(0, 300) };
+        if (typeof err.code === "string") record.err.code = err.code;
+        if (Number.isInteger(err.status)) record.err.status = err.status;
+      }
+      report(record);
+    } catch {}
+  };
+  const valid = async (bytes, digest) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") === digest;
+  // `marks` records the weights' timeline. The voice archive passes none.
+  async function verified(url, digest, marks) {
+    let cache;
+    const began = now();
+    marks?.("fetch_start");
+    if (persist) {
+      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch {}
+      const hit = await cache?.match(url).catch(noop);
+      if (hit) {
+        const data = await hit.arrayBuffer();
+        if (await valid(data, digest)) {
+          marks?.("cache_hit", now() - began);
+          marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
+          return data;
+        }
+        await cache.delete(url).catch(noop);
+      }
+      if (cache) marks?.("cache_miss", now() - began);
+    }
+    const path = new URL(url).pathname;
+    let response;
+    try {
+      response = await fetch(url, { credentials: "omit" });
+    } catch (error) {
+      throw tag(error, "model_fetch");
+    }
+    if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
+    const data = await response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); });
+    marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: false });
+    const checked = now();
+    if (!await valid(data, digest)) throw tag(coded(Error("Digest mismatch for " + path), "hash_mismatch"), "model_verify");
+    marks?.("verify_done", now() - checked);
+    await cache?.put(url, new Response(data)).catch(noop);
+    return data;
+  }
+
+  function kittenAssets(nano08) {
+    const [ver, tag, d1, d2] = nano08
+      ? ["0.8-int8/resolve/84781d74e29ee25217551556398b42f80593a813/", "8",
+        "f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc",
+        "8aa7cee235abb0739cb51e6559685f65a4dacd95568833d05699b1633f519b3f"]
+      : ["0.2/resolve/9c81564aa56c6fb79f83780e87099357b88d6617/", "2",
+        "42fa8809db319cd7c4c83b3c501e2313bf90edf610235291cad605e4adcb242d",
+        "77258f1fa40dc0801ce69acda1e9d7461c4bcec5af28e73c1880f0fb4e91882e"];
+    const root = "https://huggingface.co/KittenML/kitten-tts-nano-" + ver;
+    return [[root + "kitten_tts_nano_v0_" + tag + ".onnx", d1], [root + "voices.npz", d2]];
+  }
+
+  // Token order and 24 kHz trim from KittenML/KittenTTS 0.1, kittentts/onnx_model.py (Apache-2.0).
+  async function kitten(nano08 = false) {
+    const began = now();
+    let open = true;
+    // Stage totals ride on every later record, as in the page's modelTimer.
+    const totals = {}, keys = { fetch_done: "fetch_ms", verify_done: "verify_ms", session_created: "session_ms" };
+    const marks = (stage, ms, fields) => {
+      if (!open) return;
+      if (keys[stage]) totals[keys[stage]] = Math.round(ms);
+      if (fields && typeof fields.cache === "boolean") totals.cache = fields.cache;
+      note("model_load", stage, ms, { ...fields, ...totals });
+    };
+    marks("start", 0);
+    try {
+      return await build(nano08, began, marks);
+    } catch (error) {
+      if (open) {
+        open = false;
+        const stage = where.get(error) || "model_fetch";
+        note("model_load", "failed", now() - began, { ...totals, load_ms: now() - began }, error);
+        note("error", stage, undefined, {}, error);
+      }
+      throw error;
+    } finally {
+      open = false;
+    }
+  }
+
+  async function build(nano08, began, marks) {
+    const script = error => { throw tag(coded(error, "module_load_failed"), "script"); };
+    const [ort, { phonemize }, weights, voices] = await Promise.all([
+      import(cdn + "onnxruntime-web@1.22.0/dist/ort.wasm.min.mjs").catch(script),
+      import(cdn + "phonemizer@1.2.1/dist/phonemizer.js").catch(script),
+      ...kittenAssets(nano08).map(([url, digest], i) => verified(url, digest, i ? undefined : marks)),
+    ]);
+    ort.env.wasm.numThreads = 1;
+    const { Tensor } = ort;
+    const created = now();
+    let session;
+    try {
+      session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+    } catch (error) {
+      throw tag(error, "model_session");
+    }
+    marks("session_created", now() - created);
+    marks("ready", now() - began, { load_ms: now() - began });
+    // This pinned NPZ stores uncompressed little-endian [1,256] f32 entries with 128-byte NPY headers.
+    // Its local headers are ZIP64, so their 32-bit sizes cannot be used to walk
+    // from one entry to the next. Find each entry by name instead.
+    const zip = new DataView(voices);
+    const names = new TextDecoder("latin1").decode(voices);
+    const offsets = new Map();
+    function voiceOffset(voice) {
+      let offset = offsets.get(voice);
+      if (offset !== undefined) return offset;
+      const name = names.indexOf("expr-voice-" + voice + ".npy");
+      if (name < 30 || zip.getUint32(name - 30, true) !== 0x04034b50 || zip.getUint16(name - 22, true)) {
+        throw coded(Error("Unexpected voice archive"), "bad_format");
+      }
+      offset = name + zip.getUint16(name - 4, true) + zip.getUint16(name - 2, true) + 128;
+      offsets.set(voice, offset);
+      return offset;
+    }
+    // KittenTTS 0.8.1 uses one of 400 style rows by text length, an extra
+    // end token, Bella's speed prior and a shorter trailing trim.
+    const f32 = (d, s) => new Tensor("float32", d, s);
+    const speedDef = f32([nano08 ? 0.8 : 1], [1]);
+    const speed4m = nano08 ? f32([0.9], [1]) : speedDef;
+    const symbols = '$;:,.!?¡¿—…"«»"" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' +
+      "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'̩'ᵻ";
+    const symMap = new Map([...symbols].map((c, i) => [c.charCodeAt(0), BigInt(i)]));
+    const tokenRe = /[\p{L}\p{N}_]+|[^\s]/gu, lineRe = /.{1,145}(?:\s+|$)|.{1,145}/gu;
+    const outName = session.outputNames[0];
+    const infer = async (text, voice) => {
+      const start = voiceOffset(voice);
+      const tokens = ((await phonemize(text, "en-us")).join(" ").match(tokenRe) || []).join(" ");
+      const raw = new BigInt64Array(tokens.length + 3);
+      let n = 1;
+      for (let i = 0; i < tokens.length; i++) {
+        const id = symMap.get(tokens.charCodeAt(i));
+        if (id >= 0n) raw[n++] = id;
+      }
+      if (nano08) raw[n++] = 10n;
+      const off = start + (nano08 ? Math.min(text.length, 399) * 1024 : 0), u = off & 3;
+      const audio = (await session.run({
+        input_ids: new Tensor("int64", raw.subarray(0, ++n), [1, n]),
+        style: f32(new Float32Array(u ? voices.slice(off, off + 1024) : voices, u ? 0 : off, 256), [1, 256]),
+        speed: voice === "4-m" ? speed4m : speedDef,
+      }))[outName].data;
+      return nano08 ? audio.slice(0, -5000) : audio.slice(5000, -10000);
+    };
+    let inferred = false;
+    return async (text, voice = "2-f", current = () => true) => {
+      const chunks = [];
+      let total = 0;
+      const started = now();
+      for (const line of text.match(lineRe) || []) {
+        if (!current()) return;
+        const t = line.trim();
+        if (t) {
+          let c;
+          try {
+            c = await infer(t, voice);
+          } catch (error) {
+            note("error", "model_infer", undefined, {}, error);
+            throw error;
+          }
+          chunks.push(c);
+          total += c.length;
+        }
+      }
+      if (!inferred && chunks.length) {
+        inferred = true;
+        note("model_load", "first_infer", now() - started, { first_infer_ms: now() - started });
+      }
+      if (chunks.length === 1) return chunks[0];
+      const pcm = new Float32Array(total);
+      let offset = 0;
+      for (const chunk of chunks) { pcm.set(chunk, offset); offset += chunk.length; }
+      return pcm;
+    };
+  }
+  return { kitten, kittenAssets };
+}

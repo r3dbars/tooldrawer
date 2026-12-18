@@ -1,0 +1,109 @@
+# Listing drafts for MCP directories
+
+Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). Nothing here has been submitted. Submitting, opening a pull request elsewhere or creating an account needs Justin.
+
+- [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose, plus README badges
+- [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator
+
+## Shared copy
+
+Use the name **ToolDrawer** and the links from [distribution](../distribution.md#listing-copy). Check a field's length with `node -e 'console.log(process.argv[1].length)' "<text>"`.
+
+| Field | Text | Length |
+| --- | --- | --- |
+| Short, remote | Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device. | 92 |
+| Short, local stdio | Local media and document tools for coding agents: speech, transcripts, cutouts, OCR and redaction on your files. No API key. | 124 |
+| One sentence, 120 max | Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. | 97 |
+| One-liner | Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. Works in Claude, ChatGPT, your browser and the terminal. No account. | 166 |
+| Long | The long description in [distribution](../distribution.md#listing-copy) | |
+
+**Categories, best first** · Productivity · Multimedia or Audio · Image editing · Documents. Use Developer Tools only for listings of the local stdio package.
+
+**Tags** · `text-to-speech`, `speech-to-text`, `transcription`, `background-removal`, `noise-reduction`, `ocr`, `redaction`, `local-ai`, `no-api-key`
+
+**Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. Cline wants 400 × 400: `npx -y sharp-cli -i plugin/assets/tooldrawer.png -o tooldrawer-400.png resize 400 400`, kept out of Git.
+
+**Images** · The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
+
+**Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
+
+**Privacy note for any form that asks** · Files chosen in a ToolDrawer panel are processed on the device. The hosted endpoint receives tool arguments, such as text sent for narration. The local package downloads models once and never uploads files.
+
+## Glama
+
+Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer), picked up from the official registry. On December 18 it reported healthy, 46 tools, and a tool definition quality grade of B (3.2 of 5). Its notes: overlapping tools such as `redact`, `private_copy` and `blur_faces`, and a high tool count. The focused endpoints answer the second point.
+
+Claiming lets the owner manage the listing and see its health checks. Glama verifies a remote connector by the exact JSON it shows, served at `https://tooldrawer.app/.well-known/glama.json`, or by DNS. The Worker serves that path from the `GLAMA_CONNECTOR_CLAIM` secret and returns 404 while it is unset or not a JSON object.
+
+Steps for Justin:
+
+1. Sign in to Glama with the GitHub account `r3dbars`, open the listing and choose to claim it. Choose the HTTP file method and copy the JSON exactly.
+2. Store it as the Worker secret `GLAMA_CONNECTOR_CLAIM` through the approved release process. It is a public token, but keep it out of Git.
+3. Deploy the commit that contains the route, then check `curl -s https://tooldrawer.app/.well-known/glama.json` matches and finish the claim in Glama.
+4. Keep the secret set. Glama starts a seven-day grace period if the file disappears.
+
+A public repository could instead use `glama.json` at its root. The repository is private, so use the connector claim.
+
+## awesome-remote-mcp-servers
+
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. That page link is a site change that needs Justin's decision and a release, for example a "Listed on" line on `/docs` or `/install`.
+
+Entry, alphabetical under **Multimedia**:
+
+```markdown
+- [ToolDrawer](https://tooldrawer.app) `https://tooldrawer.app/mcp`
+  [![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
+  🔓 - Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device.
+```
+
+Pull request title · Add ToolDrawer to Multimedia
+
+Pull request body:
+
+> Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
+>
+> Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
+> Page on our site linking to it: `<URL of the page with the Glama link>`
+
+## Docker MCP Catalog
+
+Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. `go run ./cmd/validate --name tooldrawer` from a clone of `docker/mcp-registry` passed every check on December 18, 2026, including formatting, the SVG icon fetch and a live tool listing. The catalog import and gateway run were not tested because no Docker daemon was available.
+
+The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
+
+Steps for Justin:
+
+1. Fork `docker/mcp-registry` and copy `docs/listings/docker-mcp-registry/servers/tooldrawer/` to `servers/tooldrawer/`.
+2. Run `task validate -- --name tooldrawer` (Go 1.24 and Node).
+3. With Docker Desktop's MCP Toolkit: `task catalog -- tooldrawer` (checked to generate the test catalog), `docker mcp catalog import $PWD/catalogs/tooldrawer/catalog.yaml`, `docker mcp server enable tooldrawer`, `docker mcp gateway run`, call `find_tool` from a connected client, then `docker mcp catalog reset`.
+4. Open the pull request with the title "Add ToolDrawer (remote)". Docker reviews and squashes it.
+
+## mcp.so
+
+Submit form at `https://mcp.so/submit`, type **Remote Server**. It asks for a public GitHub repository URL and reads the description and install config from that README. With the repository private, recheck whether it accepts `https://tooldrawer.app` before submitting. Name: ToolDrawer. Use the one-liner if it asks for a description.
+
+## mcpservers.org
+
+Form at `https://mcpservers.org/submit`: name, category **Other**, the 97-character sentence, website `https://tooldrawer.app`, registry name `io.github.r3dbars/tooldrawer`, remote supported, a contact address Justin monitors. Choose the free review. The paid option buys faster review and placement.
+
+## PulseMCP
+
+Mirrors official registry entries. Its site blocked automated access, so check by hand a week after publishing. Submit with its form only if the entry has not appeared.
+
+## Cline marketplace
+
+GitHub issue on `cline/mcp-marketplace` with a repository URL, a 400 × 400 PNG and a reason. Reviewers also check that Cline can install the server from the README or an `llms-install.md`. Blocked while the repository is private. Reason, for when it is public:
+
+> Coding agents often need to produce or check media: narrate a release note, transcribe a recording, cut out a product photo, OCR a screenshot or redact contact details before sharing. ToolDrawer runs these on local files with `npx -y tooldrawer mcp`, with no account or API key.
+
+## Smithery
+
+Now part of Arcade. Its publishing docs returned "Not found" on December 18, 2026. Hold until current publishing docs exist. Earlier docs described publishing a hosted Streamable HTTP URL under a namespace and a static server card fallback; the site already serves `/mcp/server-card`.
+
+## LobeHub, MCP Market and cursor.directory
+
+LobeHub has a Submit MCP button and an agent-readable publishing skill. MCP Market and cursor.directory blocked automated access. All three are optional. Check each by hand and use the shared copy above.
+
+## VS Code gallery and Windsurf
+
+VS Code's default MCP gallery and Windsurf, now Devin Desktop, read MCP registries. GitHub's registry draws from the official registry but did not list ToolDrawer on December 18, 2026, and no self-serve request exists. Nothing to submit. Recheck `vscode:mcp/by-name/io.github.r3dbars/tooldrawer` after each release.

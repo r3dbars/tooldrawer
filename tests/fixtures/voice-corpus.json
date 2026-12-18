@@ -1,0 +1,74 @@
+[
+  {
+    "id": "heteronyms",
+    "text": "We read the lead report yesterday. Please lead the live demo and record the close.",
+    "listenFor": ["read", "lead", "live", "record", "close"],
+    "rationale": "Heteronyms: a wrong reading of lead, live or record transcribes as led, a different word, so a silent pronunciation error drops an anchor."
+  },
+  {
+    "id": "numbers-currency",
+    "text": "The invoice total is $1,250.75, due in 14 days, and the late fee is 3.5 percent.",
+    "listenFor": ["invoice", "total", "due", "days", "late", "percent"],
+    "rationale": "Currency, thousands separator and decimals must be normalized; a decimal misread as a sentence end splits the clause, and a dropped number loses its unit anchor."
+  },
+  {
+    "id": "title-street-abbrev",
+    "text": "Dr. Lindqvist will meet you at 42 Birch St. near the old library on Tuesday.",
+    "listenFor": ["Lindqvist", "meet", "Birch", "library", "Tuesday"],
+    "rationale": "Dr. and St. create chunk boundaries mid-sentence; an abbreviation-only chunk can be skipped or end playback early, losing the words after it."
+  },
+  {
+    "id": "email-domain",
+    "text": "Send the signed form to help@example.com, then check example.org before Friday.",
+    "listenFor": ["Send", "signed", "form", "check", "before", "Friday"],
+    "rationale": "Dots inside an address or domain must not split the utterance or be read as a stop; the words after each address prove playback continued."
+  },
+  {
+    "id": "legal-clause-220plus",
+    "text": "The tenant shall keep the premises clean and sanitary, shall promptly notify the landlord in writing of any water leak, mold growth or broken lock, and shall not sublet any part of the premises without the landlord's prior written consent, which shall not be unreasonably withheld.",
+    "listenFor": ["tenant", "sanitary", "landlord", "mold", "sublet", "consent", "unreasonably", "withheld"],
+    "rationale": "One legal sentence longer than the 220-character engine input; it must split at a word boundary, not truncate, so words after the cut and the final withheld must be heard."
+  },
+  {
+    "id": "stale-cache-a",
+    "text": "Your appointment is on Monday at the north clinic.",
+    "listenFor": ["appointment", "Monday", "north", "clinic"],
+    "rationale": "Pairs with stale-cache-b: same length and frame, two swapped words; a take cached by prefix, length or previous request replays the wrong day and direction."
+  },
+  {
+    "id": "stale-cache-b",
+    "text": "Your appointment is on Friday at the south clinic.",
+    "listenFor": ["appointment", "Friday", "south", "clinic"],
+    "rationale": "Pairs with stale-cache-a: hearing Monday or north here means a stale cached take played instead of fresh synthesis."
+  },
+  {
+    "id": "unpunctuated-tail",
+    "text": "Turn left at the bakery. Walk two blocks. The entrance is beside the blue mailbox",
+    "listenFor": ["bakery", "blocks", "entrance", "blue", "mailbox"],
+    "rationale": "Final sentence has no terminal punctuation; end-of-stream clipping or a dropped last chunk silently loses mailbox."
+  },
+  {
+    "id": "quotes-parentheses",
+    "text": "She said, \"Bring the green folder.\" (The red one is empty.) Then she left.",
+    "listenFor": ["Bring", "green", "folder", "red", "empty", "left"],
+    "rationale": "Closing quotes and parentheses after a period must stay with their sentence; a mis-split can create a punctuation-only chunk or skip the next sentence."
+  },
+  {
+    "id": "irregular-spellings",
+    "text": "Ask the colonel to bring quinoa, gnocchi and a quiche to the cafe on Wednesday.",
+    "listenFor": ["colonel", "quinoa", "gnocchi", "quiche", "Wednesday"],
+    "rationale": "Spellings that letter-by-letter fallback mispronounces; the result transcribes as a different word instead of failing loudly."
+  },
+  {
+    "id": "times-ordinals",
+    "text": "The 3rd meeting moved to 4:30 p.m. on March 21st, so please arrive by 4:15.",
+    "listenFor": ["meeting", "moved", "March", "please", "arrive"],
+    "rationale": "Ordinals, clock times and p.m. dots; the period after p.m. creates a chunk boundary that must not drop the date or the closing request."
+  },
+  {
+    "id": "short-utterances-unicode",
+    "text": "Yes. No. Wait! Really? Okay… fine — let’s go.",
+    "listenFor": ["Yes", "No", "Wait", "Really", "Okay", "fine", "go"],
+    "rationale": "One-word chunks are easy to drop or merge; ellipsis, em dash and curly apostrophe must not be voiced or swallow neighboring words."
+  }
+]

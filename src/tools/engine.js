@@ -1,0 +1,675 @@
+import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
+import { forwardTd } from "./kokoro-js/forward.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES } from "../telemetry/vocab.js";
+
+const gpuCache = new WeakMap();
+const HF = "https://huggingface.co/onnx-community/";
+const KOKORO = "Kokoro-82M-v1.0-ONNX";
+const MAIN = "/resolve/main/";
+const SMALL = "onnx/model_quantized.onnx";
+const FULL = "onnx/model.onnx";
+const CACHE = "transformers-cache";
+const MOBILE = /Android|iPhone|iPad|iPod/;
+const FALSE = Promise.resolve(false);
+const QUOTA = "QuotaExceededError";
+const connMsg = s => s + " Check your connection and try again.";
+const localMsg = s => "The local " + s;
+const aborted = () => new DOMException("Cancelled", "AbortError");
+const clear = id => clearTimeout(id);
+const later = (fn, ms) => setTimeout(fn, ms);
+const noop = () => {};
+
+// ---- Telemetry. Best effort: never throws, never waits, never changes a decision. ----
+// Fixed codes for which "check your connection" is the truthful advice.
+const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
+  "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
+const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
+const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
+// Callers skip an error the engine already reported (voice.js, transcribe.js, studio.js).
+const REPORTED = Symbol.for("td.reported");
+const markReported = e => safe(() => { if (e && typeof e === "object") e[REPORTED] = true; });
+// Where a failure happened, from its fixed code. The first match wins.
+const STAGE_BY_CODE = [
+  [/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/, "model_cache"],
+  [/^(hash_mismatch|size_mismatch)$/, "model_verify"],
+  [/^(bad_format|decompress_failed|parse_failed|unsupported_format)$/, "model_decode"],
+  [/^worker_(failed|crashed)$/, "worker"],
+  [/^(session_failed|shader_compile|out_of_memory|webgpu_|wasm_|simd_|threads_)/, "model_session"],
+  [/^(fetch_failed|offline|http_|cors_blocked|csp_blocked|blocked_by_client|redirect_blocked|connection_reset|dns_failed|tls_failed|truncated|module_load_failed)/, "model_fetch"],
+];
+const safe = fn => { try { return fn(); } catch { return undefined; } };
+export const failureCode = err => safe(() => {
+  const code = classifyError(err);
+  // A frame's generic VoiceLoadError name says nothing about the network.
+  if (code === "fetch_failed" && err?.name === "VoiceLoadError" && classifyError({ message: err.message }) === "unknown") return "unknown";
+  return code;
+}) || "unknown";
+const VENDORS = [[/apple/, "apple"], [/nvidia/, "nvidia"], [/\bamd\b|\bati\b|advanced micro/, "amd"], [/intel/, "intel"],
+  [/qualcomm|adreno/, "qualcomm"], [/\barm\b|mali/, "arm"], [/imagination|img-tec|powervr/, "imagination"],
+  [/google|swiftshader/, "google"], [/microsoft|\bwarp\b/, "microsoft"]];
+// Bucket adapter.info.vendor into GPU_VENDORS. Never the raw string.
+export function gpuVendor(info) {
+  const v = String(info?.vendor || "").toLowerCase();
+  for (const [re, label] of VENDORS) if (re.test(v)) return label;
+  return "other";
+}
+let vendor;
+let webgpuNoted = false;
+// A device that could use WebGPU but cannot. Record the expected CPU/WASM
+// fallback once per page as `model_load:fallback` (never `td_error`, so
+// capability fallbacks do not alert Sentry), relayed outward from the speech
+// frame when running inside one.
+function noteWebGPU(code, message, raw, sink) {
+  if (webgpuNoted) return;
+  webgpuNoted = true;
+  const err = raw ?? { name: "NotSupportedError", message, code };
+  const fields = {
+    model_id: "kokoro",
+    backend: "wasm",
+    fallback: true,
+    err_name: errorName(err),
+    err_code: failureCode(err),
+    ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }),
+  };
+  safe(() => sink
+    ? sink(fields)
+    : metric("model_load", "fallback", { tool: "voice", ...fields }));
+}
+
+// Extra workers for the rest of a long clip. Desktop-class
+// devices only, matching the cached warm-up rules, with a core left free.
+export const helperCount = (left, n = navigator) =>
+  MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
+    : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
+
+// Q8 Moonshine measured faster on WASM. The voice player can use a hardware
+// adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
+function supportsFastVoice(allowIPhoneGPU, sink) {
+  const n = navigator, gpu = n.gpu;
+  const policy = deferVoiceDownload() ||
+      (n.deviceMemory && n.deviceMemory < 8) ||
+      (MOBILE.test(n.userAgent) && !(allowIPhoneGPU && /iPhone/.test(n.userAgent))) ||
+      (n.platform === "MacIntel" && n.maxTouchPoints > 1);
+  if (!gpu) {
+    vendor ??= "none";
+    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable", null, sink);
+  }
+  if (!gpu || policy) return FALSE;
+  return gpuCache.get(gpu) ?? gpuCache.set(gpu, (async () => {
+    let timer;
+    try {
+      const adapter = await Promise.race([
+        gpu.requestAdapter(),
+        new Promise(r => { timer = later(r, 1500); }),
+      ]);
+      const software = !!adapter && !!(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter);
+      if (adapter) vendor = safe(() => gpuVendor(adapter.info)) || "other";
+      if (!adapter || software) noteWebGPU("webgpu_no_adapter",
+        software ? "Only a fallback WebGPU adapter" : adapter === null ? "No WebGPU adapter" : "WebGPU adapter request timed out", null, sink);
+      return !!adapter && !software;
+    } catch (error) {
+      noteWebGPU(null, null, error, sink);
+      return false;
+    } finally {
+      clear(timer);
+    }
+  })()).get(gpu);
+}
+
+// A preference never bypasses the adapter check in the voice panel.
+export function deferVoiceDownload(c = navigator.connection) {
+  return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
+}
+
+// Only store relative processing time, never text, audio or device identifiers.
+const historyKey = "tooldrawer:voice-speed-v1";
+let histRaw, histVal;
+function speedHistory() {
+  try {
+    const raw = localStorage.getItem(historyKey);
+    if (!raw) return null;
+    if (raw !== histRaw) { histVal = JSON.parse(raw); histRaw = raw; }
+    return histVal;
+  } catch { return null; }
+}
+export function recordVoiceSpeed(mode, milliseconds, seconds) {
+  const history = { ...speedHistory() };
+  if (mode === "fallback") history.retryAfter = Date.now() + 86400000;
+  else {
+    if (!(seconds >= 1 && milliseconds > 0)) return;
+    const rate = milliseconds / seconds;
+    history[mode] = Math.round(history[mode] ? (history[mode] * 2 + rate) / 3 : rate);
+    if (mode === "fast") delete history.retryAfter;
+  }
+  try { localStorage.setItem(historyKey, histRaw = JSON.stringify(histVal = history)); } catch {}
+}
+
+// A returning visitor may already have CPU weights from another browser
+// configuration. Reuse them before starting a much larger GPU download.
+export async function onlySmallVoiceCached(preferSmallOnMiss = false) {
+  try {
+    const root = HF + KOKORO + MAIN, full = root + FULL, smallUrl = root + SMALL;
+    const list = await (await caches.open(CACHE)).keys();
+    let small = false;
+    for (let i = 0; i < list.length; i++) {
+      const url = list[i].url;
+      if (url === full) return false;
+      if (url === smallUrl) small = true;
+    }
+    return small || preferSmallOnMiss;
+  } catch { return preferSmallOnMiss; }
+}
+
+export function preferSmallVoice(saved) {
+  if (saved === "small" || saved === "fast") return saved === "small";
+  const h = speedHistory();
+  return !!(h && (h.retryAfter > Date.now() || (h.small && h.fast && h.small < h.fast * 0.85)));
+}
+
+// One request at a time per tool. A timeout destroys its worker, including
+// hung imports, downloads or synchronous ONNX work. Late replies are ignored.
+//
+// Telemetry options: `modelId` names the model in reports (default by kind).
+// `tool` labels the engine's reports (default "voice" for the voice kind).
+// `timing: false` leaves model_load timing to the caller. A frame that runs
+// this engine for an outer page passes `relay(note)`: reports then travel as
+// {type:"td"} notes to the outer engine, which forwards them to metrics.
+export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, modelId, timing = true, relay, tool } = {}) {
+  const voice = kind === "voice";
+  const toolName = typeof tool === "string" ? tool : voice ? "voice" : undefined;
+  const withTool = fields => toolName ? { tool: toolName, ...fields } : fields;
+  const err = m => new Error(m);
+  let worker, direct, pending, useGPU, runtimeModule, compact;
+  let directQueue = Promise.resolve();
+  let ready = false;
+  // Which Kokoro file served the loaded model (COMPACT_OUTCOMES), from its
+  // ready event. A warm run reports it, since its own run never loads.
+  let servedBy;
+  let idleTimer, warming, frameAssets;
+  // The timer of the current cold load. It survives a GPU to CPU retry.
+  // A frame or the compact voice may time itself; then "start" waits for its
+  // first note, and a self-contained record replaces this timer entirely.
+  let load = null, loadReady = false, started = false, phase = "model_fetch";
+  // A worded error that stands in for a worker event, mapped to the event.
+  const originals = new WeakMap();
+  const runMs = () => ready ? inferenceMs : stallMs;
+  const deferReset = () => { clear(idleTimer); idleTimer = later(reset, 60000); };
+  function reset(retry = false) {
+    // A replacement in-page transport may reuse public assets after Cancel.
+    // Always kill the old job. Clear, failures and idle expiry drop the map.
+    if (retry && frameAssets?.size) deferReset();
+    else frameAssets = null;
+    worker?.terminate();
+    worker = direct = runtimeModule = compact = null;
+    ready = false;
+    servedBy = undefined;
+  }
+
+  const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
+    : voice ? (input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
+  const backendOf = (gpu, input) => gpu && !input?.quick ? "webgpu" : "wasm";
+  const note = message => safe(() => relay(message));
+  function report(stage, error, fields) {
+    safe(() => relay
+      ? note({ type: "td", kind: "error", stage, fields, err: {
+        name: typeof error?.name === "string" ? error.name.slice(0, 40) : undefined,
+        code: failureCode(error), status: errorStatus(error), msg: scrubMessage(error?.message) } })
+      : reportError(stage, error, withTool(fields)));
+  }
+  function timer(model_id, backend, attempt) {
+    if (!relay) {
+      const t = modelTimer(model_id, { backend, attempt });
+      return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
+        fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
+    }
+    // The outer page cannot see this frame's adapter: send its vendor bucket along.
+    const base = withTool({ model_id, backend, attempt, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) });
+    const mark = (stage, extra) => note({ type: "td", kind: "model_load", stage, fields: { ...base, ...extra } });
+    return { mark, done: extra => mark("ready", extra), fail: (error, stage, extra) => report(stage, error, { ...base, ...extra }) };
+  }
+  function beginLoad(input, gpu, attemptNo, timed) {
+    safe(() => {
+      if (ready) return void (load = null);
+      if (!timing || !timed || load) return;
+      load = timer(modelOf(input), backendOf(gpu, input), attemptNo);
+      loadReady = false;
+      phase = "model_fetch";
+      started = !frame && !input?.quick;
+      if (started) load.mark("start");
+    });
+  }
+  function loaded(extra) {
+    safe(() => {
+      phase = "model_infer";
+      if (!load || loadReady) return;
+      loadReady = true;
+      load.done(extra);
+    });
+  }
+  function failLoad(error, stage, extra) {
+    load.fail(error, stage, extra);
+    load = null;
+  }
+  // Fixed code first, then a worker's hint, then how far the load got.
+  function stageFor(error, code) {
+    // A frame failure keeps the stage its source gave it (voice-frame.js: worker).
+    if (FRAME_ERRORS.has(error?.name)) return ERROR_STAGES.includes(error?.stage) ? error.stage : "panel";
+    for (const [re, stage] of STAGE_BY_CODE) if (re.test(code)) return stage;
+    if (ERROR_STAGES.includes(error?.stage)) return error.stage;
+    return ready ? "model_infer" : phase;
+  }
+  // A {type:"td"} note: {kind: "model_load"|"error", stage, ms, fields,
+  // err: {name, code, status, msg}}. Notes from engine-runtime.js or a relay
+  // frame feed this engine's timer. Records with a top-level model_id (the
+  // JavaScript Kokoro worker, Kitten) carry their own timeline and go through
+  // forwardTd unchanged. Returns true when the note reported an error.
+  function forward(data, input, gpu, attemptNo) {
+    return safe(() => {
+      if (typeof data.model_id === "string") {
+        load = null;
+        // Inside a relay frame, pass the record on with its message scrubbed
+        // here, so raw developer text never leaves the frame.
+        if (relay) note(data.err && typeof data.err === "object"
+          ? { ...data, err: { ...data.err, msg: scrubMessage(data.err.msg) } } : data);
+        else forwardTd(data, { attempt: attemptNo, tool: toolName });
+        return data.kind === "error" || !!data.err;
+      }
+      const f = data.fields && typeof data.fields === "object" ? data.fields : {};
+      const extra = {};
+      for (const k of ["backend", "attempt", "bytes_mb", "cache", "fallback"]) if (f[k] !== undefined) extra[k] = f[k];
+      if (ASSET_KINDS.includes(f.asset)) extra.asset = f.asset;
+      // A relay frame's ready note names the file that served the model.
+      if (COMPACT_OUTCOMES.includes(f.compact)) extra.compact = f.compact;
+      if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
+      const e = data.err && typeof data.err === "object" ? data.err : null;
+      const error = e && { name: typeof e.name === "string" ? e.name : "Error", message: typeof e.msg === "string" ? e.msg : "",
+        code: e.code, status: e.status };
+      if (data.kind === "model_load" && MODEL_STAGES.includes(data.stage)) {
+        if (data.stage === "fetch_done" || data.stage === "session_created") phase = "model_session";
+        if (data.stage === "ready") return void loaded(extra);
+        if (data.stage === "start") {
+          if (load && !started) load.mark("start", extra);
+          return void (started = true);
+        }
+        if (data.stage === "fallback" && ERROR_CODES.includes(f.err_code)) {
+          metric("model_load", "fallback", withTool({
+            model_id: MODEL_IDS.includes(f.model_id) ? f.model_id : modelOf(input),
+            backend: typeof f.backend === "string" ? f.backend : backendOf(gpu, input),
+            fallback: true,
+            ...(ERROR_NAMES.includes(f.err_name) && { err_name: f.err_name }),
+            err_code: f.err_code,
+            ...(GPU_VENDORS.includes(f.gpu_vendor) && { gpu_vendor: f.gpu_vendor }),
+          }));
+          return;
+        }
+        if (data.stage !== "failed") return void load?.mark(data.stage, extra);
+        if (!error) return;
+      } else if (data.kind !== "error" || !error) return;
+      const stage = ERROR_STAGES.includes(data.stage) ? data.stage : stageFor(error, failureCode(error));
+      const fields = { model_id: MODEL_IDS.includes(f.model_id) ? f.model_id : modelOf(input),
+        backend: backendOf(gpu, input), attempt: attemptNo, ...extra };
+      if (load && !loadReady && !extra.fallback) failLoad(error, stage, fields);
+      else report(stage, error, fields);
+      return true;
+    });
+  }
+  // Report the original error before anyone turns it into a sentence, and
+  // tag it with its stage so a caller's own report of it matches.
+  function noteFailure(error, input, gpu, attemptNo, retryable, forwarded) {
+    const original = originals.get(error) ?? error;
+    const code = failureCode(original);
+    const stage = safe(() => stageFor(original, code)) || phase;
+    safe(() => { if (stage && error && typeof error === "object") error.stage = stage; });
+    safe(() => {
+      if (code === "cancelled") {
+        load?.mark("cancelled");
+        load = null;
+        return;
+      }
+      markReported(error);
+      markReported(original);
+      if (forwarded) return;
+      const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo,
+        ...(ASSET_KINDS.includes(original?.asset) && { asset: original.asset }) };
+      // A GPU failure that the CPU retry may still rescue.
+      if (retryable && gpu && retriesOnCpu(error)) report(stage, original, { ...fields, fallback: true });
+      else if (load && !loadReady) failLoad(original, stage, fields);
+      else report(stage, original, fields);
+    });
+  }
+  function workerFallback(reason, input, gpu, attemptNo) {
+    const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo, fallback: true };
+    // Chrome never starts a module worker from an opaque origin, so a
+    // sandboxed card runs the model in the page by design. Record that as a
+    // fallback with its fixed name and code, not as an error.
+    if (!relay && !frame && globalThis.origin === "null")
+      return safe(() => metric("model_load", "fallback", withTool({ ...fields, execution: "main",
+        err_name: errorName(reason), err_code: failureCode(reason) })));
+    report("worker", reason, fields);
+  }
+
+  function attempt(input, gpu, onProgress, attemptNo = 1, retryable = false, timed = true) {
+    return new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      let timer, forwarded = false;
+      const cold = !ready;
+      const live = () => pending === finish;
+      function finish(error, result) {
+        if (!live()) return;
+        pending = null;
+        controller.abort();
+        clear(timer);
+        if (error) {
+          noteFailure(error, input, gpu, attemptNo, retryable, forwarded);
+          // A failed voice pack does not invalidate a healthy GPU session.
+          if (!ready || !voice || !networkError(error)) reset(error.name === "AbortError");
+          reject(error);
+        } else {
+          ready = true;
+          safe(() => {
+            if (!load) return;
+            loaded();
+            if (cold && input && !input.prepare) load.mark("first_infer");
+            load = null;
+          });
+          resolve(result);
+        }
+      }
+      function arm(ms, connecting = false) {
+        clear(timer);
+        timer = later(() => finish(connecting
+          // The frame's engine never started: a worker-side failure.
+          ? Object.assign(err("Voice frame did not respond"), { name: "VoiceFrameTimeout", stage: "worker" })
+          : err(ready
+            ? "Processing stalled. Try again with a shorter clip or passage."
+            : connMsg("Model loading stalled."))), ms);
+      }
+      function progress(event) {
+        if (!live()) return;
+        if (event.phase === "ready") {
+          ready = true;
+          // The ready event is the one report a preloaded voice always sends,
+          // so it carries which file served the model.
+          const extra = {};
+          if (event.transfer_kb > 0) extra.cache = false;
+          if (COMPACT_OUTCOMES.includes(event.compact)) extra.compact = servedBy = event.compact;
+          loaded(Object.keys(extra).length ? extra : undefined);
+        }
+        // Opaque iPhone cards without Web Crypto use native fetch integrity.
+        // No intermediate bytes are visible while the model downloads (92 MB
+        // for voice, 20 MB for the largest JavaScript speech file).
+        arm(!ready && event.phase === "buffered-download" ? 4 * stallMs : runMs());
+        onProgress(event);
+      }
+      const noteFrom = data => { if (live()) forwarded = forward(data, input, gpu, attemptNo) || forwarded; };
+      function fallback() {
+        // Some chat sandboxes block blob workers. Keep local inference there.
+        if (!live()) return;
+        worker?.terminate();
+        worker = null;
+        if (frame) return finish(Object.assign(err("Voice frame unavailable"), { name: "FrameDenied" }));
+        if (input === null) return finish(err("No worker for background loading"));
+        direct ||= runtimeModule.directRuntime(compact);
+        arm(runMs());
+        // Unlike a Worker, direct inference cannot be terminated. Wait for a
+        // cancelled invocation to unwind before loading another model.
+        const runtime = direct;
+        directQueue = directQueue.then(() => {
+          if (live()) return runtime({ kind, gpu, input }, progress, live, noteFrom);
+        }).then(result => finish(null, result), error => finish(error));
+      }
+      pending = finish;
+      beginLoad(input, gpu, attemptNo, timed);
+      if (direct) return fallback();
+      async function start() {
+        const starting = !worker;
+        if (starting && frame) {
+          arm(stallMs);
+          const transport = await frame(controller.signal, frameAssets ??= new Map());
+          if (!live()) return transport.terminate();
+          worker = transport;
+        }
+        if (!worker) {
+          arm(stallMs);
+          const [runtime, quick] = await Promise.all([
+            import("./engine-runtime.js"), input?.quick ? import("./kitten.js") : null,
+          ]);
+          if (!live()) return;
+          runtimeModule = runtime;
+          compact = quick?.kittenRuntime;
+          worker = runtime.makeWorker(compact);
+        }
+        let booted = !starting;
+        const send = () => {
+          try {
+            // td: 1 asks a worker that can (the JavaScript Kokoro one) for telemetry notes.
+            worker.postMessage({ kind, gpu, input, td: 1 }, kind === "transcribe" && input?.buffer ? [input.buffer] : []);
+          } catch (error) {
+            workerFallback(error, input, gpu, attemptNo);
+            fallback();
+          }
+        };
+        worker.onerror = event => {
+          event.preventDefault();
+          const crash = { name: "ErrorEvent", message: safe(() => event.message) || "Worker error",
+            code: booted ? "worker_crashed" : "worker_failed" };
+          if (!booted) {
+            workerFallback(crash, input, gpu, attemptNo);
+            fallback();
+          } else {
+            const stopped = Object.assign(err(localMsg("engine stopped. Please try again.")), { name: "ErrorEvent", code: "worker_crashed" });
+            originals.set(stopped, crash);
+            finish(stopped);
+          }
+        };
+        worker.onmessageerror = () => finish(Object.assign(err("Could not read the local result. Try again."), { code: "worker_failed" }));
+        worker.onmessage = ({ data }) => {
+          if (!live()) return;
+          if (data?.type === "td") noteFrom(data);
+          else if (data.started) {
+            booted = true;
+            arm(stallMs);
+            send();
+          } else if (data.progress) progress(data.progress);
+          else if (data.error) finish(workerError(data));
+          else finish(null, data.result);
+        };
+        // Wait for startup before detaching PCM. A blocked worker can still
+        // fall back to the in-page runtime with the original audio intact.
+        // Unlike a blob worker, the speech frame needs an HTTPS round trip.
+        arm(starting ? (frame ? 12000 : 5000) : runMs(), starting && !!frame);
+        if (booted) send();
+      }
+      start().catch(error => {
+        if (frame || !runtimeModule) return finish(error);
+        workerFallback(error, input, gpu, attemptNo);
+        fallback();
+      });
+    });
+  }
+
+  let generation = 0;
+  let capability;
+  // A load started by preload() before its job's audio was ready. run() takes
+  // over its progress, including the ready event if the load already finished.
+  let listener, loadedEvent, preloadError;
+  // In a relay frame the missing-WebGPU note travels as a model_load fallback
+  // (the engine runs on the CPU instead), so the outer engine records it on
+  // its own and never as an error or failure of the load in progress.
+  const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame,
+    relay ? fields => note({ type: "td", kind: "model_load", stage: "fallback", fields }) : undefined) : FALSE;
+  const cancel = () => {
+    generation++;
+    warming = listener = loadedEvent = preloadError = null;
+    if (pending) pending(aborted());
+  };
+  return {
+    canAccelerate,
+    setSmallModel(small) {
+      cancel();
+      reset();
+      useGPU = small ? false : undefined;
+    },
+    get ready() { return ready; },
+    get compact() { return ready ? servedBy : undefined; },
+    get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
+    get backend() { return useGPU ? "WebGPU" : "WASM"; },
+    // Only load fully cached weights. Neither voice nor speech needs threads,
+    // and chat frames are rarely cross-origin isolated. A helper engine skips
+    // the page checks because the caller already chose to split a job across
+    // workers.
+    async warm(helper = false) {
+      const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
+      if (busy() || (!helper && (
+          n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
+          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1))) return;
+      const revision = generation;
+      try {
+        const [gpu, cache, { models }] = await Promise.all([
+          useGPU ?? canAccelerate(), caches.open(CACHE), import("./model-manifest.js"),
+        ]);
+        const keys = new Set();
+        for (const { url } of await cache.keys()) keys.add(url);
+        if (!keys.size) return;
+        const name = voice ? KOKORO : "moonshine-tiny-ONNX";
+        const skip = voice && (gpu ? SMALL : FULL);
+        const root = HF + name + MAIN;
+        for (const file in models[name].files) {
+          if (!file.startsWith("voices/") && file !== skip && !keys.has(root + file)) return;
+        }
+        if (revision !== generation || busy()) return;
+        clear(idleTimer);
+        useGPU = gpu;
+        // Helpers only read what the main engine already loaded. Skip their timing.
+        const task = warming = attempt(null, gpu, noop, 1, false, !helper).catch(noop);
+        await task;
+        if (warming === task) { warming = null; deferReset(); }
+      } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
+    },
+    // Start loading for a job the person already began, such as a chosen file
+    // or a recording in progress, so the load overlaps reading, decoding or
+    // capture. Unlike warm() it may download. The loaded model stays, as it
+    // would after a job, until the tool closes. A failed load is the next
+    // job's failure unless `again` starts a fresh one.
+    preload(again = true) {
+      if (ready || pending || warming || (preloadError && !again)) return;
+      const revision = generation;
+      preloadError = loadedEvent = null;
+      const task = warming = (async () => {
+        const gpu = useGPU ?? await canAccelerate();
+        if (revision !== generation) return;
+        useGPU = gpu;
+        clear(idleTimer);
+        await attempt({ prepare: true }, gpu, event => {
+          if (event.phase === "ready") loadedEvent = event;
+          if (listener) {
+            listener(event);
+            if (event.phase === "ready") loadedEvent = true;
+          }
+        });
+      })().catch(error => {
+        if (revision === generation) preloadError = error;
+      }).finally(() => {
+        if (warming === task) warming = null;
+      });
+    },
+    async run(input, onProgress = noop) {
+      const busy = localMsg("engine is already working.");
+      const tell = phase => onProgress({ phase, gpu: useGPU });
+      if (warming) {
+        const ticket = generation;
+        tell("loading");
+        listener = onProgress;
+        try { await warming; }
+        finally { if (listener === onProgress) listener = null; }
+        if (ticket !== generation) throw aborted();
+        if (ready && !loadedEvent) tell("ready");
+      }
+      // The preload already reported its failure. Show it instead of loading twice.
+      if (preloadError) {
+        const error = preloadError;
+        preloadError = null;
+        throw error;
+      }
+      if (ready && loadedEvent && loadedEvent !== true) onProgress(loadedEvent);
+      loadedEvent = null;
+      if (pending) throw err(busy);
+      clear(idleTimer);
+      const revision = generation;
+      if (useGPU == null) {
+        const supported = await canAccelerate();
+        if (generation !== revision) throw aborted();
+        if (pending) throw err(busy);
+        useGPU = supported;
+      }
+      if (!frame && !relay) safe(() => setBackend(backendOf(useGPU, input), vendor));
+      if (!ready) tell("loading");
+      try {
+        return await attempt(input, useGPU, onProgress, 1, useGPU);
+      } catch (e) {
+        if (generation !== revision || !useGPU) throw e;
+        // Retry once in a fresh CPU runtime. Never retry a cancelled job.
+        if (!retriesOnCpu(e)) throw e;
+        useGPU = false;
+        safe(() => {
+          if (!frame && !relay) setBackend("wasm", vendor);
+          if (!timing) return;
+          if (!load || loadReady) { load = timer(modelOf(input), "wasm", 2); loadReady = false; }
+          load.mark("fallback", { backend: "wasm", attempt: 2, fallback: true });
+        });
+        tell("fallback");
+        return attempt(input, false, onProgress, 2);
+      }
+    },
+    cancel,
+    clear() { cancel(); clear(idleTimer); reset(); },
+    deactivate() { cancel(); deferReset(); },
+  };
+}
+
+// A worker's error message with the fixed fields it sent alongside.
+function workerError(data) {
+  const error = Object.assign(new Error(data.error), { name: data.errorName || "Error" });
+  safe(() => {
+    if (typeof data.errorCode === "string") error.code = data.errorCode;
+    if (Number.isInteger(data.errorStatus)) error.status = data.errorStatus;
+    if (ERROR_STAGES.includes(data.errorStage)) error.stage = data.errorStage;
+    if (ASSET_KINDS.includes(data.errorAsset)) error.asset = data.errorAsset;
+  });
+  return error;
+}
+
+// Decides retries and whether a loaded voice survives a failure. It stays
+// broad on purpose: it never words a message. modelError() uses fixed codes.
+function networkError(err) {
+  return /fetch|network|download|offline|import|load failed|trying to load file|service unavailable|gateway|forbidden|http \d{3}/i.test(err?.message);
+}
+
+// Storage, network and stalls never retry on the CPU.
+function retriesOnCpu(e) {
+  return !(e.name === QUOTA || networkError(e) || /loading stalled/i.test(e.message));
+}
+
+// Plain advice for the person, chosen from a fixed code. Only a fixed code is
+// shown as the reference, never the raw message.
+// A page already open in the browser (the website) cannot be sent to the browser.
+// "linked": a chat panel that appends its own link to the browser after the message.
+export function modelError(err, inBrowser = false) {
+  const m = String(err?.message ?? "");
+  if (/stalled|local engine stopped/i.test(m)) return m;
+  const code = failureCode(err);
+  const retry = inBrowser ? " Try again." : " Retry or open the tool in your browser.";
+  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
+  if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
+    return "There isn’t enough browser storage for the model. Free up space and try again.";
+  const ref = " (Code: " + code + ")";
+  if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
+  if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
+  if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
+  if (BLOCKED.has(code)) return (inBrowser === true
+    ? "The model download was blocked. Allow it in your content blocker or network settings, then try again."
+    : "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.")) + ref;
+  if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
+  if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
+  return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
+}

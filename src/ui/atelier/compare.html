@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!--icons-->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToolDrawer in chat and on the web</title>
+<style>
+@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101011);--ink:light-dark(#272729,#eeeef0);--mid:light-dark(#66666a,#aaaab1);--line:light-dark(#e5e5e7,#343438);--edge:light-dark(#c4c4c8,#55555b);--fill:light-dark(#f5f5f6,#242426)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.5 Inter,system-ui,sans-serif;letter-spacing:-.017em;max-width:1340px;margin:auto;padding:28px 4vw 54px;-webkit-font-smoothing:antialiased}
+header,nav,.tabs,.who,summary{display:flex;align-items:center;gap:10px}
+header,nav{justify-content:space-between}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+header a,select,button{font:500 14px Inter,system-ui,sans-serif;letter-spacing:inherit}
+header a{display:inline-flex;gap:8px;align-items:center}
+header a:hover{text-decoration:none}
+select,button{cursor:pointer;background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:10px;border-radius:9px;transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .1s}
+select:hover,button:hover{border-color:var(--edge)}
+button:active{transform:scale(.98)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:9px}
+a:focus-visible{border-radius:4px}
+iframe:focus-visible{outline-offset:-2px}
+select{max-width:55%}
+h1,h2,p{margin:0}
+h1{font-size:clamp(21px,2.6vw,30px);font-weight:550;line-height:1.3;letter-spacing:-.04em;margin:38px 0 7px}
+h2{font-size:15px;font-weight:550}
+p{font-size:14px;color:var(--mid)}
+main{display:grid;gap:clamp(16px,2.7vw,46px);grid-template-columns:1fr 1fr;margin-top:32px}
+nav{padding-bottom:14px}
+nav span,nav a{font-size:13px;color:var(--mid)}
+section{min-width:0}
+.chat,.web{border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.chat{padding:20px 0 0}
+.prompt{background:var(--fill);padding:12px 17px;margin:0 18px 20px auto;width:fit-content;max-width:87%;border-radius:18px 18px 4px 18px;font-size:14px;line-height:1.55}
+.who{margin:0 20px 10px;font-weight:530;font-size:14px}
+.who svg{height:20px;width:20px}
+iframe{border:0;display:block;width:100%;background:var(--bg)}
+#web{height:820px}
+#panel{height:560px}
+.tabs{display:none}
+.receipt{display:block;border-top:1px solid var(--line);font-size:13px;color:var(--mid);padding:12px 20px;overflow-wrap:anywhere}
+.receipt:empty{display:none}
+.who .tag{display:none;font-size:12px;font-weight:500;line-height:18px;color:var(--mid);border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.receipt a{text-decoration:underline;text-underline-offset:3px}
+@media(prefers-reduced-motion:reduce){select,button{transition:none}button:active{transform:none}}
+@media(max-width:900px){
+ body{padding:10px 14px 32px}
+ h1{font-size:19px;line-height:1.25;margin:8px 0 4px}
+ body>p{font-size:13px;line-height:1.4}
+ header .atelier-name{font-size:18px}
+ .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--fill);border-radius:11px;margin-top:10px}
+ .tabs button{border:none;padding:12px;background:none;color:var(--mid);border-radius:8px}
+ .tabs button:hover{color:var(--ink)}
+ .tabs button:focus-visible{outline-offset:-2px}
+ .tabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px #0001}
+ main{display:block;margin-top:8px}
+ #agent nav{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ main[data-view=chat] #site,main[data-view=web] #agent{display:none}
+ .chat,.web{margin-inline:-5px}
+ .prompt{font-size:13px;line-height:1.45;padding:8px 14px;margin:0 12px 10px auto}
+ .who{margin:0 16px 6px;line-height:20px}
+ .who .tag{display:inline}
+ nav{padding-bottom:10px}
+ nav span{font-size:12px}
+ .chat{padding-top:10px}
+}
+</style><!--style-->
+</head>
+<body>
+<header><a href="/" aria-label="ToolDrawer home"><!--wordmark--></a><select aria-label="Preview tool"><!--options--></select></header>
+<h1>In chat and on the web</h1>
+<p>The chat is simulated in your browser. Files stay on your device, and nothing is sent to an AI assistant.</p>
+<div class="tabs" role="group" aria-label="Preview mode"><button data-view="chat" aria-pressed="true">In chat</button><button data-view="web" aria-pressed="false">On the web</button></div>
+<main data-view="chat">
+<section id="agent">
+<nav><h2>Simulated chat</h2><span>MCP app</span></nav>
+<div class="chat">
+<div class="prompt"><!--request--></div>
+<div class="who"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 0C13 9 15 11 24 12C15 13 13 15 12 24C11 15 9 13 0 12C9 11 11 9 12 0Z"/></svg>Assistant<span class="tag">Simulated</span></div>
+<iframe id="panel" title="ToolDrawer in the simulated chat"></iframe>
+<output class="receipt" aria-live="polite"></output>
+</div>
+</section>
+<section id="site">
+<nav><h2>Web app</h2><a href="{{path}}">Open full page<span aria-hidden="true"> ↗</span></a></nav>
+<div class="web"><iframe src="{{path}}?comparison=1" title="ToolDrawer website" id="web"></iframe></div>
+</section>
+</main>
+<!--bridge-->
+</body></html>

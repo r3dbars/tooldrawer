@@ -1,0 +1,6 @@
+<g transform="translate(60 58) rotate(-38)">
+<rect x="-35" y="-17" width="70" height="34" rx="10" fill="url(#main)"/>
+<path d="M-17-17H-25A10 10 0 0 0-35-7V7A10 10 0 0 0-25 17H-17Z" fill="url(#accent)"/>
+<rect x="5" y="-17" width="11" height="34" fill="url(#soft)"/>
+<path d="M-28-10.5H-21M-10-10.5H27" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".35"/>
+</g>

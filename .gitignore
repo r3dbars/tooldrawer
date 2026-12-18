@@ -1,0 +1,12 @@
+node_modules
+dist/
+.wrangler/
+.DS_Store
+*.log
+.env
+.env.*
+src/worker/html.generated.js
+public/models/
+
+.dev.vars
+.dev.vars.*

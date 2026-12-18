@@ -1,0 +1,22 @@
+.top .brand .td-wordmark { width:clamp(94px, 27vw, 124px); height:auto; color:#fffaf0 }
+.motion-review { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:10px; padding:10px 14px; width:min(94vw,640px); background:#1b1b20; color:white; border:1px solid #444; border-radius:18px; z-index:100; font:13px system-ui }
+.motion-review :is(button,select) { background:#303036; color:white; padding:8px; border:0; border-radius:9px; cursor:pointer }
+.motion-review input { flex:1; min-width:105px; accent-color:#f3c443 }
+.motion-review output { min-width:66px; font-variant-numeric:tabular-nums }
+.top .brand:disabled { cursor: default; }
+.td-opening {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 70;
+  pointer-events: none;
+}
+[data-opening=play] .top-in > :not(.brand),
+[data-opening=play] main,
+[data-opening=play] .foot { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-opening=done] .top-in > :not(.brand),
+  [data-opening=done] main,
+  [data-opening=done] .foot { transition: opacity .42s ease-out; }
+}

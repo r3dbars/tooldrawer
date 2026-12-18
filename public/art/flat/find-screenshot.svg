@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Find a Screenshot">
+  <rect x="4" y="7" width="52" height="45" rx="6" fill="#279EEB"/>
+  <circle cx="40" cy="18" r="6" fill="#FFBF11"/>
+  <path d="M7 46L23 23 35 38 41 32 53 46Z" fill="#FFFFFF"/>
+  <path d="M43 43L57 57" fill="none" stroke="#FF591F" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="36" r="16" fill="#FF591F"/>
+  <circle cx="36" cy="36" r="10" fill="#FFFFFF"/>
+</svg>

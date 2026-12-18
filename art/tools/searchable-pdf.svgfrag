@@ -1,0 +1,7 @@
+<path d="M29 20H61L77 36V84Q77 90 71 90H29Q23 90 23 84V26Q23 20 29 20Z" fill="url(#main)"/>
+<path d="M61 20V30Q61 36 67 36H77Z" fill="url(#soft)"/>
+<g fill="url(#base)"><rect x="31" y="42" width="31" height="6" rx="3"/><rect x="31" y="53" width="19" height="6" rx="3"/><rect x="31" y="64" width="13" height="6" rx="3"/><circle cx="69" cy="68" r="20"/></g>
+<line x1="80" y1="79" x2="93" y2="92" stroke="url(#accent)" stroke-width="10" stroke-linecap="round"/>
+<circle cx="69" cy="68" r="15" fill="url(#accent)"/>
+<circle cx="69" cy="68" r="9" fill="url(#soft)"/>
+<path d="M63 66Q64 62 68 61" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity=".5"/>

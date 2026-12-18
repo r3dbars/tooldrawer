@@ -1,0 +1,524 @@
+/* Original tour (/?tour=1): masthead, title intro, drawer welcome and the chat story.
+   Load after /home.css. Recolors the existing tokens to the experiment's ink, paper and amber.
+   The catalog, Q&A, footer and setup sheet below the tour are styled elsewhere. */
+:root {
+  --tour-bg: light-dark(#fff, #101011);
+  --tour-fg: light-dark(#272729, #eeeef0);
+  --tour-mid: light-dark(#545457, #c0c0c5);
+  --tour-dim: light-dark(#6b6b70, #a3a3a8);
+  --tour-line: light-dark(#e7e7e8, #303035);
+  --tour-line-2: light-dark(#d9d9db, #3c3c42);
+  --tour-panel: light-dark(#f6f6f7, #1c1c1e);
+  --tour-hover: light-dark(#ededee, #2b2b2f);
+  --tour-gold: light-dark(#b78c0f, #efc95e);
+  --tour-amber: light-dark(#d9a31a, #f0c451);
+  --tour-highlight: light-dark(#f2cf3b65, #ffcf3940);
+  --tour-paper: light-dark(#f8f8f7, #1b1b1c);
+  --tour-shadow: light-dark(#18181b14, #00000066);
+  --tour-art: grayscale(1) contrast(1.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tour-art: grayscale(1) brightness(0.92) contrast(1.04);
+  }
+}
+
+/* Existing tokens, scoped to the tour surfaces only. */
+html :is(.mast, .hero, .welcome, .stage) {
+  color-scheme: light dark;
+  --paper: var(--tour-bg);
+  --card: var(--tour-bg);
+  --ink: var(--tour-fg);
+  --ink-2: var(--tour-mid);
+  --mute: var(--tour-dim);
+  --faint: var(--tour-dim);
+  --line: var(--tour-line);
+  --line-2: var(--tour-line-2);
+  --tray: var(--tour-panel);
+  --signal: var(--tour-mid);
+  --signal-ink: var(--tour-fg);
+  --led: var(--tour-gold);
+  --action-orange: var(--tour-fg);
+  --action-hover: var(--tour-mid);
+}
+html .stage {
+  --accent-ink: var(--tour-fg);
+  --bright: var(--tour-amber);
+  --depth: var(--tour-mid);
+  --gloss: color-mix(in srgb, var(--tour-amber) 55%, white);
+  --quiet: var(--tour-dim);
+  --wash: var(--tour-panel);
+  --light: var(--tour-hover);
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+  letter-spacing: -0.018em;
+}
+html :is(.mast, .hero, .welcome, .stage) ::selection {
+  color: var(--tour-fg);
+  background: var(--tour-highlight);
+}
+html .stage :focus-visible,
+html :is(.mast, .welcome) :focus-visible {
+  outline: 2px solid var(--tour-mid);
+  outline-offset: 3px;
+}
+
+/* Page and masthead during the intro and story */
+html[data-arrival] {
+  color-scheme: light dark;
+}
+html[data-arrival=splash],
+html[data-arrival=splash] body,
+html[data-arrival=tour] .stage,
+html[data-arrival=tour]:not([data-at-tools]) .mast {
+  background: var(--tour-bg);
+}
+html[data-arrival=tour] body {
+  background: linear-gradient(var(--tour-bg) 80px, var(--paper) 80px);
+}
+html .mast {
+  background: var(--tour-bg);
+  box-shadow: 0 1px 0 var(--tour-line);
+}
+html[data-arrival=splash] .mast,
+html[data-arrival=tour]:not([data-at-tools]) .mast {
+  box-shadow: none;
+}
+html[data-arrival=splash] .mast {
+  background: transparent;
+}
+html .nav {
+  font-weight: 500;
+  letter-spacing: -0.012em;
+}
+html .catalog-only,
+html .welcome {
+  color: var(--tour-fg);
+}
+html .catalog-links a {
+  color: var(--tour-mid);
+}
+html .catalog-links a:hover {
+  opacity: 1;
+  color: var(--tour-fg);
+}
+html .catalog-only:focus-visible,
+html .catalog-links a:focus-visible,
+html .home-mark:focus-visible {
+  outline-color: var(--tour-mid);
+}
+html .nav #sound,
+html .nav .skip,
+html[data-arrival=splash] .nav :is(.skip, #sound) {
+  color: var(--tour-mid);
+}
+html .nav .skip:hover,
+html .nav #sound:hover {
+  color: var(--tour-fg);
+}
+html #sound[aria-pressed=true] {
+  color: var(--tour-fg);
+  background: var(--tour-panel);
+}
+html :is(.mast, .hero, .welcome) .td-wordmark .td-handle {
+  fill: var(--tour-amber);
+  stroke: var(--tour-amber);
+}
+
+/* Title intro. The script's inline purple-to-lavender fade is replaced by one paper tone. */
+html .hero {
+  background-color: var(--tour-bg) !important;
+  color: var(--tour-fg);
+}
+html .hero canvas {
+  filter: var(--tour-art);
+}
+html .word .tagline {
+  font-weight: 450;
+  letter-spacing: -0.02em;
+  color: var(--tour-mid);
+}
+
+/* Drawer welcome */
+html .welcome {
+  background: var(--tour-bg);
+}
+html .welcome h1 {
+  font-weight: 540;
+  letter-spacing: -0.035em;
+}
+html .drawer-art::before {
+  background: radial-gradient(ellipse, var(--tour-shadow), transparent 69%);
+}
+html .drawer-art > canvas,
+html .drawer-layers {
+  filter: var(--tour-art);
+}
+html .drawer-art button:focus-visible {
+  outline: 2px solid var(--tour-fg);
+  box-shadow: 0 0 0 6px var(--tour-bg);
+}
+html .drawer-art button:active {
+  background: var(--tour-highlight);
+}
+
+/* Chat bubbles */
+html .stage .bubble {
+  font-weight: 540;
+  letter-spacing: -0.035em;
+  box-shadow: none;
+}
+html .stage .ask {
+  --fill: var(--tour-fg);
+  background: var(--tour-fg);
+  color: var(--tour-bg);
+}
+html .stage .ask :focus-visible {
+  outline-color: var(--tour-bg);
+}
+html .stage .reply {
+  --fill: var(--tour-panel);
+  font-weight: 480;
+}
+html .stage .author {
+  font-weight: 540;
+}
+html .stage .author span {
+  font-weight: 420;
+}
+html .stage .app-t rect {
+  fill: var(--tour-fg);
+}
+html .stage .app-t {
+  fill: var(--tour-bg);
+}
+html .stage .app-t .td-handle {
+  fill: var(--tour-amber);
+  stroke: var(--tour-amber);
+}
+html .stage .type.typing [aria-hidden] span.ink:has(+ span:not(.ink)) {
+  box-shadow: 2px 0 var(--tour-amber);
+}
+html .opening .thinking {
+  background: var(--tour-panel);
+}
+html .stage .file {
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+}
+html .stage .file svg {
+  color: var(--tour-dim);
+}
+html .stage .paper {
+  background: linear-gradient(120deg, var(--tour-panel), var(--tour-hover));
+}
+html .stage .paper::after {
+  background: var(--tour-line-2);
+}
+
+/* Connector keys: a paper key for chat, an amber key for ToolDrawer */
+html .stage .kit {
+  filter: drop-shadow(0 0.65em 0.4em var(--tour-shadow));
+}
+html .stage .key {
+  color: var(--tour-fg);
+  background: linear-gradient(145deg, var(--tour-bg) 36%, var(--tour-panel));
+  border-color: light-dark(#fff, #3a3a3f);
+  box-shadow:
+    inset 0 -0.17em 0.2em var(--tour-panel),
+    inset 0 0.13em 0.2em light-dark(#fff, #ffffff14),
+    0 0.06em 0 var(--tour-line-2),
+    0 0.38em 0 light-dark(#c9c9cc, #2a2a2e),
+    0 0.45em 0 light-dark(#b2b2b6, #202023),
+    0 0.6em 0.38em var(--tour-shadow);
+}
+html .stage .right .key {
+  color: #272729;
+  fill: #272729;
+  background: linear-gradient(145deg, var(--gloss), var(--tour-amber) 90%);
+  border-color: var(--tour-amber);
+  box-shadow:
+    inset 0 -0.14em 0.2em color-mix(in srgb, var(--tour-amber) 80%, #6b4f00),
+    inset 0 0.08em 0.17em #fff6d299,
+    0 0.12em 0 var(--tour-amber),
+    0 0.38em 0 color-mix(in srgb, var(--tour-amber) 62%, #3a2a00),
+    0 0.46em 0 color-mix(in srgb, var(--tour-amber) 62%, #3a2a00),
+    0 0.65em 0.4em var(--tour-shadow);
+}
+html .stage .right .key .drawer-t {
+  fill: #272729;
+}
+html .stage .right .key .drawer-t .td-handle {
+  fill: #fffaf0;
+  stroke: #fffaf0;
+}
+html .stage .cord {
+  background: linear-gradient(light-dark(#8c8c90, #6a6a70), light-dark(#38383c, #2a2a2e) 45%, #141416);
+}
+html .stage .plug {
+  background: linear-gradient(var(--tour-bg), var(--tour-panel) 65%, var(--tour-line-2));
+  box-shadow:
+    inset 0 0 0 1px var(--tour-line),
+    0 0.14em 0.2em var(--tour-shadow);
+}
+html .stage .right :is(.plug, .cord) {
+  background: linear-gradient(var(--gloss), var(--tour-amber) 60%, color-mix(in srgb, var(--tour-amber) 62%, #3a2a00));
+}
+html .stage .sparks i {
+  background: var(--tour-amber);
+  box-shadow: 0 0 4px var(--tour-highlight);
+}
+html .stage .sparks i:nth-child(even) {
+  background: var(--tour-mid);
+  box-shadow: none;
+}
+html .stage .sparks i:nth-child(3n) {
+  background: var(--tour-bg);
+  box-shadow: 0 0 3px var(--tour-amber);
+}
+html .stage .connect {
+  color: var(--tour-mid);
+  font-weight: 480;
+}
+
+/* Tool panels */
+html .stage .bubble.tool {
+  --fill: var(--tour-panel);
+}
+html .stage .sample-panel .tool {
+  box-shadow: inset 0 0 0 1px var(--tour-line);
+}
+html .stage .sample-instruction {
+  font-weight: 560;
+  letter-spacing: -0.035em;
+}
+html .stage .loading {
+  background: var(--tour-panel);
+}
+html .stage .save,
+html .stage .close {
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+}
+html .stage .save:hover,
+html .stage .close:hover {
+  background: var(--tour-hover);
+}
+html .stage .sample-save {
+  background: var(--tour-fg);
+  color: var(--tour-bg);
+  font-weight: 540;
+}
+html .stage .sample-save:not([aria-disabled=true]):hover {
+  background: var(--tour-mid);
+}
+html .stage .sample-save[aria-disabled=true] {
+  background: var(--tour-hover);
+  color: var(--tour-dim);
+}
+html .stage :is(.undo-cut, .compare, .restart, .csv) {
+  color: var(--tour-fg);
+  font-weight: 520;
+}
+
+/* Edit by words */
+html .stage .transcript {
+  background: var(--tour-bg);
+  font-weight: 500;
+}
+html .stage .cut-phrase {
+  color: var(--tour-fg);
+  background: var(--tour-highlight);
+  box-shadow: inset 0 0 0 1.5px var(--tour-gold);
+}
+html .stage .cut-phrase.speaking {
+  background: color-mix(in srgb, var(--tour-amber) 45%, transparent);
+}
+html .stage .cut-phrase[aria-pressed=true] {
+  background: transparent;
+  color: var(--tour-dim);
+  box-shadow: none;
+}
+html .stage .play-clip,
+html .stage #play,
+html .stage #sample {
+  background: var(--tour-fg);
+  color: var(--tour-bg);
+}
+html .stage .play-clip svg {
+  fill: currentColor;
+}
+html .stage .clip-wave i,
+html .stage .bars i,
+html .stage .equalizer i {
+  background: var(--tour-mid);
+}
+html .stage :is(.clip-wave, .bars) i.played {
+  background: var(--tour-amber);
+}
+
+/* Voiceover */
+html .stage .voice-panel {
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+  box-shadow: inset 0 0 0 1px var(--tour-line);
+}
+html .stage .voice-panel strong {
+  font-weight: 560;
+  letter-spacing: -0.03em;
+}
+html .stage .voice-picker select {
+  background: var(--tour-panel);
+  color: var(--tour-fg);
+  font-weight: 520;
+}
+html .stage .voice-picker .icon {
+  color: var(--tour-dim);
+}
+html .stage .wave:focus-within,
+html .stage .wipe:focus-within {
+  outline-color: var(--tour-mid);
+}
+
+/* Redact sample. The live view follows the theme. The saved PNG keeps the SVG's own colors. */
+html .stage .order {
+  background: var(--tour-paper);
+}
+html .stage .order > svg > rect:first-child {
+  fill: var(--tour-paper);
+}
+html .stage .order > svg > g:first-of-type {
+  filter: var(--tour-art);
+}
+html .stage .order text {
+  fill: var(--tour-fg);
+}
+html .stage .order text[fill] {
+  fill: var(--tour-dim);
+}
+html .stage .order path[stroke] {
+  stroke: var(--tour-line-2);
+}
+html .stage .mask-address {
+  color: var(--tour-fg);
+  font-weight: 560;
+}
+html .stage .mask-address span {
+  background: var(--tour-highlight);
+  outline-color: var(--tour-gold);
+}
+html .stage .mask-address[aria-pressed=false]:hover span {
+  box-shadow: 0 0 0 6px var(--tour-highlight);
+}
+html .stage .mask-address span::after {
+  background: var(--tour-fg);
+}
+html .stage .mask-address[aria-pressed=true] span {
+  outline-color: transparent;
+}
+
+/* Cutout */
+html .stage .wipe {
+  background: repeating-conic-gradient(var(--tour-hover) 0% 25%, var(--tour-bg) 0% 50%) 0 / 24px 24px;
+}
+html .stage .wipe span::after {
+  color: #29292c;
+  box-shadow: 0 2px 8px #0003;
+}
+
+/* Receipts */
+html .stage .slips {
+  background: linear-gradient(155deg, light-dark(#f2dc8f, #5a4a1c), light-dark(#d9a31a, #332a12));
+}
+html .stage .slip {
+  color: #272729;
+  box-shadow: 0 0.4em 0.95em #0000003d;
+}
+html .stage #receipts :is(td, th) {
+  border-bottom-color: var(--tour-line);
+}
+html .stage #receipts input {
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+  font-weight: 520;
+}
+html .stage #receipts input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px light-dark(#b42318, #ff8a80);
+}
+html .stage #receipts tfoot :is(th, td) {
+  font-weight: 600;
+}
+html .stage .scan::before {
+  background: var(--tour-amber);
+  box-shadow: 0 2px 7px var(--tour-highlight);
+}
+
+/* Headings and calls to action */
+html .stage :is(.payoff h2, .examples h2, .pitch h2) {
+  font-weight: 560;
+  letter-spacing: -0.04em;
+}
+html .stage .payoff [data-how],
+html .stage .tour-actions a,
+html .stage .pitch .explore,
+html .stage .extra-examples .try-tool {
+  color: var(--tour-fg);
+  font-weight: 520;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--tour-mid) 50%, transparent);
+  text-decoration-thickness: 1px;
+}
+html .stage .tour-actions .primary {
+  color: var(--tour-bg);
+  background: var(--tour-fg);
+  border: 1px solid transparent;
+  box-shadow: none;
+  font-weight: 540;
+  border-radius: 12px;
+  text-decoration: none;
+}
+html .stage .tour-actions .primary:hover {
+  background: var(--tour-mid);
+}
+html .stage :is(.story-links button, .all-examples) {
+  color: var(--tour-dim);
+  font-weight: 480;
+}
+html .stage :is(.story-links button, .all-examples):hover {
+  color: var(--tour-fg);
+}
+
+/* Example picker */
+html .stage .previews button {
+  background: var(--tour-bg);
+  box-shadow: inset 0 0 0 1px var(--tour-line);
+  font-weight: 520;
+  letter-spacing: -0.02em;
+}
+html .stage .previews button:hover {
+  background: var(--tour-panel);
+}
+html .stage .previews img {
+  filter: var(--tour-art);
+}
+html .stage .previews button[aria-expanded=true] {
+  box-shadow: inset 0 0 0 2px var(--tour-fg);
+  color: var(--tour-fg);
+}
+
+/* Script preview */
+html .stage dialog {
+  background: var(--tour-bg);
+  color: var(--tour-fg);
+  border: 1px solid var(--tour-line);
+  box-shadow: 0 12px 60px #0002;
+}
+html .stage dialog::backdrop {
+  background: rgba(30, 30, 33, 0.23);
+  backdrop-filter: blur(4px);
+}
+html .stage dialog h2 {
+  font-weight: 560;
+  letter-spacing: -0.035em;
+}

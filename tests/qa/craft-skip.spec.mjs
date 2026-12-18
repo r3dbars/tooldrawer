@@ -1,0 +1,40 @@
+import { test, expect } from "./fixture.mjs";
+
+// The first Tab stop is a visible "Skip to …" link. Activating it from the
+// keyboard moves focus past the site navigation to the page's own controls.
+
+const focused = (page) =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    const box = el?.getBoundingClientRect();
+    return {
+      body: !el || el === document.body,
+      link: el?.matches("a[href]") && /^skip\b/i.test(el.textContent.trim()),
+      inNav: !!el?.closest('nav,[role="navigation"]'),
+      seen: !!box && box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight,
+    };
+  });
+
+for (const path of ["/", "/tools", "/voice"]) {
+  test(`@craft keyboard skip link on ${path}`, async ({ page }) => {
+    await page.goto(path);
+    await page.locator("body").focus();
+    await page.keyboard.press("Tab");
+    const first = await focused(page);
+    expect(first.link, "first Tab stop is a skip link").toBe(true);
+    expect(first.seen, "skip link shows when focused").toBe(true);
+    const before = page.url();
+
+    await page.keyboard.press("Enter");
+    let after = await focused(page);
+    // A plain #fragment link moves the Tab start point rather than focus.
+    if (after.body || after.link) {
+      await page.keyboard.press("Tab");
+      after = await focused(page);
+    }
+    expect(after.body || after.link, "focus left the skip link").toBe(false);
+    expect(after.inNav, "focus skipped the navigation").toBe(false);
+    expect(after.seen, "focused control is on screen").toBe(true);
+    expect(new URL(page.url()).pathname).toBe(new URL(before).pathname);
+  });
+}

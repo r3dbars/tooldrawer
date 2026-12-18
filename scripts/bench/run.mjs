@@ -1,0 +1,155 @@
+// Network and real inference are opt-in. Each candidate gets a fresh browser and a hard deadline.
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { cpus, platform, release } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+
+const groups = {
+  voice: ["kokoro", "kitten", "kitten08"],
+  transcribe: ["moonshine", "whisper"],
+  ocr: ["best-int", "fast"],
+  cutout: ["ormbg", "modnet"],
+  cleanup: ["rnnoise", "jitsi"],
+};
+const [flag, ...tasks] = process.argv.slice(2);
+if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all")) {
+  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | "));
+  console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
+  process.exit(flag && flag !== "--help" ? 1 : 0);
+}
+const port = Number(process.env.QA_PORT || 8978);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
+const origin = "http://127.0.0.1:" + port;
+const dir = "dist/bench-" + port;
+await mkdir(dir, { recursive: true });
+const run = promisify(execFile);
+const report = {
+  utc: new Date().toISOString(), head: (await run("git", ["rev-parse", "HEAD"])).stdout.trim(),
+  os: platform() + " " + release(), cpu: cpus()[0]?.model, node: process.version,
+  origin, battery: null, physicalMobile: null, fixtureHashes: {}, results: [],
+  dirty: Boolean((await run("git", ["status", "--porcelain"])).stdout),
+};
+
+// Sampling the owned renderer(s) includes native WASM allocations that JS heap metrics omit.
+async function sample(cdp) {
+  try {
+    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+    const pids = processInfo.filter(p => p.type === "renderer").map(p => p.id);
+    if (!pids.length || platform() === "win32") return null;
+    const { stdout } = await run("ps", ["-o", "rss=", "-p", pids.join(",")]);
+    return stdout.trim().split(/\s+/).reduce((sum, v) => sum + Number(v), 0) / 1024;
+  } catch { return null; }
+}
+
+async function measure(browser, row, voice) {
+  report.chrome = browser.version();
+  const context = await browser.newContext({
+    serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+  });
+  await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+  const page = await context.newPage();
+  // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
+  await page.route(origin + "/**", route => {
+    const path = new URL(route.request().url()).pathname.slice(1);
+    if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
+    if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
+    if (["delivery.js", "kitten.js", "model-files.json"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
+    if (["browser", "metrics", "fixtures", "models"].some(n => path === n + ".mjs")) {
+      return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
+    }
+    return route.abort();
+  });
+  await page.goto(origin);
+  report.profile = await page.evaluate(() => ({
+    width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
+    isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
+  }));
+  const hashes = await page.evaluate(async ([task, id]) => {
+    window.bench = await (await import("/browser.mjs")).prepare(task, id);
+    return window.bench.hashes;
+  }, [row.task, row.id]);
+  report.fixtureHashes[row.task] ??= hashes;
+  assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
+  const cdp = await browser.newBrowserCDPSession();
+  const pending = new Set();
+  const bodies = [];
+  const startRequest = req => {
+    const url = new URL(req.url());
+    if (url.protocol === "https:") pending.add(req);
+  };
+  context.on("request", startRequest);
+  context.on("requestfinished", req => {
+    if (!pending.has(req)) return;
+    pending.delete(req);
+    bodies.push(req.sizes().then(s => s.responseBodySize).catch(() => null));
+  });
+  context.on("requestfailed", req => {
+    if (pending.delete(req)) bodies.push(Promise.resolve(null));
+  });
+  row.baseMiB = await sample(cdp);
+  row.peakMiB = row.baseMiB;
+  let active = true;
+  const monitor = (async () => {
+    while (active) {
+      const rss = await sample(cdp);
+      if (rss) row.peakMiB = Math.max(row.peakMiB || 0, rss);
+      await delay(125);
+    }
+  })();
+  try {
+    Object.assign(row, await page.evaluate(() => window.bench.first()));
+    context.off("request", startRequest);
+    for (let i = 0; pending.size && i < 20; i++) await delay(50);
+    const sizes = await Promise.all(bodies);
+    row.coldBytes = !pending.size && sizes.length && sizes.every(n => Number.isFinite(n) && n >= 0)
+      ? sizes.reduce((a, b) => a + b, 0) : null;
+    row.requests = sizes.length + pending.size;
+    if (row.coldBytes > 120e6) throw Error("Unexpected cold transfer over 120 MB");
+    Object.assign(row, await page.evaluate(() => window.bench.repeat()));
+  } finally {
+    active = false;
+    await monitor;
+    row.deltaMiB = row.baseMiB && row.peakMiB ? row.peakMiB - row.baseMiB : null;
+  }
+  const { scores, clips } = await page.evaluate(() => window.bench.score());
+  row.scores = scores;
+  if (clips.length) voice.push({ row, clips });
+  if (row.id === "moonshine") {
+    for (const item of voice) {
+      const graded = await page.evaluate(clips => window.bench.grade(clips), item.clips);
+      graded.forEach((wer, i) => item.row.scores[i].wer = wer);
+    }
+  }
+}
+
+const voice = [];
+const selected = task => tasks.includes("all") || tasks.includes(task);
+for (const [task, ids] of Object.entries(groups)) {
+  for (const id of ids) {
+    if (!selected(task) && !(id === "moonshine" && voice.length)) continue;
+    const row = { task, id };
+    report.results.push(row);
+    console.log("Running", id);
+    const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio"] });
+    let timer;
+    try {
+      await Promise.race([
+        measure(browser, row, voice),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Error("180s deadline")), 180000); }),
+      ]);
+      if (row.coldBytes === null) throw Error("Incomplete transfer accounting");
+    } catch (err) {
+      row.error = err.message.replace(/\?[^\s]+/g, "?…").slice(0, 600);
+      process.exitCode = 1;
+    } finally {
+      clearTimeout(timer);
+      await browser.close();
+    }
+    console.log(JSON.stringify(row));
+    await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");
+  }
+}
+console.log(dir + "/results.json");

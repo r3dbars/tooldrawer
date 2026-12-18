@@ -1,0 +1,379 @@
+/* Standalone tool pages only. Keep the panel layout and touch targets from the app. */
+@media screen {
+  html[data-theme="light"] body.standalone {
+    color-scheme: light;
+  }
+  html[data-theme="dark"] body.standalone {
+    color-scheme: dark;
+  }
+  html body.standalone {
+    color-scheme: light dark;
+    --card: light-dark(#fff, #101011);
+    --field: light-dark(#fafafa, #18181a);
+    --card-2: light-dark(#f6f6f7, #1c1c1e);
+    --well: light-dark(#ededf0, #2a2a2e);
+    --line: light-dark(#e5e5e8, #323235);
+    --line-strong: light-dark(#cdcdcf, #49494d);
+    --hover: light-dark(#29292c0d, #ffffff10);
+    --text: light-dark(#29292c, #eeeef0);
+    --soft: light-dark(#48484c, #d0d0d3);
+    --mute: light-dark(#6b6b72, #aaaab1);
+    --dim: light-dark(#707074, #a1a1a6);
+    --action-hover: light-dark(#424246, #d6d6da);
+    --signal-ink: light-dark(#a8380c, #ffab88);
+    --led: light-dark(#1f9d55, #7fd49a);
+    --page-width: 832px;
+    --control-radius: 10px;
+    color: var(--text);
+    background: var(--card);
+    -webkit-font-smoothing: antialiased;
+
+    /* Preserve the existing foreground and background pairs for tool states. */
+    --purple: var(--text);
+    --purple-ink: var(--text);
+    --purple-tint: var(--card-2);
+    --on-purple: var(--card);
+    --obsidian: var(--field);
+    --graphite: var(--card);
+    --slate: var(--card-2);
+    /* These also occur in comma-separated lists with focus and selection rings. */
+    --raise: 0 0 transparent;
+    --inset: inset 0 0 transparent;
+  }
+
+  body.standalone #app {
+    background: var(--card);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .standalone :is(.topbar, .standalone-bar, #tool-guide) {
+    max-width: var(--page-width);
+  }
+  .standalone .tb-right {
+    gap: 20px;
+  }
+  .standalone :is(.tb-back, .tb-link, .add-btn) {
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .standalone :is(.tb-back, .tb-link, .sb-link, .standalone-bar),
+  .standalone .standalone-bar.nudged .sb-add {
+    color: var(--mute);
+  }
+  .standalone :is(.tb-back, .tb-link, .sb-link):hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .standalone .intro {
+    --tile: 42px;
+  }
+  .standalone .intro h1 {
+    font-size: clamp(17px, 4vw, 20px);
+    font-weight: 550;
+    letter-spacing: -0.025em;
+    line-height: 1.25;
+  }
+  .standalone .intro p {
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: -0.01em;
+  }
+  .standalone .switcher {
+    color: var(--text);
+  }
+  .standalone .switcher .sw-ico img {
+    filter: var(--glyph);
+    transform: none;
+  }
+  .standalone .sw-chev {
+    background: transparent;
+    color: var(--mute);
+    width: 20px;
+    height: 20px;
+  }
+  .standalone .switcher:hover .sw-chev {
+    background: var(--well);
+    color: var(--text);
+  }
+  .standalone .kbd {
+    background: var(--card-2);
+    box-shadow: none;
+  }
+  .standalone .app .hd #sound[aria-pressed] {
+    color: var(--mute);
+  }
+  .standalone .app .hd #sound:is(:hover, [aria-pressed="true"]) {
+    color: var(--text);
+  }
+  .standalone .app .hd #sound svg {
+    width: 19px;
+  }
+
+  /* Keep select arrows and input sizes, including the 16px mobile editing size. */
+  .standalone
+    :is(
+      .studio-btn,
+      .hw-btn,
+      .chip,
+      .dr-cat,
+      .dr-item,
+      .dr-search,
+      .script-sheet,
+      .voice-row,
+      .tx-deck,
+      .wf-card,
+      .visual-card
+    ),
+  .standalone .studio :is(input[type="text"], input[type="search"], textarea, select),
+  .standalone #yt-form :is(input, textarea),
+  .standalone .tx #tx-editor {
+    border-radius: var(--control-radius);
+  }
+  .standalone .studio {
+    font-size: 14px;
+    font-weight: 400;
+  }
+  .standalone .studio .studio-btn,
+  .standalone .hw-btn {
+    font-weight: 500;
+  }
+  .standalone .studio .pick {
+    border-width: 1px;
+    border-radius: 14px;
+    background-image: none;
+  }
+  .standalone .studio .pick strong {
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .standalone .add-btn,
+  .standalone .studio .pick strong,
+  .standalone .hw-btn.primary,
+  .standalone :is(#yt-submit, #yt-finish) {
+    background: var(--text);
+    color: var(--card);
+    border-radius: var(--control-radius);
+    box-shadow: none;
+  }
+  .standalone .add-btn {
+    padding-inline: 14px;
+  }
+  .standalone .app .hw-btn:not(.primary) {
+    color: var(--text);
+  }
+  .standalone .add-btn:hover,
+  .standalone .studio .pick:hover:enabled strong,
+  .standalone .studio .studio-btn.primary:hover:enabled,
+  .standalone .hw-btn.primary:hover,
+  .standalone :is(#yt-submit, #yt-finish):hover:enabled {
+    background-color: var(--action-hover);
+    color: var(--card);
+  }
+  .standalone .studio .studio-btn:not(.primary, [aria-pressed="true"]):hover:enabled,
+  .standalone .chip:not([aria-pressed="true"]):hover:enabled {
+    background-color: var(--well);
+  }
+  .standalone .dropzone {
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+
+  /* Script and voice selection. Playback and recording have their own styles. */
+  .standalone .app [data-panel="voice"] .script-sheet :is(#v-reader, #v-editor) {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .standalone .editor::selection {
+    background: var(--line-strong);
+  }
+  .standalone .app [data-panel="voice"] .voices summary {
+    color: var(--mute);
+    box-shadow: none;
+    border-radius: var(--control-radius);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .standalone .app [data-panel="voice"] .voices summary:hover {
+    background: var(--field);
+  }
+  .standalone .app .voices summary #v-voiceMeta {
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .standalone .v-avatar {
+    stroke: var(--text);
+    background: var(--card-2);
+    border-radius: var(--control-radius);
+  }
+  .standalone #voiceModes button,
+  .standalone .script-actions :is(#v-editBtn, #v-examples, #v-undoSample) {
+    font-size: 13px;
+    font-weight: 500;
+    border-radius: var(--control-radius);
+  }
+  .standalone #voiceModes [aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+
+  .standalone .studio :is(input:not([type="range"]), textarea, select) {
+    border-color: var(--line-strong);
+  }
+  .standalone .mask-words label:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    min-width: 0;
+  }
+  .standalone .mask-words label:first-child,
+  .standalone .rail[aria-label="Preview background"] > span {
+    flex-basis: 100%;
+  }
+  .standalone .mask-words select {
+    flex: 1;
+    min-width: 0;
+  }
+  .standalone .mask-words input[type="checkbox"] {
+    width: 18px;
+    min-height: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 0;
+    accent-color: var(--text);
+    box-shadow: none;
+  }
+  .standalone .mask-words small {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .standalone .studio :is(input, textarea, select):focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+  }
+  .standalone :is(.studio-btn.retry, #tx-retry) {
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .standalone .host-save {
+    box-shadow: none;
+  }
+  .standalone .host-save::backdrop {
+    background: #11111466;
+  }
+
+  /* Tool switcher, connection sheet and supporting copy. */
+  .standalone :is(.drawer, .modal) {
+    background: #11111466;
+  }
+  .standalone :is(.dr-sheet, .sheet) {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .standalone .dr-name b {
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .standalone .dr-item[aria-current="true"] {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  /* Invert the active category so it stays distinct where narrow layouts drop the ring. */
+  .standalone .dr-cat[aria-pressed="true"] {
+    background: var(--text);
+    color: var(--card);
+  }
+  .standalone .dr-cat[aria-pressed="true"] .n {
+    color: inherit;
+  }
+  .standalone .dz-ring i {
+    background: var(--text);
+    box-shadow: 0 0 0 4px var(--well);
+  }
+  /* Errors keep a warm edge and their alert role; the box itself stays neutral. */
+  .standalone .err {
+    background: var(--card-2);
+    box-shadow:
+      inset 0 0 0 1px var(--line-strong),
+      inset 3px 0 0 var(--signal-ink);
+    color: var(--text);
+  }
+  .standalone :is(.js-notice, #tool-guide) {
+    color: var(--soft);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .standalone .js-notice,
+  .standalone #tool-guide :is(dl, details, nav a) {
+    background: var(--card);
+    border-color: var(--line);
+    border-radius: var(--control-radius);
+  }
+  .standalone #tool-guide nav {
+    border-color: var(--line);
+  }
+  .standalone #tool-guide :is(h2, h3) {
+    font-size: 16px;
+    font-weight: 550;
+    letter-spacing: -0.02em;
+  }
+  .standalone #tool-guide :is(summary, summary h2, h3, nav a) {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .standalone #tool-guide :is(dt, a, details p),
+  .standalone .js-notice a {
+    color: var(--text);
+    text-decoration-color: var(--line-strong);
+  }
+  .standalone #tool-guide li::marker,
+  .standalone #tool-guide summary::marker {
+    color: var(--mute);
+  }
+  .standalone #tool-guide a:hover,
+  .standalone .js-notice a:hover {
+    color: var(--text);
+    text-decoration-color: currentColor;
+  }
+  .standalone #tool-guide nav a:hover {
+    background: var(--card-2);
+    border-color: var(--line-strong);
+  }
+  .standalone :is(.topbar, .intro, #standaloneBar, #tool-guide, .js-notice) :focus-visible {
+    outline-color: var(--text);
+  }
+}
+
+@media screen and (min-width: 600px) {
+  body.standalone:has(
+      :is([data-panel="voice"], [data-panel="transcribe"], [data-panel="youtube"]):not([hidden])
+    ) {
+    --page-width: 624px;
+  }
+}
+@media screen {
+  body.standalone {
+    --glyph: grayscale(1) contrast(1.15);
+  }
+  .standalone .dr-ico img {
+    filter: var(--glyph);
+  }
+  html[data-theme="dark"] body.standalone {
+    --glyph: grayscale(1) invert(1);
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) body.standalone {
+      --glyph: grayscale(1) invert(1);
+    }
+  }
+}
+
+/* A chat host resizes the frame to the reported height. Keep the padding
+   stable when the frame crosses the compact player height threshold. */
+@media screen {
+  body.td-theme .app [data-panel="voice"] .script-sheet :is(#v-editor, #v-reader) {
+    padding: 10px 12px 4px;
+  }
+}

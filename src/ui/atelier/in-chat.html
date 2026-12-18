@@ -1,0 +1,266 @@
+<!--styles-->
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!--symbols-->
+    <symbol id="tmark" viewBox="0 0 24 24"><path fill="currentColor" d="M2.5 3h19v6.4h-6.3V21H8.8V9.4H2.5z"/><rect x="4.6" y="5.35" width="5" height="1.7" rx=".85" fill="#f3c443"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M6 3h8l4 4v14H6z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></symbol>
+    <symbol id="i-img" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 8h16M4 16h16"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 14 14"><circle cx="7" cy="2.6" r="1.5" fill="#c0c0c5"/><circle cx="2.6" cy="7" r="1.5" fill="#c0c0c5"/><circle cx="11.4" cy="7" r="1.5" fill="#c0c0c5"/><circle cx="7" cy="11.4" r="1.5" fill="#c0c0c5"/><circle cx="7" cy="7" r="1.5" fill="#efc95e"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V6m-6 6 6-6 6 6"/></symbol>
+  </defs>
+</svg>
+
+<a class="sr" href="#main">Skip to content</a>
+<span id="topSentinel" aria-hidden="true"></span>
+
+<header class="top">
+  <div class="wrap top-in">
+    <button class="brand" type="button" data-td-control="atelier.replay_opening" aria-label="Replay the ToolDrawer opening"><!--wordmark--></button>
+    <!--motion-->
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="/tools" data-td-control="atelier.nav_tools">Tools</a>
+      <a href="/docs" data-td-control="atelier.nav_docs">Docs</a>
+      <a href="/privacy" data-td-control="atelier.nav_privacy">Privacy</a>
+    </nav>
+    <a class="btn btn-primary" href="#add" data-td-control="atelier.add_header">Add to your AI</a>
+    <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap">
+  <div class="story" id="chat-story">
+    <div class="side">
+      <div class="lede">
+        <h1>Free AI tools <span class="soft">for audio, images and documents.</span></h1>
+        <p class="lede-copy">Every tool runs in your browser, so your files stay on your device. No account needed. Use them right here, or add them to ChatGPT or Claude.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="/tools" data-td-control="atelier.all_tools">Browse all tools</a>
+          <a class="btn btn-ghost" href="#add" data-td-control="atelier.add_hero">Add to ChatGPT or Claude</a>
+          <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
+        </div>
+        <p class="start-h" id="startTitle">Start with one</p>
+        <nav class="tool-shortcuts" aria-labelledby="startTitle"><!--cards--></nav>
+      </div>
+      <nav class="rail" id="rail" aria-label="In this chat">
+        <p class="rail-h">In this chat</p>
+        <ol class="stops">
+          <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a data-td-control="atelier.rail_open_tool" href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Speech to Text</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a data-td-control="atelier.rail_open_tool" href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Audio Enhancer</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Background Remover</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a data-td-control="atelier.rail_open_tool" href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Image Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a data-td-control="atelier.rail_open_tool" href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">What else is in the drawer?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
+        </ol>
+        <p class="rail-note"><i aria-hidden="true"></i><span>Files you open stay on your device. The first run downloads the model, so later runs are faster.</span></p>
+      </nav>
+    </div>
+
+    <div class="stage" id="stage">
+      <section class="chat" id="chat" aria-label="Example chat">
+        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Audio Enhancer</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
+        <div class="view" id="view">
+          <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to see them in a chat</span></p>
+          <div class="thread" id="thread">
+      <article class="moment" data-k="0" data-tool="voice" aria-label="Text to Speech, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <span class="file" data-file="script.txt"><span class="ico"><svg aria-hidden="true"><use href="#i-doc"/></svg></span><span class="nm"><b>script.txt</b><small>Text</small></span></span>
+            <p class="bubble">Can you read my script aloud?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Text to Speech</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame" style="--fh:342px">
+              <div class="fallback"><span>Text to Speech opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/voice">Open Text to Speech</a></div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="moment" data-k="1" data-tool="transcribe" aria-label="Speech to Text, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <span class="file" data-file="podcast.mp3"><span class="ico"><svg aria-hidden="true"><use href="#i-wave"/></svg></span><span class="nm"><b>podcast.mp3</b><small>Audio · 0:05</small></span></span>
+            <p class="bubble">What did they say?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Speech to Text</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame" style="--fh:317px">
+              <div class="fallback"><span>Speech to Text opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/transcribe">Open Speech to Text</a></div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Audio Enhancer, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <span class="file" data-file="recording.mp3"><span class="ico"><svg aria-hidden="true"><use href="#i-wave"/></svg></span><span class="nm"><b>recording.mp3</b><small>Audio · 0:05</small></span></span>
+            <p class="bubble">Can you take the background noise out?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Audio Enhancer</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame" style="--fh:403px">
+              <div class="fallback"><span>Audio Enhancer opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Audio Enhancer</a></div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="moment" data-k="3" data-tool="cutout" aria-label="Background Remover, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <span class="file" data-file="daisy.png"><span class="ico"><img src="/examples/daisy-thumb.webp" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>daisy.png</b><small>Image · 680 × 440</small></span></span>
+            <p class="bubble">Can you remove the background?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Background Remover</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame" style="--fh:403px">
+              <div class="fallback fb-pic"><img src="/examples/daisy-cutout.webp" alt="The daisy from daisy.png with its background removed" width="340" height="220" decoding="async" loading="lazy"><span>This is what Background Remover makes from daisy.png. Try it on your own photo.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/cutout">Open Background Remover</a></div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="moment" data-k="4" data-tool="upscale" aria-label="Image Upscaler, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <span class="file" data-file="butterfly.png"><span class="ico"><img src="/examples/butterfly-thumb.webp" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>butterfly.png</b><small>Image · 240 × 160</small></span></span>
+            <p class="bubble">Can you make this sharper?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Image Upscaler</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame" style="--fh:403px">
+              <div class="fallback"><span>Image Upscaler opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/upscale">Open Image Upscaler</a></div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="moment" data-k="5" data-tool="drawer" aria-label="What else is in the drawer, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <p class="bubble">What else is in the drawer?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">All tools</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame drawer-frame">
+              <div class="drawer-mount" data-src="<!--drawer-src-->" data-css="<!--drawer-css-->">
+                <div class="fallback"><span>All {{count}} tools are on one page.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/tools">See all tools</a></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+          </div>
+        </div>
+        <div class="dock">
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="tray"><div><span class="file" id="trayChip" aria-hidden="true"><span class="ico"></span><span class="nm"><b></b><small></small></span></span></div></div>
+            <div class="c-row">
+              <label class="c-plus"><input type="file" id="cFile" accept="audio/*,video/*,image/*,.txt,.md,text/plain,text/markdown"><svg aria-hidden="true"><use href="#i-plus"/></svg><span class="sr">Choose a file to try</span></label>
+              <div class="c-field">
+                <span class="c-txt" id="cTxt" aria-hidden="true"><span class="ph">Message your AI</span></span>
+                <input class="c-in" id="cIn" type="text" enterkeyhint="send" aria-label="Ask for a tool" disabled>
+              </div>
+              <button class="c-send" id="cSend" type="submit" aria-label="Send" disabled><svg aria-hidden="true"><use href="#i-up"/></svg></button>
+            </div>
+          </form>
+          <p class="c-note" id="cNote" role="status"></p>
+        </div>
+      </section>
+      <div class="track" id="track"><span class="chap" id="m-voice" data-k="0" tabindex="-1"></span><span class="chap" id="m-transcribe" data-k="1" tabindex="-1"></span><span class="chap" id="m-clean-audio" data-k="2" tabindex="-1"></span><span class="chap" id="m-cutout" data-k="3" tabindex="-1"></span><span class="chap" id="m-upscale" data-k="4" tabindex="-1"></span><span class="chap" id="drawer" data-k="5" tabindex="-1"></span></div>
+    </div>
+  </div>
+  <span id="dropNote" role="status"></span>
+  <i id="lvh" aria-hidden="true"></i>
+
+  <!-- ===== add to your AI: <td-add-to-ai> from add-to-ai.js renders its own labelled section ===== -->
+  <div class="section" id="add" data-add-src="<!--add-src-->">
+    <td-add-to-ai><noscript><!--setup--></noscript></td-add-to-ai>
+  </div>
+
+  <!-- ===== questions ===== -->
+  <section class="section" id="faq" aria-labelledby="faqTitle">
+    <div class="split">
+      <div><h2 id="faqTitle">Questions<span class="soft">Short answers.</span></h2></div>
+      <div class="qa">
+        <details>
+          <summary>Where do my files go?<span class="pm" aria-hidden="true"></span></summary>
+          <p>Files you open inside a tool stay on your device. The tools on this page run in your browser, so a file you drop here is processed in this tab. In a chat, ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.</p>
+        </details>
+        <details>
+          <summary>Why is it slower the first time?<span class="pm" aria-hidden="true"></span></summary>
+          <p>Your browser downloads the model on first use and can reuse it later. On supported devices, WebGPU lets tools like Text to Speech use your graphics processor.</p>
+        </details>
+        <details>
+          <summary>Is ToolDrawer free?<span class="pm" aria-hidden="true"></span></summary>
+          <p>Yes. You can use these tools without a ToolDrawer account. Local processing doesn’t use chat tokens. Your chat provider may still charge for messages or require a paid plan.</p>
+        </details>
+        <details>
+          <summary>What is an MCP app?<span class="pm" aria-hidden="true"></span></summary>
+          <p>MCP stands for Model Context Protocol. It lets your AI use tools. An MCP app lets you use the controls yourself, like pressing play, right in chat. The panels on this page are the same ones your AI opens.</p>
+        </details>
+        <details>
+          <summary>Can I use the tools without a chat app?<span class="pm" aria-hidden="true"></span></summary>
+          <p>Yes. Use them right here, or open any tool on this site. For example, open Text to Speech, paste your text, choose a voice, and save the audio.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer class="foot" id="footer">
+  <div class="wrap">
+    <div class="foot-row">
+      <nav class="foot-links" aria-label="Footer">
+        <a href="/tools" data-td-control="atelier.footer_tools">Tools</a><a href="/install" data-td-control="atelier.footer_install">Install CLI</a><a href="/docs" data-td-control="atelier.footer_docs">Docs</a><a href="/privacy" data-td-control="atelier.footer_privacy">Privacy</a><a href="/compare-apps" data-td-control="atelier.footer_compare">Compare chat apps</a><a href="/support" data-td-control="atelier.footer_support">Support</a><a href="/terms" data-td-control="atelier.footer_terms">Terms</a><a href="mailto:hello@tooldrawer.app" data-td-control="atelier.footer_contact">Contact</a>
+      </nav>
+      <a class="totop" href="#top" data-td-control="atelier.back_to_top">Back to top <span aria-hidden="true">↑</span></a>
+    </div>
+    <div class="peg" id="peg" role="button" tabindex="0" aria-label="ToolDrawer. Send a wave across the dots">
+      <canvas id="pegCanvas" aria-hidden="true"></canvas>
+    </div>
+    <div class="foot-base">
+      <p class="copyr">© {{year}} ToolDrawer</p>
+      <button type="button" class="peg-hint" aria-controls="pegCanvas"><i aria-hidden="true"></i>Send a wave</button>
+    </div>
+  </div>
+</footer>
+
+<!--search-->
+<!--scripts-->
+</body>
+</html>

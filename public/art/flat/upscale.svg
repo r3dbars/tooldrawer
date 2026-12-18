@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Image Upscaler">
+  <path fill="#309DE3" d="M4 57H54Q45 99 72 121V138H4Z"/>
+  <path fill="#FFFFFF" d="M8 121 25 97Q28 93 32 97L42 107 50 101 62 122 45 113 37 119 28 110Z"/>
+  <path fill="#309DE3" d="m50 107 39-36q5-5 10 0l16 18 10-9q3-3 7 0l23 22a57 57 0 0 1-105 5Z"/>
+  <circle fill="#FFC416" cx="117" cy="54" r="14.5"/>
+  <path stroke="#5915BD" stroke-width="29" stroke-linecap="round" d="m145 128 18 26"/>
+  <circle fill="none" stroke="#5915BD" stroke-width="13" cx="105" cy="77" r="57"/>
+</svg>

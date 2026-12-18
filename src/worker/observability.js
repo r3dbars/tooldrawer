@@ -1,0 +1,1588 @@
+import { verifyTicket } from "./panel-ticket.js";
+import { intentCategories } from "../tools/intent-category.js";
+// Bounded Cloudflare dimensions and optional delivery to independent sinks.
+import { TOOLS_CATALOG } from "./catalog.js";
+import {
+  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
+} from "../telemetry/vocab.js";
+import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
+import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
+
+const live = TOOLS_CATALOG.filter((t) => t.status === "live");
+const ids = new Set(["home", ...live.map((t) => t.id)]);
+const toolIdByMcpName = new Map();
+for (const t of live) {
+  if (!toolIdByMcpName.has(t.mcpToolName)) toolIdByMcpName.set(t.mcpToolName, t.id);
+}
+const methods = new Set([
+  "initialize",
+  "tools/list",
+  "tools/call",
+  "resources/list",
+  "resources/read",
+  "resources/templates/list",
+  "ping",
+  "notifications/initialized",
+  "parse_error",
+]);
+const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
+export function clientFamily(name) {
+  if (typeof name !== "string") return "other";
+  const n = name.toLowerCase();
+  if (/^t3([ -]?code)?$/i.test(n)) return "t3";
+  if (n.indexOf("claude") !== -1) return "claude";
+  if (n.indexOf("openai") !== -1) return "openai";
+  if (n.indexOf("grok") !== -1) return "grok";
+  if (n.indexOf("cursor") !== -1) return "cursor";
+  if (n.indexOf("codex") !== -1) return "codex";
+  if (n.indexOf("other") !== -1) return "other";
+  return n.indexOf("chatgpt") !== -1 ? "openai" : "other";
+}
+
+function hasNonWhitespace(s) {
+  if (s.length === 0) return false;
+  const c0 = s.charCodeAt(0);
+  if (c0 > 32 && c0 < 127) return true;
+  return s.trim().length > 0;
+}
+
+const editionCache = new Map();
+export function editionFromUrl(url) {
+  if (typeof url === "string") {
+    const hit = editionCache.get(url);
+    if (hit !== undefined) return hit;
+    const scheme = url.startsWith("https://") ? 8 : url.startsWith("http://") ? 7 : 0;
+    if (scheme) {
+      const p = url.indexOf("/", scheme);
+      if (p === -1) {
+        if (url.indexOf("\\", scheme) === -1) {
+          if (url.length <= 128 && url.indexOf("?") === -1 && url.indexOf("#") === -1) {
+            if (editionCache.size >= 16) editionCache.clear();
+            editionCache.set(url, "full");
+          }
+          return "full";
+        }
+      } else {
+        let ok = true;
+        for (let i = scheme; i < p; i++) {
+          const c = url.charCodeAt(i);
+          if (c <= 32 || c === 92 || c === 63 || c === 35) {
+            ok = false;
+            break;
+          }
+        }
+        if (
+          ok &&
+          url.charCodeAt(p + 1) === 109 &&
+          url.charCodeAt(p + 2) === 99 &&
+          url.charCodeAt(p + 3) === 112
+        ) {
+          const next = p + 4;
+          if (next === url.length) {
+            if (url.length <= 128) {
+              if (editionCache.size >= 16) editionCache.clear();
+              editionCache.set(url, "full");
+            }
+            return "full";
+          }
+          const nc = url.charCodeAt(next);
+          if (nc === 63 || nc === 35) return "full";
+          if (
+            nc === 47 &&
+            url.charCodeAt(next + 1) === 99 &&
+            url.charCodeAt(next + 2) === 108 &&
+            url.charCodeAt(next + 3) === 97 &&
+            url.charCodeAt(next + 4) === 117 &&
+            url.charCodeAt(next + 5) === 100 &&
+            url.charCodeAt(next + 6) === 101
+          ) {
+            const end = next + 7;
+            if (end === url.length) {
+              if (url.length <= 128) {
+                if (editionCache.size >= 16) editionCache.clear();
+                editionCache.set(url, "focused");
+              }
+              return "focused";
+            }
+            const ec = url.charCodeAt(end);
+            if (ec === 63 || ec === 35) return "focused";
+          }
+        }
+      }
+    }
+  }
+  return new URL(url).pathname === "/mcp/claude" ? "focused" : "full";
+}
+
+const results = new WeakMap();
+export function replyOutcome(response) {
+  const tag = results.get(response);
+  return tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+}
+export function tagReply(response, result, code, reason) {
+  const data = result?.structuredContent;
+  const readyNow = data?.readyNow;
+  let outcome;
+  if (code) {
+    outcome = String(code);
+  } else if (result?.isError) {
+    outcome = "error";
+  } else if (data && (data.status === "soon" || data.status === "not_found")) {
+    outcome = data.status;
+  } else if (readyNow) {
+    outcome = readyNow.length ? "matches" : "no_matches";
+  } else if (result?._meta?.ui) {
+    outcome = "panel_offered";
+  } else {
+    outcome = "ok";
+  }
+  results.set(response, {
+    outcome,
+    count: readyNow?.length || 0,
+    first: readyNow?.[0]?.id,
+    reason,
+  });
+  return response;
+}
+
+export function rpcSummary(msg, response) {
+  const rawMethod = msg?.method;
+  const method = methods.has(rawMethod) ? rawMethod : "other";
+  const tag = results.get(response);
+  const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+  const count = tag ? tag.count : 0;
+  const rawFirst = tag ? tag.first : undefined;
+  const rawReason = tag ? tag.reason : undefined;
+  const reason =
+    rawReason === "unsupported_key" || rawReason === "unavailable" || rawReason === "unknown_tool"
+      ? rawReason
+      : undefined;
+  const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+  const rejected = outcome === "-32602";
+
+  if (method !== "tools/call" || !msg.params) {
+    return {
+      method,
+      reason,
+      mode: rejected ? "rejected" : "none",
+      tool: "none",
+      outcome,
+      count,
+      first,
+      shape: "none",
+    };
+  }
+
+  const call = msg.params;
+  const name = call.name;
+  const args = call.arguments;
+  let mode;
+  let id;
+  if (name === "find_tool") {
+    mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+  } else if (name === "open_tool") {
+    mode = "open";
+    if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
+  } else {
+    mode = "direct";
+    id = toolIdByMcpName.get(name);
+  }
+
+  let shape = "none";
+  if (!rejected && mode !== "search" && mode !== "browse") {
+    shape =
+      typeof args?.youtube_url === "string"
+        ? "video"
+        : typeof args?.text === "string"
+          ? "prefill"
+          : "launch";
+  }
+
+  return {
+    method,
+    reason,
+    mode: rejected ? "rejected" : mode,
+    tool: id !== undefined && ids.has(id) ? id : "none",
+    outcome,
+    count,
+    first,
+    shape,
+  };
+}
+
+export function observeRpc(env, request, msg, response, elapsed, hostHint, batch = false) {
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
+  try {
+    const rawMethod = msg?.method;
+    const method = methods.has(rawMethod) ? rawMethod : "other";
+    const tag = results.get(response);
+    const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+    const count = tag ? tag.count : 0;
+    const rawFirst = tag ? tag.first : undefined;
+    const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+    const rejected = outcome === "-32602";
+
+    let mode = "none";
+    let tool = "none";
+    let shape = "none";
+    if (method === "tools/call" && msg.params) {
+      const call = msg.params;
+      const name = call.name;
+      const args = call.arguments;
+      let id;
+      if (name === "find_tool") {
+        mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+      } else if (name === "open_tool") {
+        mode = "open";
+        if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
+      } else {
+        mode = "direct";
+        id = toolIdByMcpName.get(name);
+      }
+      if (id !== undefined && ids.has(id)) tool = id;
+      if (!rejected && mode !== "search" && mode !== "browse") {
+        shape =
+          typeof args?.youtube_url === "string"
+            ? "video"
+            : typeof args?.text === "string"
+              ? "prefill"
+              : "launch";
+      }
+    }
+    if (rejected) mode = "rejected";
+
+    const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
+    const host = reported === "other" ? hostHint || "other" : reported;
+    const edition = editionFromUrl(request.url);
+    const rel = env.RELEASE_SHA || "local";
+    usage.writeDataPoint({
+      indexes: [edition],
+      blobs: [
+        method,
+        mode,
+        tool,
+        outcome,
+        host,
+        reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
+        shape,
+        first,
+        env.PROBE === "audit" ? "audit-" + rel : rel,
+        batch ? "batch" : "single",
+      ],
+      doubles: [elapsed, count, response?.status || 500],
+    });
+  } catch {
+    /* Measurements must never break protocol delivery. */
+  }
+}
+
+// Only allow documented discovery routes, never the raw request path or query.
+const discoveryRoutes = new Map([
+  ["/.well-known/agent-skills/index.json", "agent_skills_index"],
+  ["/.well-known/agent-skills/tooldrawer/SKILL.md", "agent_skill"],
+  ["/robots.txt", "robots"],
+  ["/sitemap.xml", "sitemap"],
+  ["/tools.json", "catalog"],
+  ["/llms.txt", "index"],
+  ["/llms-full.txt", "reference"],
+  ["/.well-known/ai-catalog.json", "ai_catalog"],
+  ["/mcp/server-card", "server_card"],
+]);
+export function observeDiscovery(env, path, method, host, tool) {
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
+  const kind = tool ? "markdown" : discoveryRoutes.get(path);
+  if (!kind) return;
+  try {
+    const rel = env.RELEASE_SHA || "local";
+    usage.writeDataPoint({
+      indexes: ["public"],
+      blobs: [
+        "discovery",
+        kind,
+        tool && ids.has(tool) ? tool : "none",
+        "requested",
+        host || "other",
+        host ? "hint" : "unknown",
+        "none",
+        "none",
+        env.PROBE === "audit" ? "audit-" + rel : rel,
+        method,
+      ],
+      doubles: [0, 0, 0],
+    });
+  } catch {
+    /* Never delay or block the document. */
+  }
+}
+
+// Detailed, opt-in gestures. Nothing here accepts a label from the DOM.
+export const audioControls = {
+  voice: ["voices_opened", "voice_changed", "audition", "samples_opened", "sample_chosen",
+    "sample_undone", "edit_opened", "text_edited", "options_opened", "model_auto", "model_small",
+    "model_fast", "model_changed", "speed", "sentence_jump"],
+  transcribe: ["pick_file", "pick_cancel", "file_unsupported", "record_stop", "record_discard",
+    "mic_cancel", "take_discard", "play", "pause", "end", "seek", "share"],
+  "clean-audio": ["pick_file", "start_over", "play", "pause", "end", "seek", "more_opened",
+    "compare_original", "compare_clean", "compare_shortened", "shorten", "undo_shorten",
+    "save_original", "save_clean", "save_shortened", "transcribe_original", "transcribe_clean", "transcribe_shortened"],
+};
+const actions = {
+  audio_control: [...new Set(Object.values(audioControls).flat())],
+  quality: ["checked"],
+  feedback: ["helpful", "unhelpful"],
+  artifact: ["restored"],
+  page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro", "compare-apps"],
+  demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
+  voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
+  interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
+  lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored", "storage_blocked"],
+  action_taken: [
+    "tour_complete", "moment_shown", "setup_seen", "handoff", "commands_open",
+    "tour_skip",
+    "tool_card",
+    "setup",
+    "copied",
+    "copy_failed",
+    "switch",
+    "search_empty",
+    "search_hit",
+    "sample",
+    "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
+    "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
+    "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
+    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "picker_cancel",
+  ],
+  host: [
+    "connected",
+    "failed",
+    "input",
+    "result",
+    "cancel",
+    "closed",
+    "context_sent",
+    "context_failed",
+    "launch_failed",
+    "busy",
+    "stale",
+    "unchanged",
+    "linked",
+  ],
+  tool_opened: ["route", "switch", "host", "library"],
+  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
+  run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
+  export: [
+    "requested",
+    "browser_started",
+    "host_confirmed",
+    "unconfirmed",
+    "declined",
+    "failed",
+    "timeout",
+    "unsupported",
+    "dialog_opened",
+    "approved",
+    "host_requested",
+  ],
+  playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended", "stalled", "recovered", "interrupted"],
+  issue: [
+    "script",
+    "promise",
+    "recording_interrupted",
+    "decode",
+    "runtime",
+    "lookup",
+    "permission",
+    "worker",
+    "network",
+  ],
+  // Where a failure happened, with a fixed name and reason. See src/telemetry/vocab.js.
+  error: ERROR_STAGES,
+  // Model loading milestones with per-stage timings.
+  model_load: MODEL_STAGES,
+  // Panel lifecycle: mount, host handshake, mode and backend.
+  panel: PANEL_ACTIONS,
+  // Detailed-only gestures named by fixed per-area IDs in src/telemetry/controls.
+  control: CONTROLS,
+  // Time to first value: input to the first useful result, one per input.
+  ttfv: TTFV_STAGES,
+};
+const options = {
+  intent: intentCategories,
+  check: [
+    "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
+    "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
+    "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
+    "subtitle_cue_translations", "audio_edit_first_preview", "ocr_pages_without_words", "face_photos_without_detection",
+    "face_photos_export_unmasked", "face_photos_masks_adjusted", "contacts_merge_suggested", "receipts_unmatched_rows",
+    "private_copy_names", "estimate_lines", "estimate_related", "audiobook_chapters", "queue_sections", "ticket_steps",
+    "feedback_themes", "search_words", "search_related", "clean_audio_output", "clip_words", "caption_rows",
+    "trace_blank_outline", "erase_unchanged_selection", "upscale_invalid_detail", "attention_flat_map", "grab_empty_mask",
+    "board_default_corners", "charts_pages_without_figures", "takes_without_markers", "thread_excerpts", "compare_changes",
+    "client_name_flags", "ocr_pages", "cutout_images",
+  ],
+  error: ["no_captions", "lookup_blocked", "busy", "video_unavailable", "other", "bad_json"],
+  experiment: ["voice_startup"],
+  variant: ["control", "treatment"],
+  return_band: ["first", "same_day", "week", "month", "later", "unknown"],
+  layout: ["receipts", "table"],
+  target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
+  browser: ["chrome", "safari", "firefox", "edge", "other"],
+  device_class: ["iphone","ipad","android","computer","other"],
+  direction: ["forward","backward"],
+  // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
+  compact: COMPACT_OUTCOMES,
+  platform: ["mac", "windows", "ios", "android", "linux", "other"],
+  surface: ["web", "panel"],
+  edition: ["full", "focused"],
+  client: clients,
+  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  requested: ["auto", "fast", "small", "quick", "recording"],
+  execution: ["main", "worker", "bridge", "unknown"],
+  player: ["device", "media", "stream", "web_audio"],
+  backend: BACKENDS,
+  stage: ["load", "read", "decode", "infer", "output", "work"],
+  problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
+  format: ["audio", "video", "image", "text", "application", "other"],
+  err_name: ERROR_NAMES,
+  err_code: ERROR_CODES,
+  model_id: MODEL_IDS,
+  mode: PANEL_MODES,
+  host_app: HOST_APPS,
+  gpu_vendor: GPU_VENDORS,
+  voice_id: VOICE_IDS,
+  // Which model file and how it arrived (model_load and error events).
+  asset: ASSET_KINDS,
+  transfer: TRANSFER_KINDS,
+  ttfv_stage: TTFV_STAGES,
+  input_kind: INPUT_KINDS,
+};
+const binary = new Set([
+  "basic",
+  "save_only", "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
+  "gpu",
+  "fallback",
+  "worker",
+  "isolated",
+  "cache",
+  "share",
+  "download",
+  "touch",
+  "warm",
+  "sample",
+  "saveData",
+  "on", "drag", "online", "webview", "debug",
+]);
+const numeric = {
+  items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
+  heap_pct: 100, long_tasks: 100, blocked_ms: 600000, read_ms: 86400000, decode_ms: 86400000,
+  import_ms: 86400000, init_ms: 86400000, load_ms: 86400000, download_ms: 86400000, verify_ms: 86400000, encode_ms: 86400000, transfer_kb: 10000000, threads: 64,
+  ms: 86400000,
+  compute_ms: 86400000,
+  first_ms: 86400000,
+  audio_s: 86400,
+  processed_s: 86400,
+  chunks: 10000,
+  empty: 10000,
+  reused: 10000,
+  mb: 10000,
+  cores: 16,
+  ram: 16,
+  width: 12,
+  bytes_mb: 1024,
+  major: 9999,
+  files: 1000,
+  matches: 1000,
+  processed_ms: 86400000,
+  elapsed_ms: 86400000, generation_pct: 1000000,
+  rate_pct: 200, position_s: 86400, jump_s: 86400,
+  mount_ms: 86400000, ttfb_ms: 86400000,
+  load_pct: 100, seq: 1000000000,
+  missing_events: 10000, stalls: 10000, stall_ms: 86400000,
+  fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
+  attempt: 10, os_major: 99, index: 100000, count: 1000000,
+  chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
+  ttfv_ms: 86400000, setup_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
+};
+const sentryUserRe = /^[a-f0-9]{16,64}$/;
+const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
+const sentryPathRe = /^\/\d+$/;
+const safeSchemaStrRe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
+
+const HEX = new Uint8Array(128);
+for (let c = 48; c <= 57; c++) HEX[c] = 1;
+for (let c = 97; c <= 102; c++) HEX[c] = 1;
+
+function isUuidV4(s) {
+  if (typeof s !== "string" || s.length !== 36) return false;
+  if (
+    s.charCodeAt(8) !== 45 ||
+    s.charCodeAt(13) !== 45 ||
+    s.charCodeAt(18) !== 45 ||
+    s.charCodeAt(23) !== 45 ||
+    s.charCodeAt(14) !== 52
+  )
+    return false;
+  const v = s.charCodeAt(19);
+  if (v !== 56 && v !== 57 && v !== 97 && v !== 98) return false;
+  return (
+    (HEX[s.charCodeAt(0)] &
+      HEX[s.charCodeAt(1)] &
+      HEX[s.charCodeAt(2)] &
+      HEX[s.charCodeAt(3)] &
+      HEX[s.charCodeAt(4)] &
+      HEX[s.charCodeAt(5)] &
+      HEX[s.charCodeAt(6)] &
+      HEX[s.charCodeAt(7)] &
+      HEX[s.charCodeAt(9)] &
+      HEX[s.charCodeAt(10)] &
+      HEX[s.charCodeAt(11)] &
+      HEX[s.charCodeAt(12)] &
+      HEX[s.charCodeAt(15)] &
+      HEX[s.charCodeAt(16)] &
+      HEX[s.charCodeAt(17)] &
+      HEX[s.charCodeAt(20)] &
+      HEX[s.charCodeAt(21)] &
+      HEX[s.charCodeAt(22)] &
+      HEX[s.charCodeAt(24)] &
+      HEX[s.charCodeAt(25)] &
+      HEX[s.charCodeAt(26)] &
+      HEX[s.charCodeAt(27)] &
+      HEX[s.charCodeAt(28)] &
+      HEX[s.charCodeAt(29)] &
+      HEX[s.charCodeAt(30)] &
+      HEX[s.charCodeAt(31)] &
+      HEX[s.charCodeAt(32)] &
+      HEX[s.charCodeAt(33)] &
+      HEX[s.charCodeAt(34)] &
+      HEX[s.charCodeAt(35)]) === 1
+  );
+}
+
+function isAppBuild(s) {
+  if (typeof s !== "string" || s.length !== 12) return false;
+  return (
+    (HEX[s.charCodeAt(0)] &
+      HEX[s.charCodeAt(1)] &
+      HEX[s.charCodeAt(2)] &
+      HEX[s.charCodeAt(3)] &
+      HEX[s.charCodeAt(4)] &
+      HEX[s.charCodeAt(5)] &
+      HEX[s.charCodeAt(6)] &
+      HEX[s.charCodeAt(7)] &
+      HEX[s.charCodeAt(8)] &
+      HEX[s.charCodeAt(9)] &
+      HEX[s.charCodeAt(10)] &
+      HEX[s.charCodeAt(11)]) === 1
+  );
+}
+
+const RESOLVED = Promise.resolve();
+const POSTHOG_US_URL = "https://us.i.posthog.com/batch/";
+const POSTHOG_EU_URL = "https://eu.i.posthog.com/batch/";
+const NO_STORE_HEADERS = new Headers({ "Cache-Control": "no-store", Vary: "Origin" });
+const utf8Decoder = new TextDecoder();
+
+const actionSets = new Map();
+const runRequiredEvents = new Set(["voice_load", "feedback", "quality", "artifact"]);
+let schemaStringsSafe = true;
+for (const id of ids) {
+  if (typeof id !== "string" || !safeSchemaStrRe.test(id)) schemaStringsSafe = false;
+}
+for (const [ev, list] of Object.entries(actions)) {
+  if (!safeSchemaStrRe.test(ev)) schemaStringsSafe = false;
+  for (const a of list) {
+    if (typeof a !== "string" || !safeSchemaStrRe.test(a)) schemaStringsSafe = false;
+  }
+  actionSets.set(ev, new Set(list));
+  if (ev.startsWith("run_")) runRequiredEvents.add(ev);
+}
+// Share the merged control set so validation and the vocabulary never drift.
+actionSets.set("control", CONTROL_SET);
+
+const RULE_SKIP = 0;
+const RULE_UUID = -1;
+const RULE_CALL_ID = -2;
+const RULE_APP_BUILD = -3;
+const RULE_BINARY = -4;
+const RULE_ERR_MSG = -5;
+
+const fieldRules = new Map();
+// Signed, collector-only fields need a serializer entry but must not be
+// accepted as fields submitted by the browser.
+const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":']]);
+for (const [key, list] of Object.entries(options)) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  for (const v of list) {
+    if (typeof v !== "string" || !safeSchemaStrRe.test(v)) schemaStringsSafe = false;
+  }
+  fieldRules.set(key, new Set(list));
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+for (const [key, max] of Object.entries(numeric)) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  fieldRules.set(key, max);
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+for (const key of binary) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  fieldRules.set(key, RULE_BINARY);
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+fieldRules.set("app_build", RULE_APP_BUILD);
+fieldRules.set("view_id", RULE_UUID);
+fieldRules.set("run", RULE_UUID);
+fieldRules.set("workflow", RULE_UUID);
+fieldRules.set("retry_of", RULE_UUID);
+fieldRules.set("call_id", RULE_CALL_ID);
+// A scrubbed developer error message. Only on detailed `error` events.
+fieldRules.set("err_msg", RULE_ERR_MSG);
+// Validated upfront before the own-key loop:
+fieldRules.set("event", RULE_SKIP);
+fieldRules.set("action", RULE_SKIP);
+fieldRules.set("tool", RULE_SKIP);
+fieldRules.set("surface", RULE_SKIP);
+fieldRules.set("edition", RULE_SKIP);
+fieldRules.set("visit", RULE_SKIP);
+fieldRules.set("id", RULE_SKIP);
+
+for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "err_msg", "action", "tool", "surface", "edition"]) {
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+
+const posthogSuffixKeys = new Set([
+  "release",
+  "audit_release",
+  "schema",
+  "distinct_id",
+  "$process_person_profile",
+  "$geoip_disable",
+]);
+
+export const eventSchema = {actions, options, binary, numeric};
+
+// err_msg is accepted only on a detailed `error` event and only when it is
+// exactly what scrubMessage would produce. The collector drops a field that
+// fails this instead of discarding the whole event.
+function errMsgAllowed(e, value) {
+  return e.event === "error" && e.basic !== true && isScrubbedMessage(value);
+}
+// Basic diagnostics are on by default, so the collector enforces their
+// contract (src/telemetry/basic.js) itself: a basic event loses every field
+// outside the basic list, and validEvent rejects a basic event of any other
+// type.
+export function stripUnsafeFields(e) {
+  if (!e || typeof e !== "object") return e;
+  if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  if (e.basic === true)
+    for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
+  return e;
+}
+
+export function validEvent(e) {
+  if (!e || typeof e !== "object") return false;
+  const ev = e.event;
+  if (typeof ev !== "string") return false;
+  const allowedActions = actionSets.get(ev);
+  if (
+    allowedActions === undefined ||
+    !allowedActions.has(e.action) ||
+    !ids.has(e.tool) ||
+    (e.surface !== "web" && e.surface !== "panel") ||
+    (e.edition !== "full" && e.edition !== "focused") ||
+    (ev === "voice_load" && e.tool !== "voice") ||
+    (ev === "audio_control" && (e.basic || !audioControls[e.tool]?.includes(e.action))) ||
+    (ev === "control" && e.basic) ||
+    // Defaults stay narrow even if stripUnsafeFields was skipped.
+    (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
+    (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
+    (runRequiredEvents.has(ev) && !e.run) ||
+    // A late opt-in links its first Voice run to an earlier panel result.
+    (ev === "host" &&
+      e.action === "linked" &&
+      (e.surface !== "panel" || e.tool !== "voice" || !e.call_id || !e.run)) ||
+    !isUuidV4(e.visit) ||
+    !isUuidV4(e.id)
+  )
+    return false;
+
+  const keys = Object.keys(e);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const rule = fieldRules.get(key);
+    if (rule === undefined) return false;
+    if (typeof rule === "number") {
+      if (rule === RULE_SKIP) continue;
+      const value = e[key];
+      if (rule > 0) {
+        if (!Number.isInteger(value) || value < 0 || value > rule) return false;
+      } else if (rule === RULE_UUID) {
+        if (!isUuidV4(value)) return false;
+      } else if (rule === RULE_BINARY) {
+        if (typeof value !== "boolean") return false;
+      } else if (rule === RULE_ERR_MSG) {
+        if (!errMsgAllowed(e, value)) return false;
+      } else if (rule === RULE_CALL_ID) {
+        if (
+          e.surface !== "panel" ||
+          (ev !== "host" && ev !== "run_started" && ev !== "run_finished") ||
+          !isUuidV4(value)
+        )
+          return false;
+      } else {
+        // RULE_APP_BUILD
+        if (!isAppBuild(value)) return false;
+      }
+    } else if (!rule.has(e[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const sentryDsnCache = new Map();
+function parseSentryDsn(raw) {
+  let cached = sentryDsnCache.get(raw);
+  if (cached !== undefined) return cached;
+  const dsn = new URL(raw);
+  if (
+    !sentryUserRe.test(dsn.username) ||
+    !sentryHostRe.test(dsn.hostname) ||
+    !sentryPathRe.test(dsn.pathname) ||
+    dsn.protocol !== "https:" ||
+    dsn.password ||
+    dsn.port
+  )
+    return;
+  cached = {
+    endpoint: dsn.origin + "/api" + dsn.pathname + "/envelope/",
+    hrefJson: JSON.stringify(dsn.href),
+  };
+  if (sentryDsnCache.size >= 8) sentryDsnCache.clear();
+  sentryDsnCache.set(raw, cached);
+  return cached;
+}
+
+function stripHyphens(id) {
+  if (
+    id.length === 36 &&
+    id.indexOf("-") === 8 &&
+    id.indexOf("-", 9) === 13 &&
+    id.indexOf("-", 14) === 18 &&
+    id.indexOf("-", 19) === 23 &&
+    id.indexOf("-", 24) === -1
+  ) {
+    return id.slice(0, 8) + id.slice(9, 13) + id.slice(14, 18) + id.slice(19, 23) + id.slice(24);
+  }
+  return id.replaceAll("-", "");
+}
+
+function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
+  const event_id = stripHyphens(e.id);
+  const ts = Date.now() / 1000;
+  const stage = e.stage || "none";
+  const problem = e.problem || "none";
+  let tags = "";
+  if (e.app_build !== undefined) tags += '"app_build":"' + e.app_build + '"';
+  if (e.tool !== undefined) tags += (tags ? "," : "") + '"tool":"' + e.tool + '"';
+  if (e.surface !== undefined) tags += (tags ? "," : "") + '"surface":"' + e.surface + '"';
+  if (e.stage !== undefined) tags += (tags ? "," : "") + '"stage":"' + e.stage + '"';
+  if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
+  if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
+  if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
+  return (
+    '{"event_id":"' +
+    event_id +
+    '","dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n{"event_id":"' +
+    event_id +
+    '","platform":"javascript","timestamp":' +
+    ts +
+    ',"level":"error","environment":"' +
+    environment +
+    '","release":' +
+    releaseJson +
+    ',"message":"' +
+    e.surface +
+    " / " +
+    e.tool +
+    " / " +
+    e.event +
+    " / " +
+    e.action +
+    " / " +
+    stage +
+    " / " +
+    problem +
+    '","fingerprint":["' +
+    e.surface +
+    '","' +
+    e.tool +
+    '","' +
+    e.event +
+    '","' +
+    e.action +
+    '","' +
+    stage +
+    '","' +
+    problem +
+    '"],"tags":{' +
+    tags +
+    "}}\n"
+  );
+}
+
+function buildSentryBodyUntrusted(dsn, e, environment, release) {
+  const event_id = stripHyphens(e.id);
+  const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
+  const item = {
+    event_id,
+    platform: "javascript",
+    timestamp: Date.now() / 1000,
+    level: "error",
+    environment,
+    release,
+    message: fingerprint.join(" / "),
+    fingerprint,
+    tags: {
+      app_build: e.app_build,
+      tool: e.tool,
+      surface: e.surface,
+      stage: e.stage,
+      browser: e.browser,
+      model: e.model,
+      client: e.client,
+    },
+  };
+  return (
+    '{"event_id":' +
+    JSON.stringify(event_id) +
+    ',"dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n' +
+    JSON.stringify(item) +
+    "\n"
+  );
+}
+
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status"];
+
+// A `td_error` event grouped by tool, stage and reason. The scrubbed message
+// goes in `extra`, never in a tag, the message or the fingerprint.
+function buildSentryErrorBody(dsn, e, environment, release) {
+  const event_id = stripHyphens(e.id);
+  const stage = typeof e.action === "string" ? e.action : "none";
+  const code = typeof e.err_code === "string" ? e.err_code : "unknown";
+  const tags = { stage };
+  for (const k of sentryErrorTags) {
+    const v = e[k];
+    if (typeof v === "string") tags[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) tags[k] = String(v);
+  }
+  const item = {
+    event_id,
+    platform: "javascript",
+    timestamp: Date.now() / 1000,
+    level: "error",
+    environment,
+    release,
+    message: "td_error " + stage + " " + code,
+    fingerprint: [typeof e.tool === "string" ? e.tool : "none", stage, code],
+    tags,
+  };
+  if (typeof e.err_msg === "string" && e.basic !== true) item.extra = { err_msg: e.err_msg };
+  return (
+    '{"event_id":' +
+    JSON.stringify(event_id) +
+    ',"dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n' +
+    JSON.stringify(item) +
+    "\n"
+  );
+}
+
+// Which accepted events become Sentry issues. Model load failures are
+// reported once, by the `error` event the client sends with them.
+function sentryWorthy(e) {
+  const ev = e.event;
+  if (ev === "issue" || ev === "error") return true;
+  if (ev === "model_load" || ev === "control" || ev === "panel") return false;
+  const act = e.action;
+  return act === "failed" || act === "timeout" || act === "blocked";
+}
+
+async function sendTelemetry(service, url, body, send) {
+  try {
+    const r = await send(url, {
+      method: "POST",
+      body,
+      headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
+      // workerd supports manual and follow only. Refuse every redirect via r.ok.
+      redirect: "manual",
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!r.ok) console.warn("Telemetry delivery failed", service, r.status);
+  } catch (err) {
+    console.warn("Telemetry delivery failed", service, err?.name === "TimeoutError" ? "timeout" : "transport");
+  }
+}
+
+export function deliverPostHogRaw(env, body, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const region = env.POSTHOG_REGION;
+  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return RESOLVED;
+  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
+}
+
+export function sendPostHog(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  if (!token || (region !== "us" && region !== "eu")) return RESOLVED;
+  let body;
+  try {
+    const isAudit = env.PROBE === "audit";
+    const auditRelease = env.RELEASE_SHA;
+    const release = isAudit ? "local" : auditRelease || "local";
+    const n = events.length;
+    const batch = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const item = events[i];
+      batch[i] = {
+        event: item.event,
+        uuid: item.id,
+        properties: isAudit
+          ? {
+              ...item.data,
+              release,
+              audit_release: auditRelease,
+              schema: 1,
+              distinct_id: item.visit,
+              $process_person_profile: false,
+              $geoip_disable: true,
+            }
+          : {
+              ...item.data,
+              release,
+              schema: 1,
+              distinct_id: item.visit,
+              $process_person_profile: false,
+              $geoip_disable: true,
+            },
+      };
+    }
+    body = JSON.stringify({ api_key: token, batch });
+  } catch {
+    console.warn("Telemetry delivery failed", "posthog", "transport");
+    return RESOLVED;
+  }
+  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
+}
+
+function serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease) {
+  const n = events.length;
+  const batch = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const e = events[i];
+    const props = {};
+    const keys = Object.keys(e);
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k !== "event" && k !== "id" && k !== "visit") props[k] = e[k];
+    }
+    props.release = phRelease;
+    if (isAudit) props.audit_release = auditRelease;
+    props.schema = 1;
+    props.distinct_id = e.visit;
+    props.$process_person_profile = false;
+    props.$geoip_disable = true;
+    batch[i] = { event: "td_" + e.event, uuid: e.id, properties: props };
+  }
+  return JSON.stringify({ api_key: token, batch });
+}
+
+function serializeTrustedBatch(token, events, phRelease, isAudit, auditRelease) {
+  const suffixHead =
+    '"release":' +
+    JSON.stringify(phRelease) +
+    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+    ',"schema":1,"distinct_id":';
+  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
+  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    out += (i ? ',{"event":"td_' : '{"event":"td_') + e.event + '","uuid":"' + e.id + '","properties":{';
+    const keys = Object.keys(e);
+    let sep = false;
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k === "event" || k === "id" || k === "visit") continue;
+      const v = e[k];
+      if (v === undefined) continue;
+      if (sep) out += ",";
+      sep = true;
+      out += keyJsonPrefix.get(k) + (typeof v === "string" ? (k === "err_msg" ? JSON.stringify(v) : '"' + v + '"') : v);
+    }
+    out += (sep ? "," : "") + suffixHead + '"' + e.visit + '"' + suffixTail;
+  }
+  return out + "]}";
+}
+
+function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease) {
+  const suffixHead =
+    '"release":' +
+    JSON.stringify(phRelease) +
+    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+    ',"schema":1,"distinct_id":';
+  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
+  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    if (!e || typeof e !== "object") {
+      return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+    }
+    const ev = "td_" + e.event;
+    out += (i ? ',{"event":' : '{"event":') + JSON.stringify(ev);
+    if (e.id !== undefined) out += ',"uuid":' + JSON.stringify(e.id);
+    out += ',"properties":{';
+    const keys = Object.keys(e);
+    let sep = false;
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k === "event" || k === "id" || k === "visit") continue;
+      if (posthogSuffixKeys.has(k)) {
+        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+      }
+      const v = e[k];
+      if (v === undefined) continue;
+      const t = typeof v;
+      if (t === "function" || t === "symbol" || t === "bigint") {
+        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+      }
+      if (sep) out += ",";
+      sep = true;
+      const kp = keyJsonPrefix.get(k);
+      const keyPart = kp !== undefined ? kp : JSON.stringify(k) + ":";
+      if (t === "string") {
+        out += keyPart + JSON.stringify(v);
+      } else if (t === "number") {
+        out += keyPart + (Number.isFinite(v) ? v : "null");
+      } else if (t === "boolean") {
+        out += keyPart + (v ? "true" : "false");
+      } else {
+        out += keyPart + JSON.stringify(v);
+      }
+    }
+    const visitJson = e.visit === undefined ? undefined : JSON.stringify(e.visit);
+    if (visitJson === undefined) {
+      out +=
+        (sep ? "," : "") +
+        '"release":' +
+        JSON.stringify(phRelease) +
+        (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+        ',"schema":1,"$process_person_profile":false,"$geoip_disable":true}}';
+    } else {
+      out += (sep ? "," : "") + suffixHead + visitJson + suffixTail;
+    }
+  }
+  return out + "]}";
+}
+
+function forwardTrusted(env, events) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
+  const canSentry = Boolean(env.SENTRY_DSN);
+  if (!canPostHog && !canSentry) return RESOLVED;
+
+  const isAudit = env.PROBE === "audit";
+  const auditRelease = env.RELEASE_SHA;
+  const release = auditRelease || "local";
+  let phJob = null;
+  if (canPostHog) {
+    try {
+      const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
+      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
+    } catch {
+      console.warn("Telemetry delivery failed", "posthog", "transport");
+    }
+  }
+
+  let jobs = null;
+  if (canSentry) {
+    let dsn;
+    let dsnResolved = false;
+    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
+    let releaseJson;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (sentryWorthy(e)) {
+        try {
+          if (!dsnResolved) {
+            dsn = parseSentryDsn(env.SENTRY_DSN);
+            dsnResolved = true;
+            if (dsn) releaseJson = JSON.stringify(release);
+          }
+          if (!dsn) throw Error();
+          const body =
+            e.event === "error"
+              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
+              : buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
+          if (!jobs) jobs = phJob ? [phJob] : [];
+          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
+        } catch {
+          console.warn("Telemetry delivery failed", "sentry", "transport");
+        }
+      }
+    }
+  }
+
+  if (jobs) return Promise.all(jobs).then(() => undefined);
+  return phJob || RESOLVED;
+}
+
+export function forward(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
+  const canSentry = Boolean(env.SENTRY_DSN);
+  if (!canPostHog && !canSentry) return RESOLVED;
+
+  const isAudit = env.PROBE === "audit";
+  const auditRelease = env.RELEASE_SHA;
+  const release = auditRelease || "local";
+  let phJob = null;
+  if (canPostHog) {
+    try {
+      const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
+      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
+    } catch {
+      console.warn("Telemetry delivery failed", "posthog", "transport");
+    }
+  }
+
+  let jobs = null;
+  if (canSentry) {
+    let dsn;
+    let dsnResolved = false;
+    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (sentryWorthy(e)) {
+        try {
+          if (!dsnResolved) {
+            dsn = parseSentryDsn(env.SENTRY_DSN);
+            dsnResolved = true;
+          }
+          if (!dsn) throw Error();
+          const body =
+            e.event === "error"
+              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
+              : buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
+          if (!jobs) jobs = phJob ? [phJob] : [];
+          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
+        } catch {
+          console.warn("Telemetry delivery failed", "sentry", "transport");
+        }
+      }
+    }
+  }
+
+  if (jobs) return Promise.all(jobs).then(() => undefined);
+  return phJob || RESOLVED;
+}
+
+function sameOrigin(url, origin) {
+  let start = 0;
+  if (url.startsWith("https://")) start = 8;
+  else if (url.startsWith("http://")) start = 7;
+  else return origin === new URL(url).origin;
+  let end = url.indexOf("/", start);
+  if (end === -1) end = url.length;
+  if (end <= start) return origin === new URL(url).origin;
+  const last = url.charCodeAt(end - 1);
+  if (last < 97 || last > 122) return origin === new URL(url).origin;
+  let prevDot = false;
+  for (let i = start; i < end; i++) {
+    const c = url.charCodeAt(i);
+    if (c === 46) {
+      if (prevDot || i === start) return origin === new URL(url).origin;
+      prevDot = true;
+    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) {
+      prevDot = false;
+    } else {
+      return origin === new URL(url).origin;
+    }
+  }
+  return origin.length === end && url.startsWith(origin);
+}
+
+let cachedPanelOriginsRaw;
+let cachedPanelOriginsSet;
+function isAllowedPanelOrigin(raw, origin) {
+  if (typeof raw !== "string" || !raw) return false;
+  if (raw !== cachedPanelOriginsRaw) {
+    cachedPanelOriginsRaw = raw;
+    cachedPanelOriginsSet = new Set(raw.split(","));
+  }
+  return cachedPanelOriginsSet.has(origin);
+}
+
+const SIGNED_CARD_OPENAI_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)?web-sandbox\.oaiusercontent\.com$/;
+const SIGNED_CARD_CLAUDE_RE = /^https:\/\/[a-f0-9]{32}\.claudemcpcontent\.com$/;
+const SIGNED_CARD_GROK_RE = /^sand-mcp-app:\/\/[a-z0-9.-]*$/i;
+const SIGNED_CARD_VSCODE_RE = /^vscode-webview:\/\/[a-z0-9.-]+$/i;
+
+// The signed collector (/api/panel-events) requires a valid HMAC ticket, so it
+// accepts opaque/absent sandbox origins and verified host sandbox categories
+// without widening the unsigned /api/events allowlist or returning wildcard CORS.
+function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
+  if (origin === null || origin === "null" || origin === "https://grok.com") return true;
+  if (typeof origin !== "string" || !origin) return false;
+  if (sameOrigin(requestUrl, origin)) return true;
+  if (origin.startsWith("https://")) {
+    return (
+      isAllowedPanelOrigin(rawPanelOrigins, origin) ||
+      SIGNED_CARD_OPENAI_RE.test(origin) ||
+      SIGNED_CARD_CLAUDE_RE.test(origin)
+    );
+  }
+  return SIGNED_CARD_GROK_RE.test(origin) || SIGNED_CARD_VSCODE_RE.test(origin);
+}
+
+// ---------------------------------------------------------------------------
+// Server-side failures and collector rejections. Fixed labels only: never a
+// URL, path, query string, header value, request body or error message.
+
+// Where a Worker exception happened. MCP routes report through mcp-analytics.
+export const SERVER_ROUTES = [
+  "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
+  "events", "panel_events", "youtube", "live_panel", "compare", "mcp", "other",
+];
+const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
+const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
+const sitePages = new Set(["/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
+
+// A bounded route category from a pathname. The pathname itself is never kept.
+export function serverRoute(pathname) {
+  if (typeof pathname !== "string") return "other";
+  if (pathname === "/") return "home";
+  if (pathname === "/api/events") return "events";
+  if (pathname === "/api/panel-events") return "panel_events";
+  if (pathname.startsWith("/api/youtube/")) return "youtube";
+  if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
+  if (pathname === "/live-api/panel") return "live_panel";
+  if (pathname === "/compare-apps") return "compare";
+  if (pathname === "/health") return "health";
+  if (pathname.startsWith("/examples/")) return "sample";
+  if (discoveryRoutes.has(pathname) || pathname.startsWith("/.well-known/") || pathname.endsWith(".md")) return "discovery";
+  if (sitePages.has(pathname)) return "page";
+  if (toolPaths.has(pathname)) return "tool_page";
+  if (pathname === "/claude" || pathname.startsWith("/claude/")) return "directory";
+  if (/\.[a-z0-9]{1,8}$/i.test(pathname)) return "asset";
+  return "other";
+}
+
+const SERVER_EVENT_WINDOW_MS = 60000;
+const SERVER_EVENT_MAX_PER_WINDOW = 20;
+const serverErrorKeys = new Map();
+let serverWindowStart = 0;
+let serverWindowSent = 0;
+
+function phRelease(env) {
+  const isAudit = env.PROBE === "audit";
+  const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
+  if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
+  return props;
+}
+
+function serverPostHogBody(env, event, props) {
+  return JSON.stringify({
+    api_key: env.POSTHOG_PROJECT_TOKEN,
+    batch: [{
+      event,
+      uuid: crypto.randomUUID(),
+      properties: {
+        ...props,
+        ...phRelease(env),
+        schema: 1,
+        distinct_id: "tooldrawer-worker",
+        $process_person_profile: false,
+        $geoip_disable: true,
+      },
+    }],
+  });
+}
+
+function serverPostHogOn(env) {
+  return (env.APP_METRICS === "on" || env.MCP_POSTHOG === "on") &&
+    Boolean(env.POSTHOG_PROJECT_TOKEN) && (env.POSTHOG_REGION === "us" || env.POSTHOG_REGION === "eu");
+}
+
+function keep(ctx, job) {
+  try {
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(job);
+  } catch {
+    /* Delivery is best effort. */
+  }
+}
+
+// Record one Worker exception on a non-MCP route. Cloudflare Analytics Engine
+// gets every occurrence (sampled by Cloudflare); PostHog gets at most one per
+// route, name, code and status per minute per isolate, carrying how many
+// repeats were folded in, and at most 20 events per minute per isolate.
+export function observeServerError(env, ctx, route, err, status = 500) {
+  if (!env || env.PROBE === "smoke") return;
+  try {
+    const r = SERVER_ROUTE_SET.has(route) ? route : "other";
+    const err_name = errorName(err);
+    const err_code = classifyError(err);
+    const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
+    const usage = env.MCP_USAGE;
+    if (env.MCP_METRICS === "on" && usage) {
+      const rel = env.RELEASE_SHA || "local";
+      usage.writeDataPoint({
+        indexes: ["server"],
+        blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
+          env.PROBE === "audit" ? "audit-" + rel : rel, "error"],
+        doubles: [0, 0, s],
+      });
+    }
+    if (!serverPostHogOn(env)) return;
+    const now = Date.now();
+    if (now - serverWindowStart >= SERVER_EVENT_WINDOW_MS) {
+      serverWindowStart = now;
+      serverWindowSent = 0;
+    }
+    const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
+    let slot = serverErrorKeys.get(key);
+    if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
+      slot.repeats = Math.min(slot.repeats + 1, 1000000);
+      return;
+    }
+    if (serverWindowSent >= SERVER_EVENT_MAX_PER_WINDOW) {
+      if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
+      return;
+    }
+    if (!slot) {
+      if (serverErrorKeys.size >= 64) serverErrorKeys.clear();
+      slot = { last: 0, repeats: 0 };
+      serverErrorKeys.set(key, slot);
+    }
+    const repeats = slot.repeats;
+    slot.last = now;
+    slot.repeats = 0;
+    serverWindowSent++;
+    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
+      route: r, err_name, err_code, status: s, repeats,
+    })));
+  } catch {
+    /* Failure reporting must never change the response. */
+  }
+}
+
+// Why the collector refused a request or an event. Counted per isolate and
+// summarised at most once a minute as `td_collector_rejects`.
+export const REJECT_REASONS = ["schema", "rate", "origin", "size", "ticket", "method", "type", "config"];
+const REJECT_REASON_SET = new Set(REJECT_REASONS);
+const rejectCounts = new Map();
+let rejectWindowStart = 0;
+
+function countReject(env, card, reason) {
+  if (env.PROBE) return;
+  const key = (card ? "panel_" : "web_") + (REJECT_REASON_SET.has(reason) ? reason : "schema");
+  if (!rejectCounts.size) rejectWindowStart = Date.now();
+  rejectCounts.set(key, Math.min((rejectCounts.get(key) || 0) + 1, 1000000));
+}
+
+function countDropped(env, key, n) {
+  if (env.PROBE || !n) return;
+  if (!rejectCounts.size) rejectWindowStart = Date.now();
+  rejectCounts.set(key, Math.min((rejectCounts.get(key) || 0) + n, 1000000));
+}
+
+// A snapshot of the counts not yet summarised, for tests and debugging.
+export function collectorRejectStats() {
+  return Object.fromEntries(rejectCounts);
+}
+
+// Send the summary once at least a minute has passed since the first count in
+// the window. An idle isolate keeps its counts until the next report arrives.
+function flushRejects(env, ctx) {
+  if (!rejectCounts.size || env.PROBE) return;
+  const now = Date.now();
+  const elapsed = now - rejectWindowStart;
+  if (elapsed < SERVER_EVENT_WINDOW_MS) return;
+  const props = Object.fromEntries(rejectCounts);
+  props.window_s = Math.min(Math.round(elapsed / 1000), 86400);
+  rejectCounts.clear();
+  if (!serverPostHogOn(env)) return;
+  try {
+    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_collector_rejects", props)));
+  } catch {
+    /* Never block a report. */
+  }
+}
+
+function reject(env, ctx, card, reason, status, headers) {
+  try {
+    countReject(env, card, reason);
+    flushRejects(env, ctx);
+  } catch {
+    /* Counting never changes the reply. */
+  }
+  return new Response(null, { status, headers });
+}
+
+export async function collect(request, env, ctx, card = false) {
+  if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
+  const origin = request.headers.get("origin");
+  if (card && request.method !== "POST") return reject(env, ctx, card, "method", 403, NO_STORE_HEADERS);
+  if (card && !isAllowedCardOrigin(request.url, env.PANEL_ORIGINS, origin))
+    return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
+  if (!card && (!origin || origin === "null")) return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
+  const panel = card || !sameOrigin(request.url, origin);
+  if (!card && panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
+    return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
+  }
+  const method = request.method;
+  if (method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "no-store",
+        Vary: "Origin",
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Max-Age": "600",
+        "Access-Control-Allow-Methods": "POST",
+        "Access-Control-Allow-Headers": "content-type",
+      },
+    });
+  }
+  const headers = origin
+    ? { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin }
+    : { "Cache-Control": "no-store", Vary: "Origin" };
+  if (method !== "POST") return reject(env, ctx, card, "method", 405, headers);
+  const type = request.headers.get("content-type");
+  if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")
+    return reject(env, ctx, card, "type", 415, headers);
+  if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reject(env, ctx, card, "config", 503, headers);
+  // Two limits. EVENT_IP_LIMIT caps everything from one address. EVENT_LIMIT then
+  // gives each page or card (visit) its own budget at that address, so a busy tab
+  // or many cards behind one address do not use up each other's reports. Without
+  // the address cap, EVENT_LIMIT keys on the address alone, as before.
+  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
+  if (env.EVENT_LIMIT && !(await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip })).success)
+    return reject(env, ctx, card, "rate", 429, headers);
+  if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
+  const reader = request.body.getReader();
+  try {
+    const first = await reader.read();
+    if (first.done) return reject(env, ctx, card, "schema", 400, headers);
+    const firstVal = first.value;
+    let bytes = firstVal.length;
+    if (bytes > 8192) {
+      void reader.cancel();
+      return reject(env, ctx, card, "size", 413, headers);
+    }
+    let text;
+    const second = await reader.read();
+    if (second.done) {
+      text = utf8Decoder.decode(firstVal);
+    } else {
+      const secondVal = second.value;
+      if (bytes + secondVal.length > 8192) {
+        void reader.cancel();
+        return reject(env, ctx, card, "size", 413, headers);
+      }
+      const buf = new Uint8Array(8192);
+      buf.set(firstVal, 0);
+      buf.set(secondVal, bytes);
+      bytes += secondVal.length;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const len = value.length;
+        if (bytes + len > 8192) {
+          void reader.cancel();
+          return reject(env, ctx, card, "size", 413, headers);
+        }
+        buf.set(value, bytes);
+        bytes += len;
+      }
+      text = utf8Decoder.decode(buf.subarray(0, bytes));
+    }
+    const payload = JSON.parse(text);
+    const ticket = card && await verifyTicket(env.MCP_SESSION_KEY, payload?.ticket);
+    if (card && !ticket) return reject(env, ctx, card, "ticket", 403, headers);
+    const events = card ? payload.events : payload;
+    if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
+    if (perVisit) {
+      const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
+      if (!(await env.EVENT_LIMIT.limit({ key: ip + "|" + visit })).success) return reject(env, ctx, card, "rate", 429, headers);
+    }
+    // A page that learned it is an audit probe marks its events, because a report
+    // sent while the page closes can lose the probe header. Like the header, the
+    // mark only moves reports out of adoption counts. It is never forwarded.
+    let audit = false;
+    for (const e of events)
+      if (e && typeof e === "object" && Object.hasOwn(e, "probe")) {
+        if (e.probe === "audit") audit = true;
+        delete e.probe;
+      }
+    if (audit && !env.PROBE) env = Object.assign(Object.create(env), { PROBE: "audit" });
+    const accepted = [];
+    let stripped = 0, basicStripped = 0;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      // Basic card diagnostics need a signed ticket. Basic website events come
+      // only from the same origin, like detailed ones.
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
+          (e.basic !== true || !panel || card)) {
+        const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
+        stripUnsafeFields(e);
+        const lostMsg = hadMsg && !Object.hasOwn(e, "err_msg");
+        if (lostMsg) stripped++;
+        if (before - Object.keys(e).length > (lostMsg ? 1 : 0)) basicStripped++;
+        if (validEvent(e)) {
+          // Collector-only field. Never trust a family supplied by the panel.
+          if (ticket?.family) e.mcp_family = ticket.family;
+          accepted.push(e);
+        }
+      }
+    }
+    try {
+      countDropped(env, "dropped_events", events.length - accepted.length);
+      countDropped(env, "msg_stripped", stripped);
+      countDropped(env, "basic_stripped", basicStripped);
+    } catch {
+      /* Counting never changes the reply. */
+    }
+    if (!accepted.length) return reject(env, ctx, card, "schema", 400, headers);
+    headers["Access-Control-Expose-Headers"] = "X-Accepted-Events";
+    headers["X-Accepted-Events"] = String(accepted.length);
+    // Tell an audit page so it can mark the reports it sends while closing.
+    if (env.PROBE === "audit") {
+      headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-Probe";
+      headers["X-ToolDrawer-Probe"] = "audit";
+    }
+    ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
+    try {
+      flushRejects(env, ctx);
+    } catch {
+      /* Never block a report. */
+    }
+    return new Response(null, { status: 202, headers });
+  } catch {
+    return reject(env, ctx, card, "schema", 400, headers);
+  }
+}

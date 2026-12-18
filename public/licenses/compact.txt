@@ -1,0 +1,197 @@
+ToolDrawer local browser tools
+
+These models and libraries load from their publishers or from unchanged
+copies at models.tooldrawer.app. This file lists the sources and notices for
+additional tools. Apache License 2.0 text is available at /licenses/kokoro.txt
+and https://www.apache.org/licenses/LICENSE-2.0
+
+Changed model files
+
+ToolDrawer changed these files. Each is a smaller copy of the original with
+the same graph and lower-precision weights. The browser rebuilds the model
+from it, and falls back to the unchanged original if that fails.
+
+- Kokoro 82M ONNX (Apache-2.0), onnx/model.onnx and onnx/model_quantized.onnx
+  from https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+  ToolDrawer changed the stored weights to a compact lossy encoding.
+- MI-GAN (MIT), migan_pipeline_v2.onnx
+  from https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64
+  ToolDrawer changed the stored weights to 16-bit floats. The MIT notice
+  below applies to the changed copy.
+
+Attention Heatmap — UniSal, LiteRT conversion (Apache-2.0)
+https://huggingface.co/litert-community/UniSal-Saliency-LiteRT
+
+Whiteboard Rescue — M-LSD Tiny, LiteRT conversion (Apache-2.0)
+https://huggingface.co/litert-community/M-LSD-tiny-LiteRT
+
+Grab Anything — EdgeTAM, ONNX conversion (Apache-2.0)
+https://huggingface.co/onnx-community/EdgeTAM-ONNX
+https://github.com/facebookresearch/EdgeTAM
+
+Grab Anything fallback and Keep That Take — MediaPipe model bundles (Apache-2.0)
+https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch
+https://huggingface.co/litert-community/MediaPipe-GestureRecognizer
+
+Pull the Charts — PaddlePaddle PP-DocLayout-S, ONNX conversion (Apache-2.0)
+https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX
+https://github.com/PaddlePaddle/PaddleOCR
+
+LiteRT.js and MediaPipe Tasks Vision (Apache-2.0)
+https://github.com/google-ai-edge/LiteRT
+https://github.com/google-ai-edge/mediapipe
+fflate (MIT) — Copyright (c) 2020 Arjun Barrett
+https://github.com/101arrowz/fflate
+ONNX Runtime Web (MIT) — Copyright (c) Microsoft Corporation
+https://github.com/microsoft/onnxruntime
+
+What Changed? — all-MiniLM-L6-v2 (Apache-2.0)
+https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+https://huggingface.co/Xenova/all-MiniLM-L6-v2
+
+Fit This Thread — IBM Granite Embedding 30M English (Apache-2.0)
+https://huggingface.co/ibm-granite/granite-embedding-30m-english
+https://huggingface.co/onnx-community/granite-embedding-30m-english-ONNX
+
+Wrong Client Check — Ettin 32M Nemotron PII (MIT)
+Ettin encoder by Johns Hopkins CLSP, fine-tuning by Kalyan KS, ONNX export
+by bakshinghampalace. MIT permission and warranty terms are reproduced below.
+https://huggingface.co/jhu-clsp/ettin-encoder-32m
+https://huggingface.co/kalyan-ks/ettin-32m-nemotron-pii
+https://huggingface.co/bakshinghampalace/ettin-32m-nemotron-pii-onnx
+Training data credit: NVIDIA Nemotron-PII (CC BY 4.0)
+https://huggingface.co/datasets/nvidia/Nemotron-PII
+https://creativecommons.org/licenses/by/4.0/
+ToolDrawer uses the fine-tuned model. It does not distribute the dataset.
+
+Dumpling Double — Google MediaPipe Face Landmarker (Apache-2.0)
+https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
+https://github.com/google-ai-edge/mediapipe
+
+Who Said What — pyannote segmentation
+https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854
+https://huggingface.co/pyannote/segmentation-3.0
+
+Read Handwriting — TrOCR Small
+https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b
+https://huggingface.co/microsoft/trocr-small-handwritten
+
+Translate Subtitles — OPUS-MT Spanish to English
+https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480
+https://huggingface.co/Helsinki-NLP/opus-mt-es-en
+
+Find a Sound and Blur Faces — Google MediaPipe models
+https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier
+https://developers.google.com/edge/mediapipe/solutions/vision/face_detector
+https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite
+https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+
+Additional runtimes
+Transformers.js https://github.com/huggingface/transformers.js
+fflate https://github.com/101arrowz/fflate/blob/master/LICENSE
+ONNX Runtime Web (MIT) https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+Hugging Face Tokenizers (Apache-2.0) https://github.com/huggingface/tokenizers.js
+pdf-lib (MIT) https://github.com/Hopding/pdf-lib/blob/master/LICENSE.md
+
+Trace My Toy — TEED
+https://huggingface.co/Shaboomi/teed-onnx/raw/21b62020eba372c54ef1d9c07f9a3eb8adc364ab/LICENSE
+
+MIT License
+
+Copyright (c) 2022 Xavier Soria Poma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Erase a Distraction — MI-GAN
+https://huggingface.co/andraniksargsyan/migan/raw/406830d0fa60666da0071c342ad2fbc8f30c5c64/LICENSE
+
+MIT License
+
+Copyright (c) 2024 Picsart AI Research (PAIR)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Dumpling Double — gifenc
+https://cdn.jsdelivr.net/npm/gifenc@1.0.3/LICENSE.md
+
+The MIT License (MIT)
+Copyright (c) 2017 Matt DesLauriers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.
+
+Photo Upscaler — ONNX Model Zoo Super Resolution 10 (Apache-2.0)
+https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3
+
+Note Sorter — TaylorAI BGE Micro v2 (MIT)
+https://huggingface.co/TaylorAI/bge-micro-v2/tree/3edf6d7de0faa426b09780416fe61009f26ae589
+
+MIT License
+
+Copyright (c) 2023 Benjamin Anderson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

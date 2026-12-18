@@ -1,0 +1,445 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import {
+  StdioClientTransport,
+  getDefaultEnvironment,
+} from "@modelcontextprotocol/sdk/client/stdio.js";
+import sharp from "sharp";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
+
+const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+
+const EXPECTED_TOOLS = [
+  "clean_audio",
+  "convert_image",
+  "cutout",
+  "image_info",
+  "ocr",
+  "redact",
+  "speak",
+  "transcribe",
+  "youtube_transcript",
+];
+
+function sha256Hex(buffer) {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+function assertValidWav(buffer, expectedRate) {
+  assert.ok(buffer.length > 44, `WAV file too short: ${buffer.length} bytes`);
+  assert.equal(buffer.toString("ascii", 0, 4), "RIFF", "Missing RIFF magic");
+  assert.equal(buffer.toString("ascii", 8, 12), "WAVE", "Missing WAVE magic");
+  const sampleRate = buffer.readUInt32LE(24);
+  if (expectedRate !== undefined) {
+    assert.equal(sampleRate, expectedRate, `Expected sampleRate ${expectedRate}, got ${sampleRate}`);
+  }
+  const channels = buffer.readUInt16LE(22);
+  const bitsPerSample = buffer.readUInt16LE(34);
+  assert.equal(channels, 1, "Expected mono WAV");
+  assert.equal(bitsPerSample, 16, "Expected 16-bit PCM WAV");
+
+  // Extract normalized mono samples from data chunk
+  let offset = 12;
+  let data = null;
+  while (offset + 8 <= buffer.length) {
+    const id = buffer.toString("ascii", offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (id === "data") {
+      data = buffer.subarray(start, Math.min(start + size, buffer.length));
+      break;
+    }
+    offset = start + size + (size & 1);
+  }
+  assert.ok(data && data.length >= 2, "WAV missing PCM data");
+  const count = Math.floor(data.length / 2);
+  const samples = new Float32Array(count);
+  let sumSq = 0;
+  for (let i = 0; i < count; i++) {
+    const s = data.readInt16LE(i * 2) / 32768;
+    samples[i] = s;
+    sumSq += s * s;
+  }
+  const rms = Math.sqrt(sumSq / count);
+  return { sampleRate, samples, durationSec: count / sampleRate, rms };
+}
+
+function writeMonoWav16(samples, sampleRate) {
+  const dataBytes = samples.length * 2;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < samples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    const int16 = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+    buf.writeInt16LE(int16, 44 + i * 2);
+  }
+  return buf;
+}
+
+function upsample2x(samples24k) {
+  const out = new Float32Array(samples24k.length * 2);
+  for (let i = 0; i < samples24k.length; i++) {
+    const cur = samples24k[i];
+    const next = i + 1 < samples24k.length ? samples24k[i + 1] : cur;
+    out[i * 2] = cur;
+    out[i * 2 + 1] = 0.5 * (cur + next);
+  }
+  return out;
+}
+
+async function createMugPng(filePath) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+    <defs>
+      <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#111827"/>
+        <stop offset="30%" stop-color="#374151"/>
+        <stop offset="100%" stop-color="#0f172a"/>
+      </linearGradient>
+    </defs>
+    <rect width="512" height="512" fill="#f4f5f7"/>
+    <path d="M 342 186 C 414 186, 414 328, 342 328" fill="none" stroke="#1f2937" stroke-width="28" stroke-linecap="round"/>
+    <rect x="148" y="138" width="206" height="238" rx="28" ry="28" fill="url(#body)"/>
+    <ellipse cx="251" cy="144" rx="103" ry="22" fill="#4b5563"/>
+    <ellipse cx="251" cy="146" rx="91" ry="15" fill="#1c1917"/>
+    <rect x="180" y="176" width="20" height="172" rx="10" fill="#9ca3af" opacity="0.28"/>
+  </svg>`;
+  await sharp(Buffer.from(svg)).png().toFile(filePath);
+}
+
+async function createPiiPng(filePath) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260" viewBox="0 0 900 260">
+    <rect width="900" height="260" fill="#ffffff"/>
+    <text x="40" y="58" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Invoice for Alex</text>
+    <text x="40" y="114" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Email: alex@example.com</text>
+    <text x="40" y="170" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Phone: 555-019-2834</text>
+    <text x="40" y="226" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">Code: SecretProject</text>
+  </svg>`;
+  await sharp(Buffer.from(svg)).png().toFile(filePath);
+}
+
+async function callToolOk(client, name, args) {
+  const result = await client.callTool(
+    { name, arguments: args },
+    undefined,
+    { timeout: 180_000 },
+  );
+  assert.ok(
+    !result.isError,
+    `MCP tool "${name}" returned isError: ${JSON.stringify(result.content)}`,
+  );
+  assert.ok(
+    result.structuredContent && typeof result.structuredContent === "object",
+    `MCP tool "${name}" missing structuredContent`,
+  );
+  assert.ok(
+    Array.isArray(result.content) && result.content.length >= 1,
+    `MCP tool "${name}" missing content items`,
+  );
+  assert.equal(result.content[0].type, "text");
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  return { result, data: result.structuredContent };
+}
+
+describe("tooldrawer stdio MCP server", () => {
+  let tmpDir;
+  let client;
+  let transport;
+  let stderrOutput = "";
+  let firstSpeak;
+  let firstSpeakWav;
+
+  before(async () => {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-mcp-test-"));
+
+    const childEnv = {
+      ...getDefaultEnvironment(),
+      TD_SPEECH_DIR: tmpDir,
+      TOOLDRAWER_DIAGNOSTICS: "0",
+    };
+    for (const key of ["TOOLDRAWER_CACHE_DIR", "XDG_CACHE_HOME", "QA_MODEL_DIR"]) {
+      if (process.env[key]) childEnv[key] = process.env[key];
+    }
+
+    transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BIN_PATH, "mcp"],
+      cwd: REPO_ROOT,
+      env: childEnv,
+      stderr: "pipe",
+    });
+
+    if (transport.stderr) {
+      transport.stderr.on("data", (chunk) => {
+        stderrOutput += String(chunk);
+      });
+    }
+
+    client = new Client(
+      { name: "tooldrawer-mcp-stdio-test", version: "1.0.0" },
+      { capabilities: {} },
+    );
+    await client.connect(transport);
+  });
+
+  after(async () => {
+    try {
+      await client?.close();
+    } catch {
+      // Ignore shutdown errors if already closed.
+    }
+    try {
+      await transport?.close();
+    } catch {
+      // Ignore shutdown errors if already closed.
+    }
+    if (tmpDir) {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists all 9 expected MCP tools with valid input schemas", async () => {
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
+    for (const tool of tools) {
+      const entry = LOCAL_TOOLS.find(t => t.mcpName === tool.name);
+      assert.ok(entry, tool.name + " missing from local catalog");
+      const expected = entry.jsonSchema.input;
+      const actual = tool.inputSchema;
+      assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
+      assert.deepEqual([...(actual.required ?? [])].sort(), [...(expected.required ?? [])].sort(), tool.name);
+      for (const [key, field] of Object.entries(expected.properties)) {
+        for (const constraint of ["minimum", "maximum", "enum"]) {
+          if (field[constraint] !== undefined) {
+            assert.deepEqual(actual.properties[key][constraint], field[constraint], tool.name + "." + key + "." + constraint);
+          }
+        }
+      }
+      assert.equal(tool.inputSchema?.type, "object", `${tool.name} must have an object inputSchema`);
+      assert.ok(tool.description && tool.description.length > 0, `${tool.name} needs a description`);
+    }
+  });
+
+  it("runs speak and supports takeId revision at a different speed", async () => {
+    const wavPath = path.join(tmpDir, "mcp-kite.wav");
+    const { result, data } = await callToolOk(client, "speak", {
+      text: "The red kite sailed over the dunes.",
+      voice: "af_heart",
+      outputPath: wavPath,
+    });
+
+    assert.equal(data.tool, "speak");
+    assert.equal(data.voice, "af_heart");
+    assert.equal(data.speed, 1);
+    assert.equal(typeof data.takeId, "string");
+    assert.ok(data.takeId.length >= 16, "takeId should be a UUID");
+    assert.equal(path.resolve(data.path), path.resolve(wavPath));
+
+    const wavBytes = await readFile(data.path);
+    assert.equal(data.bytes, wavBytes.length);
+    assert.equal(data.sha256, sha256Hex(wavBytes));
+    firstSpeakWav = assertValidWav(wavBytes, 24000);
+    assert.ok(firstSpeakWav.rms > 0.01, `Expected audible WAV, got rms=${firstSpeakWav.rms}`);
+    assert.ok(
+      result.content.some((item) => item.type === "resource_link" && item.mimeType === "audio/wav"),
+      "speak reply should include an audio/wav resource_link",
+    );
+    firstSpeak = data;
+
+    // Revise the take via takeId at faster speed without resending text/voice.
+    const { data: revised } = await callToolOk(client, "speak", {
+      takeId: firstSpeak.takeId,
+      speed: 1.35,
+    });
+
+    assert.equal(revised.tool, "speak");
+    assert.equal(revised.voice, "af_heart");
+    assert.equal(revised.speed, 1.35);
+    assert.notEqual(revised.takeId, firstSpeak.takeId);
+    assert.notEqual(path.resolve(revised.path), path.resolve(firstSpeak.path));
+
+    const revisedBytes = await readFile(revised.path);
+    assert.equal(revised.bytes, revisedBytes.length);
+    assert.equal(revised.sha256, sha256Hex(revisedBytes));
+    const revisedWav = assertValidWav(revisedBytes, 24000);
+    assert.ok(revisedWav.rms > 0.01, "Revised take should be audible");
+    assert.ok(
+      revised.durationSec < firstSpeak.durationSec,
+      `Faster speed (1.35x) should shorten audio (${revised.durationSec}s vs ${firstSpeak.durationSec}s)`,
+    );
+  });
+
+  it("runs transcribe on the generated WAV", async () => {
+    assert.ok(firstSpeak?.path, "speak test must run first");
+    const srtPath = path.join(tmpDir, "mcp-kite.srt");
+
+    const { data } = await callToolOk(client, "transcribe", {
+      inputPath: firstSpeak.path,
+      format: "srt",
+      outputPath: srtPath,
+    });
+
+    assert.equal(data.tool, "transcribe");
+    assert.match(data.text, /kite/i, `Transcript missed "kite": ${data.text}`);
+    assert.match(data.text, /dunes/i, `Transcript missed "dunes": ${data.text}`);
+    assert.ok(Array.isArray(data.segments) && data.segments.length >= 1);
+    assert.match(data.srt, /\d{2}:\d{2}:\d{2},\d{3}\s+-->/);
+    assert.match(data.vtt, /^WEBVTT/);
+
+    const savedSrt = await readFile(srtPath, "utf8");
+    assert.match(savedSrt, /kite/i);
+  });
+
+  it("runs cutout on a synthetic PNG", async () => {
+    const mugPath = path.join(tmpDir, "mcp-mug.png");
+    const outPath = path.join(tmpDir, "mcp-mug-cutout.png");
+    await createMugPng(mugPath);
+
+    const { data } = await callToolOk(client, "cutout", {
+      inputPath: mugPath,
+      outputPath: outPath,
+    });
+
+    assert.equal(data.tool, "cutout");
+    assert.equal(path.resolve(data.path), path.resolve(outPath));
+    assert.equal(data.width, 512);
+    assert.equal(data.height, 512);
+    assert.ok(data.transparentRatio > 0.05 && data.transparentRatio < 0.95);
+
+    const pngBytes = await readFile(outPath);
+    assert.equal(data.bytes, pngBytes.length);
+    assert.equal(data.sha256, sha256Hex(pngBytes));
+
+    const { data: rgba, info } = await sharp(pngBytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.equal(info.width, 512);
+    assert.equal(info.height, 512);
+    assert.ok(rgba[(10 * 512 + 10) * 4 + 3] < 32, "Top-left corner should be transparent");
+    assert.ok(rgba[(260 * 512 + 256) * 4 + 3] > 200, "Center subject should be opaque");
+  });
+
+  it("runs clean_audio on a synthetic noisy WAV with pause shortening", async () => {
+    assert.ok(firstSpeakWav?.samples, "speak test must run first");
+
+    const sampleRate = 48000;
+    const speech48k = upsample2x(firstSpeakWav.samples).subarray(0, Math.round(sampleRate * 1.4));
+    const pauseSamples = Math.round(sampleRate * 1.5);
+    const total = speech48k.length * 2 + pauseSamples;
+    const noisy = new Float32Array(total);
+    let seed = 0x51a7f319;
+    const noise = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return ((seed / 0xffffffff) * 2 - 1) * 0.02;
+    };
+    for (let i = 0; i < speech48k.length; i++) {
+      noisy[i] = Math.max(-1, Math.min(1, speech48k[i] + noise()));
+    }
+    for (let i = speech48k.length; i < speech48k.length + pauseSamples; i++) {
+      noisy[i] = noise();
+    }
+    const secondStart = speech48k.length + pauseSamples;
+    for (let i = 0; i < speech48k.length; i++) {
+      noisy[secondStart + i] = Math.max(-1, Math.min(1, speech48k[i] + noise()));
+    }
+
+    const noisyPath = path.join(tmpDir, "mcp-noisy.wav");
+    const cleanPath = path.join(tmpDir, "mcp-clean.wav");
+    await writeFile(noisyPath, writeMonoWav16(noisy, sampleRate));
+
+    const { data } = await callToolOk(client, "clean_audio", {
+      inputPath: noisyPath,
+      outputPath: cleanPath,
+      shortenPauses: true,
+    });
+
+    assert.equal(data.tool, "clean-audio");
+    assert.equal(path.resolve(data.path), path.resolve(cleanPath));
+    assert.equal(data.sampleRate, 48000);
+    assert.ok(data.pauseCuts >= 1, `Expected pauseCuts >= 1, got ${data.pauseCuts}`);
+    assert.ok(data.durationSec < data.originalDurationSec);
+
+    const cleanBytes = await readFile(cleanPath);
+    assert.equal(data.bytes, cleanBytes.length);
+    assert.equal(data.sha256, sha256Hex(cleanBytes));
+    assertValidWav(cleanBytes, 48000);
+  });
+
+  it("runs ocr and redact on a synthetic PII PNG", async () => {
+    const piiPath = path.join(tmpDir, "mcp-pii.png");
+    const redactedPath = path.join(tmpDir, "mcp-pii-redacted.png");
+    await createPiiPng(piiPath);
+
+    const { data: ocrData } = await callToolOk(client, "ocr", {
+      inputPath: piiPath,
+    });
+    assert.equal(ocrData.tool, "ocr");
+    assert.match(ocrData.text, /alex@example\.com/i);
+    assert.match(ocrData.text, /SecretProject/i);
+    assert.ok(ocrData.lineCount >= 3);
+
+    const { data: redactData } = await callToolOk(client, "redact", {
+      inputPath: piiPath,
+      outputPath: redactedPath,
+      terms: ["SecretProject"],
+    });
+    assert.equal(redactData.tool, "redact");
+    assert.equal(redactData.mode, "image");
+    assert.equal(path.resolve(redactData.path), path.resolve(redactedPath));
+    assert.equal(redactData.metadataStripped, true);
+    assert.ok(redactData.maskCount >= 2);
+
+    const redBytes = await readFile(redactedPath);
+    assert.equal(redactData.bytes, redBytes.length);
+    assert.equal(redactData.sha256, sha256Hex(redBytes));
+
+    const { data: postOcr } = await callToolOk(client, "ocr", {
+      inputPath: redactedPath,
+    });
+    assert.ok(
+      !/alex@example\.com/i.test(postOcr.text),
+      `Redacted image should not reveal email on re-OCR:\n${postOcr.text}`,
+    );
+  });
+
+  it("runs youtube_transcript with pasted captions", async () => {
+    const srtPath = path.join(tmpDir, "mcp-youtube.srt");
+    const { data } = await callToolOk(client, "youtube_transcript", {
+      paste: [
+        "0:00 Welcome to MCP local captions.",
+        "0:05 Everything runs offline without uploads.",
+      ].join("\n"),
+      format: "srt",
+      outputPath: srtPath,
+    });
+
+    assert.equal(data.tool, "youtube");
+    assert.equal(data.cueCount, 2);
+    assert.match(data.text, /MCP local captions/i);
+    assert.match(data.srt, /00:00:00,000\s+-->\s+00:00:05,000/);
+    assert.match(data.vtt, /^WEBVTT/);
+
+    const saved = await readFile(srtPath, "utf8");
+    assert.match(saved, /Welcome to MCP local captions/);
+  });
+});

@@ -1,0 +1,132 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { plan, playwrightArgs, score, suites, validateReceipt, selection } from "../scripts/fleet/plan.mjs";
+
+function report(names, backend) {
+  const attachments = backend
+    ? [
+        {
+          name: "inference.json",
+          body: Buffer.from(JSON.stringify({ backend, audio: { ok: true } })).toString("base64"),
+        },
+      ]
+    : [];
+  return {
+    errors: [],
+    stats: { expected: names.length, skipped: 0, unexpected: 0, flaky: 0 },
+    suites: [
+      {
+        specs: names.map((name) => ({
+          title: name,
+          file: name + ".spec.mjs",
+          tests: [{ status: "expected", results: [{ status: "passed", attachments }] }],
+        })),
+      },
+    ],
+  };
+}
+
+test("fleet starts locally and accepts bounded reproducible runs", () => {
+  assert.deepEqual(plan([]).targets, ["local"]);
+  assert.equal(plan([]).suite, "quick");
+  const p = plan(["audio", "local", "qa-box", "--seed", "0", "--workers", "3", "--repeat", "4"]);
+  assert.deepEqual(p.targets, ["local", "qa-box"]);
+  assert.equal(p.seed, 0);
+  assert.equal(p.repeat, 4);
+  assert.ok(playwrightArgs(p).includes("--workers=3"));
+  assert.ok(playwrightArgs(plan(["hosts"])).includes("--grep"));
+});
+
+test("fleet rejects shell syntax, ambiguous targets, unknown jobs and runaway bounds", () => {
+  for (const arg of ["a;id", "../dist", "--help", "a/b", "a b", "-oProxyCommand=x", "a\nb", "user@host"])
+    assert.throws(() => plan(["quick", arg]));
+  for (const args of [
+    ["quick", "local", "local"],
+    ["constructor"],
+    ["--seed", "4294967296"],
+    ["--workers", "9"],
+    ["--repeat", "0"],
+    ["--headed=true"],
+  ])
+    assert.throws(() => plan(args));
+});
+
+test("fleet cannot pass a partial, skipped, flaky or failed sweep", () => {
+  const r = report(suites.quick);
+  assert.equal(score(r, 0, "quick").status, "passed");
+  assert.equal(score(r, 1, "quick").status, "failed");
+  for (const stat of ["unexpected", "flaky", "skipped"]) {
+    const changed = structuredClone(r);
+    changed.stats[stat] = 1;
+    assert.equal(score(changed, 0, "quick").status, "failed");
+  }
+  assert.equal(score(report(suites.quick.slice(1)), 0, "quick").status, "failed");
+  assert.equal(score(report([]), 0, "quick").status, "failed");
+  const runs = r.suites[0].specs[0].tests[0].results;
+  runs.unshift({ status: "failed" });
+  assert.equal(score(r, 0, "quick").status, "failed");
+  assert.throws(() => score({ ...r, errors: [{}] }, 0, "quick"));
+});
+
+test("CPU fallback cannot count as GPU inference and simulated hosts require both clients", () => {
+  assert.equal(score(report(suites.gpu, "wasm"), 0, "gpu").status, "failed");
+  assert.equal(score(report(suites.gpu), 0, "gpu").status, "failed");
+  assert.equal(score(report(suites.gpu, "webgpu"), 0, "gpu").status, "passed");
+  assert.equal(score(report(suites.audio, "wasm"), 0, "audio").status, "passed");
+  assert.equal(score(report(suites.hosts), 0, "hosts").status, "failed");
+});
+
+test("different sources, duplicate seeds and partial or software-only GPU runs never pass", () => {
+  const job = { id: "a", selection: "plan", source: "fixture", seed: 4294967295, repeat: 2, suite: "gpu" };
+  const run = {
+    selection: "plan",
+    status: "passed",
+    total: 1,
+    passed: 1,
+    failed: [],
+    missing: [],
+    inference: { backend: "webgpu", audio: { ok: true } },
+  };
+  const r = {
+    ...job,
+    status: "passed",
+    hardware: { os: "linux", adapter: { fallback: false } },
+    runs: [
+      { ...run, seed: 4294967295 },
+      { ...run, seed: 0 },
+    ],
+  };
+  assert.equal(validateReceipt(job, r, 0).status, "passed");
+  for (const wrong of [
+    { source: "other" },
+    { id: "b" },
+    { runs: [] },
+    { runs: [r.runs[0], r.runs[0]] },
+    { hardware: { os: "linux", adapter: { fallback: true } } },
+    { hardware: { os: "linux", adapter: { fallback: false, description: "SwiftShader Device" } } },
+  ])
+    assert.throws(() => validateReceipt(job, { ...r, ...wrong }, 0));
+  assert.throws(() => validateReceipt(job, r, 1));
+});
+
+test("selection tolerates reordering but catches missing, replaced and duplicated cases", () => {
+  const item = (id) => ({ id, tests: [{ projectId: "p" }] });
+  const digest = (...ids) => selection({ suites: [{ specs: ids.map(item) }] });
+  assert.equal(digest("a", "b"), digest("b", "a"));
+  for (const ids of [["a"], ["a", "a"], ["a", "b", "b"], ["a", "c"]])
+    assert.notEqual(digest("a", "b"), digest(...ids));
+  assert.throws(() => digest());
+});
+
+test("passing audio, stress and sweep receipts must include the verified inference", () => {
+  for (const suite of ["audio", "stress", "sweep"]) {
+    const job = { suite, selection: "tests", seed: 1, repeat: 1 };
+    const run = { seed: 1, selection: "tests", status: "passed", total: 1, passed: 1, failed: [], missing: [] };
+    const check = inference => validateReceipt(job, {
+      ...job, status: "passed", hardware: { os: "linux" }, runs: [{ ...run, inference }],
+    }, 0);
+    assert.throws(() => check(), /verified audio/);
+    assert.throws(() => check({ backend: "wasm", audio: { ok: false } }), /verified audio/);
+    assert.equal(check({ backend: "wasm", audio: { ok: true } }).status, "passed");
+  }
+});

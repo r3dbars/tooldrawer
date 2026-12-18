@@ -1,0 +1,65 @@
+// The basic diagnostics contract. Basic diagnostics are on by default on the
+// website and in chat cards that carry a reporting ticket, so this list stays
+// short: fixed labels, coarse device bands, outcomes and timings. Never text,
+// names, filenames, URLs, queries, button or control names, voice choices,
+// error messages or chat request IDs. src/ui/metrics.js sends only these
+// events and fields with basic: true, and src/worker/observability.js enforces
+// the same contract on its own, whatever a client sends.
+
+// Event names allowed with basic: true. `host` only with BASIC_HOST_ACTIONS.
+export const BASIC_EVENTS = Object.freeze([
+  "page_viewed", "tool_opened", "run_started", "run_finished", "voice_load", "model_load",
+  "playback", "export", "error", "issue", "lifecycle", "panel", "host", "ttfv",
+]);
+export const BASIC_HOST_ACTIONS = Object.freeze(["connected", "failed", "launch_failed"]);
+
+// Fields every event carries: which event, where, and random IDs that group
+// one visit (30 minutes at most on the website) or one card.
+export const BASIC_ENVELOPE = Object.freeze([
+  "event", "action", "tool", "client", "surface", "edition", "visit", "id", "view_id", "seq",
+  "elapsed_ms", "missing_events", "basic", "debug",
+]);
+
+// Coarse device and build facts.
+export const BASIC_DEVICE = Object.freeze([
+  "app_build", "platform", "device_class", "browser", "major", "os_major", "host_app",
+  "ram", "cores", "gpu", "worker", "isolated", "touch", "width",
+]);
+
+// Per-event facts: run outcomes and stage timings, model loading, playback
+// state, saves, errors (name, code and status only), pressure, panel steps and
+// time to first value.
+export const BASIC_DATA = Object.freeze([
+  "run", "stage", "problem", "backend", "gpu_vendor", "execution", "player",
+  "ms", "load_ms", "load_pct", "first_ms", "compute_ms", "download_ms", "init_ms", "read_ms", "import_ms",
+  "decode_ms", "encode_ms", "fetch_ms", "verify_ms", "session_ms", "first_infer_ms", "ttfb_ms", "mount_ms",
+  "model_id", "cache", "transfer", "asset", "bytes_mb", "mb", "attempt", "fallback", "warm",
+  "generation_pct", "audio_s", "stalls", "stall_ms", "rate_pct", "position_s", "direction", "jump_s",
+  "blocked_ms", "long_tasks", "heap_pct", "hidden", "format", "reused",
+  // Which voice file served the model: compact, a cached original, or why not.
+  "compact",
+  "err_name", "err_code", "status", "online",
+  "mode", "handshake_ms", "on",
+  // Time to first value (fixed stage and input labels, and the setup step
+  // before narration) and speech continuity counts.
+  "ttfv_ms", "ttfv_stage", "input_kind", "setup_ms", "gaps", "gap_ms", "gap_max_ms",
+]);
+
+export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);
+export const BASIC_FIELD_SET = new Set(BASIC_FIELDS);
+export const BASIC_EVENT_SET = new Set(BASIC_EVENTS);
+
+export const basicEvent = (event, action) =>
+  BASIC_EVENT_SET.has(event) && (event !== "host" || BASIC_HOST_ACTIONS.includes(action));
+
+// Browser privacy signals. Either one turns basic diagnostics off.
+export function privacySignal(nav = globalThis.navigator) {
+  try {
+    return nav?.globalPrivacyControl === true || nav?.doNotTrack === "1" || globalThis.doNotTrack === "1";
+  } catch {
+    return true;
+  }
+}
+
+// localStorage flag for the website off switch. A plain "off", never an ID.
+export const BASIC_OFF_KEY = "td-basic-v1";

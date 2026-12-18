@@ -1,0 +1,7 @@
+<rect x="24" y="21" width="62" height="70" rx="15" fill="url(#main)"/>
+<circle cx="54" cy="45" r="11" fill="url(#base)"/>
+<path d="M33 79 Q33 61 54 61 Q75 61 75 79 Q75 82 72 82 L36 82 Q33 82 33 79 Z" fill="url(#base)"/>
+<rect x="32" y="27" width="30" height="4" rx="2" fill="#ffffff" opacity=".35"/>
+<circle cx="79" cy="77" r="21" fill="url(#base)"/>
+<circle cx="79" cy="77" r="17" fill="url(#accent)"/>
+<polyline points="71,77.5 77,83.5 87.5,71.5" fill="none" stroke="url(#main)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>

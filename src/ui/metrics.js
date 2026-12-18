@@ -1,0 +1,892 @@
+// First-party events. No DOM text, filenames, raw exceptions, URLs,
+// tool arguments, media or user identifiers. Detailed reports require opt-in.
+import { directoryBuild } from "../edition.js";
+
+import { watchPressure } from "./pressure.js";
+import { returnBand } from "./return-band.js";
+import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
+import { CONTROL_SET } from "../telemetry/controls/index.js";
+import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+
+// Fixed error constructor names, the only capitalized strings basic events keep.
+const ERROR_NAME_SET = new Set(ERROR_NAMES);
+
+const key = "td-metrics-v1";
+let panel = false,
+  tool = "home",
+  client = "other",
+  visit,
+  device;
+let queue = [],
+  timer,
+  errors = 0,
+  capabilities;
+let seq = 0, viewId, interactions, viewStart;
+const activeRuns = new Map();
+const runs = new Map(), workflows = new Map();
+const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
+let binding, epoch, lost = 0, held, consented;
+// Per-view send budgets, error dedupe, run context and the local-only log.
+const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
+let clientName = "", debug = false;
+// Audit probes mark their reports so a page closing without the probe header
+// still stays out of adoption counts. Set by ?td_probe=audit on the website or
+// by the collector's reply to a probe request. Kept for this tab only.
+let probe = false;
+function markProbe() {
+  probe = true;
+  if (!panel) try { sessionStorage.setItem("td-probe", "audit"); } catch {}
+}
+const callLifetime = 30 * 60 * 1000;
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const detailedOn = () => localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch;
+// Basic website diagnostics are on unless this browser turned them off or
+// signals Global Privacy Control or Do Not Track. Without storage there is no
+// way to keep an off choice, so basic stays off.
+const basicAllowed = () => {
+  try { return !privacySignal() && localStorage.getItem(BASIC_OFF_KEY) !== "off"; } catch { return false; }
+};
+const consentCurrent = () => panel || (basic ? basicAllowed() && !detailedOn() : detailedOn());
+export const reporting = id => !!visit && !basic && (!id || runs.has(id));
+
+export function bindCall(id, call, accepted) {
+  binding = reporting() && panel && id && call ? { id, call } : undefined;
+  // Before the panel's first opt-in, keep only an accepted Voice result's random
+  // call ID, in memory. Nothing is reported unless consent follows; then begin()
+  // links the first Voice run to it.
+  held = !reporting() && panel && !consented && accepted === true && id === "voice" && tool === id &&
+    typeof call === "string" && uuid.test(call) ? { call, time: Date.now() } : undefined;
+}
+
+export function rememberArtifact(take) {
+  if (visit && runs.has("voice")) artifacts.set(take, { visit, run: runs.get("voice") });
+}
+
+export function restoreArtifact(take) {
+  const saved = artifacts.get(take);
+  if (visit && saved?.visit === visit) {
+    runs.set("voice", saved.run);
+    workflows.set("voice", saved.run);
+    outcome("artifact", "voice")("restored");
+  } else {
+    runs.delete("voice");
+    workflows.delete("voice");
+  }
+}
+
+// Some embedded views expose getRandomValues but lack the secure-context UUID API.
+function newId() {
+  if (typeof __SITE_BUILD__ !== "undefined" || typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+}
+
+const TICKET_LIFETIME_MS = 30 * 60 * 1000;
+let panelTicket, panelTicketAt = 0, hadTicket = false, collectorBlocked = false;
+let diagnosticButton, diagnosticStatus, diagnosticHeading;
+let basic = false, openedAction;
+const rejectedTickets = new Set();
+
+function rejectPanelTicket(value) {
+  if (typeof value === "string" && value) {
+    if (rejectedTickets.size >= 32) rejectedTickets.delete(rejectedTickets.values().next().value);
+    rejectedTickets.add(value);
+  }
+  if (panelTicket === value) {
+    panelTicket = null;
+    panelTicketAt = 0;
+    clearTimeout(timer);
+    timer = null;
+    // Basic card diagnostics require a valid ticket. Drop unsent events so
+    // they never fall back to the unsigned endpoint or resend a dead ticket.
+    if (panel) queue = [];
+  }
+}
+
+function activePanelTicket() {
+  if (typeof __SITE_BUILD__ !== "undefined" || !panel || !panelTicket) return false;
+  if (Date.now() - panelTicketAt >= TICKET_LIFETIME_MS) {
+    rejectPanelTicket(panelTicket);
+    return false;
+  }
+  return panelTicket;
+}
+
+const canSend = () => {
+  if (collectorBlocked) return false;
+  if (!panel) return true;
+  if (basic || hadTicket) return !!activePanelTicket();
+  return true;
+};
+
+export function acceptPanelTicket(value) {
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (rejectedTickets.has(value)) return;
+  if (value === panelTicket) {
+    showDiagnostics();
+    return;
+  }
+  if (panelTicket) flush();
+  panelTicket = value;
+  panelTicketAt = Date.now();
+  hadTicket = true;
+  collectorBlocked = false;
+  showDiagnostics();
+}
+
+function flush(keepalive = false) {
+  clearTimeout(timer);
+  timer = null;
+  if (!queue.length) return;
+  const events = queue;
+  queue = [];
+  try {
+    if (!consentCurrent() || !canSend()) return;
+    // Only fixed ASCII labels, UUIDs and numbers reach this queue.
+    const ticket = activePanelTicket();
+    if (panel && (basic || hadTicket) && !ticket) return;
+    while (events.length) {
+      const batch = events.splice(0, 8);
+      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8056 : 8192)) events.unshift(batch.pop());
+      const active = visit;
+      // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
+      // Routine in-session fetches avoid Chromium's browser-process keepalive
+      // loader quota and duplicate/ERR_ABORTED network log noise.
+      const send = (bg) => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+        method: "POST",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        ...(bg ? { keepalive: true } : {}),
+        headers: { "Content-Type": ticket ? "text/plain" : "application/json" },
+        body: JSON.stringify(ticket ? {ticket, events:batch} : batch),
+        redirect: "error",
+      });
+      // Retry explicit pre-ingest refusals. An ambiguous network failure
+      // might already have reached the Worker, so never replay that batch.
+      const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
+      send(keepalive).then(async response => {
+        // A refusal before ingest is safe to resend: once soon, and once more
+        // after the rate window has moved on if the collector is still busy.
+        for (const wait of [1500, 15000 + Math.random() * 5000]) {
+          if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
+          await new Promise(resolve => setTimeout(resolve, wait));
+          if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
+          response = await send(false);
+        }
+        if (response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
+        if (response.status === 401 || response.status === 403) {
+          if (ticket) rejectPanelTicket(ticket);
+          else if (active === visit) collectorBlocked = true;
+          failed();
+          return;
+        }
+        if (!response.ok) failed();
+        else if (active === visit) {
+          const n = response.headers?.get("X-Accepted-Events");
+          if (n != null && +n < batch.length) lost += batch.length - n;
+        }
+      }).catch(failed);
+    }
+  } catch {
+    /* Offline, unsupported or blocked by the host. */
+  }
+}
+
+function readDevice() {
+  const ua = navigator.userAgent;
+  const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
+  const band = (n) => (n ? Math.max(1, Math.min(16, 2 ** Math.ceil(Math.log2(n)))) : 0);
+  return {
+    ...(typeof __APP_BUILD__ !== "undefined" && {app_build:__APP_BUILD__}),
+    browser: /Edg(?:A|iOS)?\//.test(ua)
+      ? "edge"
+      : /Firefox|FxiOS/.test(ua)
+        ? "firefox"
+        : /Chrome|CriOS/.test(ua)
+          ? "chrome"
+          : /Safari/.test(ua)
+            ? "safari"
+            : "other",
+    major: Math.min(9999, Number(match?.[1]) || 0),
+    device_class: /iPhone/.test(ua) ? "iphone" : /iPad/.test(ua) ? "ipad" :
+      /Android/.test(ua) ? "android" : /Windows|Mac|Linux/.test(ua) ? "computer" : "other",
+    platform: /Android/.test(ua)
+      ? "android"
+      : /iPhone|iPad|iPod/.test(ua)
+        ? "ios"
+        : /Mac/.test(ua)
+          ? "mac"
+          : /Windows/.test(ua)
+            ? "windows"
+            : /Linux/.test(ua)
+              ? "linux"
+              : "other",
+    ram: band(navigator.deviceMemory),
+    cores: band(navigator.hardwareConcurrency),
+    gpu: !!navigator.gpu,
+    isolated: !!self.crossOriginIsolated,
+    worker: !!self.Worker,
+    touch: navigator.maxTouchPoints > 0,
+    saveData: !!navigator.connection?.saveData,
+    width: Math.min(12, Math.ceil(innerWidth / 200)),
+    host_app: currentHostApp(ua),
+    os_major: osMajor(ua),
+    webview: isWebview(ua),
+  };
+}
+
+function currentHostApp(ua = globalThis.navigator?.userAgent) {
+  try {
+    return hostApp({ clientName, ua, origin: globalThis.location?.origin, protocol: globalThis.location?.protocol, embedded: panel });
+  } catch {
+    return panel ? "other" : "browser";
+  }
+}
+
+function enable(on) {
+  clearTimeout(timer);
+  timer = visit = null;
+  lost = errors = seq = 0;
+  collectorBlocked = false;
+  activeRuns.clear();
+  queue = [];
+  binding = undefined;
+  if (!on) held = undefined;
+  consented ||= on && !basic;
+  for (const stop of observers) stop.cancel();
+  observers.clear();
+  failed.clear();
+  spent.clear();
+  recent.clear();
+  runs.clear();
+  globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
+  workflows.clear();
+  if (!on) {
+    if (!panel) try { sessionStorage.removeItem(key); } catch {}
+    return;
+  }
+  try {
+    if (globalThis.document?.addEventListener)
+      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush, control }))
+        .catch(() => { interactions = undefined; });
+    viewStart = performance.now();
+    viewId = newId();
+    visit = newId();
+    if (!panel) {
+      // Basic and detailed visits never share an ID.
+      const scope = basic ? "basic" : epoch;
+      let prior;
+      try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
+      if (
+        typeof prior?.id === "string" && (prior.epoch ?? null) === scope && uuid.test(prior.id) &&
+        Date.now() >= prior.time &&
+        Date.now() - prior.time < 1800000
+      )
+        visit = prior.id;
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch: scope, time: Date.now() })); } catch {}
+    }
+    device = readDevice();
+  } catch {
+    visit = null;
+  }
+}
+
+export function metric(event, action, data = {}) {
+  record(event, action, data, send(event, action, data));
+}
+
+// Queue one event. Returns whether it was queued for this consent period.
+function send(event, action, data) {
+  if (!visit || !canSend()) return false;
+  try {
+    if (context.backend || context.gpu_vendor) data = { ...context, ...data };
+    // Every event carries its offset into the view, so a timeline needs no batch time.
+    const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
+    // An independent allowlist keeps new fields and interaction events opt-in.
+    if (basic) {
+      // The basic contract (src/telemetry/basic.js) picks fixed fields only.
+      // Anything else, including new fields, stays in detailed reports.
+      // Device facts come from readDevice only. A string must look like a
+      // fixed label, so a stray name, path or sentence is dropped here too.
+      if (!basicEvent(event, action)) return false;
+      const fields = { basic: true, elapsed_ms };
+      // Error names are fixed constructor names (TypeError, NetworkError), so
+      // they are checked against ERROR_NAMES instead of the lowercase label rule.
+      const keep = (k, v) => {
+        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
+            (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
+          fields[k] = v;
+      };
+      keep("tool", data.tool);
+      for (const k of BASIC_DATA) keep(k, data[k]);
+      for (const k of BASIC_DEVICE) keep(k, device[k]);
+      if (!fields.cores) delete fields.cores;
+      if (!fields.ram) delete fields.ram;
+      data = fields;
+    } else data = { ...device, ...data, elapsed_ms };
+    queue.push({
+      tool,
+      client,
+      ...data,
+      debug: debug || undefined,
+      probe: probe ? "audit" : undefined,
+      missing_events: lost ? Math.min(10000, lost) : undefined,
+      view_id: viewId, seq: ++seq,
+      id: newId(),
+      visit,
+      event,
+      action,
+      surface: panel ? "panel" : "web",
+      edition: directoryBuild ? "focused" : "full",
+    });
+    lost = 0;
+    if (queue.length >= 8 || event === "run_started" ||
+        (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
+    else timer ??= setTimeout(() => flush(), 450);
+    return true;
+  } catch {
+    /* Reporting is best effort. */
+    return false;
+  }
+}
+
+// ---- Local diagnostics log. In memory only: never persisted, never sent. ----
+
+function record(event, action, data, sent) {
+  try {
+    const fields = {};
+    for (const [k, v] of Object.entries(data || {}))
+      if (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 160)) fields[k] = v;
+    const entry = { t: Math.round(performance.now()), event, action, fields, sent: !!sent };
+    log.push(entry);
+    if (log.length > 300) log.splice(0, log.length - 300);
+    for (const fn of listeners) try { fn(entry); } catch {}
+  } catch {}
+}
+
+export const diagnosticLog = () => log.slice();
+
+// Empty the local log. Reporting and budgets are unchanged.
+export function clearDiagnostics() {
+  log.length = 0;
+}
+
+export function onDiagnostic(fn) {
+  if (typeof fn === "function") listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function diagnosticSummary() {
+  let d = device;
+  try { d ??= readDevice(); } catch { d = {}; }
+  return {
+    visit: visit ? visit.slice(0, 8) : undefined,
+    view: visit && viewId ? viewId.slice(0, 8) : undefined,
+    app_build: d.app_build,
+    host_app: currentHostApp(),
+    platform: d.platform,
+    browser: d.browser,
+    os_major: d.os_major,
+    backend: context.backend,
+    gpu_vendor: context.gpu_vendor,
+    reporting: !visit ? "off" : basic ? "basic" : "detailed",
+    debug,
+  };
+}
+
+// ---- Bounded helpers for errors, model loading, controls and panel events. ----
+
+const now = () => performance.now();
+const spend = (k, max) => {
+  const n = spent.get(k) || 0;
+  if (n >= max) return false;
+  spent.set(k, n + 1);
+  return true;
+};
+const label = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const runId = v => typeof v === "string" && uuid.test(v);
+const caps = {
+  rate_pct: 200, position_s: 86400, jump_s: 86400, drag_ms: 86400000, chars: 1000000, chars_added: 1000000,
+  chars_removed: 1000000, index: 100000, count: 1000000, ms: 86400000, handshake_ms: 86400000, bytes_mb: 1024,
+  attempt: 10, load_ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
+  first_infer_ms: 86400000,
+};
+const flags = new Set(["on", "drag", "cache", "fallback"]);
+const enums = {
+  direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
+  requested: ["auto", "fast", "small", "quick", "recording"],
+  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES,
+  format: ["audio", "video", "image", "text", "application", "other"],
+};
+
+// Keep only allowlisted keys with the expected shape. Drops anything else.
+function clean(data, keys) {
+  const out = {};
+  if (!data || typeof data !== "object") return out;
+  for (const k of keys) {
+    const v = data[k];
+    if (v === undefined || v === null) continue;
+    if (k in caps) { if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(caps[k], Math.max(0, Math.round(v))); }
+    else if (flags.has(k)) { if (typeof v === "boolean") out[k] = v; }
+    else if (k === "run") { if (runId(v)) out[k] = v; }
+    else if (k === "backend") { const b = backendLabel(v); if (b) out[k] = b; }
+    else if (k === "voice_id") { if (typeof v === "string") out[k] = VOICE_IDS.includes(v) ? v : "other"; }
+    else if (k in enums) { if (enums[k].includes(v)) out[k] = v; }
+    else if (typeof v === "string" && label.test(v)) out[k] = v;
+  }
+  return out;
+}
+
+function backendLabel(v) {
+  if (typeof v !== "string" || !v) return undefined;
+  v = v.toLowerCase();
+  return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
+}
+
+export function setBackend(backend, gpu_vendor) {
+  try {
+    const b = backendLabel(backend);
+    if (b) context.backend = b;
+    if (gpu_vendor !== undefined) context.gpu_vendor = GPU_VENDORS.includes(gpu_vendor) ? gpu_vendor : "other";
+  } catch {}
+}
+
+const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb"];
+
+export function reportError(stage, err, data = {}) {
+  try {
+    if (!ERROR_STAGES.includes(stage)) stage = "ui";
+    const local = errorFields(err, { detail: true });
+    const key = stage + "|" + local.err_code + "|" + local.err_name, t = now();
+    if (t - (recent.get(key) ?? -Infinity) < 2000) return;
+    recent.set(key, t);
+    if (recent.size > 100) recent.delete(recent.keys().next().value);
+    const fields = clean(data, ERROR_KEYS);
+    const run = activeRuns.get(fields.tool ?? tool)?.run;
+    if (run && !fields.run) fields.run = run;
+    const online = globalThis.navigator?.onLine;
+    if (typeof online === "boolean") fields.online = online;
+    const { err_msg, ...bounded } = local;
+    const out = { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) };
+    const sent = !!visit && spend("error", 25) && send("error", stage, out);
+    record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
+  } catch {}
+}
+
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact"];
+const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
+
+export function modelTimer(model_id, { backend, attempt } = {}) {
+  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt }, ["model_id", "backend", "attempt"]);
+  const start = now(), totals = {};
+  let last = start, fetchStart, state = "open";
+  const emit = (stage, extra, more) => {
+    const t = now();
+    Object.assign(base, clean(extra, ["backend", "attempt"]));
+    // A stage the caller timed itself (for example in a Worker) keeps that time.
+    const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
+    const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
+    if (stage === "fetch_start") fetchStart = t;
+    if (stage === "fetch_done") totals.fetch_ms = own ? fields.ms : Math.round(t - (fetchStart ?? start));
+    else if (CUMULATIVE[stage]) totals[CUMULATIVE[stage]] = fields.ms;
+    if (stage === "cache_hit" || stage === "cache_miss") totals.cache = stage === "cache_hit";
+    if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
+    last = t;
+    const out = { ...fields, ...clean(totals, Object.keys(totals)), ...more };
+    noteLoad(stage, out);
+    const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
+    record("model_load", stage, out, sent);
+  };
+  // After ready only first_infer may follow; after failed or cancelled nothing does.
+  const mark = (stage, extra) => {
+    try {
+      if (!MODEL_STAGES.includes(stage) || stage === "failed") return;
+      if (state === "closed" || (state === "ready" && stage !== "first_infer")) return;
+      if (stage === "ready" || stage === "cancelled") state = stage === "ready" ? "ready" : "closed";
+      else if (state === "ready") state = "closed";
+      emit(stage, extra);
+    } catch {}
+  };
+  return {
+    mark,
+    fail(err, errorStage = "model_fetch", extra) {
+      try {
+        if (state === "closed") return;
+        state = "closed";
+        const { err_name, err_code, status } = errorFields(err);
+        emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });
+        reportError(errorStage, err, { ...clean(extra, ["tool", "run", "asset", "transfer", "bytes_mb"]), ...base });
+      } catch {}
+    },
+    done(extra) { mark("ready", extra); },
+  };
+}
+
+const CONTROL_KEYS = ["tool", "on", "rate_pct", "position_s", "jump_s", "direction", "drag", "drag_ms", "voice_id",
+  "requested", "model", "chars", "chars_added", "chars_removed", "index", "count", "run"];
+
+export function control(id, data) {
+  try {
+    if (!CONTROL_SET.has(id)) return;
+    const fields = clean(data, CONTROL_KEYS);
+    const sent = reporting() && spend("control:" + id, 80) && spend("control", 400) && send("control", id, fields);
+    record("control", id, fields, sent);
+  } catch {}
+}
+
+export function panelEvent(action, data) {
+  try {
+    if (!PANEL_ACTIONS.includes(action)) return;
+    const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms", "on"]);
+    if (fields.backend) context.backend = fields.backend;
+    if (fields.gpu_vendor) context.gpu_vendor = fields.gpu_vendor;
+    if (!fields.host_app) fields.host_app = currentHostApp();
+    const sent = !!visit && spend("panel", 60) && send("panel", action, fields);
+    record("panel", action, fields, sent);
+  } catch {}
+}
+
+// ---- Time to first value. One per input: the first useful result after a
+// person gives input. A new input re-arms it. Arming is local and survives
+// consent changes, so a card whose diagnostics start after its prefill still
+// reports. Only fixed labels and timings leave the page.
+
+const armed = new Map(), readyModels = new Set();
+const TTFV_KEYS = ["model_id", "backend", "cache", "transfer", "run"];
+// A model load seen while an input waits for its first value: that input
+// was not warm, and the load says whether the bytes came from cache.
+function noteLoad(stage, out) {
+  try {
+    if (stage === "ready") readyModels.add(out.model_id);
+    if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
+    for (const entry of armed.values()) {
+      entry.cold = true;
+      entry.model_id ??= out.model_id;
+      if (typeof out.cache === "boolean") entry.cache = out.cache;
+      if (out.transfer) entry.transfer = out.transfer;
+    }
+  } catch {}
+}
+
+const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
+
+// The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
+// same input keeps a clock that has not produced a value yet. awaits: the one
+// stage that counts as this input's first value, for tools whose earlier
+// results are only setup (Audiobook waits for narration it can play). The
+// first earlier milestone is kept as setup_ms.
+export function inputGiven(id, kind, { keep = false, awaits } = {}) {
+  try {
+    id = toolLabel(id);
+    if (keep && armed.has(id)) return;
+    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0,
+      awaits: TTFV_STAGES.includes(awaits) ? awaits : undefined });
+  } catch {}
+}
+
+// Is an input still waiting for its first value?
+export const awaitingValue = id => armed.has(toolLabel(id));
+
+// The first useful result is visible or audible. Emits one `ttfv` event for
+// the armed input, then disarms. An input that awaits another stage only
+// notes setup_ms and stays armed. extra: warm, model_id, backend, cache,
+// transfer, run. Without an explicit `warm`, a model load seen since the
+// input means cold; no load but a model ready earlier in this page means warm.
+export function firstValue(id, stage, extra = {}) {
+  try {
+    id = toolLabel(id);
+    const entry = armed.get(id);
+    if (!entry) return;
+    const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
+    if (entry.awaits && stage !== entry.awaits) {
+      entry.setup_ms ??= elapsed();
+      return;
+    }
+    armed.delete(id);
+    if (!TTFV_STAGES.includes(stage)) stage = "other";
+    const fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
+    const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
+    if (warm !== undefined) fields.warm = warm;
+    if (warm) delete fields.cache;
+    fields.run ??= activeRuns.get(id)?.run ?? runs.get(id);
+    if (!fields.run) delete fields.run;
+    if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
+    Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
+    const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
+    record("ttfv", stage, fields, sent);
+  } catch {}
+}
+
+export function startMetrics(page, embedded = false) {
+  panel = typeof __SITE_BUILD__ === "undefined" && embedded;
+  // On the website, ?td_debug=1 marks this browser's events for filtering and
+  // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
+  if (!panel) try {
+    const flag = new URLSearchParams(globalThis.location?.search || "").get("td_debug");
+    if (flag === "1") localStorage.setItem("td-debug", "1");
+    else if (flag === "0") localStorage.removeItem("td-debug");
+    debug = localStorage.getItem("td-debug") === "1";
+    const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
+    if (audit === "audit") sessionStorage.setItem("td-probe", "audit");
+    else if (audit === "0") sessionStorage.removeItem("td-probe");
+    probe = sessionStorage.getItem("td-probe") === "audit";
+  } catch {}
+  if (!panel) {
+    // Detailed reports need opt-in. Otherwise basic diagnostics run unless
+    // this browser turned them off or signals GPC or Do Not Track.
+    const sync = () => {
+      try {
+        const next = localStorage.getItem(key + "-epoch");
+        const on = localStorage.getItem(key) === "on";
+        const lite = !on && basicAllowed();
+        if (visit && ((on && !basic && epoch === next) || (lite && basic))) return;
+        epoch = next;
+        basic = lite;
+        enable(on || lite);
+      } catch {
+        basic = false;
+        enable(false);
+      }
+    };
+    sync();
+    for (const id of ["usage-choice", "basic-choice"])
+      globalThis.document?.getElementById?.(id)?.addEventListener("change", sync);
+    window.addEventListener("storage", (e) => {
+      if (!e.key || e.key === key || e.key === key + "-epoch" || e.key === BASIC_OFF_KEY) sync();
+    });
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) sync();
+    });
+  }
+  window.addEventListener("pagehide", () => {
+    if (globalThis.document?.addEventListener) metric("lifecycle","exit");
+    flush(true);
+  });
+  for (const event of ["error", "unhandledrejection"])
+    window.addEventListener(event, e => {
+      const stage = event === "error" ? "script" : "promise";
+      if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
+      if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
+    });
+  metric("page_viewed", page, visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {});
+  if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
+}
+
+// A collapsed, local-only log viewer. Loaded only when someone opens it.
+function diagnosticsDisclosure(parent) {
+  try {
+    const details = document.createElement("details");
+    details.className = "td-diagnostics-log";
+    const summary = document.createElement("summary");
+    summary.textContent = "Diagnostics log";
+    const body = document.createElement("div");
+    details.append(summary, body);
+    let mounted;
+    details.addEventListener("toggle", () => {
+      if (!details.open || mounted) return;
+      mounted = import("./diagnostics-view.js")
+        .then(m => m.mountDiagnostics(body, { diagnosticLog, onDiagnostic, diagnosticSummary }))
+        .catch(() => { mounted = undefined; });
+    });
+    // Sit under the page's footer bar and take its type: body itself has no font.
+    const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
+    if (bar) {
+      const look = getComputedStyle(bar);
+      details.style.cssText = "font-family:" + look.fontFamily + ";font-size:" +
+        (bar.tagName === "FOOTER" ? look.fontSize : "12px") + ";color:" + look.color +
+        ";padding:0 20px 24px;max-width:100%;overflow-wrap:anywhere";
+      summary.style.cssText = "padding:13px 0;cursor:pointer";
+    }
+    if (bar?.tagName === "FOOTER") {
+      bar.after(details);
+      const left = bar.getBoundingClientRect().left + parseFloat(look.paddingLeft || "0") -
+        details.getBoundingClientRect().left;
+      if (Number.isFinite(left)) details.style.paddingLeft = Math.max(0, Math.round(left)) + "px";
+    } else parent.append(details);
+  } catch {}
+}
+
+const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
+
+function syncPanelControls() {
+  for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
+  if (diagnosticButton) {
+    diagnosticHeading.textContent = "Card diagnostics · " + (visit ? "on" : "off");
+    diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
+    diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
+  }
+}
+
+function setPanelReporting(on, limited = false) {
+  basic = on && limited;
+  consented ||= !on;
+  enable(on);
+  syncPanelControls();
+  if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
+  metric("page_viewed", "panel");
+  if (capabilities) metric("host", "connected", capabilities);
+  // The tool opened before reporting started. Name it once for this view.
+  if (on && openedAction) metric("tool_opened", openedAction);
+}
+
+function showDiagnostics() {
+  if (!panel || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
+  const details = document.createElement("details");
+  details.id = "td-panel-diagnostics";
+  const summary = document.createElement("summary");
+  diagnosticHeading = summary;
+  details.append(summary);
+  diagnosticButton = document.createElement("button");
+  diagnosticButton.type = "button";
+  diagnosticButton.onclick = () => setPanelReporting(!visit, true);
+  diagnosticStatus = document.createElement("div");
+  diagnosticStatus.setAttribute("role","status");
+  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
+  syncPanelControls();
+  const panels = document.getElementById("tool-panels");
+  if (panels) panels.before(details);
+  else document.body.prepend(details);
+  // Decide once per card. Neither a second result nor a reconnect overrides Off.
+  if (!visit && !consented && !privacySignal())
+    setPanelReporting(true, true);
+}
+
+export function offerPanelMetrics(settings) {
+  if (typeof __SITE_BUILD__ !== "undefined" || !panel) return;
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "td-panel-metrics";
+  box.checked = reporting();
+  box.onchange = () => setPanelReporting(box.checked);
+  label.append(box, panelDisclosure);
+  settings.append(label);
+  diagnosticsDisclosure(settings);
+}
+
+export function opened(id, action) {
+  if (id !== tool) {
+    binding = undefined;
+    // A held Voice result survives one trip home, to opt in, and the return.
+    if (held && id === "home" && !held.visitedHome) held.visitedHome = true;
+    else if (id !== "voice") held = undefined;
+  }
+  tool = id;
+  openedAction = action;
+  const route = {};
+  if (visit && !panel && id === "voice" && action === "route") {
+    try {
+      const nav = performance.getEntriesByType("navigation")[0];
+      if (nav?.responseStart > 0) route.ttfb_ms = Math.round(nav.responseStart);
+      route.mount_ms = Math.min(86400000, Math.round(performance.now()));
+    } catch {}
+  }
+  metric("tool_opened", action, route);
+}
+
+export function connected(name, caps) {
+  if (typeof __SITE_BUILD__ !== "undefined") return;
+  if (typeof name !== "string") name = "";
+  clientName = name;
+  if (device) device.host_app = currentHostApp();
+  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : /^t3([ -]?code)?$/i.test(name) ? "t3" :
+    ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
+    (/chatgpt/i.test(name) ? "openai" : "other");
+  capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
+  // Report an existing visit before accepting a resource ticket. A new
+  // diagnostics visit reports its own connection when it starts.
+  metric("host", "connected", capabilities);
+  // A host may omit tool-result metadata. A resource ticket stays in this
+  // document and never creates a call binding.
+  if (panel && !panelTicket)
+    acceptPanelTicket(document.querySelector?.('meta[name="td-panel-ticket"]')?.content);
+  showDiagnostics();
+}
+
+export function begin(id, action, data = {}) {
+  // Any run spends a held result, so a run before opt-in never links later.
+  const age = held && Date.now() - held.time;
+  const late = !basic && held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
+  held = undefined;
+  if (!visit) return () => {};
+  const active = visit;
+  let run;
+  try {
+    run = newId();
+  } catch {
+    return () => {};
+  }
+  const stop = watchPressure();
+  observers.add(stop);
+  const retry_of = data.retry ? failed.get(id) : undefined;
+  failed.delete(id);
+  const call_id = late || (binding?.id === id ? binding.call : undefined);
+  bindCall();
+  runs.set(id, run);
+  if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
+  data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
+  activeRuns.set(id, {run, workflow:data.workflow});
+  const start = performance.now();
+  // Queue just before run_started so the start flushes both unless the batch fills.
+  if (late) metric("host", "linked", { tool: id, call_id, run });
+  metric("run_started", action, { ...data, tool: id, run });
+  let done = false;
+  return (result, info = {}, err) => {
+    if (done || active !== visit) return;
+    done = true;
+    if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
+    observers.delete(stop);
+    if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
+    const problem =
+      !err ? undefined :
+      ({
+        __proto__: null,
+        AbortError: "abort",
+        QuotaExceededError: "quota",
+        SecurityError: "security",
+        TimeoutError: "timeout",
+        VoiceFrameTimeout: "timeout",
+        CompileError: "compile",
+        NetworkError: "network",
+        VoiceLoadError: "network",
+        EncodingError: "encoding",
+        NotAllowedError: "permission",
+      }[err.name] ||
+        "unknown");
+    metric("run_finished", result, {
+      ...data,
+      ...info,
+      ...stop(),
+      tool: id,
+      run,
+      problem,
+      ms: Math.round(performance.now() - start),
+    });
+  };
+}
+
+// Playback of a tool's own media player, pinned to that tool and its latest
+// run. Basic and detailed. At most 150 per tool in a view.
+export function mediaPlayback(id = tool) {
+  return (action, data) => {
+    try {
+      if (visit && spend("playback:" + id, 150)) metric("playback", action, { tool: id, run: runs.get(id), workflow: workflows.get(id), ...data });
+    } catch {}
+  };
+}
+
+export function outcome(event, id = tool) {
+  const run = runs.get(id),
+    workflow = workflows.get(id),
+    active = visit;
+  return (action, data) => {
+    if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
+  };
+}

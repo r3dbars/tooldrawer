@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Speech to Text">
+  <path fill="#FF591F" fill-rule="evenodd" d="M58 41a32 32 0 0 1 64 0v48a32 32 0 0 1-64 0Z
+    M71 38h38a5 5 0 0 1 0 10H71a5 5 0 0 1 0-10Z
+    M71 57h38a5 5 0 0 1 0 10H71a5 5 0 0 1 0-10Z
+    M71 76h38a5 5 0 0 1 0 10H71a5 5 0 0 1 0-10Z"/>
+  <path fill="#5915BD" d="M37 86a7 7 0 0 1 14 0v5a39 39 0 0 0 78 0v-5a7 7 0 0 1 14 0v5c0 27-19 48-44 52v9h21a9.5 9.5 0 0 1 0 19H60a9.5 9.5 0 0 1 0-19h21v-9c-25-4-44-25-44-52Z"/>
+</svg>

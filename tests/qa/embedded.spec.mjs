@@ -1,0 +1,2302 @@
+import models from "../../src/tools/model-files.json" with { type: "json" };
+import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
+import { validEvent } from "../../src/worker/observability.js";
+import { workflows } from "../../src/tools/workflow-list.js";
+import { createHash } from "node:crypto";
+import { devices } from "@playwright/test";
+import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
+
+// Start away from the default Voice panel so every result has to change the UI.
+const calls = [
+  ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
+  ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
+  ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
+  ["clean_audio", "clean-audio", "Audio Enhancer", "Choose file"],
+  ["cutout", "cutout", "Background Remover", "Choose a photo"],
+  ["extract", "extract", "Extract", "Choose an image or PDF"],
+  ["spreadsheet", "spreadsheet", "Spreadsheet", "Choose receipts or a table"],
+  ["caption", "caption", "Caption", "Choose a video"],
+  ["audiobook", "audiobook", "Audiobook", "Set up chapters", { text: "Chapter one. The train arrived." }],
+  ["clip", "clip", "Clip", "Choose a recording"],
+  ["trace", "trace", "Trace My Toy", "Choose a photo"],
+  ["erase", "erase", "Erase a Distraction", "Choose a photo"],
+  ["compare", "compare", "What Changed?", "Choose the original", {"text": "Sample draft."}],
+  ["client_check", "client-check", "Wrong Client Check", "Choose a proposal", {"text": "Sample draft."}],
+  ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
+  ["attention", "attention", "Attention Heatmap", "Choose a design"],
+  ["charts", "charts", "Pull the Charts", "Choose a PDF"],
+  ["grab", "grab", "Grab Anything", "Choose a photo"],
+  ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
+  ["takes", "takes", "Keep That Take", "Choose a video"],
+  ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
+  ["cluster", "cluster", "Note Sorter", "Continue", { text: "Book a flight to Rome\nSend the invoice\nReserve a hotel in Rome" }],
+  ["dumpling", "dumpling", "Dumpling Double", "Choose a selfie"],
+];
+
+
+async function openVoiceLibrary(frame) {
+  await frame.locator("#toolSwitch").click();
+  await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
+}
+
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket, onReports, allow) {
+  const headers = { "User-Agent": host + "-local-QA" };
+  const { resources } = await rpc(request, "resources/list", {}, headers);
+  const { uri } = resources[0];
+  const { contents } = await rpc(request, "resources/read", { uri }, headers);
+  if (resourceTicket) contents[0].text = contents[0].text.replace("<head>",
+    '<head><meta name="td-panel-ticket" content="' + resourceTicket + '">');
+  if (host === "ChatGPT") expect(contents[0]._meta.ui.domain).toBe("https://tooldrawer.app");
+  else if (host === "Claude") expect(contents[0]._meta.ui.domain).toMatch(/\.claudemcpcontent\.com$/);
+  else expect(contents[0]._meta.ui.domain).toBeUndefined();
+  await page.goto("/health");
+  // The embedded bundle is self-contained. Serve its artwork locally and block model downloads.
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? (models ? route.fallback() : route.abort()));
+  if (onReports) await page.route("**/api/panel-events", onReports);
+  await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${allow ? `allow="${allow}"` : ""} ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
+  await page.evaluate(({ html, host, earlyOutput }) => {
+    const frame = document.querySelector("iframe");
+    window.methods = [];
+    window.opened = [];
+    window.saves = [];
+    window.downloads = [];
+    window.sent = [];
+    window.heights = [];
+    window.addEventListener("message", event => {
+      if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
+      const { method, params, id } = event.data;
+      window.methods.push(method);
+      if (method === "ui/notifications/size-changed") {
+        window.heights.push(params.height);
+        if (window.fitToContent) frame.style.height = Math.ceil(params.height) + "px";
+      }
+      if (method === "ui/open-link") window.opened.push(params.url);
+      if (method === "ui/download-file") {
+        window.downloads.push(params.contents);
+        window.saves.push(params.contents[0].resource);
+        if (window.stallDownload) return;
+      }
+      if (method === "ui/update-model-context") window.sent.push(params);
+      if (id == null) return;
+      if (method === "ui/update-model-context" && window.delaySend) {
+        window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
+        return;
+      }
+      if (method === "ui/initialize" && earlyOutput) {
+        event.source.dispatchEvent(new event.source.CustomEvent("openai:set_globals", {
+          detail: { globals: { toolOutput: earlyOutput } },
+        }));
+      }
+      const result = method === "ui/initialize" ? {
+        protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
+        hostCapabilities: host === "File links" ? { openLinks: {}, downloadFile: {} } :
+          ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
+          { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
+      } : {};
+      event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
+    });
+    frame.srcdoc = html;
+  }, { html: policy ? contents[0].text.replace(/<head>/i,
+    `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`) : contents[0].text, host, earlyOutput });
+  await page.waitForFunction(() => window.methods.includes("ui/notifications/initialized"), null, { timeout: 8000 });
+  return uri;
+}
+
+test("@mobile @mcp auto-sized chat panels settle in one resize per edit", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await connect(page, request, false, "Claude", undefined, "", true);
+  const app = page.frameLocator("iframe");
+  const heights = () => page.evaluate(() => window.heights);
+  const settle = async () => {
+    await expect.poll(async () => (await heights()).length).toBeGreaterThan(0);
+    // Allow the host to apply the new height and the embedded ResizeObserver
+    // to run again. A viewport-sized reader would now request multiple resizes.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+    });
+    const sizes = await heights();
+    expect(sizes).toHaveLength(1);
+    expect(sizes[0]).toBeGreaterThan(300);
+    expect(sizes[0]).toBeLessThan(840);
+    await page.evaluate(() => {
+      window.fitToContent = true;
+      document.querySelector("iframe").style.height = Math.ceil(window.heights.pop()) + "px";
+    });
+    return sizes[0];
+  };
+  const initial = await settle();
+  await app.locator("#v-reader").click();
+  const editor = app.locator("#v-editor");
+  const editing = await settle();
+  expect(editing).toBeGreaterThan(initial);
+  await editor.fill("We can hear each word as the story plays. ".repeat(30));
+  expect(await settle()).toBeGreaterThan(editing);
+  await editor.fill("One sentence.");
+  expect(await settle()).toBe(editing);
+  await editor.press("Escape");
+  expect(await settle()).toBeLessThanOrEqual(initial);
+
+  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "edit-audio" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const output = app.locator('main[data-panel="edit-audio"] .output');
+  await output.waitFor({ state: "attached" });
+  const idle = await settle();
+  // Isolate the panel layout from model downloads and audio decoding.
+  await output.evaluate(el => {
+    const transcript = document.createElement("div");
+    transcript.className = "wf-words";
+    for (let i = 0; i < 160; i++) {
+      const word = document.createElement("button");
+      word.textContent = "lemon";
+      transcript.append(word);
+    }
+    el.append(transcript);
+  });
+  expect(await settle()).toBeGreaterThan(idle);
+  await output.evaluate(el => {
+    const photo = document.createElement("canvas");
+    photo.className = "wf-preview";
+    photo.width = 800;
+    photo.height = 1700;
+    el.replaceChildren(photo);
+  });
+  expect(await settle()).toBeGreaterThan(idle);
+});
+
+for (const [profile, { defaultBrowserType, ...options }] of [
+  ["@mobile 320", { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }],
+  ["@mobile 375", { viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true }],
+  ["@mobile 390", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+  ["@mobile @iphone Duo cover", { viewport: { width: 466, height: 678 }, isMobile: true, hasTouch: true }],
+  ["@mobile @iphone Duo open", { viewport: { width: 951, height: 669 }, isMobile: true, hasTouch: true }],
+  ["@mobile @android 412", devices["Pixel 7"]],
+  ["@desktop 1280", devices["Desktop Chrome"]],
+]) {
+  test.describe(profile, () => {
+    test.use(options);
+    const routed = profile.includes("Duo cover");
+    const host = routed || profile.includes("1280") || profile.includes("390") ? "ChatGPT" : "Claude";
+    test(`@mcp @embedded ${host} ${routed ? "routed" : "direct"} results open accessible panels without sending context`, { tag: "@lab" }, async ({ page, request }) => {
+      const uri = await connect(page, request, false, host);
+      const app = page.frameLocator("iframe");
+      const panel = app.getByRole("main");
+      for (const [name, id, label, action, args = {}] of [...calls, ...workflows.map(t=>[t.mcpToolName,t.id,t.name,t.pick])]) {
+        await test.step(name, async () => {
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
+          if (routed) {
+            await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+              jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
+            }, "*"), invocation);
+            await expect(panel).toHaveAttribute("data-panel", id);
+          }
+          const result = await rpc(request, "tools/call", invocation);
+          expect(result._meta.ui.resourceUri).toBe(uri);
+          expect(result.structuredContent.tab).toBe(id);
+          await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+            jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+          }, "*"), result);
+
+          await expect(app.getByRole("button", { name: "Switch tool. " + label + " is open." })).toBeVisible();
+          await expect(app.locator("#intro h1")).toHaveAccessibleName(label);
+          const icon = app.locator("#toolSwitchIcon img");
+          await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/flat/" + id + ".svg");
+          if (["voice", "transcribe", "clean-audio"].includes(id)) {
+            // Compact audio headers hide the lazy image. The switch must still work.
+            await expect(app.locator("#toolSwitchIcon")).toBeHidden();
+            await app.locator("#toolSwitch").click({ trial: true });
+          } else {
+            await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
+          }
+          await expect(panel).toHaveCount(1);
+          await expect(panel).toHaveAttribute("data-panel", id);
+          const control = id === "voice" ? panel.locator("#v-playBtn") : panel.getByRole("button", { name: action });
+          await expect(control).toBeVisible();
+          await expect(control).toBeEnabled();
+          await control.click({ trial: true });
+          if (id === "voice") {
+            await expect(panel.locator("#v-reader")).toHaveText(args.text);
+            await panel.locator(".voices summary").click();
+            await expect(panel.getByRole("radio", { name: /^Nova,/ })).toBeChecked();
+          } else if (args.text) {
+            await expect(panel.getByRole("textbox")).toHaveValue(args.text);
+          }
+
+          // The app clips overflow, so inspect the case and active panel too.
+          await expect.poll(() => panel.evaluate(main => {
+            const elements = [document.documentElement, main.closest("#app"), main];
+            return { width: innerWidth, overflow: elements.filter(el => el.scrollWidth > el.clientWidth + 1)
+              .map(el => [el.id || el.tagName, el.scrollWidth, el.clientWidth]) };
+          })).toEqual({ width: options.viewport.width, overflow: [] });
+          expect(await page.evaluate(() => window.methods.filter(method =>
+            method === "ui/update-model-context" || method === "ui/message"))).toEqual([]);
+        });
+      }
+    });
+  });
+}
+
+// Replay one permutation on each host so differences can be compared directly.
+function connectorRoute(seed) {
+  let state = seed;
+  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+  for (let i = route.length - 1; i > 0; i--) {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    const j = Math.floor(state / 2 ** 32 * (i + 1));
+    [route[i], route[j]] = [route[j], route[i]];
+  }
+  return route.map((id, index) => ({
+    id, inputFirst: (index + seed) % 2 === 0, duplicate: (index + seed) % 5 === 0,
+    resize: (index + seed) % 7 === 0,
+  }));
+}
+
+for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
+  for (const width of [390, 1280]) test.describe(`simulated ${host} ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: width === 390, isMobile: width === 390 });
+    test("@mcp @connectors @connector-fuzz opens every live tool without side effects", async ({ page, request }, info) => {
+      const seed = Number(process.env.QA_SEED ?? 825);
+      if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("QA_SEED must be a uint32");
+      const route = connectorRoute(seed);
+      await info.attach("route.json", { contentType: "application/json", body: JSON.stringify({ seed, host, width, route }) });
+      const uri = await connect(page, request, false, host);
+      const panel = page.frameLocator("iframe").getByRole("main");
+      for (const [index, { id, inputFirst, duplicate, resize }] of route.entries()) await test.step(`seed ${seed} step ${index} open ${id}`, async () => {
+        const invocation = { name: "open_tool", arguments: { tool_id: id } };
+        const notify = (event, params) => page.evaluate(({ event, params }) =>
+          document.querySelector("iframe").contentWindow.postMessage({
+            jsonrpc: "2.0", method: "ui/notifications/" + event, params,
+          }, "*"), { event, params });
+        if (inputFirst) await notify("tool-input", invocation);
+        if (resize) await page.setViewportSize({ width: width === 390 ? 320 : 951, height: 667 });
+        const result = await rpc(request, "tools/call", invocation, { "User-Agent": host + "-local-QA" });
+        expect(result.structuredContent.tab).toBe(id);
+        expect(result._meta.ui.resourceUri).toBe(uri);
+        await notify("tool-result", result);
+        if (duplicate) await notify("tool-result", result);
+        await expect(panel).toHaveAttribute("data-panel", id);
+        await expect(panel).toBeVisible();
+        await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        if (resize) await page.setViewportSize({ width, height: 844 });
+        expect(await page.evaluate(() => window.methods.filter(m =>
+          ["ui/update-model-context", "ui/message", "ui/download-file", "ui/open-link"].includes(m)))).toEqual([]);
+      });
+    });
+  });
+}
+
+// Real inference inside the MCP resource, separately from the quick routing matrix.
+for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
+  test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
+    await connect(page, request, true);
+    const events = await capture(page);
+    const frame = page.frameLocator("iframe");
+    await openVoiceLibrary(frame);
+    await frame.getByText("Device & privacy").click();
+    await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+    const result = await rpc(request, "tools/call", { name, arguments: args });
+    const call = crypto.randomUUID();
+    result._meta["tooldrawer/call"] = call;
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const app = page.frameLocator("iframe");
+    const panel = app.getByRole("main");
+    const click = name => panel.getByRole("button", { name, exact: true }).click();
+    await expect(panel).toHaveAttribute("data-panel", id);
+    if(workflows.some(t=>t.id===id)){
+      const ready=async()=>{
+        await expect(panel.locator("progress")).toBeHidden({timeout:150000});
+        await expect(panel.locator(".readout")).toHaveText("");
+      };
+      await click("Try a sample");
+      await ready();
+      if(id==="find-source"||id==="find-screenshot"){
+        await panel.locator(".wf-input").fill(id==="find-source"?"delivery":"lemon");
+        await click("Search");
+        await panel.getByRole("checkbox").first().check();
+      }
+      if(id==="fill-forms")await panel.locator(".wf-input").fill("Cedar");
+      if(id==="support-ticket")await click("Build report");
+      if(["private-copy","support-ticket","blur-faces","fill-forms"].includes(id))
+        await panel.getByRole("checkbox").last().check();
+      if(id==="handwriting")await click("Read line");
+      if(id==="listening-queue"){
+        await click("Set up chapters");await click("Make audiobook");
+      }
+      if(id==="bleep"||id==="edit-audio"){
+        await panel.locator(".wf-words button").first().click();
+        await click("Preview edit");
+      }
+      if(id==="find-sound"||id==="clip-proof")await panel.locator(".wf-list button").first().click();
+      await ready();
+      const label={
+        "searchable-pdf":"Save PDF","fill-forms":"Save filled forms",
+        "blur-faces":"Save PNG","product-photos":"Save PNG","missing-receipts":"Save exceptions",
+        "clean-contacts":"Save CSV","translate-subtitles":"Save SRT",
+        "clip-proof":"Save WAV","listening-queue":"Save WAV","find-sound":"Save WAV",bleep:"Save WAV","edit-audio":"Save WAV",
+      }[id]||"Save TXT";
+      await panel.getByRole("button",{name:label,exact:true}).first().click();
+    } else if (id === "transcribe") {
+      const picker = page.waitForEvent("filechooser");
+      await panel.locator("#tx-pickBtn").click();
+      await (await picker).setFiles("public/examples/story.mp4");
+      await expect(panel.locator("#tx-output")).toContainText(/red kite flew across the sky\b.*hear the ocean\b/is, { timeout: 120_000 });
+      await panel.locator("#tx-play").click();
+      await expect.poll(() => events.some(e => e.event === "audio_control" && e.action === "play")).toBe(true);
+      await panel.locator("#tx-play").click();
+      await panel.locator("#tx-edit").click();
+      const original = await panel.locator("#tx-editor").inputValue();
+      await panel.locator("#tx-editor").fill("Discard synthetic-cedar");
+      await panel.locator("#tx-edit-cancel").click();
+      await panel.locator("#tx-edit").click();
+      await expect(panel.locator("#tx-editor")).toHaveValue(original);
+      await panel.locator("#tx-editor").fill(original + " Reviewed.");
+      await panel.locator("#tx-edit").click();
+      await expect.poll(() => events.filter(e => e.event === "control" &&
+        ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
+        .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
+      expect(JSON.stringify(events)).not.toContain("synthetic-cedar");
+      await panel.locator("#tx-txtBtn").click();
+    } else {
+      const ready = async () => {
+        await expect(panel.locator("progress")).toBeHidden({ timeout: 120_000 });
+        await expect(panel.locator(".readout")).toHaveText("");
+      };
+      await click(id === "cluster" ? "Continue" : id === "redact" ? "Review text" : id === "audiobook" ? "Set up chapters" : "Try a sample");
+      await ready();
+      if (id === "audiobook") {
+        await click("Make audiobook");
+        await ready();
+      }
+      if (id === "caption") await panel.locator(".cue").first().fill("An edited line.");
+      if (id === "spreadsheet") {
+        await expect(panel.getByText(/Source includes filenames/)).toBeVisible();
+        const cells = panel.locator("tr").last().locator("input");
+        await cells.first().clear();
+        await cells.last().fill("43.21");
+      }
+      if (id === "erase") await panel.locator(".brush").click();
+      if (id === "grab") { await panel.locator(".visual-touch").click(); await ready(); }
+      const analyze = { whiteboard: "Straighten", cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
+      if (analyze[id]) {
+        await click(analyze[id]);
+        await ready();
+      }
+      const save = {
+        grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
+        cluster: "Save TXT", upscale: "Save PNG",
+        trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
+        compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
+        "clean-audio": "Save clean WAV", clip: "Save clip WAV", caption: "Save SRT",
+        cutout: "Save transparent PNG", spreadsheet: "Save CSV", extract: "Save TXT",
+        redact: "Save TXT", audiobook: "Save WAV",
+      };
+      if (id === "clip") {
+        await click(save[id]);
+        await app.getByRole("dialog").getByText("Close").click();
+        await panel.getByLabel("Start in seconds").fill("0.5");
+        await panel.getByLabel("End in seconds").fill("1.75");
+        await expect(panel.locator('.quotes [aria-pressed="true"]')).toHaveCount(0);
+      }
+      await click(save[id]);
+    }
+    expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
+    await app.getByRole("button", { name: "Save via chat app" }).click();
+    await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+    await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
+    for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
+    const start = events.find(e => e.event === "run_started" && e.tool === id);
+    expect(start?.call_id).toBe(call);
+    if (id === "transcribe" || id === "clean-audio") {
+      const action = id === "transcribe" ? "play" : "save_clean";
+      const control = events.find(e => e.event === "audio_control" && e.action === action);
+      expect(control).toMatchObject({ tool: id, run: start.run, workflow: start.workflow });
+      expect(control).not.toHaveProperty("call_id");
+    }
+    if (id !== "transcribe") expect(events.some(e => e.tool === id && e.event === "quality"), id).toBe(true);
+    expect(events.some(e => e.event === "run_finished" && e.run === start.run)).toBe(true);
+    expect(events.find(e => e.action === "host_confirmed")?.workflow).toBe(start.workflow);
+    const file = await page.evaluate(() => window.saves[0]);
+    expect(await page.evaluate(() => window.downloads[0].map(item => item.type))).toEqual(["resource"]);
+    if (file.text) expect(file).not.toHaveProperty("blob");
+    if (id === "clip") {
+      const expected = await panel.locator("audio").evaluate(async audio => {
+        const source = await (await fetch(audio.src)).arrayBuffer();
+        const rate = new DataView(source).getUint32(28, true);
+        const pcm = source.slice(44 + rate * 0.5, 44 + rate * 1.75);
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pcm)));
+      });
+      const pcm = Buffer.from(file.blob, "base64").subarray(44);
+      expect(createHash("sha256").update(pcm).digest()).toEqual(Buffer.from(expected));
+    }
+    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
+    if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
+    else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
+    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
+      const bytes = Buffer.from(file.blob, "base64");
+      expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
+      expect(bytes.length).toBeGreaterThan(1000);
+    } else if (id === "cutout" || id === "grab") {
+      const { clear, solid } = await page.evaluate(async () => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + window.saves[0].blob;
+        await img.decode();
+        const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+        let clear = 0, solid = 0;
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (!pixels[i]) clear++;
+          if (pixels[i] >= 240) solid++;
+        }
+        return { clear, solid };
+      });
+      expect(clear).toBeGreaterThan(1000);
+      expect(solid).toBeGreaterThan(1000);
+    } else expect(file.text.trim().length).toBeGreaterThan(5);
+    if (id === "cluster") expect(file.text).toContain("Book a flight to Rome\nReserve a hotel in Rome");
+    if (id === "upscale") expect(Buffer.from(file.blob, "base64").readUInt32BE(16)).toBe(768);
+    if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
+    if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
+    if (id === "handwriting") expect(file.text.trim()).toBe("Bread and butter");
+    if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b.*Reviewed\./is);
+    expect(await page.evaluate(() => window.sent.length)).toBe(0);
+    if(workflows.some(t=>t.id===id)&&file.uri.endsWith(".txt")){
+      const area=panel.locator(".wf-report .paper");
+      const approved=await area.inputValue();
+      if(id==="private-copy"||id==="support-ticket"){
+        await area.fill(approved+" (reviewed)");
+        await expect(panel.getByRole("button",{name:"Send to chat"})).toBeDisabled();
+        await panel.getByRole("checkbox").last().check();
+      }
+      await click("Send to chat");
+      await expect.poll(()=>page.evaluate(()=>window.sent.length)).toBe(1);
+      const shared=await page.evaluate(()=>window.sent[0].structuredContent);
+      expect(shared).toEqual({text:await area.inputValue()});
+      if(id==="private-copy"||id==="support-ticket")expect(shared.text).not.toMatch(/@example\.com/);
+    }
+    if (["transcribe", "redact", "caption", "spreadsheet", "extract", "fit-thread", "client-check", "compare", "cluster"].includes(id)) {
+      if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
+      await click("Send to chat");
+      await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
+      const [sent] = await page.evaluate(() => window.sent);
+      expect(sent).not.toHaveProperty("content");
+      const text = JSON.stringify(sent.structuredContent);
+      if (id === "transcribe") {
+        expect(sent.structuredContent.transcript).toBe(file.text.trim());
+        for (const tool of ["voice", "transcribe"]) {
+          await app.locator("#toolSwitch").click();
+          await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
+        }
+        await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
+        await page.evaluate(() => window.confirmSend());
+        await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+        expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      }
+      if (["fit-thread", "client-check", "compare", "cluster"].includes(id))
+        expect(sent.structuredContent.text).toBe(file.text);
+      if (id === "redact") {
+        expect(text).not.toContain("alex@example.org");
+        expect(file.text).not.toContain("alex@example.org");
+      }
+      if (id === "caption") {
+        expect(text).toContain("An edited line.");
+        expect(sent.structuredContent).toEqual({ text: file.text });
+      }
+      if (id === "spreadsheet") expect(sent.structuredContent).toEqual({ csv: file.text.slice(1) });
+    }
+  });
+}
+
+for (const host of ["Claude", "ChatGPT"]) {
+  test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: "@lab" }, async ({ page, request }) => {
+    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+    // ChatGPT may send the only panel selection before MCP initialization completes.
+    const uri = await connect(page, request, true, host, host === "ChatGPT" ? result.structuredContent : null);
+    expect(uri).toBe(result._meta.ui.resourceUri);
+    if (host === "Claude") {
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+      }, "*"), result);
+    }
+    const panel = page.frameLocator("iframe").getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", "transcribe");
+    await panel.locator("#tx-sampleBtn").click();
+    const output = panel.locator("#tx-output");
+    await expect(output).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+    await panel.locator("#tx-copyBtn").click();
+    await expect.poll(() => panel.evaluate(() => window.copied)).toBe(await output.innerText());
+    expect(await page.evaluate(() => window.sent)).toEqual([]);
+  });
+}
+
+// Grok Bot also blocks WebAssembly, but runs Moonshine in plain JavaScript (below).
+test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
+  const host = "Restricted";
+  await connect(page, request, false, host, null, "script-src 'unsafe-inline' blob: https:");
+  const frame = page.frameLocator("iframe");
+  await frame.locator("body").evaluate(() => {
+    window.intake = [];
+    navigator.mediaDevices.getUserMedia = () => { window.intake.push("mic"); throw Error("unexpected mic"); };
+    document.addEventListener("click", e => {
+      if (e.target.type === "file") { e.preventDefault(); window.intake.push("picker"); }
+    }, true);
+  });
+  const requests = [];
+  page.on("request", req => {
+    if (/jfk\.wav|moonshine|transformers|models\.tooldrawer/i.test(req.url())) requests.push(req.url());
+  });
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = frame.getByRole("main");
+  await expect(panel).toHaveAttribute("data-panel", "transcribe");
+  for (const selector of ["#tx-sampleBtn", "#tx-recBtn", "#tx-pickBtn"]) {
+    await panel.locator(selector).click();
+    const error = panel.locator("#tx-err");
+    await expect(error).toContainText("This chat blocks local transcription");
+    await expect(error.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/transcribe");
+  }
+  expect(await panel.evaluate(() => window.intake)).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// Grok Bot cards cannot compile WebAssembly. Transcribe runs the same pinned
+// Moonshine model in plain JavaScript: a blob worker on desktop, the card
+// itself on iPhone. Real weights from the mirror; transcripts are checked.
+const JFK = "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.";
+async function openGrokTranscribe(page, request, iphone, allow) {
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app";
+  const scripts = [], calls = [];
+  // This host's policy disallows the local model-cache redirect.
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
+  await page.context().route("https://tooldrawer.app/moonshine-local-*.js", async route => {
+    scripts.push(route.request().resourceType());
+    const response = await request.get(new URL(route.request().url()).pathname);
+    expect(response.headers()["access-control-allow-origin"]).toBe("*");
+    await route.fulfill({ response });
+  });
+  page.context().on("request", req => calls.push(req.url()));
+  await connect(page, request, true, "Grok Bot", null, iphone
+    ? `script-src 'unsafe-inline' ${domains}; connect-src ${domains}; worker-src 'none'; media-src data: blob:; frame-src 'none'`
+    : `default-src 'none'; script-src 'self' 'unsafe-inline' ${domains}; style-src 'self' 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src 'self' data: ${domains}; font-src 'self' ${domains}; media-src 'self' data: blob: ${domains}; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'`, true,
+    undefined, undefined, allow);
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(() => { try { new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)); return true; } catch { return false; } })).toBe(false);
+  return { panel, scripts, calls };
+}
+
+test("@mcp @transcribe @connectors Grok Bot transcribes the sample and a chosen file in plain JavaScript", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, scripts, calls } = await openGrokTranscribe(page, request, false);
+  await panel.evaluate(main => {
+    const label = main.querySelector("#tx-progLabel");
+    window.labels = [];
+    new MutationObserver(() => window.labels.push(label.textContent)).observe(label, { childList: true, characterData: true, subtree: true });
+  });
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toHaveText(JFK, { timeout: 240_000 });
+  const progress = await panel.evaluate(() => window.labels);
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+  // A blob worker from this opaque card has no Web Crypto: native SRI, no byte counts.
+  expect(progress, progress.join(" | ")).toContain("Loading speech model…");
+  // A blob worker on desktop: the pinned script is fetched, not inserted.
+  expect(scripts).toEqual(["fetch"]);
+  expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
+  expect(calls.filter(url => url.startsWith("https://models.tooldrawer.app/")).length).toBe(3);
+
+  // Choose audio: a short street recording from the site's examples.
+  await panel.locator("#tx-file").setInputFiles("public/examples/street.m4a");
+  await expect(panel.locator("#tx-output")).toHaveText(/a red kite flew across the sky\. I could hear the ocean\./i, { timeout: 60_000 });
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(scripts).toEqual(["fetch"]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// Whether the real card allows the microphone is not known here. Where it
+// does, a take is transcribed in plain JavaScript; where the card's policy
+// denies it, Record says so with a fixed code and Choose audio still works.
+// Chrome's fake microphone cannot reach this opaque card, so the "microphone"
+// plays the sample into the recorder.
+test("@mcp @transcribe @connectors @mic Grok Bot records and transcribes in plain JavaScript", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, scripts } = await openGrokTranscribe(page, request, false, "microphone *");
+  await panel.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      await context.resume();
+      const response = await fetch("https://tooldrawer.app/examples/jfk.wav");
+      const source = context.createBufferSource();
+      source.buffer = await context.decodeAudioData(await response.arrayBuffer());
+      const out = context.createMediaStreamDestination();
+      source.connect(out);
+      source.start();
+      return out.stream;
+    };
+  });
+  const record = panel.locator("#tx-recBtn");
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording", { timeout: 15_000 });
+  await page.waitForTimeout(12_000);
+  await record.click();
+  await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 120_000 });
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+  expect(scripts).toEqual(["fetch"]);
+});
+
+test("@mcp @transcribe @connectors @mic Grok Bot without microphone permission explains Record and keeps Choose audio", async ({ page, request, context }) => {
+  await context.grantPermissions(["microphone"]);
+  const { panel, scripts } = await openGrokTranscribe(page, request, false);
+  await panel.locator("#tx-recBtn").click();
+  await expect(panel.locator("#tx-err")).toHaveText("Microphone recording is unavailable in this host. Choose a file instead.");
+  await expect(panel.locator("#tx-recBtn")).toHaveAccessibleName("Start recording");
+  await expect(panel.locator("#tx-pickBtn")).toBeEnabled();
+  await expect(panel.locator("#tx-sampleBtn")).toBeEnabled();
+  expect(scripts).toEqual([]);
+});
+
+test("@mcp @transcribe @connectors Grok Bot iPhone transcribes the sample inside the card without a worker", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+    Object.defineProperty(crypto, "subtle", { value: undefined });
+  });
+  const { panel, scripts, calls } = await openGrokTranscribe(page, request, true);
+  await panel.locator("#tx-sampleBtn").click();
+  // The card stays responsive while the graph runs between yields.
+  let longest = 0;
+  const watch = panel.evaluate(() => new Promise(resolve => {
+    let last = performance.now(), worst = 0;
+    const tick = () => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+      if (document.querySelector("#tx-output")?.textContent) resolve(worst);
+      else setTimeout(tick, 10);
+    };
+    tick();
+  }));
+  await expect(panel.locator("#tx-output")).toHaveText(JFK, { timeout: 240_000 });
+  longest = await watch;
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(scripts).toEqual(["script"]);
+  expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
+  await test.info().attach("longest-main-thread-gap.txt", { body: Math.round(longest) + " ms" });
+});
+
+// Hold the built-in sample so a chat transcription stays in progress.
+async function openHeldTranscribe(page, request, host) {
+  await connect(page, request, true, host);
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route("https://tooldrawer.app/examples/jfk.wav", async route => {
+    await held;
+    await localMedia(route, { examples: true })?.catch(() => {});
+  });
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  return { panel, release };
+}
+
+test("@mcp @transcribe a file dropped during a chat transcription leaves no stale notice on the result", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "ChatGPT");
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await panel.locator("#tx-drop").evaluate(drop => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(64)], "second-memo.wav", { type: "audio/wav" }));
+    drop.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  const error = panel.locator("#tx-err");
+  await expect(error).toHaveText("Finish the current recording or transcription first.");
+  release();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(error).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+});
+
+test("@mcp @transcribe @keyboard Cancel in the chat panel keeps keyboard focus for the next take", async ({ page, request, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.grantPermissions(["microphone"]);
+  const { panel } = await openHeldTranscribe(page, request, "Claude");
+  const record = panel.locator("#tx-recBtn"), cancel = panel.locator("#tx-cancel");
+  await panel.locator("#tx-sampleBtn").focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-status")).toHaveText("Cancelled");
+  await expect(record).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Start recording");
+  await expect(record).toBeFocused();
+});
+
+test("@mcp @transcribe @keyboard Grok Bot arrow keys move the chat panel recording by five seconds", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Grok Bot");
+  release();
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 120_000 });
+  const seek = panel.getByRole("slider", { name: "Recording position" });
+  const audio = panel.locator("#tx-original");
+  await seek.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:05 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeCloseTo(5, 1);
+  await expect(panel.locator("#tx-listen > span")).toHaveText("0:06");
+  await page.keyboard.press("ArrowLeft");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:00 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
+});
+
+test("@mcp @transcribe @mic stopping a chat transcription keeps the recording for Transcribe again", async ({ page, request, context }) => {
+  await context.grantPermissions(["microphone"]);
+  const { panel, release: releaseSample } = await openHeldTranscribe(page, request, "ChatGPT");
+  releaseSample();
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route(/^https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, async route => {
+    await held;
+    await route.fallback().catch(() => {});
+  });
+  // The microphone take is the built-in speech sample.
+  await panel.evaluate(async () => {
+    const take = await (await fetch("https://tooldrawer.app/examples/jfk.wav")).blob();
+    window.MediaRecorder = class {
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => { this.ondataavailable({ data: take }); this.onstop(); });
+      }
+    };
+  });
+  const app = page.frameLocator("iframe");
+  const record = panel.locator("#tx-recBtn"), recovery = panel.locator("#tx-recovery");
+  const loading = () => expect(panel.locator("#tx-progLabel")).toHaveText(/Loading speech model|Preparing transcription/, { timeout: 30_000 });
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await record.click();
+  await loading();
+  // A tool switch in the panel stops the work but not the take.
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="voice"]').click();
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="transcribe"]').click();
+  await expect(recovery).toBeVisible();
+  await expect(recovery).toContainText("Recording kept in this tab");
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await loading();
+  await panel.locator("#tx-cancel").click();
+  await expect(recovery).toBeVisible();
+  release();
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(recovery).toBeHidden();
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
+  await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
+  const frame = page.frameLocator("iframe");
+  await frame.locator("body").evaluate(() => {
+    window.picks = 0;
+    document.addEventListener("click", e => {
+      if (e.target.type === "file") { e.preventDefault(); window.picks++; }
+    }, true);
+  });
+  for (const name of ["attention", "charts", "grab", "takes", "whiteboard"]) {
+    const result = await rpc(request, "tools/call", { name, arguments: {} });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const panel = frame.getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", name);
+    for (const selector of [".pick", ".example"]) {
+      await panel.locator(selector).click();
+      await expect(panel.locator(".readout a")).toHaveAttribute("href", "https://tooldrawer.app/" + name);
+    }
+  }
+  expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+async function restrictedVoice(page, request, frames, opaque = false, host = "Restricted") {
+  // The engine's real CSP forbids the QA cache's loopback redirect.
+  // Keep that policy intact and exercise the real verified model host.
+  if (process.env.QA_MODEL_CACHE === "1") {
+    await page.route("https://models.tooldrawer.app/v1/**", route => route.continue());
+  }
+  const text = "The red kite sailed over the dunes.";
+  await connect(page, request, frames, host, null,
+    opaque ? "default-src 'none'; script-src 'unsafe-inline' https://tooldrawer.app; style-src 'unsafe-inline' https://tooldrawer.app; img-src data: blob: https://tooldrawer.app; font-src data:; media-src data: blob: https://tooldrawer.app; connect-src https://tooldrawer.app; frame-src blob: https://tooldrawer.app; object-src 'none'; base-uri 'none'; form-action 'none'" :
+      "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'") +
+      (host === "ChatGPT" ? "; media-src 'self' https://tooldrawer.app" : ""), opaque);
+  await page.route("https://tooldrawer.app/voice-engine*", async route => {
+    const url = new URL(route.request().url());
+    expect(url.search).toBe("");
+    const response = await request.get(url.pathname);
+    expect(response.status()).toBe(200);
+    await route.fulfill({ response });
+  });
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "af_nova" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  await expect(frame.locator("#v-waveBox")).toBeHidden();
+  return frame;
+}
+
+test("@voice @mcp @connectors ChatGPT reports blocked playback and recovers on the same recording", async ({ page, request }) => {
+  await connect(page, request, false, "ChatGPT", null, "media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  await openVoiceLibrary(frame);
+  await frame.getByText("Device & privacy").click();
+  await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+  await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-examples").click();
+  await frame.locator('[data-sample="story"]').click();
+  const play = frame.locator("#v-playBtn");
+  await play.evaluate(() => {
+    window.savedContext = window.AudioContext;
+    window.AudioContext = undefined;
+  });
+  await play.click();
+  const playback = () => events.filter(e => e.event === "playback");
+  await expect.poll(() => playback().map(e => e.action)).toEqual(["blocked"]);
+  expect(playback()[0]).toMatchObject({ tool: "voice", player: "web_audio", client: "openai" });
+  await expect(frame.locator("#v-wave")).toHaveAttribute("aria-valuenow", "0");
+  await play.evaluate(() => { window.AudioContext = window.savedContext; });
+  await play.click();
+  await expect.poll(() => playback().map(e => e.action)).toEqual(["blocked", "started"]);
+  expect(playback()[1].run).toBe(playback()[0].run);
+  expect(events.filter(e => e.event === "run_started")).toHaveLength(1);
+  expect(events.every(validEvent)).toBe(true);
+});
+
+test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, false, "ChatGPT");
+  const events = await capture(page);
+  await openVoiceLibrary(frame);
+  await frame.getByText("Device & privacy").click();
+  expect(events).toEqual([]);
+  await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+  await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
+  const play = frame.locator("#v-playBtn");
+  const position = async () => Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"));
+  await play.evaluate(() => {
+    window.mediaViolations = [];
+    // Capture the actual buffer scheduled on the browser's audio graph, excluding UI sounds.
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer.duration > 1) window.speech = this.buffer;
+      return start.apply(this, args);
+    };
+    document.addEventListener("securitypolicyviolation", e => {
+      if (e.effectiveDirective === "media-src") window.mediaViolations.push(e.blockedURI.split(":")[0]);
+    });
+  });
+  await play.click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+  expect(await play.evaluate(() => window.mediaViolations)).toEqual([]);
+  // The take lasts under three seconds. Pause from inside the card once the
+  // playhead moves, so a slow test runner cannot let the take end first.
+  await play.evaluate(button => new Promise((resolve, reject) => {
+    const wave = document.querySelector("#v-wave");
+    const give = setTimeout(() => reject(Error("Playback never moved")), 10_000);
+    const tick = () => {
+      if (Number(wave.getAttribute("aria-valuenow")) <= .1) return requestAnimationFrame(tick);
+      clearTimeout(give);
+      button.click();
+      resolve();
+    };
+    tick();
+  }));
+  await expect(play).toHaveAccessibleName("Play");
+  const paused = await position();
+  expect(paused).toBeLessThan(Number(await frame.locator("#v-wave").getAttribute("aria-valuemax")) - .2);
+  await play.click();
+  await expect.poll(position).toBeGreaterThan(paused + .1);
+  await expect(play).toHaveAccessibleName("Play");
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause");
+  await expect.poll(position).toBeLessThan(paused + .5);
+  await expect.poll(() => events.some(e => e.action === "replayed")).toBe(true);
+  await frame.locator("#v-speed").click();
+  await expect.poll(() => events.some(e => e.action === "speed" && e.rate_pct === 125)).toBe(true);
+  // Verify time stretching separately, then compare unmodified PCM against WAV at 1x.
+  expect(await play.evaluate(() => window.speech.duration)).toBeCloseTo(
+    Number(await frame.locator("#v-wave").getAttribute("aria-valuemax")) / 1.25, 0);
+  for (let i = 0; i < 3; i++) await frame.locator("#v-speed").click();
+  await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
+  await expect.poll(position).toBeGreaterThan(.1);
+  const wave = frame.locator("#v-wave");
+  await wave.click({ position: { x: (await wave.boundingBox()).width * .6, y: 15 } });
+  await expect.poll(position).toBeGreaterThan(1);
+  await expect.poll(() => events.some(e => e.action === "seek")).toBe(true);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  const bytes = Buffer.from(file.blob, "base64");
+  expect(wav(bytes)).toBeGreaterThan(3);
+  const scheduled = await play.evaluate(async () => {
+    const samples = Int16Array.from(window.speech.getChannelData(0), x => x * 32768);
+    const hash = await crypto.subtle.digest("SHA-256", samples);
+    return { hash: Array.from(new Uint8Array(hash)), rate: window.speech.sampleRate };
+  });
+  expect(scheduled.rate).toBe(bytes.readUInt32LE(24));
+  expect(scheduled.hash).toEqual([...createHash("sha256").update(bytes.subarray(44)).digest()]);
+  await test.info().attach("ChatGPT-Nova.wav", { body: bytes, contentType: "audio/wav" });
+  expect(await play.evaluate(() => window.mediaViolations)).toEqual([]);
+  await expect.poll(() => events.some(e => e.action === "host_confirmed")).toBe(true);
+  const ready = events.filter(e => e.event === "run_finished" && e.action === "ready");
+  expect(ready).toHaveLength(2);
+  expect(ready[1]).toMatchObject({ edited: true, reused: 1 });
+  const controls = events.filter(e => e.event === "playback");
+  expect(controls.filter(e => e.action === "started")).toHaveLength(2);
+  for (const action of ["paused", "resumed", "ended", "replayed", "speed"]) {
+    expect(controls).toContainEqual(expect.objectContaining({action, run:ready[0].run}));
+  }
+  expect(controls).toContainEqual(expect.objectContaining({action:"seek", run:ready[1].run}));
+  for (const { run } of ready) {
+    expect(events).toContainEqual(expect.objectContaining({
+      run, tool: "voice", client: "openai", event: "playback", action: "started", player: "web_audio",
+    }));
+  }
+  expect(events.some(e => e.action === "blocked")).toBe(false);
+  expect(events.every(validEvent)).toBe(true);
+  // A denied clipboard action on a new draft must not refer to the previous result.
+  await frame.locator("#v-reader").click();
+  const editor = frame.locator("#v-editor");
+  await editor.fill("A different bicycle.");
+  await editor.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("denied"); }; });
+  await frame.locator("#v-copyBtn").click();
+  await expect(frame.locator("#v-err")).toContainText("selected text");
+  expect(await editor.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd))).toBe("A different bicycle.");
+  await expect.poll(() => events.some(e => e.action === "copy_failed")).toBe(true);
+  expect(events.find(e => e.action === "copy_failed").run).toBeUndefined();
+  expect(events.every(validEvent)).toBe(true);
+  expect(JSON.stringify(events)).not.toMatch(/bicycle|kite|dunes/i);
+});
+
+for (const [opaque, host] of [[true, "Restricted"], [false, "Restricted"], [false, "Claude"]]) test(
+  (host === "Claude" ? "@connectors simulated Claude " : "") + "@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV " +
+  (opaque ? "in the T3 opaque sandbox" : "with an origin"), async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, opaque, host);
+  if (opaque) expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
+  const play = frame.locator("#v-playBtn");
+  await play.click();
+  await expect.poll(() => play.evaluate(() => {
+    if (!document.querySelector("#v-alternate").hidden) throw Error("Voice frame failed");
+    // Sandboxed frames may not receive Playwright's Audio wrapper. The
+    // slider follows HTMLAudioElement.currentTime only on a completed take.
+    return document.querySelector("#v-stageLabel").textContent === "Follow along" &&
+      Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) > 0.05;
+  }), { timeout: 120_000 }).toBe(true);
+  await expect(frame.locator("iframe")).toHaveCount(1);
+  await expect(frame.locator("#v-waveBox")).toBeVisible();
+  await frame.locator("#v-wavBtn").click();
+  expect(await page.evaluate(() => window.saves)).toHaveLength(0);
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  const bytes = Buffer.from(file.blob, "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Nova-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot plays real Michael " +
+  (article ? "through a short article in one tap" : "in a scripts-only card without a child frame"), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const text = article ? [
+    "The river is open again. For years, the old mill blocked the way upstream.",
+    "Last spring, workers removed the last concrete wall. The first fish returned in June.",
+    "This week, a school group counted more than a hundred fish in one morning. The children plan to return next year.",
+  ].join("\n\n") : "The red kite sailed over the dunes.";
+  const calls = [];
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
+  // This host disallows the local model-cache redirect. Keep its policy intact
+  // and fetch these weights from the permitted origin even in cached QA runs.
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
+  await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    const url = new URL(route.request().url());
+    expect(url.search).toBe("");
+    const response = await request.get(url.pathname);
+    expect(response.headers()["access-control-allow-origin"]).toBe("*");
+    await route.fulfill({ response });
+  });
+  page.context().on("request", req => calls.push(req.url()));
+  await connect(page, request, true, "Grok Bot", null,
+    `default-src 'none'; script-src 'self' 'unsafe-inline' ${domains}; style-src 'self' 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src 'self' data: ${domains}; font-src 'self' ${domains}; media-src 'self' data: ${domains}; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'`, true);
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "am_michael" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  await frame.locator("body").evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function(blob) {
+      if (blob.type === "audio/wav") this.addEventListener("load", () => { window.articleAudio = this.result; });
+      return read.call(this, blob);
+    };
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      if (this.src.startsWith("data:audio/wav") && this.src.length > 1000) window.take = this;
+      return play.call(this);
+    };
+  });
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(() => frame.locator("body").evaluate(() => {
+    const error = document.querySelector("#v-err").textContent;
+    if (error || !document.querySelector("#v-alternate").hidden) throw Error(error || "Unexpected alternate player");
+    return Number(document.querySelector("#v-wave").getAttribute("aria-valuenow"));
+  }), { timeout: 220_000 }).toBeGreaterThan(0.05);
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout: 120_000});
+  const uri = await frame.locator("body").evaluate(() => window.articleAudio || window.take?.src);
+  const bytes = Buffer.from(uri.split(",")[1], "base64");
+  const duration = wav(bytes);
+  expect(duration).toBeGreaterThan(article ? 12 : 1);
+  await test.info().attach(article ? "Michael-article.wav" : "Michael-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  if (article) await expect.poll(async () => Number(await frame.locator("#v-wave").getAttribute("aria-valuenow")),
+    { timeout: 60_000 }).toBeGreaterThan(duration - 0.5);
+  await expect(frame.locator("#v-stageLabel")).toHaveText("Follow along");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(calls.some(url => url.includes("voice-engine") || url.includes(".wasm"))).toBe(false);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+// An opaque card that allows WebAssembly runs Voice in the page: Chrome never
+// starts a module worker from an opaque origin. A WebGPU device that will not
+// start must leave the CPU retry, and a later Play, a working library.
+for (const ahead of [false, true]) test("@voice @mcp @connectors opaque card speaks on the CPU after its WebGPU device fails" +
+  (ahead ? ", rendering ahead of Play" : ""), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.context().addInitScript(() => {
+    // An adapter that passes the capability check and refuses every device.
+    const adapter = { info: { vendor: "apple" }, features: new Set(), limits: {}, isFallbackAdapter: false,
+      requestDevice: () => Promise.reject(new DOMException("Failed to create a device", "OperationError")) };
+    Object.defineProperty(Navigator.prototype, "gpu", { configurable: true,
+      get: () => ({ requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "bgra8unorm" }) });
+  });
+  const runtimes = [];
+  page.context().on("request", req => { if (req.url().includes("/kokoro-js@")) runtimes.push(req.url()); });
+  await connect(page, request, true, "Codex", null, "", true);
+  const frame = page.frameLocator("iframe");
+  expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
+  const text = "The red kite sailed over the dunes.";
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "af_nova" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params }, "*"), result);
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  // Press Play only once the look-ahead has failed on the GPU and started its CPU retry.
+  if (ahead) await expect.poll(() => runtimes.length, { timeout: 120_000 }).toBe(2);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(() => frame.locator("body").evaluate(() => {
+    const error = document.querySelector("#v-err");
+    if (!error.hidden && error.textContent.trim()) throw Error(error.textContent);
+    return Number(document.querySelector("#v-wave").getAttribute("aria-valuenow"));
+  }), { timeout: 240_000 }).toBeGreaterThan(0.05);
+  // The retry imported a separate copy of the library, and only once.
+  expect(runtimes.map(url => new URL(url).search)).toEqual(["", "?session=1"]);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const bytes = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Nova-cpu-retry.wav", { body: bytes, contentType: "audio/wav" });
+});
+
+test("@voice @mcp Links-only host plays inline when the engine takes six seconds to open", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true, "Links only");
+  await page.route("https://tooldrawer.app/voice-engine.html*", async route => {
+    await new Promise(resolve => setTimeout(resolve, 6000));
+    await route.fallback();
+  });
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(async () => {
+    if (await frame.locator("#v-alternate").isVisible()) throw Error("Player timed out");
+    return Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"));
+  }, { timeout: 120_000 }).toBeGreaterThan(0.05);
+  await expect(frame.locator("#v-stageLabel")).toHaveText("Follow along");
+  expect(await page.evaluate(() => window.opened)).toEqual([]);
+});
+
+test("@e2e @voice @mcp simulated Links-only host recovers when the speech frame never answers", async ({ page, request }) => {
+  const text = "The red kite sailed over the dunes.";
+  const voice = "am_michael";
+  await connect(page, request, true, "Links only", null,
+    "script-src 'unsafe-inline' https:; frame-src https://tooldrawer.app", true);
+  await page.route("https://tooldrawer.app/voice-engine.html*", route => route.abort());
+  const events = await capture(page);
+  const panel = page.frameLocator("iframe");
+  await openVoiceLibrary(panel);
+  await panel.getByText("Device & privacy").click();
+  await panel.getByRole("checkbox", { name: /Share tool use/ }).check();
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
+  await frame.locator("#v-playBtn").click();
+  const alt = frame.locator("#v-alternate");
+  await expect(alt.locator(".reason")).toContainText("Audio took too long to start.", { timeout: 16000 });
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  expect(await page.evaluate(() => window.opened)).toEqual([]);
+  await alt.getByRole("button", { name: "Open with draft in browser" }).click();
+  const expected = new URL(result.structuredContent.webUrl);
+  const target = "https://tooldrawer.app" + expected.pathname + expected.search + expected.hash;
+  await expect.poll(() => page.evaluate(() => window.opened)).toEqual([target]);
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("Private edit");
+  await frame.locator("#v-editor").press("Escape");
+  await expect(alt.getByRole("button", { name: "Open with draft in browser" })).toBeHidden();
+  await alt.locator("a").click();
+  await expect.poll(() => page.evaluate(() => window.opened)).toEqual([
+    target, "https://tooldrawer.app/voice?voice=am_michael",
+  ]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+
+  await alt.locator(".retry").click();
+  await expect.poll(() => events.filter(e => e.event === "control" && e.surface === "panel").map(e => e.action))
+    .toEqual(expect.arrayContaining(["voice.device_open_draft", "voice.retry"]));
+  expect(JSON.stringify(events)).not.toContain("Private edit");
+
+  // Exercise the actual standalone player with the URL the host received.
+  const [first] = await page.evaluate(() => window.opened);
+  const link = new URL(first);
+  const site = await page.context().newPage();
+  await site.addInitScript(() => localStorage.setItem("tooldrawer:voice-model", "small"));
+  await site.goto(link.pathname + link.search + link.hash);
+  await expect(site.locator("#v-reader")).toHaveText(text);
+  await expect(site.locator("#v-voiceMeta")).toContainText("Michael");
+  await expect(site).toHaveURL("/voice?voice=am_michael");
+  await site.locator("#v-playBtn").click();
+  await expect.poll(() => site.locator("#v-wave").getAttribute("aria-valuenow").then(Number),
+    { timeout: 120_000 }).toBeGreaterThan(0.05);
+  expect(wav(await download(site, site.locator("#v-wavBtn"), /am_michael\.wav$/))).toBeGreaterThan(1);
+  await site.close();
+});
+
+test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit device preview", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false);
+  await frame.locator("body").evaluate(() => {
+    const synth = new EventTarget();
+    window.spoken = [];
+    synth.getVoices = () => [{ localService: false, name: "Online", lang: "en-US" }];
+    synth.speak = say => window.spoken.push([say.voice.name, say.text]);
+    synth.cancel = () => window.spoken.push("cancel");
+    Object.defineProperty(window, "speechSynthesis", { value: synth });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } } });
+  });
+  await frame.locator("#v-playBtn").click();
+  const alternate = frame.locator("#v-alternate");
+  await expect(alternate).toBeVisible();
+  await expect(alternate.getByRole("status")).toContainText("won’t let Text to Speech open");
+  await expect(alternate.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  await expect(alternate.locator(".preview")).toBeHidden();
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  await alternate.evaluate(() => {
+    speechSynthesis.getVoices = () => [{ localService: true, name: "Local", lang: "en-US" }];
+    speechSynthesis.dispatchEvent(new Event("voiceschanged"));
+  });
+  expect(await alternate.evaluate(() => window.spoken)).toEqual([]);
+  await alternate.getByText("Listen with Local", { exact: false }).click();
+  await frame.locator("#v-reader").click();
+  expect(await alternate.evaluate(() => window.spoken)).toEqual([["Local", "The red kite sailed over the dunes."], "cancel"]);
+  await frame.locator("#v-editor").fill("Private edit");
+  await frame.locator("#v-editor").press("Escape");
+  await alternate.locator(".retry").click();
+  await expect(alternate).toBeVisible();
+  await expect(frame.locator("#v-reader")).toHaveText("Private edit");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@voice @mcp restricted Voice starts a real system voice when available", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false);
+  await frame.locator("#v-playBtn").click();
+  const alternate = frame.locator("#v-alternate");
+  await expect(alternate).toBeVisible();
+  const available = await alternate.evaluate(async () => {
+    if (!window.speechSynthesis) return false;
+    const list = () => speechSynthesis.getVoices().some(v => /^en([-_]|$)/i.test(v.lang) && v.localService);
+    if (!list()) await new Promise(resolve => setTimeout(resolve, 500));
+    if (!list()) return false;
+    const speak = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = say => {
+      say.addEventListener("start", () => window.started = say.voice.localService && say.text);
+      say.addEventListener("error", e => window.failed = e.error);
+      speak(say);
+    };
+    return true;
+  });
+  test.skip(!available, "No device English voice on this system");
+  await alternate.locator(".preview").click();
+  await expect.poll(() => alternate.evaluate(() => window.started || window.failed))
+    .toBe("The red kite sailed over the dunes.");
+  await expect(alternate.locator(".preview")).toHaveText(/Listen with/);
+});
+
+test("@voice @mcp restricted Voice sends no input to an unverified opaque frame", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true);
+  await page.route("https://tooldrawer.app/voice-engine.html*", route => route.fulfill({
+    contentType: "text/html",
+    body: `<script>
+      onmessage = event => {
+        const [port] = event.ports;
+        port.onmessage = () => top.postMessage("unexpected-voice-input", "*");
+        port.postMessage({ started: true, proof: "wrong" });
+      };
+    </script>`,
+  }));
+  await page.evaluate(() => {
+    window.unexpectedInput = false;
+    addEventListener("message", e => { if (e.data === "unexpected-voice-input") window.unexpectedInput = true; });
+  });
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-alternate .reason")).toContainText("couldn’t verify");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(await page.evaluate(() => window.unexpectedInput)).toBe(false);
+});
+
+for (const host of ["Claude", "ChatGPT"]) {
+  test(`@youtube @mcp @connectors simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
+    const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
+    const result = await rpc(request, "tools/call", { name: "youtube_transcript", arguments: args });
+    expect(result.structuredContent.webUrl).toContain("/youtube#youtube=abcDE123_-4");
+    expect(JSON.stringify(result)).not.toContain("private");
+    await connect(page, request, false, host);
+    let hits = 0;
+    await page.route("https://tooldrawer.app/api/youtube/abcDE123_-4", route => {
+      hits++;
+      if (hits > 1) return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" },
+        json: { error: "lookup_blocked" } });
+      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
+        json: { title: "Field notes", language: "en", cues: [{ ms: 2900, text: "Lemon trees." }] } });
+    });
+    const notify = (method, params) => page.evaluate(([method, params]) =>
+      document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"),
+      ["ui/notifications/tool-" + method, params]);
+    if (host === "Claude") await notify("input", { arguments: args });
+    await notify("result", result);
+    const panel = page.frameLocator("iframe");
+    const video = "https://www.youtube.com/watch?v=abcDE123_-4";
+    await expect(panel.locator("#yt-url")).toHaveValue(video);
+    await expect(panel.locator("#yt-share")).toHaveCount(0);
+    await expect(panel.getByText("Transcribe tab audio in desktop Chrome or Edge"))
+      .toHaveAttribute("href", "https://tooldrawer.app/youtube#youtube=abcDE123_-4");
+    expect(hits).toBe(0);
+    await panel.locator("#yt-submit").click();
+    await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
+    expect(hits).toBe(1);
+    expect(await page.evaluate(() => window.sent)).toEqual([]);
+    await panel.locator("#tx-sendBtn").click();
+    await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
+      .toMatchObject({ tool: "youtube_transcript", video, transcript: "[00:02] Lemon trees." });
+    await panel.locator("#yt-submit").click();
+    await expect(panel.locator("#yt-issue")).toContainText("blocked");
+    await panel.locator("#yt-paste").fill("0:04\nA second passage.");
+    await panel.locator("#yt-use").click();
+    await expect(panel.locator(".yt-list")).toHaveText("00:04A second passage.");
+    expect(await page.evaluate(() => window.sent.length)).toBe(1);
+    await panel.locator("#tx-sendBtn").click();
+    await expect.poll(() => page.evaluate(() => window.sent[1]?.structuredContent))
+      .toMatchObject({ video, transcript: "[00:04] A second passage." });
+    expect(hits).toBe(2);
+  });
+}
+
+test("@voice @mcp edited narration replaces the original speech in the host WAV", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true);
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+
+  const revision = "The yellow school bus stopped at the park.";
+  await frame.locator("#v-reader").click();
+  const editor = frame.locator("#v-editor");
+  await editor.fill(revision);
+  await editor.press("Escape");
+  await expect(frame.locator("#v-reader")).toHaveText(revision);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const buffer = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
+  expect(wav(buffer)).toBeGreaterThan(1);
+  await test.info().attach("revised.wav", { body: buffer, contentType: "audio/wav" });
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+
+  // Listen to the actual host export with the standalone local speech model.
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name: "revised.wav", mimeType: "audio/wav", buffer });
+  const output = page.locator("#tx-output");
+  await expect(output).toContainText(/\byellow school bus\b.*\bpark\b/is, { timeout: 120_000 });
+  await expect(output).not.toContainText(/\b(kite|dunes)\b/i);
+});
+
+test("@voice @mcp a built-in story plays and exports without loading the speech frame", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false, true);
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-examples").click();
+  await frame.locator('[data-sample="story"]').click();
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("bm_george.wav");
+  expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(10);
+});
+
+// The bundled radio script plays from recorded clips, so these runs need no model download.
+const radio = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+// Simulated hosts only. Run the real Worker in process and keep its MCP replies
+// and vendor-bound rows in memory, so nothing reaches PostHog or a collector.
+async function memoryWorker() {
+  const {default:worker} = await import("../../src/worker/index.js");
+  const { randomUUID } = await import("node:crypto");
+  const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
+    MCP_SESSION_KEY:"ab".repeat(32), POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
+    PANEL_ORIGINS:"https://tooldrawer-app.web-sandbox.oaiusercontent.com"};
+  const rows = [], errors = [];
+  env.SENTRY_DSN = "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1";
+  async function post(path,body,headers={}) {
+    const jobs = [], previous = globalThis.fetch;
+    try {
+      globalThis.fetch = async (url,opts) => {
+        if (url === "https://o1.ingest.sentry.io/api/1/envelope/") {
+          errors.push(JSON.parse(opts.body.split("\n")[2]));
+          return new Response();
+        }
+        if (url !== "https://us.i.posthog.com/batch/") throw Error("Unexpected sink");
+        for (const event of JSON.parse(opts.body).batch) rows.push({...event,
+          distinct_id:event.properties.distinct_id, timestamp:new Date().toISOString()});
+        return new Response();
+      };
+      const res = await worker.fetch(new Request("https://tooldrawer.app"+path,{
+        method:"POST",headers:{"content-type":"application/json",origin:env.PANEL_ORIGINS,"user-agent":"OpenAI",...headers},
+        body:JSON.stringify(body)}),env,{waitUntil:task=>jobs.push(task)});
+      await Promise.all(jobs);
+      return res;
+    } finally { globalThis.fetch = previous; }
+  }
+  return {
+    rows, errors, post,
+    // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
+    async offer(text, headers) {
+      const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
+        params:{name:"read_aloud",arguments:{voice:"af_nova",text}}},headers);
+      return (await response.json()).result;
+    },
+    // Forward the captured panel reports through the collector in browser-sized batches,
+    // each through the endpoint the card used: with its signed ticket when it had one
+    // (basic card diagnostics are refused without it), else the plain report endpoint.
+    async ingest(events) {
+      for (let i=0;i<events.length;) {
+        const ticket = ticketOf.get(events[i]);
+        const batch = [];
+        while (i<events.length && batch.length<4 && ticketOf.get(events[i])===ticket) batch.push(events[i++]);
+        const accepted = ticket
+          ? await post("/api/panel-events",{ticket,events:batch},{"content-type":"text/plain"})
+          : await post("/api/events",batch);
+        expect(accepted.status).toBe(202);
+        expect(Number(accepted.headers.get("x-accepted-events"))).toBe(batch.length);
+      }
+    },
+  };
+}
+
+test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and context join in the agent report", async ({page,request}) => {
+  // This is a simulated host. Route the real server and panel payloads into memory only.
+  const {report} = await import("../../scripts/agent-report.mjs");
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  await openVoiceLibrary(frame);
+  await frame.getByText("Device & privacy").click();
+  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  const result = await offer(radio);
+  expect(result._meta["tooldrawer/call"]).toBeTruthy();
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="started")).toBe(true);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-sendBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
+  expect(wav(Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64"))).toBeGreaterThan(1);
+  await ingest(events);
+  expect(rows).toHaveLength(events.length+1);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+  const summary = report(rows);
+  expect(summary.handoffs).toMatchObject({offered:1,result:1,run_started:1,ended:1,exported:1,context:1});
+  expect(summary.chatgpt_voice).toMatchObject({ready:1,started:1,blocked_without_start:0});
+});
+
+async function playAfterConsent(page, request) {
+  // Real order: ChatGPT delivers the result first. The person opts in later, from home.
+  const worker = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const result = await worker.offer(radio);
+  const call = result._meta["tooldrawer/call"];
+  expect(call).toMatch(UUID);
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+
+  await openVoiceLibrary(frame);
+  await frame.getByText("Device & privacy").click();
+  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
+  await expect(consent).not.toBeChecked();
+  expect(events.every(e=>e.basic && !e.call_id)).toBe(true);
+  await consent.check();
+  await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+  return {...worker, frame, events, call};
+}
+
+test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and confirms a fresh retry", async ({page,request}) => {
+  const {frame, events, ingest, rows, errors} = await playAfterConsent(page, request);
+  const dialog = frame.getByRole("dialog");
+  const confirm = dialog.getByRole("button",{name:"Save via chat app"});
+  const saves = () => events.filter(e=>e.event==="export");
+  const submitted = ["requested","dialog_opened","approved","host_requested"];
+  await page.clock.install();
+  await page.evaluate(()=>{ window.stallDownload = true; });
+  await frame.locator("#v-wavBtn").click();
+  await confirm.click();
+  await page.waitForFunction(()=>window.saves.length===1);
+  await page.clock.fastForward(61000);
+  await expect(dialog).toContainText("Check Downloads");
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual([...submitted,"timeout"]);
+  await expect(dialog).toBeVisible();
+  const timeout = saves().at(-1);
+  expect(timeout.run).toBe(events.find(e=>e.event==="run_started").run);
+  await ingest(saves());
+  expect(errors).toMatchObject([{event_id:timeout.id.replaceAll("-",""),message:"panel / voice / export / timeout / none / none"}]);
+  expect(rows.find(r=>r.event==="td_export"&&r.properties.action==="timeout")?.uuid).toBe(timeout.id);
+
+  await dialog.getByRole("button",{name:"Close"}).click();
+  await page.evaluate(()=>{ window.stallDownload = false; });
+  await frame.locator("#v-wavBtn").click();
+  await expect(confirm).toBeVisible();
+  expect(await page.evaluate(()=>window.saves.length)).toBe(1);
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual([...submitted,"timeout",...submitted,"host_confirmed"]);
+  await ingest(saves().slice(submitted.length+1));
+  expect(errors).toHaveLength(1);
+  expect(rows.filter(r=>r.event==="td_export").map(r=>r.properties.action))
+    .toEqual([...submitted,"timeout",...submitted,"host_confirmed"]);
+  expect(JSON.stringify([rows,errors])).not.toMatch(/windowsill|tiny radio|\.wav/i);
+});
+
+test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one Voice run through playback, WAV and send", async ({page,request}) => {
+  const {rows, ingest, frame, events, call} = await playAfterConsent(page, request);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
+  const file = await page.evaluate(()=>window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  expect(wav(Buffer.from(file.blob,"base64"))).toBeGreaterThan(1);
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-sendBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="export"&&e.action==="host_confirmed")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="run_finished")).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+
+  // The panel links its first run to the held call, never as a late host result.
+  const linked = events.filter(e=>e.event==="host"&&e.action==="linked");
+  expect(linked).toEqual([expect.objectContaining({tool:"voice",client:"openai",call_id:call,run:expect.stringMatching(UUID)})]);
+  const {run} = linked[0];
+  expect(events[events.indexOf(linked[0])+1], "linked leaves just ahead of its run")
+    .toMatchObject({event:"run_started",tool:"voice",run,call_id:call});
+
+  await ingest(events);
+  expect(rows).toHaveLength(events.length+1);
+  const props = (event,action) => rows.filter(r=>r.event===event&&(!action||r.properties.action===action)).map(r=>r.properties);
+  expect(props("$mcp_tool_call")).toEqual([expect.objectContaining({
+    $mcp_tool_name:"read_aloud",outcome:"panel_offered",tool:"voice",call_id:call})]);
+  expect(props("td_host","result"), "a result delivered before opt-in is never reported").toEqual([]);
+  expect(props("td_host","linked")).toEqual([expect.objectContaining({tool:"voice",call_id:call,run})]);
+  expect(props("td_run_started")).toEqual([expect.objectContaining({tool:"voice",run,call_id:call})]);
+  expect(props("td_run_finished")).toEqual([expect.objectContaining({action:"ready",run,call_id:call})]);
+  expect(rows.filter(r=>r.properties.call_id===call).map(r=>r.event))
+    .toEqual(["$mcp_tool_call","td_host","td_run_started","td_run_finished"]);
+  expect(props("td_playback","started")).toEqual([expect.objectContaining({run,player:"web_audio"})]);
+  expect(props("td_export","host_confirmed")).toEqual([expect.objectContaining({tool:"voice",run})]);
+  expect(props("td_host","context_sent")).toEqual([expect.objectContaining({tool:"voice",run})]);
+  const {report} = await import("../../scripts/agent-report.mjs");
+  expect(report(rows).handoffs).toMatchObject({offered:1,result:1,linked:1,run_started:1,ended:1,exported:1,context:1});
+  const detailed = new Set(rows.filter(r=>r.event.startsWith("td_") && !r.properties.basic).map(r=>r.distinct_id));
+  expect(detailed.size).toBe(1);
+  for (const r of rows.filter(r=>r.properties.basic)) expect(detailed.has(r.distinct_id)).toBe(false);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+});
+
+for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late consent leaves " +
+  (after ? "a prefill edited before Play unlinked" : "a result refused for an earlier edit unlinked"), async ({page,request}) => {
+  // Either the person edits the accepted script, which spends its call, or edits
+  // first, so the panel keeps their text and never holds the call. Both edits use
+  // a bundled script, so playback needs no model download.
+  const draft = "Quick update before Friday. The launch is still on track, but I need two more days for testing. " +
+    "Can we move the review to Tuesday? Hearing a draft out loud makes the clumsy parts easy to spot.";
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const meta = frame.locator("#v-voiceMeta"), reader = frame.locator("#v-reader");
+  const edit = async () => {
+    await frame.locator("#v-reader").click();
+    await frame.locator("#v-editor").fill(draft);
+    await frame.locator("#v-editor").press("Escape");
+    await expect(reader).toHaveText(draft);
+  };
+  if (!after) await edit();
+  const voice = await meta.textContent();
+  expect(voice).not.toContain("Nova");
+
+  const result = await offer(radio);
+  const call = result._meta["tooldrawer/call"];
+  expect(call).toMatch(UUID);
+  await expect(frame.locator("html")).not.toHaveAttribute("data-theme","dark");
+  await page.evaluate(result => {
+    const notify = (name,params) => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc:"2.0",method:"ui/notifications/"+name,params}, "*");
+    notify("tool-result",result);
+    // Wait for the next notification before asserting what the result changed.
+    notify("host-context-changed",{theme:"dark"});
+  },result);
+  await expect(frame.locator("html")).toHaveAttribute("data-theme","dark");
+  if (after) {
+    await expect(meta).toContainText("Nova");
+    await expect(reader).toHaveText(radio);
+    await edit();
+    await expect(meta).toContainText("Nova");
+  } else {
+    await expect(reader).toHaveText(draft);
+    await expect(meta).toHaveText(voice);
+  }
+
+  await openVoiceLibrary(frame);
+  await frame.getByText("Device & privacy").click();
+  expect(events.every(e=>e.basic && !e.call_id)).toBe(true);
+  await frame.getByRole("checkbox",{name:/Share tool use/}).check();
+  await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
+  await expect(reader).toHaveText(draft);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="run_finished")).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+
+  const starts = events.filter(e=>e.event==="run_started");
+  expect(starts).toHaveLength(1);
+  expect(starts[0].call_id).toBeUndefined();
+  expect(events.filter(e=>e.event==="host"&&["linked","result"].includes(e.action))).toEqual([]);
+  expect(events.filter(e=>e.call_id)).toEqual([]);
+  await ingest(events);
+  expect(rows.filter(r=>r.properties.call_id===call).map(r=>r.event)).toEqual(["$mcp_tool_call"]);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio|Friday|Tuesday/i);
+});
+
+for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light", 320]]) {
+  test(`@voice @mcp @compact-player ${host} edits directly and keeps a visible playhead at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await connect(page, request, false, host);
+    const frame = page.frameLocator("iframe");
+    const reader = frame.locator("#v-reader"), editor = frame.locator("#v-editor");
+    const play = frame.locator("#v-playBtn"), wave = frame.locator("#v-waveBox");
+    const text = "A draft from the conversation.";
+    const offer = await rpc(request, "tools/call", {name:"read_aloud", arguments:{text}});
+    await page.evaluate(({theme,offer}) => {
+      const notify = (name, params) => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc:"2.0",method:"ui/notifications/"+name,params
+      },"*");
+      notify("host-context-changed",{theme});
+      notify("tool-result",offer);
+    },{theme,offer});
+    await expect(reader).toHaveText(text);
+    await expect(frame.locator(".hd .brand")).toBeHidden();
+    await expect(frame.locator("#toolSwitchName")).toHaveText("Text to Speech");
+    await expect(frame.locator("#v-more")).toHaveCount(0);
+    await expect(frame.locator("#v-actions")).toBeHidden();
+    await expect(frame.locator("#voiceModes")).toBeHidden();
+    await expect(frame.locator("#sound")).toBeVisible();
+    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(16, 16, 17)" : "rgb(255, 255, 255)");
+    await reader.tap();
+    await expect(editor).toBeFocused();
+    const selection = () => editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
+    expect(await selection()).toBe(text);
+    const script = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
+    await page.keyboard.insertText(script);
+    await expect(editor).toHaveValue(script);
+    await play.tap();
+    await expect(play).toHaveAccessibleName("Pause");
+    const head = frame.locator("#v-head");
+    const accent = theme === "dark" ? "rgb(255, 207, 67)" : "rgb(137, 100, 0)";
+    await expect(head).toHaveCSS("background-color", accent);
+    await expect(reader.locator(".sent.active .w.on").first()).toHaveCSS("text-decoration-color", accent);
+    await expect(frame.locator("#v-cur")).toHaveCSS("color", accent);
+    await expect(frame.locator(".voices summary .v-avatar")).toHaveCSS("color", accent);
+    const first = await head.boundingBox();
+    await expect.poll(async () => (await head.boundingBox()).x).toBeGreaterThan(first.x + 4);
+    const bounds = await frame.locator("#app").boundingBox();
+    expect(bounds.height).toBeLessThan(425);
+    expect(bounds.width).toBeLessThanOrEqual(width);
+    await reader.tap();
+    await expect(play).toHaveAccessibleName("Play");
+    expect(await selection()).toBe(script);
+    await editor.press("Escape");
+    const rect = await wave.boundingBox();
+    for(const x of [2, rect.width - 2]){
+      await page.mouse.move(rect.x+x,rect.y+20);
+      const tip = frame.locator("#v-tip.show");
+      await expect(tip).toBeVisible();
+      await expect(tip).toHaveCSS("background-color", accent);
+      const box = await tip.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(rect.y);
+      expect(box.x).toBeGreaterThanOrEqual(rect.x - 1);
+      expect(box.x+box.width).toBeLessThanOrEqual(rect.x+rect.width+1);
+    }
+    await reader.tap();
+    await expect(frame.getByRole("button",{name:"Send text to chat"})).toBeVisible();
+    await expect(frame.getByRole("button",{name:"Document", exact:true})).toBeVisible();
+    await editor.press("Escape");
+    await expect(frame.locator("#v-actions")).toBeHidden();
+    expect(await page.evaluate(()=>window.sent)).toEqual([]);
+    await openVoiceLibrary(frame);
+    await expect(frame.locator('main[data-panel="home"]')).toBeVisible();
+  });
+}
+
+test("@voice @mcp @compact-player speed stays under the same finger through every rate", async ({page, request}) => {
+  await page.setViewportSize({width: 390, height: 740});
+  await connect(page, request);
+  const frame = page.frameLocator("iframe");
+  const speed = frame.locator("#v-speed");
+  const play = frame.locator("#v-playBtn");
+  await expect(speed).toBeVisible();
+  for (const playing of [false, true]) {
+    if (playing) {
+      await play.tap();
+      await expect(play).toHaveAccessibleName("Pause");
+    }
+    const box = await speed.boundingBox();
+    for (const value of ["1.25×", "1.5×", "0.8×", "1×"]) {
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(speed).toHaveText(value);
+      await expect(speed).toHaveAccessibleName("Playback speed: " + value);
+      await expect(frame.locator("#v-rate")).toBeHidden();
+      expect(await speed.getAttribute("title")).toBeNull();
+      expect(await speed.boundingBox()).toEqual(box);
+    }
+  }
+});
+
+for (const failure of ["download", "startup"]) test("@connectors @voice Grok Bot keeps a full article playable after failed " + failure, async ({page, request}) => {
+  const text = Array.from({length: 36}, (_, i) =>
+    `On day ${i + 1}, we walked down to the river and watched the morning mist lift from the water.`).join(" ");
+  await page.setViewportSize({width: 390, height: 844});
+  await connect(page, request, false, "Grok Bot", null, "script-src 'unsafe-inline' https:; frame-src 'none'", true);
+  await page.route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    if (failure === "download") return route.abort();
+    await route.fulfill({response: await request.get(new URL(route.request().url()).pathname)});
+  });
+  const result = await rpc(request, "tools/call", {name: "read_aloud", arguments: {text}});
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await frame.locator("body").evaluate(() => {
+    window.spoken = [];
+    window.Worker = class { constructor() { throw Error("Worker unavailable"); } };
+    const synth = new EventTarget();
+    synth.getVoices = () => [{localService: true, lang: "en-US", name: "Local"}];
+    synth.speak = u => { window.spoken.push(u.text); window.last = u; u.onstart(); };
+    synth.cancel = () => {};
+    Object.defineProperty(window, "speechSynthesis", {value: synth});
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {value: class {constructor(t) {this.text = t;}}});
+  });
+  await frame.locator("#v-playBtn").click();
+  const alt = frame.locator("#v-alternate");
+  await expect(alt).toBeVisible();
+  await expect(alt.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  await alt.getByRole("button", {name: "Copy text"}).click();
+  expect(await alt.evaluate(() => window.copied)).toBe(text);
+  const listen = alt.locator(".preview");
+  await listen.click();
+  const parts = await alt.evaluate(() => {
+    for (let i = 0; i < 100; i++) {
+      const prev = window.last;
+      prev.onend();
+      if (prev === window.last) break;
+    }
+    return window.spoken;
+  });
+  expect(parts.join(" ")).toBe(text);
+  expect(Math.max(...parts.map(s => s.length))).toBeLessThanOrEqual(220);
+  await listen.click();
+  await listen.click();
+  await alt.evaluate(() => window.last.onend());
+  expect(await alt.evaluate(() => window.spoken.length)).toBe(parts.length + 1);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+test("@e2e @connectors @voice simulated Grok Bot iPhone preserves the article when the inline runtime cannot load", async ({page,request}) => {
+  const downloads = [];
+  page.on("request", r => { if (/kokoro-local|models\.tooldrawer|\.wasm/.test(r.url())) downloads.push(r.url()); });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", {value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"});
+    Object.defineProperty(navigator, "gpu", {value: undefined});
+    const synth = new EventTarget();
+    synth.getVoices = () => [{name:"Samantha",lang:"en-US",localService:true}];
+    window.spoken = [];
+    synth.speak = u => { window.spoken.push(u.text); u.onstart(); u.onend(); };
+    Object.defineProperty(window, "speechSynthesis", {value:synth});
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {value:class {constructor(t){this.text=t}}});
+  });
+  const text = (await (await import("node:fs/promises")).readFile(new URL("../../scripts/iphone-voice/river.txt",import.meta.url),"utf8")).trim();
+  await connect(page,request,false,"Grok Bot",null,"script-src 'unsafe-inline' https:; frame-src 'none'",true);
+  const events = await capture(page);
+  const panel = page.frameLocator("iframe");
+  await openVoiceLibrary(panel);
+  await panel.getByText("Device & privacy").click();
+  await panel.getByRole("checkbox", { name: /Share tool use/ }).check();
+  const result = await rpc(request,"tools/call",{name:"read_aloud",arguments:{text}});
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+  },"*"),result);
+  const f=page.frameLocator("iframe");
+  await expect(f.locator("#v-reader")).toHaveText(text);
+  // A failed preload can be cached as a failure or retried once by the actual script.
+  await expect.poll(() => downloads.length).toBe(1);
+  expect(downloads[0]).toMatch(/^https:\/\/tooldrawer\.app\/kokoro-local-[0-9a-f]{12}\.js$/);
+  await f.locator("#v-playBtn").click();
+  const listen=f.getByRole("button",{name:/Listen with Samantha/});
+  await expect(listen).toBeInViewport();
+  expect(await listen.evaluate(el=>el.getBoundingClientRect().top<document.querySelector("#v-reader").getBoundingClientRect().top)).toBe(true);
+  expect(await listen.evaluate(()=>window.spoken)).toEqual([]);
+  await listen.click();
+  expect(await listen.evaluate(()=>window.spoken.join(" "))).toBe(text.replace(/\s+/g," "));
+  expect(await page.evaluate(()=>[window.opened,window.sent])).toEqual([[],[]]);
+  expect(downloads.length).toBeLessThanOrEqual(2);
+  expect(new Set(downloads).size).toBe(1);
+  const alt = f.locator("#v-alternate");
+  const parts = await alt.evaluate(() => window.spoken);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(Math.max(...parts.map(s => s.length))).toBeLessThanOrEqual(220);
+  await alt.evaluate(() => {
+    window.spoken = [];
+    speechSynthesis.speak = u => {
+      window.spoken.push(u.text);
+      u.onstart();
+      if (window.spoken.length === 2) { u.onerror(); u.onend(); }
+      else u.onend();
+    };
+  });
+  await listen.click();
+  await alt.getByRole("button", { name: "Continue listening" }).click();
+  expect(await alt.evaluate(() => window.spoken)).toEqual([parts[0], parts[1], ...parts.slice(1)]);
+  await alt.getByRole("button", { name: "Open article in browser" }).click();
+  await expect.poll(() => page.evaluate(() => window.opened.length)).toBe(1);
+  const link = new URL(await page.evaluate(() => window.opened[0]));
+  expect(link.searchParams.has("text")).toBe(false);
+  expect(new URLSearchParams(link.hash.slice(1)).get("text")).toBe(text);
+  await f.locator("#v-reader").click();
+  await f.locator("#v-editor").fill("Private edit");
+  await f.locator("#v-editor").press("Escape");
+  await expect(alt.getByText("Open article in browser")).toHaveCount(0);
+  await alt.getByText("Copy text").click();
+  expect(await alt.evaluate(() => window.copied)).toBe("Private edit");
+  await expect.poll(() => events.filter(e => e.event === "control" && e.surface === "panel").map(e => e.action))
+    .toEqual(expect.arrayContaining(["voice.device_listen", "voice.device_open_article", "voice.device_copy_text"]));
+  expect(events.every(e => validEvent(structuredClone(e)))).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("Private edit");
+  const site = await page.context().newPage();
+  await site.goto(link.pathname + link.search + link.hash);
+  await expect(site.locator("#v-reader")).toHaveText(text);
+  expect(new URL(site.url()).hash).toBe("");
+  await site.goto("/health");
+  await site.goto(link.pathname + link.hash.slice(0,-100));
+  await expect(site.locator("#hostStatus")).toContainText("shortened");
+  await expect(site.locator("#v-reader")).not.toContainText(text.slice(0,50));
+  await site.close();
+});
+
+test("@connectors @voice Grok Bot iPhone reads custom text with the selected voice inside the main player", async ({page,request}) => {
+  test.setTimeout(300000);
+  const text = "The river is open again after many years of waiting, and the first fish returned on a sunny morning in June. The children plan to return next year. A yellow boat crossed the lake.";
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator,"userAgent",{value:"iPhone"});
+    Object.defineProperty(navigator,"gpu",{value:undefined});
+    Object.defineProperty(crypto,"subtle",{value:undefined});
+    Object.defineProperty(window,"speechSynthesis",{value:undefined});
+  });
+  const worker=await memoryWorker();
+  const scripts=[], weights=[];
+  page.on("request", r => { if (r.url().startsWith("https://models.tooldrawer.app/")) weights.push(r.url()); });
+  await connect(page,request,true,"Grok Bot",null,"script-src 'unsafe-inline' https://tooldrawer.app; worker-src 'none'; media-src data:; frame-src 'none'",true,undefined,async route => {
+    const req = route.request();
+    intercepted.add(req);
+    const res = await worker.post("/api/panel-events",req.postDataJSON(),req.headers());
+    expect(res.status).toBe(202);
+    await route.fulfill({status:202,headers:Object.fromEntries(res.headers),body:""});
+  });
+  await page.route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    scripts.push(route.request().resourceType());
+    await route.fulfill({response:await request.get(new URL(route.request().url()).pathname)});
+  });
+  const result=(await (await worker.post("/mcp",{jsonrpc:"2.0",id:1,method:"tools/call",
+    params:{name:"read_aloud",arguments:{text,voice:"am_michael"}}})).json()).result;
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+  },"*"),result);
+  const frame=page.frameLocator("iframe"), play=frame.locator("#v-playBtn");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
+  await expect.poll(()=>scripts).toEqual(["script"]);
+  expect(weights).toEqual([]);
+  await frame.locator("body").evaluate(()=>{
+    const original=HTMLMediaElement.prototype.play;
+    window.takes=[];
+    HTMLMediaElement.prototype.play=function(){
+      if(this.src.startsWith("data:audio/wav") && this.src.length>1000) {
+        window.sound=this;
+        window.takes.push(this.src);
+      }
+      return original.call(this);
+    };
+  });
+  // The chat provides the article. The local editor replaces it before Play.
+  const typed = "The yellow school bus stopped at the park.";
+  await frame.locator("#v-reader").tap();
+  const editor = frame.locator("#v-editor");
+  await expect(editor).toBeFocused();
+  await editor.pressSequentially(typed);
+  await expect(editor).toHaveValue(typed);
+  await expect.poll(()=>scripts.length).toBe(1);
+  expect(weights).toEqual([]);
+  await play.tap();
+  await expect(frame.locator("#v-reader")).toHaveText(typed);
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:120000});
+  const spoken = await frame.locator("body").evaluate(() => window.sound.src);
+  const bytes = Buffer.from(spoken.split(",")[1], "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended)).toBe(true);
+  await frame.locator("#v-reader").tap();
+  await editor.fill(text);
+  await frame.locator("body").evaluate(()=>{ window.takes=[]; window.sound=null; });
+  await play.click();
+  await expect(frame.locator("#v-reader .sent").first()).toHaveText("The river is open again after many years of waiting,");
+  const state=()=>frame.locator("body").evaluate(()=>{
+    if(!document.querySelector("#v-alternate").hidden)throw Error(document.querySelector("#v-alternate").innerText);
+    return window.sound?.currentTime || 0;
+  });
+  await expect.poll(state,{timeout:120000}).toBeGreaterThan(.1);
+  expect(scripts).toEqual(["script"]);
+  await play.click();
+  await expect(play).toHaveAccessibleName("Play");
+  const at=await state();
+  await frame.locator("#v-speed").click();
+  await frame.locator("#v-speed").click();
+  await page.waitForTimeout(400);
+  expect(await state()).toBeCloseTo(at,1);
+  await play.click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:90000});
+  await expect.poll(state).toBeGreaterThan(at);
+  const clips=await frame.locator("body").evaluate(()=>[window.takes[0],window.sound.src]);
+  // Buffering can put multiple sentences into the first clip. Check the
+  // actual PCM prefix and the complete passage instead of a fixed time gap.
+  const [opening,complete]=clips.map(src=>Buffer.from(src.split(",")[1],"base64"));
+  expect(wav(complete)).toBeGreaterThan(10);
+  expect(wav(opening)).toBeGreaterThan(1);
+  expect(complete.subarray(44,opening.length).equals(opening.subarray(44))).toBe(true);
+  expect(await frame.locator("body").evaluate(()=>window.sound.playbackRate)).toBe(1.5);
+  const reports = name => worker.rows.filter(row=>row.event===name).map(row=>row.properties);
+  await expect.poll(()=>reports("td_voice_load")).toContainEqual(expect.objectContaining({action:"ready",mb:92}));
+  const files = models["Kokoro-82M-v1.0-ONNX"].files;
+  for (const name of ["onnx/model_quantized.onnx", "voices/am_michael.bin"]) {
+    const requests = weights.filter(url => url.includes(files[name].sha256));
+    expect(requests).toEqual(["https://models.tooldrawer.app/v1/" + files[name].sha256 + ".bin.gz"]);
+  }
+  expect(reports("td_voice_load").map(e=>e.action)).toContain("compressed");
+  expect(reports("td_voice_load").map(e=>e.action)).not.toContain("buffered");
+  expect(reports("td_run_finished")).toContainEqual(expect.objectContaining({
+    action:"ready",backend:"javascript",download_ms:expect.any(Number),init_ms:expect.any(Number)}));
+  await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended),{timeout:40000}).toBe(true);
+  const starts=()=>reports("td_playback").filter(e=>e.action==="started").map(e=>e.run);
+  await expect.poll(()=>reports("td_playback").filter(e=>e.action==="ended")).toHaveLength(2);
+  expect(starts()).toEqual(reports("td_run_started").map(e=>e.run));
+  for (const run of reports("td_run_finished")) if (run.stalls===0) expect(run.stall_ms).toBe(0);
+  expect(await page.evaluate(()=>[window.sent,window.opened])).toEqual([[],[]]);
+  // Check what the generated WAV says, not just its duration or the text box.
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name:"typed.wav", mimeType:"audio/wav", buffer:bytes });
+  await expect(page.locator("#tx-output")).toContainText(/yellow.*school.*bus.*park/is,{timeout:120000});
+  await page.reload();
+  const articlePicker = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await articlePicker).setFiles({name:"article.wav",mimeType:"audio/wav",buffer:complete});
+  await expect(page.locator("#tx-output")).toContainText(/river.*fish.*children.*boat.*lake/is,{timeout:120000});
+});
+
+for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives the right preparation hint for " + size + " characters", async ({page,request}) => {
+  const frame = await restrictedVoice(page,request,true,true);
+  await page.route("https://tooldrawer.app/voice-engine.html*", route => route.fulfill({
+    contentType:"text/html",
+    body:`<script>
+      onmessage = ({ports:[port]}) => {
+        port.onmessage = ({data}) => top.postMessage({firstRequest:data.input},"*");
+        port.postMessage({started:true,proof:location.hash.slice(1)});
+      };
+    </script>`,
+  }));
+  await page.evaluate(()=>addEventListener("message", e=>{ if(e.data?.firstRequest) window.firstRequest ??= e.data.firstRequest; }));
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("The river " + "a".repeat(size-10));
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>page.evaluate(()=>window.firstRequest)).toEqual(size<=220 ? {prepare:true,short:true} : {prepare:true});
+  await frame.locator("#v-cancel").click();
+});
+
+for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","grok",true],["Claude","claude",false],["ChatGPT","openai",false],["T3 Code","t3",false]]) test("@telemetry "+host+" signed reports from an opaque iPhone card " +
+  (stripped ? "without result metadata" : "with result metadata"), async ({page,request}) => {
+  const worker = await memoryWorker();
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
+  if (stripped) await page.addInitScript(() => Object.defineProperty(crypto,"randomUUID",{value:undefined}));
+  // The product that makes the call and the app rendering it may differ.
+  const init = await worker.post("/mcp",{jsonrpc:"2.0",id:1,method:"initialize",
+    params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Cursor",version:"1"}}});
+  const result = await worker.offer(radio, {"Mcp-Session-Id":init.headers.get("Mcp-Session-Id")});
+  const ticket = result._meta["tooldrawer/report"];
+  if (stripped) delete result._meta;
+
+  const frame = page.frameLocator("iframe");
+  expect(ticket).toBeTruthy();
+  expect(JSON.stringify(result.structuredContent)).not.toContain(ticket);
+  const statuses = [];
+  await connect(page,request,false,host,null,"",true,stripped ? ticket : undefined, async route => {
+    const req = route.request();
+    intercepted.add(req);
+    const headers = req.headers();
+    expect(headers.origin).toBe("null");
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers["content-type"]).toBe("text/plain");
+    const payload = JSON.parse(req.postData());
+    expect(payload.ticket).toBe(ticket);
+    const res = await worker.post("/api/panel-events",payload,headers);
+    statuses.push(res.status);
+    await route.fulfill({status:res.status, headers:Object.fromEntries(res.headers),body:""});
+  });
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  const summary = frame.getByText("Card diagnostics · on",{exact:true});
+  await expect(summary).toBeInViewport();
+  expect((await summary.boundingBox()).y).toBeLessThan((await frame.locator("#v-reader").boundingBox()).y);
+  await summary.click();
+  await expect(frame.getByText("Diagnostics on",{exact:true})).toBeVisible();
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>worker.rows.some(r=>r.event==="td_playback" && r.properties.action==="started")).toBe(true);
+  const play = frame.locator("#v-playBtn");
+  await expect(play).toHaveAccessibleName("Pause");
+  await play.click();
+  await play.click();
+  await expect.poll(()=>worker.rows.filter(r=>r.event==="td_playback").map(r=>r.properties.action))
+    .toEqual(expect.arrayContaining(["paused","resumed"]));
+  await play.click();
+  await frame.locator("#v-speed").click();
+  const wave = frame.locator("#v-wave");
+  await wave.press("ArrowRight");
+  await wave.press("ArrowLeft");
+  const actions = () => worker.rows.filter(r=>r.event==="td_playback").map(r=>r.properties);
+  await expect.poll(actions).toEqual(expect.arrayContaining([
+    expect.objectContaining({action:"speed",rate_pct:125}),
+    expect.objectContaining({action:"seek",direction:"forward",jump_s:1}),
+    expect.objectContaining({action:"seek",direction:"backward",jump_s:1}),
+  ]));
+  expect(actions().every(p=>Number.isInteger(p.position_s) && Number.isInteger(p.elapsed_ms))).toBe(true);
+  expect(actions().filter(p=>p.action==="seek")).toHaveLength(2);
+  await frame.getByRole("button",{name:"Turn off diagnostics"}).tap();
+  await expect(frame.getByText("Diagnostics off",{exact:true})).toBeVisible();
+  const before = statuses.length;
+  result._meta = (await worker.offer(radio))._meta;
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await frame.locator("#v-playBtn").click();
+  await page.waitForTimeout(600);
+  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  expect(statuses).toHaveLength(before);
+  const rows = worker.rows.filter(r=>r.event.startsWith("td_"));
+  expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
+  expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
+  expect(rows.length).toBeGreaterThan(2);
+  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.voice_id && ["chrome","safari","firefox","edge","other"].includes(r.properties.browser) && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain(ticket);
+  expect(JSON.stringify(rows)).not.toContain("windowsill");
+  expect(statuses.every(n=>n===202)).toBe(true);
+});
+
+for (const signal of ["globalPrivacyControl","doNotTrack"]) test("@telemetry signed card respects " + signal, async ({page,request}) => {
+  await page.addInitScript(key=>Object.defineProperty(navigator,key,{value:key==="doNotTrack" ? "1" : true}),signal);
+  const worker = await memoryWorker();
+  const result = await worker.offer(radio);
+  await connect(page,request,false,"Grok Bot");
+  const events = await capture(page);
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await page.waitForTimeout(600);
+  expect(events).toEqual([]);
+});
+
+// A persistent, temporary profile can store the real 326 MB base. Chrome's
+// private test contexts may have a much smaller per-origin storage quota.
+test("@mcp @voice cached Kokoro converts once and the next card reuses verified Q8", async ({request, modelOrigin, baseURL}) => {
+  test.skip(!modelOrigin, "Requires QA_MODEL_CACHE=1 and both pinned Kokoro fixtures");
+  const { chromium } = await import("@playwright/test");
+  const { routeModels } = await import("../../scripts/bench/mcp-perf-serve.mjs");
+  const context = await chromium.launchPersistentContext("", {
+    baseURL, channel: "chrome", args: ["--mute-audio"], viewport: {width:390, height:844}, hasTouch:true,
+  });
+  try {
+    await context.addInitScript(() => Object.defineProperty(navigator,"gpu",{value:undefined}));
+    await routeModels(context, modelOrigin);
+    const files = models["Kokoro-82M-v1.0-ONNX"].files;
+    const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
+    const fp = files["onnx/model.onnx"], q8 = files["onnx/model_quantized.onnx"];
+    const seed = await context.newPage();
+    await seed.goto(baseURL + "/health");
+    await seed.evaluate(async ([key, url]) => {
+      const cache = await caches.open("transformers-cache");
+      const response = await fetch(url);
+      if (!response.ok) throw Error("Missing FP32 fixture");
+      await cache.put(key + "model.onnx", response);
+    }, [key, modelOrigin + "/" + fp.sha256 + ".bin"]);
+    const weights = [];
+    let corrupt = false, firstWav;
+    await context.route("https://tooldrawer.app/voice/*.bin", route => {
+      weights.push("patch");
+      if (corrupt) return route.fulfill({headers:{"access-control-allow-origin":"*"},body:"broken"});
+      return route.fulfill({status:302,headers:{"access-control-allow-origin":"*",location:baseURL+new URL(route.request().url()).pathname}});
+    });
+    // Exact Q8 parity: keep the lossy compact download out of this test.
+    const compactUrls = [fp, q8].map(f => "https://models.tooldrawer.app/v1/" + f.compact.sha256 + ".bin");
+    await context.route(url => compactUrls.includes(url.href),
+      route => route.fulfill({status:404, headers:{"access-control-allow-origin":"*"}}));
+    context.on("request", req => {
+      if (req.url().startsWith("https:") && ([fp,q8].some(f=>req.url().includes(f.sha256)) ||
+          req.url().startsWith(key))) weights.push(req.url());
+    });
+    const text = "The yellow school bus stopped at the park.";
+    const result = await rpc(request, "tools/call", {name:"read_aloud",arguments:{text,voice:"am_michael"}});
+    // The host names exercise the UI adapters. Storage is deliberately in
+    // one partition here, not shared between real chat applications.
+    for (const host of ["Claude", "T3 Code", "ChatGPT"]) {
+      corrupt = host === "ChatGPT";
+      if (corrupt) {
+        await seed.evaluate(async key=>(await caches.open("transformers-cache")).delete(key+"model_quantized.onnx"),key);
+        weights.length = 0;
+      }
+      const page = await context.newPage();
+      await connect(page,request,true,host);
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+      },"*"), result);
+      const frame = page.frameLocator("iframe");
+      await expect(frame.locator("#v-reader")).toHaveText(text);
+      await frame.locator("#v-playBtn").click();
+      await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:90000});
+      await expect.poll(async()=>Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"))).toBeGreaterThan(.05);
+      expect(weights).toEqual(corrupt
+        ? ["patch","https://models.tooldrawer.app/v1/"+q8.sha256+".bin.gz"] : ["patch"]);
+      await frame.locator("#v-wavBtn").click();
+      await frame.getByRole("button", {name:"Save via chat app"}).click();
+      await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
+      const audio = Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64");
+      expect(wav(audio)).toBeGreaterThan(1);
+      firstWav ??= audio;
+      expect(audio.equals(firstWav)).toBe(true);
+      await test.info().attach(host+".wav",{body:audio,contentType:"audio/wav"});
+      await page.close();
+      const digest = await seed.evaluate(async key=>{
+        const hit = await (await caches.open("transformers-cache")).match(key+"model_quantized.onnx");
+        if (!hit) return null;
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await hit.arrayBuffer())),
+          b=>b.toString(16).padStart(2,"0")).join("");
+      },key);
+      expect(digest).toBe(q8.sha256);
+    }
+  } finally { await context.close(); }
+});
+
+test("@voice @mcp @telemetry a ChatGPT card sends basic diagnostics by default: panel handshake, mode and playback, never the script", async ({page,request}) => {
+  // Simulated host only. The real Worker runs in memory and keeps its rows here.
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const result = await offer(radio);
+  expect(result._meta["tooldrawer/report"], "the Worker signs a reporting ticket").toBeTruthy();
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+
+  // Nobody opted in: every event is basic, travelled with the ticket and passes the schema.
+  expect(events.every(e=>e.basic===true && e.surface==="panel" && ticketOf.has(e))).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+  const panel = events.filter(e=>e.event==="panel").map(e=>e.action);
+  for (const action of ["mount","handshake_ok","mode"]) expect(panel).toContain(action);
+  expect(events.find(e=>e.event==="panel"&&e.action==="handshake_ok")).toMatchObject({host_app:expect.any(String),handshake_ms:expect.any(Number)});
+  expect(events.find(e=>e.event==="panel"&&e.action==="mode")).toMatchObject({mode:expect.any(String)});
+  expect(events.some(e=>"call_id" in e || "err_msg" in e || "voice_id" in e)).toBe(false);
+  expect(JSON.stringify(events)).not.toMatch(/windowsill|tiny radio|Nova|af_nova/i);
+
+  // The collector accepts every one of them through the ticketed endpoint.
+  await ingest(events);
+  expect(rows.filter(r=>r.event.startsWith("td_"))).toHaveLength(events.length);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+  await test.info().attach("basic-card-events.json",{body:JSON.stringify(events,null,1),contentType:"application/json"});
+});
+
+test("@mcp home result opens the library in a simulated Codex host", async ({ page, request }) => {
+  const uri = await connect(page, request, false, "Codex", undefined, "", true);
+  const result = await rpc(request, "tools/call", {
+    name: "open_tool", arguments: { tool_id: "home" },
+  }, { "User-Agent": "Codex-local-QA" });
+  expect(result._meta.ui.resourceUri).toBe(uri);
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe");
+  await expect(app.locator('main[data-panel="home"]')).toBeVisible();
+  await app.getByText("Make a voiceover from a script", { exact: true }).click();
+  await expect(app.locator("#v-playBtn")).toBeVisible();
+});
+
+for (const large of [false, true]) {
+  const action = large ? "delivery.large_file_browser" : "delivery.open_in_browser";
+  test("@e2e simulated card: browser handoff for " + action, async ({page, request}) => {
+    await connect(page, request, false, large ? "File links" : "Links only", null,
+      "script-src 'unsafe-inline' https:; media-src blob: https://tooldrawer.app");
+    const events = await capture(page);
+    const frame = page.frameLocator("iframe");
+    await openVoiceLibrary(frame);
+    await frame.getByText("Device & privacy").click();
+    await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+    const deliver = async (name, args) => {
+      const result = await rpc(request, "tools/call", { name, arguments: args });
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+      }, "*"), result);
+    };
+    await deliver("read_aloud", { text: radio, voice: "af_nova" });
+    await expect(frame.locator("#v-reader")).toHaveText(radio);
+    await frame.locator("#v-playBtn").click();
+    const save = frame.locator("#v-wavBtn");
+    await expect(save).toBeEnabled();
+    // Exercise the memory warning without allocating or transferring a 32 MiB recording.
+    if (large) await save.evaluate(() => {
+      const { get } = Object.getOwnPropertyDescriptor(Blob.prototype, "size");
+      Object.defineProperty(Blob.prototype, "size", {
+        get() { return this.type.startsWith("audio/") ? 32 * 1024 * 1024 : get.call(this); },
+      });
+    });
+    await save.click();
+    const dialog = frame.locator("dialog.host-save");
+    await expect(dialog).toContainText(large ? "32 MiB" : "This chat cannot save files");
+    await dialog.getByRole("link").click();
+    await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect.poll(() => events.filter(e => e.action === action).length).toBe(1);
+    expect(events.some(e => e.action === "host.open_link")).toBe(false);
+    if (!large) {
+      await deliver("transcribe_audio", {});
+      await frame.locator("#tx-pickBtn").click();
+      await frame.locator("#tx-err a").click();
+      await expect.poll(() => page.evaluate(() => window.opened)).toEqual([
+        "https://tooldrawer.app/voice", "https://tooldrawer.app/transcribe",
+      ]);
+      await expect.poll(() => events.filter(e => e.action === "host.open_link").length).toBe(1);
+    }
+    expect(await page.evaluate(() => [window.sent, window.saves])).toEqual([[], []]);
+    expect(events.every(e => validEvent(structuredClone(e)))).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/windowsill|https?:\/\//i);
+  });
+}

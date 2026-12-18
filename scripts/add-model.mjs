@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+// Pin model files in src/tools/model-files.json, or check every pinned entry offline.
+// Never uploads anything. See docs/model-delivery.md for the rules this follows.
+//
+//   node scripts/add-model.mjs <repo> --revision <40-hex commit> --files <path,path,...>
+//        [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
+//   node scripts/add-model.mjs --check
+//
+// --manifest <file> and --out <dir> point at other files (tests use them). A
+// manifest other than the real one skips the CLI sync.
+
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
+import { createGunzip, createGzip } from "node:zlib";
+import { MODEL_IDS } from "../src/telemetry/vocab.js";
+import { syncSharedFiles } from "./sync-cli-shared.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const MANIFEST = path.join(ROOT, "src/tools/model-files.json");
+export const CLI_COPY = path.join(ROOT, "packages/tooldrawer/src/shared/model-files.json");
+export const BLOCK = 4 * 1024 * 1024; // delivery.js `stride`
+export const GZIP_MIN_SAVING = 32 * 1024; // README: gzip copies only where they save at least 32 KiB
+const GZIP_OPTIONS = { level: 9 }; // as in scripts/pack-voice.mjs
+const WRANGLER_LIMIT = 300 * 1024 * 1024; // larger objects need a multipart upload
+const HEX64 = /^[a-f0-9]{64}$/;
+const COMMIT = /^[a-f0-9]{40}$/;
+const BASE64_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+class UsageError extends Error {}
+
+// bytes, sha256 (hex) and parts (base64 SHA-256 of each 4 MiB block), as delivery.js checks them.
+export async function hashStream(stream) {
+  const whole = createHash("sha256");
+  const parts = [];
+  let block = createHash("sha256"), filled = 0, bytes = 0;
+  for await (const chunk of stream) {
+    whole.update(chunk);
+    bytes += chunk.length;
+    for (let pos = 0; pos < chunk.length;) {
+      const n = Math.min(BLOCK - filled, chunk.length - pos);
+      block.update(chunk.subarray(pos, pos + n));
+      filled += n;
+      pos += n;
+      if (filled === BLOCK) {
+        parts.push(block.digest("base64"));
+        block = createHash("sha256");
+        filled = 0;
+      }
+    }
+  }
+  if (filled) parts.push(block.digest("base64"));
+  return { bytes, parts, sha256: whole.digest("hex") };
+}
+
+export const hashFile = file => hashStream(createReadStream(file));
+
+export const gzipWorthIt = (bytes, gzipBytes) => bytes - gzipBytes >= GZIP_MIN_SAVING;
+
+// Gzip a file (to `dest`, or only counted when dest is null) and return the wire size.
+export async function gzipSize(file, dest) {
+  let size = 0;
+  const counter = new Writable({ write(chunk, _, done) { size += chunk.length; done(); } });
+  if (!dest) {
+    await pipeline(createReadStream(file), createGzip(GZIP_OPTIONS), counter);
+    return size;
+  }
+  await mkdir(path.dirname(dest), { recursive: true });
+  await pipeline(createReadStream(file), createGzip(GZIP_OPTIONS), createWriteStream(dest));
+  await pipeline(createReadStream(dest), counter);
+  return size;
+}
+
+// One manifest file entry, with the existing key order: bytes, parts, sha256, gzip.
+export async function fileEntry(file, { gzipDest = null } = {}) {
+  const entry = await hashFile(file);
+  if (/\.(gz|br|zst|zip|xz|bz2)$/i.test(file)) return { entry, gzipFile: null, saved: 0 };
+  const tmp = gzipDest && gzipDest + ".partial";
+  const gz = await gzipSize(file, tmp);
+  if (!gzipWorthIt(entry.bytes, gz)) {
+    if (tmp) await rm(tmp, { force: true });
+    return { entry, gzipFile: null, saved: entry.bytes - gz };
+  }
+  if (tmp) {
+    // The .gz object must decode to the original bytes.
+    const decoded = await hashStream(createReadStream(tmp).pipe(createGunzip()));
+    if (decoded.sha256 !== entry.sha256) throw new Error("Gzip copy did not decode to the original: " + file);
+    await rename(tmp, gzipDest);
+  }
+  return { entry: { ...entry, gzip: gz }, gzipFile: gzipDest, saved: entry.bytes - gz };
+}
+
+export function formatManifest(manifest) {
+  return JSON.stringify(manifest, null, 2) + "\n";
+}
+
+// Add or update one model. Existing keys and files keep their positions.
+export function mergeEntry(manifest, key, { revision, repo, files }, { update = false } = {}) {
+  const old = manifest[key];
+  if (old && !update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
+  const merged = {};
+  if (old && old.revision === revision) Object.assign(merged, old.files);
+  else if (old) {
+    const left = Object.keys(old.files).filter(name => !(name in files));
+    if (left.length) {
+      throw new UsageError(`--update changes the revision of "${key}" but these pinned files were not listed: ${left.join(", ")}. List every file so none is left pointing at the old revision.`);
+    }
+  }
+  for (const [name, entry] of Object.entries(files)) {
+    const before = old?.files[name];
+    if (before?.compact) {
+      if (before.sha256 !== entry.sha256) {
+        throw new UsageError(`"${name}" has a compact entry built from the old bytes. Remove or rebuild it by hand first.`);
+      }
+      entry.compact = before.compact;
+    }
+    merged[name] = entry;
+  }
+  const value = { revision, ...(repo === "onnx-community/" + key ? {} : { repo }), files: merged };
+  return old ? Object.fromEntries(Object.entries(manifest).map(([k, v]) => [k, k === key ? value : v])) : { ...manifest, [key]: value };
+}
+
+// Offline validation of every entry. Returns a list of problems; empty means it passed.
+export function checkManifest(manifest, { text, cliCopy } = {}) {
+  const problems = [];
+  const fail = (where, message) => problems.push(where + ": " + message);
+  if (text !== undefined && text !== formatManifest(manifest)) fail("manifest", "not in the standard 2-space JSON format with a final newline");
+  if (cliCopy !== undefined && cliCopy !== text) {
+    fail("manifest", "CLI copy differs (run node scripts/sync-cli-shared.mjs)");
+  }
+  const checkBlob = (where, f) => {
+    if (!Number.isSafeInteger(f.bytes) || f.bytes <= 0) fail(where, "bytes must be a positive integer");
+    if (!HEX64.test(f.sha256 ?? "")) fail(where, "sha256 must be 64 lowercase hex characters");
+    if (!Array.isArray(f.parts)) return fail(where, "parts must be a list");
+    const want = Math.ceil(f.bytes / BLOCK);
+    if (f.parts.length !== want) fail(where, `parts has ${f.parts.length} hashes, expected ${want} for ${f.bytes} bytes`);
+    f.parts.forEach((p, i) => {
+      if (!BASE64_SHA256.test(p ?? "") || Buffer.from(p, "base64").length !== 32) fail(where, `parts[${i}] is not a base64 SHA-256`);
+    });
+  };
+  for (const [key, model] of Object.entries(manifest)) {
+    if (!model || typeof model.files !== "object") { fail(key, "missing files"); continue; }
+    const known = ["revision", "repo", "base", "files"];
+    for (const k of Object.keys(model)) if (!known.includes(k)) fail(key, `unknown field "${k}"`);
+    if ("revision" in model && !COMMIT.test(model.revision)) fail(key, "revision must be a 40-character commit hash");
+    if (!("revision" in model) && !("base" in model)) fail(key, "needs a pinned revision");
+    if ("repo" in model && !/^[\w.-]+\/[\w.-]+$/.test(model.repo)) fail(key, "repo must look like owner/name");
+    if (Object.keys(model.files).length === 0) fail(key, "has no files");
+    for (const [name, file] of Object.entries(model.files)) {
+      const where = key + " " + name;
+      for (const k of Object.keys(file)) if (!["bytes", "parts", "sha256", "gzip", "compact"].includes(k)) fail(where, `unknown field "${k}"`);
+      checkBlob(where, file);
+      if ("gzip" in file && !(Number.isSafeInteger(file.gzip) && file.gzip > 0 && file.gzip < file.bytes)) {
+        fail(where, "gzip must be a positive byte count smaller than bytes");
+      }
+      if ("compact" in file) {
+        const c = file.compact, w = where + " (compact)";
+        const keys = Object.keys(c ?? {}).sort().join(",");
+        if (keys !== "bytes,decoded,parts,sha256") fail(w, `must have exactly bytes, parts, sha256, decoded (has ${keys})`);
+        checkBlob(w, c);
+        if (!HEX64.test(c.decoded ?? "")) fail(w, "decoded must be 64 lowercase hex characters");
+        if (c.decoded === file.sha256) fail(w, "decoded must not equal the original sha256");
+      }
+    }
+  }
+  return problems;
+}
+
+function parseArgs(argv) {
+  const opts = { files: [] };
+  const flags = { "--revision": "revision", "--files": "files", "--from": "from", "--key": "key", "--manifest": "manifest", "--out": "out" };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--update") opts.update = true;
+    else if (arg === "--dry-run") opts.dryRun = true;
+    else if (arg === "--check") opts.check = true;
+    else if (arg === "-h" || arg === "--help") opts.help = true;
+    else if (flags[arg]) {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith("--")) throw new UsageError(`${arg} needs a value`);
+      opts[flags[arg]] = arg === "--files" ? value.split(",").map(s => s.trim()).filter(Boolean) : value;
+    } else if (arg.startsWith("-")) throw new UsageError(`Unknown option ${arg}`);
+    else if (!opts.repo) opts.repo = arg;
+    else throw new UsageError(`Unexpected argument ${arg}`);
+  }
+  return opts;
+}
+
+const USAGE = `Usage:
+  node scripts/add-model.mjs <owner/repo> --revision <40-hex commit> --files <path,path,...>
+       [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
+  node scripts/add-model.mjs --check`;
+
+async function fetchFile(url, dest) {
+  const response = await fetch(url, { redirect: "follow" });
+  if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}): ${url}`);
+  await mkdir(path.dirname(dest), { recursive: true });
+  const tmp = dest + ".partial";
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp));
+  await rename(tmp, dest);
+}
+
+async function readText(file) {
+  return existsSync(file) ? readFile(file, "utf8") : undefined;
+}
+
+async function runCheck(opts, log) {
+  const file = path.resolve(opts.manifest ?? MANIFEST);
+  const text = await readFile(file, "utf8");
+  const manifest = JSON.parse(text);
+  const real = file === MANIFEST;
+  const cliCopy = real ? (await readText(CLI_COPY)) ?? "" : undefined;
+  const problems = checkManifest(manifest, { text, cliCopy });
+  const count = Object.values(manifest).reduce((n, m) => n + Object.keys(m.files ?? {}).length, 0);
+  if (problems.length) {
+    log.error(`Manifest check failed (${problems.length} problem${problems.length > 1 ? "s" : ""}):`);
+    for (const p of problems) log.error("  - " + p);
+    return 1;
+  }
+  log.log(`Manifest OK: ${Object.keys(manifest).length} models, ${count} files${real ? ", CLI copy matches" : ""}.`);
+  return 0;
+}
+
+async function runAdd(opts, log) {
+  if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.\n" + USAGE);
+  if (!opts.revision) throw new UsageError("--revision is required.\n" + USAGE);
+  if (!COMMIT.test(opts.revision)) {
+    throw new UsageError(`--revision must be a 40-character commit hash, not "${opts.revision}". Branch and tag names move; find the commit on the repo's "Files" page.`);
+  }
+  if (!opts.files.length) throw new UsageError("--files is required.\n" + USAGE);
+  for (const name of opts.files) {
+    if (name.startsWith("/") || name.split("/").includes("..")) throw new UsageError(`Bad file path "${name}": use the path inside the repo.`);
+  }
+  const key = opts.key ?? opts.repo.split("/")[1];
+  const manifestFile = path.resolve(opts.manifest ?? MANIFEST);
+  const text = await readFile(manifestFile, "utf8");
+  const manifest = JSON.parse(text);
+  if (manifest[key] && !opts.update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
+  const out = path.resolve(opts.out ?? path.join(ROOT, "dist/model-onboard", key));
+
+  const files = {};
+  const uploads = [];
+  for (const name of opts.files) {
+    let local;
+    if (opts.from) {
+      local = path.resolve(opts.from, name);
+      if (!existsSync(local)) throw new UsageError(`Missing local file ${local}`);
+    } else {
+      local = path.join(out, "files", name);
+      const url = `https://huggingface.co/${opts.repo}/resolve/${opts.revision}/${name}`;
+      log.log(`Downloading ${url}`);
+      await fetchFile(url, local);
+    }
+    const { entry, gzipFile, saved } = await fileEntry(local, { gzipDest: opts.dryRun ? null : path.join(out, "gzip", name + ".gz") });
+    const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved})` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
+    log.log(`  ${name}: ${entry.bytes} bytes, ${entry.parts.length} part${entry.parts.length > 1 ? "s" : ""}, ${note}`);
+    files[name] = entry;
+    uploads.push({ key: `v1/${entry.sha256}.bin`, file: local, bytes: entry.bytes });
+    if (entry.gzip) uploads.push({ key: `v1/${entry.sha256}.bin.gz`, file: gzipFile ?? "(not written in --dry-run)", bytes: entry.gzip, gzip: true });
+  }
+
+  const next = mergeEntry(manifest, key, { revision: opts.revision, repo: opts.repo, files }, { update: opts.update });
+  const problems = checkManifest(next);
+  if (problems.length) throw new Error("The new entry fails the manifest check:\n  - " + problems.join("\n  - "));
+  log.log("\n" + JSON.stringify({ [key]: next[key] }, null, 2));
+
+  if (opts.dryRun) {
+    log.log("\nDry run: the manifest was not changed.");
+    return 0;
+  }
+  await writeFile(manifestFile, formatManifest(next));
+  log.log(`\nWrote "${key}" to ${path.relative(process.cwd(), manifestFile) || manifestFile}.`);
+  if (manifestFile === MANIFEST) {
+    const result = await syncSharedFiles();
+    log.log(result.updated.length ? "Synced the CLI copy (packages/tooldrawer/src/shared/model-files.json)." : "CLI copy already in sync.");
+  } else {
+    log.log("Custom --manifest: skipped the CLI sync.");
+  }
+  printNextSteps(key, uploads, log);
+  return 0;
+}
+
+function printNextSteps(key, uploads, log) {
+  const lines = ["", "Next steps", "", "1. Upload these content-addressed objects to the tooldrawer-models bucket. NEEDS JUSTIN'S OK - NOT RUN.", "   Upload before the manifest change reaches any user. Never overwrite an existing key.", ""];
+  for (const u of uploads) {
+    const cache = u.gzip ? IMMUTABLE + ", no-transform" : IMMUTABLE;
+    lines.push(`   ${u.key}`, `     file: ${u.file}`, `     bytes: ${u.bytes}`, `     Content-Type: application/octet-stream${u.gzip ? ", Content-Encoding: gzip" : ""}`, `     Cache-Control: ${cache}`);
+    if (u.bytes > WRANGLER_LIMIT) lines.push("     Over the Wrangler CLI limit: use a multipart upload with the same headers.");
+    else lines.push(`     npx wrangler r2 object put tooldrawer-models/${u.key} --remote --file "${u.file}" --content-type application/octet-stream${u.gzip ? " --content-encoding gzip" : ""} --cache-control "${cache}"`);
+    lines.push("");
+  }
+  const family = key.toLowerCase();
+  if (!MODEL_IDS.some(id => id !== "other" && family.includes(id.replace("_", "-")))) {
+    lines.push(`2. "${key}" matches no family in MODEL_IDS (src/telemetry/vocab.js). Add one if none fits:`, `   ${MODEL_IDS.join(", ")}`, "");
+  } else lines.push("2. MODEL_IDS in src/telemetry/vocab.js already has a matching family.", "");
+  lines.push("3. Add the license under public/licenses/ and a source link in the README's \"Serving model files\" section.", "");
+  lines.push("4. After the upload: npm run models -- --verify", "   Then: npm run models (full hash check) and npm run check.");
+  log.log(lines.join("\n"));
+}
+
+export async function main(argv = process.argv.slice(2), log = console) {
+  try {
+    const opts = parseArgs(argv);
+    if (opts.help) { log.log(USAGE); return 0; }
+    return opts.check ? await runCheck(opts, log) : await runAdd(opts, log);
+  } catch (error) {
+    log.error(error instanceof UsageError ? error.message : "Error: " + (error?.message ?? error));
+    return error instanceof UsageError ? 2 : 1;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main();
+}

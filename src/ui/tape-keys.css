@@ -1,0 +1,322 @@
+/* Voice keeps the host's dark palette, with a warm shell in light mode. */
+@media screen {
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){
+    background:linear-gradient(125deg,var(--card),color-mix(in srgb,var(--card) 52%,var(--well)));
+    box-shadow:inset 0 0 0 1px var(--line),inset 0 -3px 5px #683b1510,0 3px var(--line-strong),0 10px 18px #32152c0d;
+  }
+  [data-panel=voice] .deck{
+    background:linear-gradient(#201126,#482944);
+    box-shadow:inset 0 0 0 2px #695060,inset 0 4px 7px #120817,0 1px 1px #ffffff80;
+  }
+  :is([data-key],[data-panel=voice] :is(button,summary),#sound,#voiceModes button){
+    -webkit-touch-callout:none;
+    -webkit-user-select:none;
+    user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    touch-action:manipulation;
+  }
+  :is([data-key],[data-panel=voice] :is(button,summary),#sound,#voiceModes button) *{
+    -webkit-user-select:none;
+    user-select:none;
+    -webkit-touch-callout:none;
+  }
+  /* Keep the native hit area fixed. Only the face moves, even on a long press. */
+  .transport.td-keys{
+    display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;
+    margin:12px var(--pad);padding:5px;gap:4px;border-radius:17px;
+    --travel:8px;--height:60px;
+  }
+  .td-keys:has([data-key=play]){grid-template-columns:minmax(0,1.7fr) minmax(58px,.8fr) minmax(68px,1fr)}
+  .td-keys.tx-actions{grid-template-columns:1.4fr 1fr}
+  .transport.td-keys button[data-key]{
+    appearance:none;position:relative;display:block;min-width:0;width:100%;height:var(--height);
+    margin:0;padding:0;border:0;border-radius:12px;background:none;box-shadow:none;
+    font:700 15px/1 var(--sans);cursor:pointer;
+  }
+  .transport.td-keys button[data-key=play]{font-size:18px;font-weight:800}
+  .td-keys button[data-key=speed]{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .td-keys button[data-key]:disabled{opacity:.6;cursor:default}
+  .td-keys button[data-key]:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+  .td-keys button[data-key]::before{
+    content:"";position:absolute;inset:var(--travel) 0 0;border-radius:inherit;background:var(--face);
+  }
+  .td-keys .cap{
+    position:absolute;inset:0 0 var(--travel);display:flex;align-items:center;justify-content:center;
+    gap:3px;pointer-events:none;border-radius:inherit;background:var(--face);
+  }
+  .td-keys [data-down] .cap{filter:brightness(.9)}
+  @media(prefers-reduced-motion:no-preference){
+    .td-keys .cap{transition:transform 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease}
+    .td-keys [data-down] .cap{
+      transform:translateY(calc(var(--travel) - 2px));
+      transition:transform 96ms cubic-bezier(.28,.16,.46,1),filter 96ms ease;
+    }
+  }
+  .td-keys .play .cap svg{width:25px;height:25px}
+  #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:600;margin-top:6px}
+  @container split-voice (min-width:532px){
+    :is([data-panel=voice],[data-panel=transcribe]) .transport{margin:0}
+  }
+
+  :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#voiceModes button,#sound,#v-cancel,#v-alternate button){
+    transition:translate 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease;
+  }
+  :is([data-panel=voice],#voiceModes) [data-down]:not(.transport button),.app #sound[data-down]{
+    translate:0 3px;filter:brightness(.91);transition-duration:96ms;
+  }
+  [data-panel=voice] :is(.key,.chip):active{transform:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])) #sound{
+    min-height:44px;padding:0 10px;border-radius:12px;
+    background:var(--card);box-shadow:inset 0 0 0 1px var(--line),0 3px var(--line-strong);color:var(--text);
+  }
+  @media(prefers-reduced-motion:reduce){
+    :is([data-panel=voice],#voiceModes) [data-down]:not(.transport button),.app #sound[data-down]{translate:none}
+  }
+  @media(forced-colors:active){
+    .transport .cap{border:1px solid ButtonText}
+  }
+}
+
+@media screen {
+  [data-panel=voice] .script-sheet{
+    display:flex;flex-direction:column;flex:1;min-height:0;
+    border-radius:17px;background:var(--field);
+    box-shadow:inset 0 0 0 1px var(--line),var(--inset);
+  }
+  [data-panel=voice] .script-sheet:has(textarea:focus){
+    box-shadow:inset 0 0 0 2px var(--purple);
+  }
+  .app [data-panel=voice] .script-sheet :is(#v-editor,#v-reader){
+    background:none;box-shadow:none;outline:0;margin:0;flex:auto;
+    padding:16px 16px 10px;font-size:clamp(17px,5cqi,21px);line-height:1.42;
+  }
+  .script-actions{display:flex;align-items:center;flex-wrap:wrap;padding:0 8px 4px}
+  .script-actions button{justify-content:center}
+  .script-actions #v-undoSample{margin:0;min-width:44px}
+  .script-actions #v-copyBtn{width:44px}
+  .script-actions #v-examples{
+    display:flex;align-items:center;gap:8px;margin:0 0 0 auto;
+    font:550 14px var(--sans);color:var(--mute);
+  }
+  #v-examples::after{
+    content:"";width:6px;height:6px;border:solid currentColor;
+    border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-bottom:3px;
+  }
+  #v-examples[aria-expanded=true]::after{transform:rotate(225deg);margin:3px 0 0}
+  #v-copyBtn svg{width:19px;height:19px}
+  .tool-info #voiceModes{margin:0;padding:0;background:none;order:0}
+  .tool-info #voiceModes [aria-pressed=true]{display:none}
+  .tool-info #voiceModes button{padding:0;font-size:14px}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
+  [data-panel=voice] .voices summary{border:none;background:none;padding-inline:4px;min-height:44px}
+  [data-panel=voice] #v-voiceMeta{background:none;padding:0}
+  [data-panel=voice] .voices{margin-bottom:6px}
+  [data-panel=voice] .stage{padding-bottom:4px}
+  @media(max-height:680px){
+    .app [data-panel=voice] .script-sheet :is(#v-editor,#v-reader){font-size:16px;padding:10px 12px 4px}
+  }
+}
+@media screen{
+  .app #sound svg,.app .hd #sound span,.app .hd #sound:after,
+  #sound[aria-pressed=true] .mute,#sound[aria-pressed=false] .waves{display:none}
+  .app .hd #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
+  .app .hd #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){max-width:540px;margin-inline:auto}
+  .app [data-panel=voice]:not([hidden]){display:block;padding:0}
+  .app [data-panel=voice] .stage{padding:10px var(--pad)}
+  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px var(--line);min-height:60px;color:var(--purple-ink);font-size:14px}
+  .voices summary #v-voiceMeta{margin:0 auto 0 0;font-size:17px;color:var(--text)}
+  .v-avatar{width:40px;height:40px;flex:none;stroke:white;stroke-width:3;stroke-linecap:round;border-radius:14px;background:#5324df}
+  .v-label{margin-right:auto;color:var(--text)}
+  .v-label small{display:block;color:var(--mute);font-weight:500;font-size:13px}
+  .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
+  .voice-row button.hear{border:0}
+  .td-keys [data-key=play].play:not(.is-playing) .i-pause,.td-keys [data-key=play].play:not(.is-loading) .i-spin,.td-keys [data-key=play]:is(.is-playing,.is-loading) .i-play{display:none}
+  #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
+  .voice-row{display:flex;align-items:center;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
+  .voice-row:has([aria-checked=true]){border-color:var(--purple-ink);background:var(--purple-tint)}
+  #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:5px;text-align:left}
+  .voice-row .hear{display:flex;align-items:center;justify-content:center;gap:2px;width:44px;height:44px;flex:none;border-radius:50%;color:var(--purple-ink);background:var(--purple-tint)}
+  .hear i{width:3px;height:15px;border-radius:3px;background:currentColor}
+  .hear i:nth-child(odd){height:8px;animation-delay:-.3s}
+  .hear i:nth-child(3){height:18px;color:#ff632b}
+  @media(prefers-reduced-motion:no-preference){.hear i{animation:listen .39s ease-in-out infinite alternate}@keyframes listen{to{transform:scaleY(.36)}}}
+  .app [data-panel=voice] :is(.deck,.voices,.transport){margin:14px var(--pad)}
+  .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px;background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699}
+  .td-keys [data-key=play][aria-label=Play] .cap:after{content:"Play"}
+  .td-keys [data-key=play][aria-label=Pause] .cap:after{content:"Pause"}
+}
+@media screen and (max-height:510px) {
+  .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
+  .app :is([data-panel=voice],[data-panel=transcribe]) .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+}
+
+/* Transcribe shares the same shell and key travel as Text to Speech. */
+.app:has(:is([data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}
+.tx .tx-hero{padding:0;gap:12px}
+.tx-intake-copy{text-align:start}
+.tx-intake-copy :is(#tx-formats,.tx-size){display:block}
+.tx-intake-copy #tx-formats{font-size:17px;color:var(--text)}
+.tx .tx-intake-copy .tx-sample{margin:2px 0 -6px;padding:0;color:var(--purple-ink)}
+.tx-intake-copy .tx-sample::before{display:none}
+.tx .tx-actions{order:0}
+.tx-actions button{cursor:pointer}
+.tx-screen{
+  width:100%;padding:20px 12px 13px;border-radius:17px;
+  color:white;font:550 14px var(--sans);
+  background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);
+  box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699;
+}
+.app:not(.recording) .tx .tx-screen:has(.tx-intake-copy){
+  padding:14px 16px 10px;background:var(--field);
+  box-shadow:inset 0 0 0 1px var(--line),var(--inset);
+}
+.app:not(.recording) .tx .meter,.recording .tx-intake-copy{display:none}
+.tx-hero.drag .tx-screen{outline:3px solid var(--gold,#a77a08)}
+.meter{display:flex;align-items:center;gap:3px;height:52px;margin-bottom:10px}
+.meter i{flex:1;border-radius:4px;background:#dfceff}
+.recording .meter i{height:50px!important;transform:scaleY(max(.06,var(--level,0)));background:white}
+.tx-sub{font-variant-numeric:tabular-nums}
+.tx-size{font:400 13px var(--sans);color:var(--mute)}
+.app .tx .transport{position:static;width:100%;margin:0}
+.tx-actions .cap{gap:7px;font-size:16px;letter-spacing:-.025em}
+.tx-actions svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.tx-actions i{width:14px;height:14px;background:#da430c;border-radius:50%}
+.recording .tx-actions i{background:white;border-radius:3px}
+.recording .tx #tx-cancel{color:white;min-height:48px;font:600 15px var(--sans)}
+.tx-actions .stop,.recording :is(#tx-pickBtn,#tx-formats,.tx-size,.tx-actions .start),
+.app:not(.recording) .tx-sub,.tx:has(#tx-result:not([hidden])) :is(.tx-size,#tx-sampleBtn),
+.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
+.recording .tx-actions .stop{display:inline}
+.recording .tx #tx-result{display:none}
+.tx-edit-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.tx .tx-edit-actions .ghost{min-height:44px;color:var(--purple-ink);padding:0;font:600 14px var(--sans);margin:0}
+.tx-deck-bar{display:grid;grid-template-columns:1fr auto;gap:4px;padding-bottom:8px}
+.tx-deck .tx-deck-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tx-deck-acts .act{padding-inline:9px}
+.tx-deck:has(#tx-editor:not([hidden])) .quote-review{display:none}
+.tx-deck .tx-next{gap:4px}
+.tx-deck .tx-next .act{flex:0 1 auto;background:none;padding-inline:6px}
+.td-review{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;background:linear-gradient(155deg,#391987,#5525de);border-radius:14px;color:white;margin-bottom:12px;font:550 12px var(--mono)}
+.td-listen{width:44px;height:44px;border-radius:50%;background:#fffaf2;color:#5221da;border:none;display:grid;place-items:center;cursor:pointer}
+.td-listen svg{width:22px;fill:currentColor}
+.td-listen .pause{stroke-width:4}
+.td-listen.playing .i-idle,.td-listen:not(.playing) .pause{display:none}
+.tx-seek{position:relative;flex:1;min-width:0}
+.tx-seek canvas{display:block;width:100%;height:36px}
+.tx-seek input{touch-action:pan-y;position:absolute;inset:-4px 0;width:100%;height:44px;cursor:pointer;appearance:none;margin:0;background:transparent;border:none;padding:0}
+.tx-seek input::-webkit-slider-thumb{appearance:none;width:5px;height:42px;border-radius:4px;background:#ff632b}
+.tx-seek input::-moz-range-thumb{width:5px;height:42px;border:none;border-radius:4px;background:#ff632b}
+.tx-seek input:active::-webkit-slider-thumb{transform:scaleX(1.55)}
+#tx-draft{padding:12px;background:var(--field);border-radius:12px}
+.tx:has(#tx-progDeck:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
+.tx .tx-status-deck{background:linear-gradient(155deg,#37177d,#5424df);color:white}
+.tx-status-deck .ghost{color:white;font-size:14px}
+.tx-status-deck .deck-prog{height:5px;background:#ffffff36}
+@media(prefers-reduced-motion:no-preference){
+  .tx-status-deck .deck-prog:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:tx-progress 1.6s linear infinite}
+  @keyframes tx-progress{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+}
+.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 17px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:12px;padding:10px}
+.tx-status-deck{font:550 14px var(--sans);color:var(--text);padding:10px 14px 14px}
+.tx-status-deck .ghost{min-height:44px}
+.tx-deck-meta{font:500 14px var(--sans)}
+@media(max-width:355px){
+  .tx-actions .cap{font-size:14px;gap:4px}
+  .tx-actions svg{display:none}
+}
+@media(max-height:520px){
+  .tx-screen{padding-block:10px}
+  .meter{height:24px;margin:0 0 6px}
+  .meter i{max-height:24px}
+}
+
+/* Chat player. Keep the header controls within reach and the playback row in view. */
+@media screen {
+  .dr-library{display:none}
+  body:not(.standalone):has([data-panel=voice]:not([hidden])) .dr-library{
+    display:block;min-height:44px;padding:0 8px;border:0;border-radius:10px;font:550 14px var(--sans);
+    background:var(--card-2);color:var(--text);cursor:pointer
+  }
+  body:not(.standalone) #app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
+    --pad:clamp(8px,3vw,16px);
+    .hd{align-items:center;gap:0;padding:4px var(--pad)}
+    .hd .intro{flex:1;min-width:0;padding:0;min-height:0}
+    #toolSwitch{gap:3px;font-size:clamp(16px,4.8vw,20px)}
+    #toolSwitchIcon,.tool-info{display:none}
+  }
+  body:not(.standalone) #app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
+    .td-keys{--height:48px;--travel:3px;padding:4px}
+  }
+  body:not(.standalone) #app:has([data-panel=voice]:not([hidden])){
+    /* One playback accent, reversed on the selected voice card. */
+    --voice-yellow:#ffcf43;
+    --voice-ochre:#896400;
+    --gold:light-dark(var(--voice-ochre),var(--voice-yellow));
+    .deck,.transport{--gold:inherit}
+    .brand{display:none}
+    .stage{padding-block:0}
+    #v-reader,#v-editor{min-height:66px;padding:10px 12px;font-size:16px;cursor:text}
+    #v-reader .sent{cursor:text}
+    .script-sheet:has(:focus-visible){box-shadow:inset 0 0 0 2px var(--text)}
+    .sent.active .w.on{color:var(--text);text-decoration-color:var(--gold)}
+    #v-actions{
+      display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+      border-top:1px solid var(--line);padding:3px;gap:2px;
+    }
+    #v-actions button{
+      justify-content:center;min-height:44px;margin:0;width:auto;
+      padding:3px;font-size:13px;color:var(--text);white-space:normal;
+    }
+    #v-actions button:hover{background:var(--hover)}
+    #v-copyBtn::after{content:"Copy text"}
+    #v-copyBtn.done::after{content:"Copied"}
+    #voiceModes{margin:0;background:none;padding:0}
+    #voiceModes [aria-pressed=true]{display:none}
+    .voices,.deck,.transport{margin-block:8px}
+    .voices summary{min-height:46px;padding:5px 10px;box-shadow:none}
+    .v-avatar{width:30px;height:30px}
+    .v-label small{display:inline;margin-left:6px}
+    .transport{--height:48px;--travel:3px;padding:4px}
+    .deck{padding-block:10px}
+    #v-waveBox{height:48px}
+    #v-head{
+      position:absolute;inset-block:0;left:0;
+      width:3px;border-radius:2px;background:var(--gold);box-shadow:0 0 0 1px var(--card);
+      pointer-events:none;
+    }
+    #v-tip{top:0;transform:translateX(-50%);z-index:1;background:var(--gold);color:var(--card)}
+    #v-cur{color:var(--gold);font-weight:650}
+  }
+}
+
+/* Small voice cards in the chat player. Keep preview and selection separate. */
+@media screen {
+  body:not(.standalone) #app:has(#v-actions) .voices{
+    .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
+    .v-avatar{color:var(--gold)}
+    #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
+    .voice-row{position:relative;padding:0;border:0;background:var(--card-2);color:var(--text);border-radius:13px}
+    .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
+    #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 2px;min-height:90px}
+    .key svg{margin:0 clamp(0px,116px - 100%,36px) 6px 0}
+    .hear{position:absolute;right:1px;top:1px;width:44px;height:44px;color:inherit;background:none}
+    .hear svg{width:28px;height:28px;padding:6px;background:#8883;border-radius:50%;fill:currentColor}
+    .hear[aria-pressed=false] rect,.hear[aria-pressed=true] path{display:none}
+    .hear[aria-pressed=true] svg{color:var(--card);background:var(--text)}
+    .voice-row:has([aria-checked=true]) .hear[aria-pressed=true] svg{color:var(--text);background:var(--card)}
+    .krow{display:none}
+    .kname,.ktone{color:inherit;font-size:14px}
+    .ktone{font-size:12px;line-height:1.4;opacity:.8}
+    .voice-row:has([aria-checked=true]) .key svg{color:light-dark(var(--voice-yellow),var(--voice-ochre))}
+    @media(hover:hover){.hear:hover svg{box-shadow:0 0 0 2px currentColor}.key:hover{background:#8882}}
+    @media(prefers-reduced-motion:no-preference){.hear:active svg{transform:scale(.92)}}
+    @media(forced-colors:active){.key[aria-checked=true]{outline:2px solid Highlight}}
+  }
+  html:not([data-theme=dark]) body:not(.standalone) #app:has(#v-actions) #v-wave{filter:invert(1)}
+  @media(prefers-color-scheme:dark){
+    html:not([data-theme]) body:not(.standalone) #app:has(#v-actions) #v-wave{filter:none}
+  }
+}

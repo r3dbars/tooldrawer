@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "tooldrawer",
+      "description": "Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names, thread excerpts, photo enlargement or note grouping.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
+      "digest": "sha256:c3a1bcada9135477550a3ceb40b641ebc831fa9d1bfe89bd0e0ce49a48b34087"
+    }
+  ]
+}

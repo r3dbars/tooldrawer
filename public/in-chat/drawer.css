@@ -1,0 +1,91 @@
+/* "What else is in the drawer?": the finder that drawer.js renders. Everything is
+   scoped under .td-drawer and falls back to the homepage's own colours. */
+.td-drawer{
+  --tdd-panel:var(--panel,#121316);--tdd-pill:var(--panel2,#18191d);--tdd-raise:var(--raise,#1d1e23);--tdd-hover:var(--hover,#24252b);
+  --tdd-line:var(--line,rgba(255,255,255,.07));--tdd-line2:var(--line2,rgba(255,255,255,.11));--tdd-line3:var(--line3,rgba(255,255,255,.18));
+  --tdd-text:var(--text,#eeeef0);--tdd-mid:var(--mid,#c0c0c5);--tdd-dim:var(--dim,#9c9ca4);--tdd-faint:var(--faint,#8b8b94);
+  --tdd-gold:var(--gold,#efc95e);--tdd-gold-b:var(--gold-b,rgba(239,201,94,.45));
+  --tdd-ease:var(--ease,cubic-bezier(.16,1,.3,1));
+  position:relative;display:block;width:100%;max-width:100%;
+  background:var(--tdd-panel);border:1px solid var(--tdd-line2);border-radius:14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 28px 60px -34px rgba(0,0,0,.9);
+  color:var(--tdd-text);font-family:inherit;font-size:16px;line-height:1.4;letter-spacing:-.018em;text-align:left;
+}
+.td-drawer *,.td-drawer *::before,.td-drawer *::after{box-sizing:border-box}
+.td-drawer button{font:inherit;color:inherit;letter-spacing:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.td-drawer svg{display:block}
+.td-drawer :focus-visible{outline:2px solid var(--tdd-gold);outline-offset:2px;border-radius:9px}
+.td-drawer .tdd-sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+.td-drawer .tdd-head{display:flex;align-items:center;gap:0;min-height:46px;padding:0 15px;border-bottom:1px solid var(--tdd-line)}
+.td-drawer .tdd-name{font-size:14.5px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.td-drawer .tdd-count{font-size:13px;color:var(--tdd-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
+.td-drawer .tdd-count::before{content:"·";margin:0 7px 0 8px;color:#6c6c74}
+
+.td-drawer .tdd-find{padding:12px 12px 2px}
+.td-drawer .tdd-field{display:flex;align-items:center;gap:10px;height:44px;padding:0 13px;border-radius:12px;background:#0d0e10;border:1px solid var(--tdd-line2);transition:border-color .2s;cursor:text}
+.td-drawer .tdd-field:focus-within{border-color:var(--tdd-gold-b)}
+.td-drawer .tdd-field svg{width:16px;height:16px;color:var(--tdd-dim);flex:none}
+.td-drawer .tdd-field input{flex:1;min-width:0;height:100%;margin:0;padding:0;background:none;border:0;outline:0;color:var(--tdd-text);font:inherit;font-size:15px;letter-spacing:-.015em;-webkit-appearance:none;appearance:none}
+.td-drawer .tdd-field input::placeholder{color:var(--tdd-faint);opacity:1}
+.td-drawer .tdd-field input::-webkit-search-cancel-button{display:none}
+.td-drawer .tdd-field input:focus-visible{outline:0}
+
+/* Suggestion chips: 34px to look at, 46px to hit. */
+.td-drawer .tdd-sugg{display:flex;gap:6px;flex-wrap:wrap;padding:11px 0 6px}
+.td-drawer .tdd-sugg button{position:relative;min-height:34px;padding:0 13px;border-radius:999px;font-size:13.5px;color:var(--tdd-dim);border:1px solid var(--tdd-line2);transition:color .2s,border-color .2s,background-color .2s}
+.td-drawer .tdd-sugg button::after{content:"";position:absolute;inset:-6px -2px}
+.td-drawer .tdd-sugg button:hover,.td-drawer .tdd-sugg button[aria-pressed="true"]{color:var(--tdd-text);border-color:var(--tdd-line3)}
+.td-drawer .tdd-sugg button[aria-pressed="true"]{background:var(--tdd-raise)}
+.td-drawer .tdd-sugg button:focus-visible{border-radius:999px}
+/* the homepage's window is too short for the chips and the list (page.js fitDrawer) */
+.tight .td-drawer .tdd-sugg{display:none}
+
+/* The drawer: every tool as a pill with a dot. Each button is a 44px target; the
+   pill inside it is what shows. Once the visitor uses the drawer the list scrolls
+   inside itself; at its ends the wheel and touch carry on to the page (no
+   overscroll containment). */
+.td-drawer .tdd-list{display:flex;flex-wrap:wrap;align-content:flex-start;column-gap:6px;row-gap:0;margin:0;padding:4px 12px 10px;list-style:none;
+  max-height:min(208px,var(--tdd-list-max,208px));overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),rgba(0,0,0,.25));mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),rgba(0,0,0,.25))}
+.td-drawer .tdd-list.is-end{-webkit-mask-image:none;mask-image:none}
+.td-drawer:not(.is-engaged) .tdd-list{overflow-y:hidden}
+.td-drawer .tdd-list li{display:flex;margin:0;padding:0;min-width:0;max-width:100%}
+.td-drawer .tdd-item{display:flex;align-items:center;min-height:44px;max-width:100%;border-radius:10px}
+.td-drawer .tdd-item:focus-visible{outline:0}
+.td-drawer .tdd-pill{display:inline-flex;align-items:center;gap:8px;min-height:34px;max-width:100%;padding:0 12px 0 10px;border-radius:9px;
+  background:var(--tdd-pill);border:1px solid var(--tdd-line);font-size:13.5px;font-weight:500;color:var(--tdd-mid);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:color .3s,border-color .3s,background-color .3s}
+.td-drawer .tdd-pill i{flex:none;width:5px;height:5px;border-radius:50%;background:#5c5c64;transition:background-color .3s}
+.td-drawer .tdd-item.is-feat .tdd-pill i{background:var(--tdd-gold)}
+.td-drawer .tdd-item:hover .tdd-pill{background:var(--tdd-hover);border-color:var(--tdd-line3);color:var(--tdd-text)}
+.td-drawer .tdd-item:focus-visible .tdd-pill{outline:2px solid var(--tdd-gold);outline-offset:2px}
+.td-drawer .tdd-item.is-open .tdd-pill{color:var(--tdd-text);border-color:var(--tdd-gold-b)}
+.td-drawer .tdd-item.is-open .tdd-pill i{background:var(--tdd-gold)}
+/* While searching: matches first and raised; the rest stay readable but flat. */
+.td-drawer .is-filtering .tdd-item .tdd-pill{background:transparent;color:var(--tdd-faint)}
+.td-drawer .is-filtering .tdd-item .tdd-pill i{background:#46464d}
+.td-drawer .is-filtering .tdd-item.is-hit .tdd-pill{background:var(--tdd-raise);border-color:var(--tdd-line3);color:var(--tdd-text)}
+.td-drawer .is-filtering .tdd-item.is-hit .tdd-pill i{background:var(--tdd-gold)}
+.td-drawer .is-filtering .tdd-item.is-top .tdd-pill{border-color:var(--tdd-gold-b)}
+.td-drawer .is-filtering .tdd-item:hover .tdd-pill{background:var(--tdd-hover);color:var(--tdd-text)}
+
+.td-drawer .tdd-error{margin:0;padding:14px 15px 16px;font-size:14px;color:var(--tdd-dim)}
+.td-drawer .tdd-error a{color:var(--tdd-text);text-decoration:underline;text-underline-offset:3px}
+
+.td-drawer .tdd-foot{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 15px;border-top:1px solid var(--tdd-line)}
+.td-drawer .tdd-hint{flex:1;min-width:0;font-size:13.5px;color:var(--tdd-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.td-drawer .tdd-all{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px;border-radius:11px;font-size:14px;font-weight:560;color:var(--tdd-text);text-decoration:none;
+  background:var(--tdd-raise);border:1px solid var(--tdd-line2);transition:background-color .2s,border-color .2s;white-space:nowrap}
+.td-drawer .tdd-all:hover{background:var(--tdd-hover);border-color:var(--tdd-line3)}
+
+@media (max-width:520px){
+  .td-drawer .tdd-head{padding:0 13px}
+  .td-drawer .tdd-find{padding:10px 10px 2px}
+  .td-drawer .tdd-list{max-height:min(232px,var(--tdd-list-max,232px));padding:4px 10px 10px}
+  .td-drawer .tdd-foot{padding-left:13px}
+}
+/* 16px on phones, so focusing the field does not zoom the page */
+@media (max-width:640px),(pointer:coarse){.td-drawer .tdd-field input{font-size:16px}}
+.td-drawer:not(.is-ready) *,.td-drawer.is-still *{transition:none!important}
+@media (prefers-reduced-motion:reduce){.td-drawer *{transition:none!important}}

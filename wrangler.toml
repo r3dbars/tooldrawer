@@ -1,0 +1,43 @@
+name = "tooldrawer"
+main = "src/worker/index.js"
+compatibility_date = "2026-09-28"
+workers_dev = true
+preview_urls = false
+
+routes = [
+  { pattern = "tooldrawer.app", custom_domain = true },
+  { pattern = "www.tooldrawer.app", custom_domain = true }
+]
+
+[assets]
+binding = "ASSETS"
+run_worker_first = ["/.well-known/agent-skills/*", "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3", "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css", "/in-chat/search-data.js", "/in-chat/drawer.js", "/in-chat/drawer.css"]
+directory = "./public"
+html_handling = "none"
+
+# The release script enables these switches only for production.
+[vars]
+MCP_METRICS = "off"
+MCP_POSTHOG = "off"
+APP_METRICS = "off"
+POSTHOG_REGION = "us"
+# Claude's full and focused domains, the published ChatGPT app's sandbox, and the
+# sandbox ChatGPT gives a connector added by URL (mcp-endpoint-<first 32 hex of
+# SHA-256 of https://tooldrawer.app/mcp>, the same hash as the Claude domain).
+PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com,https://tooldrawer-app.web-sandbox.oaiusercontent.com,https://mcp-endpoint-3da28b88c7427c8a7884cee6973cfb50.web-sandbox.oaiusercontent.com"
+
+[[analytics_engine_datasets]]
+binding = "MCP_USAGE"
+dataset = "tooldrawer_mcp"
+
+# Collector budgets: EVENT_LIMIT per page or card (visit) at one address,
+# EVENT_IP_LIMIT for everything from that address.
+[[ratelimits]]
+name = "EVENT_LIMIT"
+namespace_id = "41206"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "EVENT_IP_LIMIT"
+namespace_id = "41207"
+simple = { limit = 300, period = 60 }

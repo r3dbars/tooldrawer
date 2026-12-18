@@ -1,0 +1,8 @@
+<rect x="22" y="38" width="58" height="58" rx="11" fill="url(#main)"/>
+<rect x="30" y="46" width="42" height="42" rx="5" fill="url(#base)"/>
+<path d="M30 77L42 62Q44 59.5 46 62L52 69.5L58 63Q60 61 62 63L72 74V83Q72 88 67 88H35Q30 88 30 83Z" fill="url(#soft)"/>
+<circle cx="41" cy="55" r="5" fill="url(#main)"/>
+<path d="M27 43Q28 41.5 30 41.5H58" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity=".35"/>
+<g transform="translate(78 40) rotate(-45)" fill="url(#accent)" stroke="url(#base)" stroke-width="3" stroke-linejoin="round" paint-order="stroke">
+<path d="M-7-6H11V-15Q11-17 13-15.5L25-2Q27 0 25 2L13 15.5Q11 17 11 15V6H-7Q-10 6-10 3V-3Q-10-6-7-6Z"/>
+</g>

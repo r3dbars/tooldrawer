@@ -1,0 +1,14 @@
+<path d="M23 90Q23 71 51 71H69Q97 71 97 90Q97 95 91 95H29Q23 95 23 90Z" fill="url(#main)"/>
+<circle cx="60" cy="42" r="23" fill="url(#main)"/>
+<g fill="url(#accent)">
+  <rect x="32" y="32" width="13" height="12" rx="2.5"/>
+  <rect x="46" y="32" width="13" height="12" rx="2.5" opacity=".53"/>
+  <rect x="60" y="32" width="13" height="12" rx="2.5"/>
+  <rect x="74" y="32" width="13" height="12" rx="2.5" opacity=".7"/>
+  <rect x="46" y="45" width="13" height="11" rx="2.5"/>
+  <rect x="74" y="45" width="13" height="11" rx="2.5"/>
+</g>
+<g fill="url(#soft)">
+  <rect x="32" y="45" width="13" height="11" rx="2.5"/>
+  <rect x="60" y="45" width="13" height="11" rx="2.5"/>
+</g>

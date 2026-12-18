@@ -1,0 +1,130 @@
+// Remote clients need the hosted endpoint even when setup is opened in a local preview.
+export const HOSTED_MCP_URL = "https://tooldrawer.app/mcp";
+export const CLAUDE_CONNECTORS_URL = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=" + encodeURIComponent(HOSTED_MCP_URL);
+export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
+
+// Public directory listings. Leave a value empty until that listing is
+// published and has been installed from an unrelated account. Then paste its
+// public URL here: every Add button, invite and setup step switches from the
+// custom connector path to the listing. Claude listing URLs look like
+// https://claude.ai/directory/connectors/<slug>. See docs/demos/README.md.
+export const DIRECTORY_LISTINGS = Object.freeze({
+  claude: "",
+  chatgpt: "",
+});
+export const listed = host => Boolean(DIRECTORY_LISTINGS[host]);
+
+// Steps follow the official help pages checked December 18, 2026:
+// claude.com/docs/connectors/custom/add-unlisted, claude.com/docs/extend/overview,
+// developers.openai.com/plugins/deploy/connect-chatgpt and
+// help.openai.com/en/articles/12584461 (custom MCP servers are web only).
+export const SETUP = {
+  claude: listed("claude") ? {
+    href: DIRECTORY_LISTINGS.claude,
+    action: "Open in Claude",
+    steps: [
+      "Open the ToolDrawer listing in Claude and add it.",
+      "In a chat, select + → Connectors and turn on ToolDrawer.",
+    ],
+    phone: "On a phone, connectors on your account also appear in the Claude app for iPhone and Android.",
+    limits: "On Team and Enterprise plans, an Owner adds connectors for the organization.",
+  } : {
+    href: CLAUDE_CONNECTORS_URL,
+    action: "Connect Claude",
+    steps: [
+      "Sign in to Claude. The Add custom connector form opens with ToolDrawer’s name and URL filled in. If it doesn’t, open Customize → Connectors, choose Add → Add custom connector and paste the URL.",
+      "Choose Continue. Keep No sign-in, then choose Add.",
+      "In a chat, select + → Connectors and turn on ToolDrawer.",
+    ],
+    phone: "On a phone, add it once on claude.ai or in the desktop app. It then appears in the Claude app for iPhone and Android under + → Connectors.",
+    limits: "Claude Free allows one custom connector. On Team and Enterprise plans, an Owner adds it under Organization settings → Connectors.",
+  },
+  chatgpt: listed("chatgpt") ? {
+    href: DIRECTORY_LISTINGS.chatgpt,
+    action: "Open in ChatGPT",
+    steps: [
+      "Open ToolDrawer in the ChatGPT plugin directory and choose Install plugin.",
+      "In a new chat, type @ and select ToolDrawer.",
+    ],
+    phone: "On a phone, find it under Plugins in the ChatGPT app.",
+    limits: "Work and school workspaces may need an admin to allow it.",
+  } : {
+    href: CHATGPT_PLUGINS_URL,
+    action: "Open ChatGPT",
+    steps: [
+      "In Plugins on chatgpt.com, choose + → Add custom MCP server.",
+      "Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install.",
+      "In a new chat, type @ and select ToolDrawer.",
+    ],
+    phone: "On a phone, the ChatGPT app can’t add custom servers. Add it on chatgpt.com in a browser.",
+    limits: "Custom servers depend on your plan. In a work or school workspace, an admin may need to allow them.",
+  },
+};
+
+// A personal ChatGPT plugin page is private. Share our public setup steps
+// instead. Claude supports a URL that prefills its connector form directly.
+export const INVITES = {
+  chatgpt: DIRECTORY_LISTINGS.chatgpt || new URL("/#add-chatgpt", HOSTED_MCP_URL).href,
+  claude: SETUP.claude.href,
+};
+export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
+
+export const CLI_COMMANDS = [
+  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + HOSTED_MCP_URL },
+  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer --url " + HOSTED_MCP_URL },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user --transport http tooldrawer " + HOSTED_MCP_URL },
+];
+
+export const LOCAL_CLI_COMMANDS = [
+  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp" },
+  { id: "cli", name: "Direct CLI", cmd: "npx -y tooldrawer <tool> --json" },
+];
+
+export const LOCAL_CLI_EXAMPLES = Object.freeze({
+  voice: 'npx -y tooldrawer speak "Your script here" -o voiceover.wav --json',
+  transcribe: "npx -y tooldrawer transcribe ./recording.wav --format srt --json",
+  cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
+  "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
+  extract: "npx -y tooldrawer ocr ./screenshot.png --json",
+  redact: "npx -y tooldrawer redact ./screenshot.png -o redacted.png --json",
+  youtube: 'npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json',
+});
+
+// Coding agents run the published package on the person's computer, so files never leave it.
+export const AGENT_COMMANDS = [
+  ...LOCAL_CLI_COMMANDS.filter(c => c.id !== "cli"),
+  { id: "stdio", name: "Other agents", cmd: "npx -y tooldrawer mcp" },
+];
+export const INSTALL_PATH = "/install";
+
+// Setup screens that already list the @ step pass { mention: false }.
+export function firstRun(host, tool, { mention = true } = {}) {
+  const prefix = host === "chatgpt" && mention ? "In a new chat, type @ and select ToolDrawer. " : "";
+  if (!tool || tool.id === "transcribe")
+    return prefix + "Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 50 MB.";
+  if (tool.id === "voice")
+    return prefix + "Ask “Open ToolDrawer Text to Speech to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
+  const action = {
+    cutout: "Try a sample, then choose Save transparent PNG.",
+    spreadsheet: "Select receipts together, check the totals, then choose Save CSV.",
+    caption: "Try a sample, edit a line, then choose Save SRT.",
+    redact: "Try a sample and check every mask before saving.",
+    "clean-audio": "Try a sample and compare Original with Cleaned.",
+    audiobook: "Try a sample, choose a narrator and select Make audiobook.",
+    clip: "Try a sample, find a quote and choose Save clip WAV.",
+  }[tool.id] ?? "Try a sample" + (tool.pick ? " or select “" + tool.pick + "”." : ".");
+  return prefix + "Ask “Open ToolDrawer " + tool.label + ".” " + action;
+}
+
+export const PRIVACY_TIP = "ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.";
+// The one habit that keeps a file private in chat: the file is chosen inside the open tool, never attached.
+export const FILE_PRIVACY = "Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.";
+
+// Keep manual copy available without requiring a pointer or clipboard permission.
+export function selectForCopy(element) {
+  element.focus();
+  const selection = window.getSelection();
+  if (selection) selection.selectAllChildren(element);
+}

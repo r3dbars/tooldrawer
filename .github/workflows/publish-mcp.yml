@@ -1,0 +1,33 @@
+name: Publish ToolDrawer to the MCP Registry
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Match the public server and npm version
+        run: |
+          set -eu
+          curl -fsS https://tooldrawer.app/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
+          curl -fsS https://tooldrawer.app/mcp/server-card | jq -e --slurpfile expected server.json '
+            .name == $expected[0].name and .version == $expected[0].version and
+            .packages == $expected[0].packages and .remotes == $expected[0].remotes'
+          version=$(jq -r .version server.json)
+          test "$(npm view "tooldrawer@$version" mcpName)" = "io.github.r3dbars/tooldrawer"
+      - name: Publish verified manifest
+        run: |
+          set -eu
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.36/mcp-publisher_linux_amd64.tar.gz -o publisher.tgz
+          echo "3d76bc8282264915d92b5a6ca4b9936f30ab4198224934252e1ca7938b10cde4  publisher.tgz" | sha256sum --check
+          tar xzf publisher.tgz mcp-publisher
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing

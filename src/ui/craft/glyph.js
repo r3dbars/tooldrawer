@@ -1,0 +1,18 @@
+// 7x7 dot glyphs. Each pattern is 7 rows; bit 6 is the left column.
+const P = {
+  voice: [16, 20, 85, 85, 85, 20, 16],
+  transcribe: [127, 0, 127, 0, 124, 0, 112],
+  cutout: [85, 0, 73, 28, 73, 0, 85],
+  "clean-audio": [0, 80, 32, 79, 32, 80, 0],
+  upscale: [15, 3, 5, 9, 112, 112, 112],
+  drawer: [127, 65, 73, 127, 65, 73, 127],
+};
+
+export function glyph(name) {
+  const rows = Object.hasOwn(P, name) ? P[name] : P.drawer;
+  let d = "";
+  rows.forEach((r, y) => {
+    for (let x = 0; x < 7; x++) if (r & (64 >> x)) d += `<circle cx="${x + 0.5}" cy="${y + 0.5}" r=".36"/>`;
+  });
+  return `<svg viewBox="0 0 7 7" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">${d}</svg>`;
+}

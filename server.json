@@ -1,0 +1,66 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.r3dbars/tooldrawer",
+  "title": "ToolDrawer",
+  "description": "Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device.",
+  "version": "0.5.2",
+  "repository": {
+    "url": "https://github.com/r3dbars/tooldrawer",
+    "source": "github"
+  },
+  "websiteUrl": "https://tooldrawer.app",
+  "icons": [
+    {
+      "src": "https://tooldrawer.app/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/icon-dark-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"],
+      "theme": "dark"
+    },
+    {
+      "src": "https://tooldrawer.app/favicon.png",
+      "mimeType": "image/png",
+      "sizes": ["96x96"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/icon-dark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "dark"
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tooldrawer.app/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "tooldrawer",
+      "version": "0.5.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}
