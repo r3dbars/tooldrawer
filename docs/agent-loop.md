@@ -346,7 +346,14 @@ Choosing targets:
 - Discovery targets read `tests/queries`. The holdout set guards against tuning to those ten queries, so combined `top1_rate` and `holdout_top1_rate` must not drop.
 - `bench:models -- --run --shipped <task>` measures only the adapter the tool ships. Use it for targets. Candidate adapters are for swap decisions.
 
-Dropped for noise: Worker `module_init.median_ms` moved 15 ms on a 45 ms median between two runs on one commit under the shared machine's load. A 10% budget cannot tell a fix from that.
+Noise found by measuring twice on one commit:
+
+- **Dropped.** Worker `module_init.median_ms` moved 15 ms on a 45 ms median between two runs on one commit under the shared machine's load. A 10% budget cannot tell a fix from that. The MCP server command still records it, with a 50% budget, so a compare against a stored baseline never finds it missing.
+- **Budgeted, other keys.** One score command writes many keys besides its target's. Comparing two runs of the same app code (`origin/dev` and this branch) failed on 27 in-process `mcp-perf` timings that moved 5 µs to 0.13 ms warm and up to 0.73 ms cold. Warm `server.*` times now get a 0.2 ms floor and first calls 1.5 ms, the floor `mcp-perf --compare` already used. After that, the same two runs compare clean.
+- **Budgeted.** The first `find_tool` search (`server.*.call_query.median_cold_ms`) was 0.05 ms apart on a quiet machine but 11.5 and 19.4 ms with a bench running beside it. It has a 50% budget in `budgets.mjs`, and its goal asks for less than half the time.
+- **Exact.** Page bytes, chat panel bytes, discovery rates and bench quality metrics gave identical values on every repeat.
+
+`npm run score -- compare` fails on any key that regressed, and a run of `mcp-perf` or `bench:models` writes many timing keys besides the target's. On a loaded machine, compare with at least two runs on each side, so the tolerance reflects their spread.
 
 <!--BASELINE-->
 

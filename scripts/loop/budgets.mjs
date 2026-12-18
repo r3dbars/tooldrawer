@@ -35,6 +35,22 @@ export const BUDGETS = [
   // three tasks, inside the spread of repeat runs.
   { check: "agents-trial", metric: "*false_use_rate", abs: 0.05, limits: [{ op: "<=", value: 0.05 }], gate: "drift", why: "False use at most 5% on can't-do tasks" },
   { check: "agents-trial", abs: 0.05, gate: "drift", why: "Agent runs vary; five points either way is noise" },
+  // First search in a fresh Worker: steady when the machine is quiet (0.05 ms apart), but two runs
+  // under the shared Mac's load differed by half (11.5 and 19.4 ms). Hill-climb target
+  // find-tool-first-query (scripts/loop/targets.mjs) aims for less than half the time, past this.
+  { check: "mcp-perf", tool: "find_tool", metric: "server.*.call_query.median_cold_ms", rel: 0.5, gate: "drift",
+    why: "First-search timing swings about 50% with machine load" },
+  // mcp-perf times the Worker in-process: warm calls take tens of microseconds, first calls a few
+  // ms. Two runs of the same app code under the shared Mac's load (Dec 18, 0bcc62cc and d1875f57)
+  // moved 27 such keys past 10%, by up to 0.13 ms warm and 0.73 ms cold. The cold floor is the
+  // one mcp-perf.mjs --compare already uses; neither move is one a person could notice.
+  { check: "mcp-perf", metric: /^server\..*\.(median_ms|p95_ms|max_median_ms)$/, abs: 0.2, rel: 0.1, gate: "drift",
+    why: "In-process warm call times move up to 0.2 ms with machine load" },
+  { check: "mcp-perf", metric: /^server\..*\.cold_ms$/, abs: 1.5, rel: 0.1, gate: "drift",
+    why: "First-call times move up to 1.5 ms with machine load (mcp-perf --compare noise floor)" },
+  // Importing the Worker in a fresh process: 45 ms median, but two runs of one commit under load
+  // were 15 ms apart. Recorded as context, too noisy to be a hill-climb target.
+  { check: "mcp-perf", metric: "module_init.median_ms", rel: 0.5, gate: "drift", why: "Module init moves a third with machine load" },
   // Costs: no more than 10% regression on time, bytes or memory.
   { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", why: "No more than 10% regression on the other costs or peak memory" },
   // Anything else must not move unless repeats show it is noise.

@@ -49,12 +49,13 @@ export const TARGETS = [
   // ---------------------------------------------------------------- quality
   {
     id: "blur-faces-recall", tool: "blur-faces", kind: "quality",
-    check: "bench.blur-faces", metric: "face_recall", better: "higher", goal: 0.9,
+    check: "bench.blur-faces", metric: "face_recall", better: "higher", goal: 1,
     score: bench("blur-faces"), heavy: true, minutes: 2,
     scope: ["src/tools/face-tiles.js", "src/tools/workflow-images.js", "scripts/bench/tool-fixtures.mjs"],
     notes: "Share of the 11 seeded faces (one, a group of four, six small tilted ones) covered by a mask. " +
       "The bench runs the app's own detectTiled, so tiling, merging, thresholds and padding in face-tiles.js move this score. " +
-      "Small tilted faces 50-90 px tall are where it misses. Keep repeat_ms under its 100 ms budget and face_recall.one at 1.",
+      "Two of the six small tilted faces (50-90 px) are still missed; a missed face is a privacy miss, so the goal is every " +
+      "face. Keep repeat_ms under its 100 ms budget and face_recall.one and .group at 1.",
   },
   {
     id: "receipts-small-f1", tool: "missing-receipts", kind: "quality",
@@ -158,7 +159,7 @@ export const TARGETS = [
   },
   {
     id: "blur-faces-speed", tool: "blur-faces", kind: "speed",
-    check: "bench.blur-faces", metric: "repeat_ms", better: "lower", goal: 40,
+    check: "bench.blur-faces", metric: "repeat_ms", better: "lower", goal: 30,
     score: bench("blur-faces"), heavy: true, minutes: 2,
     scope: ["src/tools/face-tiles.js"],
     notes: "Median time to find faces in the group photo with the model loaded. Tiled detection runs the detector once per " +
