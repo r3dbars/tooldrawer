@@ -98,15 +98,15 @@ Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, app
 | cutout-hard | ormbg | 35102705 | 12110 | 7935 | IoU 0.989 / 0.840, boundary F 1.00 / 0.70, MAE 0.010 / 0.049 (plain / busy) |
 | cutout-hard | modnet | 11508138 | 4515 | 918 | IoU 0.063 / 0.271, boundary F 0.22 / 0.35 |
 
-The five newer tasks were measured December 18, 2026 on the same machine with Chrome 159, application base `db25327` with this change, `QA_PORT` 4610–4619. Two runs gave the same quality numbers.
+The five newer tasks were measured December 18, 2026 on the same machine with Chrome 159, commit `59ee8d9`, `QA_PORT` 4610–4619, one task at a time. A second run of each gave the same quality numbers.
 
 | Task | Adapter | Cold bytes | First ms | Repeat ms | Quality |
 | --- | --- | ---: | ---: | ---: | --- |
-| upscale | espcn | 2236654 | 2533 | 961 | +1.16 dB text, +1.18 dB shapes over the smooth enlargement (PSNR 25.4 / 31.3 dB) |
-| trace | teed | 2245110 | 1963 | 430 | Line F 1.00 plain, 0.97 soft (precision and recall 0.97) |
-| speaker-turns | pyannote | 4398951 | 3117 | 927 | Speaker accuracy 100% two voices, 69% similar voices at 10 dB |
-| clean-contacts | rules | 0 | 2 | 1 | Pair F1 1.00 easy; 0.56 messy (5 of 8 suggestions right, 5 of 10 merges found) |
-| find-screenshot | bge-micro | 23756626 | 6639 | 1458 | Top 1 light 100% words, 100% related; crowded and dark 100% words, 40% related (MRR 0.67) |
+| upscale | espcn | 2235473 | 6110 | 559 | +1.16 dB text, +1.18 dB shapes over the smooth enlargement (PSNR 25.4 / 31.3 dB) |
+| trace | teed | 2243719 | 3641 | 327 | Line F 1.00 plain, 0.97 soft (precision and recall 0.97) |
+| speaker-turns | pyannote | 4396705 | 7620 | 815 | Speaker accuracy 100% two voices, 69% similar voices at 10 dB |
+| clean-contacts | rules | 0 | 1 | 0 | Pair F1 1.00 easy; 0.56 messy (5 of 8 suggestions right, 5 of 10 merges found) |
+| find-screenshot | bge-micro | 23753301 | 9446 | 1245 | Top 1 light 100% words, 100% related; crowded and dark 100% words, 40% related (MRR 0.67) |
 
 What this shows:
 
