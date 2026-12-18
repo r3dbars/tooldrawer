@@ -50,6 +50,7 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 - `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` point into the throwaway home, and `OPENCODE_CONFIG` names the one config file. `OPENCODE_DISABLE_CLAUDE_CODE=1` stops it reading `~/.claude/CLAUDE.md` and Claude skills.
 - Permissions: shell and edits allowed, web fetch denied, as in the Claude setups.
 - opencode has no write sandbox of its own. The run is wrapped in `sandbox-exec` with a profile that denies every file write outside the work folder, the throwaway home and the model cache (`scripts/agent-trials/adapters/isolate.mjs`). The local MCP server and the shell inherit it.
+- The free models share a usage limit. When it is reached, opencode writes `Free usage limit reached` to its own log only, then retries until the task times out. The adapter watches that log, stops the run at once and returns the reason; `available()` returns it too, so the setup is skipped instead of timing out task by task. On 2026-12-18 the limit was reached after about 50 opencode runs in two hours. The other free models answered with a server error at the same moment, so it is not per model.
 - Events: `tool_use` parts with `tool` named `<server>_<tool>` (`tooldrawer_read_aloud`, `tooldrawer-local_speak`), `state.input` and `state.status`; `bash` for shell commands; `text` for the answer.
 
 ### Cursor
