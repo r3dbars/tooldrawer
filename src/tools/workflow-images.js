@@ -57,8 +57,10 @@ export async function forms(ctx, files) {
       group.targets.push(ref.box);
       refs.push(ref);
     }
+    // Name the file by position, never by name: detailed reports carry the message.
     if (!refs.length)
-      throw fail(file.name + " has no editable text fields. Choose a fillable PDF.", "input_read", "not_supported");
+      throw fail((files.length === 1 ? "This PDF" : "PDF " + (items.length + 1) + " of " + files.length) +
+        " has no editable text fields. Choose a fillable PDF.", "input_read", "not_supported");
     items.push({ bytes, refs });
   }
   const cards = el("div", "wf-list");
@@ -166,7 +168,12 @@ export async function searchable(ctx, files) {
           throw markStage(e, "output");
         }
         job.signal.throwIfAborted();
-        await save(result, "searchable.pdf").catch(staged("export"));
+        // A browser download returns at once, a chat save returns a promise.
+        try {
+          await save(result, "searchable.pdf");
+        } catch (e) {
+          throw markStage(e, "export");
+        }
       });
     },
     true,
