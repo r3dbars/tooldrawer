@@ -358,7 +358,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (!live()) return;
         if (event.phase === "ready") {
           ready = true;
-          loaded(event.transfer_kb > 0 ? { cache: false } : undefined);
+          // The ready event is the one report a preloaded voice always sends,
+          // so it carries which file served the model.
+          const extra = {};
+          if (event.transfer_kb > 0) extra.cache = false;
+          if (typeof event.compact === "string") extra.compact = event.compact;
+          loaded(Object.keys(extra).length ? extra : undefined);
         }
         // Opaque iPhone cards without Web Crypto use native fetch integrity.
         // No intermediate bytes are visible while the 92 MB model downloads.

@@ -216,3 +216,10 @@ test("the compact outcome is part of default diagnostics", async () => {
   const { BASIC_FIELD_SET } = await import("../src/telemetry/basic.js");
   assert.ok(BASIC_FIELD_SET.has("compact"));
 });
+
+test("the model ready report carries the compact outcome", () => {
+  const engine = readFileSync(new URL("../src/tools/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /extra\.compact = event\.compact/);
+  const metrics = readFileSync(new URL("../src/ui/metrics.js", import.meta.url), "utf8");
+  assert.match(metrics, /const LOAD_KEYS = \[[^\]]*"compact"/);
+});

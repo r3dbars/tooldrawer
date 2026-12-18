@@ -426,7 +426,7 @@ export function reportError(stage, err, data = {}) {
   } catch {}
 }
 
-const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer"];
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact"];
 const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
 
 export function modelTimer(model_id, { backend, attempt } = {}) {
