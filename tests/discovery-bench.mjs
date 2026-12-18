@@ -20,6 +20,7 @@ export const DISCOVERY_SETS = {
   "adversarial-dev": { top1: 0.9, top3: 0.95 },
   // A second training set: exact duplicates of other sets removed, so 5 to 10 per tool.
   "dev-2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
+  "dev-3": { top1: 0.9, top3: 0.95, minPerTool: 5 },
   adversarial: { top1: 0.9, top3: 0.95 },
 };
 
