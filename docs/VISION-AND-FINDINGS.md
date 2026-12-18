@@ -56,6 +56,6 @@ Add new small local models via `src/tools/registry.js` without changing the Work
 ## 5. Distribution & Onboarding Playbook (Active Focus)
 
 Key levers to explore and execute next:
-- **Website-first utility funnel:** Clean, ultra-fast standalone tool pages (with a zero-friction utility feel, powered by real on-device open-weight AI models) with a persistent "Add to Claude / Add to ChatGPT" 1-click banner.
+- **Website-first utility funnel:** Clean, ultra-fast standalone tool pages (the zero-friction feel of a single-purpose utility site, powered by real on-device open-weight AI models) with a persistent "Add to Claude / Add to ChatGPT" 1-click banner.
 - **Official connector directories:** Submit to Anthropic's Claude Connectors directory and OpenAI's ChatGPT Apps/Connectors ecosystem so users can toggle ToolDrawer on in 1 click without pasting a URL.
 - **Custom domain (Done):** Locked permanently to `https://tooldrawer.app` (`https://tooldrawer.app/mcp`) before directory submission so the `_meta.ui.domain` cache hash stays stable forever.

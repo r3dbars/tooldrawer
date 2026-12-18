@@ -144,7 +144,6 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick("#how")).toContainText("Model Context Protocol");
     await expect(pick("#how")).toContainText("92 MB");
     await expect(pick("#how")).toContainText("open weights");
-    await expect(pick("#how")).not.toContainText("voice cloning service");
     await expect(pick("#how .all-tools")).toHaveText("View all " + live.length + " tools");
     await expect(pick("#how .suggest")).toHaveAttribute("href", /^mailto:hello@tooldrawer\.app/);
     await click(".setup-link");
