@@ -83,9 +83,11 @@ test("@youtube blocked lookup offers local timestamped import, full export and s
   const text = "[00:02] A <script>tree</script>.\n[01:15] A lemon.";
   const bytes = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
   expect(bytes.toString()).toBe(text + "\n");
-  // Chromium may fetch the page icon after the import controls appear.
+  // Chromium may fetch the page icon after the import controls appear. Basic
+  // diagnostics post to this origin; the fixture checks those bodies carry no text.
   const favicon = new URL("/favicon.png?v=6", page.url()).href;
-  expect(requests.filter(url => url.startsWith("http") && url !== favicon)).toEqual([]);
+  const reports = new URL("/api/events", page.url()).href;
+  expect(requests.filter(url => url.startsWith("http") && url !== favicon && url !== reports)).toEqual([]);
   await page.locator("#yt-url").fill("https://youtu.be/zzzzzzzzzzz");
   await expect(paste).toHaveValue("");
   await expect(page.locator("#tx-result")).toBeHidden();
