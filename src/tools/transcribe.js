@@ -656,6 +656,9 @@ export function createTranscribeTool({
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
     setBusy(true);
+    // The person chose this audio. Load the model while it is read and decoded.
+    // A take's own load began with the recording; its failure is this run's.
+    engine.preload(kind !== "mic" || !!extra?.retry);
     showError("");
     resetActions();
     resultWrap.hidden = true;
@@ -1001,6 +1004,8 @@ export function createTranscribeTool({
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
       };
       recorder.start();
+      // Recording commits to a transcript. Load the model while the person speaks.
+      engine.preload();
       monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);

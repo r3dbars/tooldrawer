@@ -400,7 +400,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         const send = () => {
           try {
             // td: 1 asks a worker that can (the JavaScript Kokoro one) for telemetry notes.
-            worker.postMessage({ kind, gpu, input, td: 1 }, kind === "transcribe" && input ? [input.buffer] : []);
+            worker.postMessage({ kind, gpu, input, td: 1 }, kind === "transcribe" && input?.buffer ? [input.buffer] : []);
           } catch (error) {
             workerFallback(error, input, gpu, attemptNo);
             fallback();
@@ -447,6 +447,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
 
   let generation = 0;
   let capability;
+  // A load started by preload() before its job's audio was ready. run() takes
+  // over its progress, including the ready event if the load already finished.
+  let listener, loadedEvent, preloadError;
   // In a relay frame the missing-WebGPU note travels with fallback: true (the
   // engine runs on the CPU instead), so the outer engine reports it on its own
   // and never as the failure of the load in progress.
@@ -454,7 +457,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     relay ? (stage, error, fields) => report(stage, error, { ...fields, fallback: true }) : undefined) : FALSE;
   const cancel = () => {
     generation++;
-    warming = null;
+    warming = listener = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
   };
   return {
@@ -499,16 +502,53 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (warming === task) { warming = null; deferReset(); }
       } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
     },
+    // Start loading for a job the person already began, such as a chosen file
+    // or a recording in progress, so the load overlaps reading, decoding or
+    // capture. Unlike warm() it may download. The loaded model stays, as it
+    // would after a job, until the tool closes. A failed load is the next
+    // job's failure unless `again` starts a fresh one.
+    preload(again = true) {
+      if (ready || pending || warming || (preloadError && !again)) return;
+      const revision = generation;
+      preloadError = loadedEvent = null;
+      const task = warming = (async () => {
+        const gpu = useGPU ?? await canAccelerate();
+        if (revision !== generation) return;
+        useGPU = gpu;
+        clear(idleTimer);
+        await attempt({ prepare: true }, gpu, event => {
+          if (event.phase === "ready") loadedEvent = event;
+          if (listener) {
+            listener(event);
+            if (event.phase === "ready") loadedEvent = true;
+          }
+        });
+      })().catch(error => {
+        if (revision === generation) preloadError = error;
+      }).finally(() => {
+        if (warming === task) warming = null;
+      });
+    },
     async run(input, onProgress = noop) {
       const busy = localMsg("engine is already working.");
       const tell = phase => onProgress({ phase, gpu: useGPU });
       if (warming) {
         const ticket = generation;
         tell("loading");
-        await warming;
+        listener = onProgress;
+        try { await warming; }
+        finally { if (listener === onProgress) listener = null; }
         if (ticket !== generation) throw aborted();
-        if (ready) tell("ready");
+        if (ready && !loadedEvent) tell("ready");
       }
+      // The preload already reported its failure. Show it instead of loading twice.
+      if (preloadError) {
+        const error = preloadError;
+        preloadError = null;
+        throw error;
+      }
+      if (ready && loadedEvent && loadedEvent !== true) onProgress(loadedEvent);
+      loadedEvent = null;
       if (pending) throw err(busy);
       clear(idleTimer);
       const revision = generation;

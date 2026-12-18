@@ -113,3 +113,28 @@ test("@transcribe a silent file says no speech and offers nothing to copy", asyn
   await expect(page.locator("#tx-meta")).toHaveText("quiet-room.wav");
   await expect(page.locator("#tx-play")).toBeEnabled();
 });
+
+test("@transcribe @mic recording loads the speech model before Stop", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    window.inference = [];
+    window.Worker = class extends Native {
+      constructor(url, options) {
+        super(url, options);
+        if (options?.name === "ToolDrawer inference") window.inference.push(document.querySelector(".recording") ? "recording" : "after");
+      }
+    };
+  });
+  await page.goto("/transcribe");
+  await page.context().grantPermissions(["microphone"]);
+  const record = page.locator("#tx-recBtn");
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await expect.poll(() => page.evaluate(() => window.inference)).toEqual(["recording"]);
+  // The load keeps going while the person speaks.
+  await page.waitForTimeout(3000);
+  await record.click();
+  await expect(page.locator("#tx-result")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+  expect(await page.evaluate(() => window.inference)).toEqual(["recording"]);
+});

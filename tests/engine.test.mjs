@@ -81,6 +81,56 @@ test("Moonshine receives the original PCM and stays on WASM", async t => {
   assert.equal(requests[0].gpu, false);
 });
 
+// A chosen file or a recording starts the model load before its audio is
+// ready. The job then continues that load instead of starting another.
+for (const early of [false, true]) {
+  test("a preload " + (early ? "that finished first" : "still loading") + " hands its progress to the job", async t => {
+    let loaded;
+    const { workers, requests } = harness(t, (w, { input }) => {
+      if (!input.prepare) return w.reply({ result: { text: "hello", heard: [...input] } });
+      loaded = () => {
+        w.reply({ progress: { phase: "download", mb: 12 } });
+        w.reply({ progress: { phase: "ready", load_ms: 40 } });
+        w.reply({ result: {} });
+      };
+      if (early) loaded();
+    });
+    const engine = createEngine("transcribe");
+    engine.preload();
+    engine.preload();
+    if (early) await new Promise(r => setTimeout(r, 5));
+    else await new Promise(r => setTimeout(r, 5)).then(() => setTimeout(loaded, 5));
+    const events = [];
+    const pcm = new Float32Array([0, .5]);
+    assert.deepEqual(await engine.run(pcm, e => events.push(e)), { text: "hello", heard: [0, .5] });
+    assert.equal(workers.length, 1);
+    assert.deepEqual(requests.map(r => !!r.input.prepare), [true, false]);
+    assert.deepEqual(events.filter(e => e.phase === "ready").map(e => e.load_ms), [40]);
+    if (!early) assert.ok(events.some(e => e.phase === "download"));
+  });
+}
+
+test("a failed preload is the job's failure, without a second download", async t => {
+  const { requests } = harness(t, w => w.reply({ error: "Failed to fetch" }));
+  const engine = createEngine("transcribe");
+  engine.preload();
+  await assert.rejects(engine.run(new Float32Array(4)), /fetch/);
+  assert.equal(requests.length, 1);
+});
+
+test("cancelling a preload stops its worker and the next job loads again", async t => {
+  const { workers, requests } = harness(t, (w, { input }) => {
+    if (workers.length > 1) w.reply({ result: { text: "fresh", samples: input.length } });
+  });
+  const engine = createEngine("transcribe");
+  engine.preload();
+  await new Promise(r => setTimeout(r, 5));
+  engine.cancel();
+  assert.equal(workers[0].stopped, true);
+  assert.deepEqual(await engine.run(new Float32Array(4)), { text: "fresh", samples: 4 });
+  assert.equal(requests.length, 2);
+});
+
 for (const device of [{ gpu: null }, { connection: { saveData: true } }, { userAgent: "Android" },
   { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 }]) {
   test("smaller model for " + JSON.stringify(device), async t => {
