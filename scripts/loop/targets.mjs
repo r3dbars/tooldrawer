@@ -37,12 +37,12 @@ export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const KINDS = ["speed", "size", "quality", "reliability"];
 
 // Shared score commands. A command named by several targets runs once per measure.
-const DISCOVERY = "node tests/discovery-bench.mjs --scores && node tests/discovery-bench.mjs --holdout --scores";
+const DISCOVERY = "node tests/discovery-bench.mjs && node tests/discovery-bench.mjs --holdout";
 const PAGE_BYTES = "npm run build:ui && node scripts/loop/page-bytes.mjs --pages home,voice,transcribe,cutout";
+// mcp-perf writes its own score records (scripts/loop/gate-scores.mjs).
 const MCP_SERVER = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only server,init --iterations 50 --cold-reps 5 " +
-  "--out dist/mcp-perf/targets-server.json && node scripts/loop/collect.mjs mcp-perf dist/mcp-perf/targets-server.json";
-const MCP_APP = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only app --runs 3 --rates 1 " +
-  "--out dist/mcp-perf/targets-app.json && node scripts/loop/collect.mjs mcp-perf dist/mcp-perf/targets-app.json";
+  "--out dist/mcp-perf/targets-server.json";
+const MCP_APP = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only app --runs 3 --rates 1 --out dist/mcp-perf/targets-app.json";
 const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 
 export const TARGETS = [
@@ -101,6 +101,33 @@ export const TARGETS = [
     notes: "chrF on 12 hard cues: numbers, idioms and two-line cues. The bench sends each cue to the model as is; how the app " +
       "splits, joins or protects parts of a cue only counts once the bench runs that shared function. Never edit the " +
       "references. Keep chrf.everyday at 80 or more and empty_cues at 0.",
+  },
+  {
+    id: "contacts-messy-f1", tool: "clean-contacts", kind: "quality",
+    check: "bench.clean-contacts", metric: "pair_f1.messy", better: "higher", goal: 0.9,
+    score: bench("clean-contacts"), heavy: true, minutes: 1,
+    scope: ["src/tools/contact-match.js"],
+    notes: "Pair F1 of duplicate suggestions on a messy contact list: 5 of 8 suggestions right, 5 of 10 real duplicates found. " +
+      "Swapped letters and reversed names are missed, one-letter look-alikes are suggested. No model: the score is the app's " +
+      "duplicate() rule in contact-match.js alone. Keep pair_f1.easy at its 0.95 gate.",
+  },
+  {
+    id: "speaker-similar-voices", tool: "speaker-turns", kind: "quality",
+    check: "bench.speaker-turns", metric: "speaker_accuracy.similar-voices-10db", better: "higher", goal: 0.9,
+    score: bench("speaker-turns"), heavy: true, minutes: 2,
+    scope: ["src/tools/speaker-labels.js", "src/tools/workflow-audio.js"],
+    notes: "Share of speech time given the right A/B label for two similar voices at 10 dB. The bench scores the panel's own " +
+      "labels from speaker-labels.js, so how per-window speaker ids become A and B, and how short turns are smoothed, is " +
+      "where an app-code fix can move this. Keep speaker_accuracy.two-voices at its 0.97 gate.",
+  },
+  {
+    id: "screenshot-related-top1", tool: "find-screenshot", kind: "quality",
+    check: "bench.find-screenshot", metric: "top1_related.crowded-dark", better: "higher", goal: 0.9,
+    score: bench("find-screenshot"), heavy: true, minutes: 2,
+    scope: ["src/tools/passage-search.js"],
+    notes: "Share of ten related-wording searches (not the exact words) that rank the right screenshot first on crowded, dark " +
+      "screenshots; 4 of 10 today (also covers Find the Source). The bench ranks with the app's rankPassages, so how passages " +
+      "are cut and how word and meaning scores are combined is where the headroom is. Keep every top1_words gate.",
   },
   {
     id: "youtube-discovery", tool: "youtube", kind: "quality",

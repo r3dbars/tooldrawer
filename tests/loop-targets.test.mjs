@@ -61,7 +61,7 @@ test("catalog: metric names match what the scorers write", () => {
   for (const t of TARGETS.filter(t => t.check === "mcp-perf")) assert.ok(mcp.includes(`${t.tool ?? "-"}|${t.metric}`), t.id);
   // Bench: the shipped task's thresholds and quality names (scripts/bench/scores.mjs).
   for (const t of TARGETS.filter(t => t.check.startsWith("bench."))) {
-    assert.match(t.metric, /^(face_recall|cell_f1\.[a-z]+|word_mean_ms\.[a-z0-9]+|wer_hard|chrf\.[a-z]+|empty_cues|repeat_ms)$/, t.id);
+    assert.match(t.metric, /^(face_recall|cell_f1\.[a-z]+|word_mean_ms\.[a-z0-9]+|wer_hard|chrf\.[a-z]+|empty_cues|repeat_ms|pair_f1\.[a-z]+|speaker_accuracy\.[a-z0-9-]+|top1_related\.[a-z-]+)$/, t.id);
   }
 });
 
