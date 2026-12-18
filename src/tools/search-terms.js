@@ -32,7 +32,7 @@ const typoTargets = [
   "statement", "pseudonymize", "pseudonymise", "anonymize", "narration", "generate", "voiceover", "podcast",
   "spanish", "english", "translate", "straighten", "profanity", "chapters", "transparent", "categorize",
   "brainstorm", "document", "documents", "silences", "redact", "quote", "object", "photos", "images", "video",
-  "audio", "tables", "faces", "client", "survey",
+  "audio", "tables", "faces", "client", "survey", "remove",
 ];
 
 // Real words one edit from a target, checked against a word list. Never
@@ -43,7 +43,7 @@ const realWords = new Set([
   "contactor", "contract", "contracts", "daughter", "dumping", "extrait", "fables", "faced", "facet", "facts",
   "fades", "fakes", "fames", "fares", "fates", "fazes", "gables", "grapes", "laces", "laugher", "maces",
   "multiplex", "multiply", "paces", "photon", "produce", "quite", "quota", "races", "react", "sables",
-  "scanner", "sneakers", "spanned", "straighter", "tablet", "tablets", "tales",
+  "scanner", "sneakers", "spanned", "straighter", "tablet", "tablets", "tales", "remote", "remover", "removed",
 ]);
 
 const suffixes = ["", "s", "es", "d", "ed", "ing", "er", "ers", "e"];
@@ -113,10 +113,9 @@ export function normalizeRequest(query) {
   return " " + String(query ?? "")
     .slice(0, 512)
     .toLowerCase()
-    .replace(/[’`]/g, "'")
     .replace(/\.([a-z0-9]{2,5})\b/g, " $1")
-    .replace(/[^a-z0-9']+/g, " ")
-    .replace(/'/g, "")
+    // "who's" and "doesn't" become "who s" and "doesn t", as the patterns below expect.
+    .replace(/[^a-z0-9]+/g, " ")
     .split(" ")
     .filter(Boolean)
     .map(correctWord)
@@ -137,7 +136,7 @@ const facts = {
   // Results
   wantText: re(String.raw`text|txt|transcripts?|written|writing|typed|type (?:up|out)|words|plain text|notes|minutes|readable|editable text|paragraphs|document`),
   wantTimed: re(String.raw`srt|vtt|webvtt|subtitles?|subs|captions?|closed captions|cc|cues?|timed text|on screen text|words on (?:the )?screen|burn(?:ed)? in|hardcoded?|open captions`),
-  wantTable: re(String.raw`csv|spreadsheet|excel|xlsx|rows|into (?:\w+ )?row|columns?|cells|ledger|grid|tabular|table`),
+  wantTable: re(String.raw`csv|spreadsheet|excel|xlsx|rows|into (?:\w+ )?row|columns?|cells|ledger|grid|tabular|(?:printed|price|data|schedule|scanned|photographed) table|table (?:of|in|from) (?:a |the |this |my )?(?:photo|picture|scan|pdf|screenshot|image|textbook|report)|tables? (?:in)?to (?:a )?(?:csv|rows|excel|spreadsheet)`),
 };
 
 // Signals that name a more specific job. A general tool loses points when a
@@ -148,12 +147,12 @@ const signal = {
   spanish: String.raw`spanish|espanol|es to en|es en|es (?:srt|vtt|subtitles?|subs|captions?|cues)|(?:srt|vtt|subtitles?|subs|captions?|cues) (?:\w+ ){0,3}(?:in)?to english|translat\w*|locali[sz]\w*`,
   proof: String.raw`proof|prove|evidence|context|surrounding|before and after|(?:audio|seconds?|context|bit) around (?:it|the quote)|either side|lead in|pre ?roll|post ?roll|out of context|promis\w*|timecode|for the record|on record`,
   faces: String.raw`faces?|heads|bystanders|strangers|crowd|kids faces|unrecogni[sz]able`,
-  aliases: String.raw`pseudonym\w*|alias\w*|fake (?:names?|ones)|made up (?:names?|ones)|stand ins?|placeholders?|participant codes|de ?identif\w*|consistent\w*|reversible|restore (?:key|them|the names|names)|undo it|key to (?:undo|restore)`,
+  aliases: String.raw`pseudonym\w*|alias\w*|fake (?:names?|ones)|made up (?:names?|ones)|stand ins?|placeholders?|participant codes|real names|de ?identif\w*|consistent\w*|reversible|restore (?:key|them|the names|names)|undo it|key to (?:undo|restore)`,
   bug: String.raw`bug|bugs|defect|glitch|crash\w*|repro\w*|steps to reproduce|help ?desk|tech support|customer service|support (?:request|ticket|case)|issue (?:report|writeup|write up)|problem report|went wrong|expected vs actual`,
-  searchablePdf: String.raw`searchable|ctrl f|full text|text layer|ocr layer|one pdf|single pdf|(?:combine|merge|bundle)\w* (?:\w+ ){0,4}(?:pdf|file|document)|(?:in)?to (?:a |one )pdf|pdf (?:\w+ ){0,2}(?:i|we) can (?:copy|search|select|highlight)|highlight and copy`,
+  searchablePdf: String.raw`searchable|ctrl f|full text|text layer|ocr layer|one pdf|single pdf|(?:combine|merge|bundle)\w* (?:\w+ ){0,4}(?:pdf|file|document)|(?:in)?to (?:a |one )pdf|pdf (?:\w+ ){0,2}(?:i|we) can (?:copy|search|select|highlight)|highlight and copy|(?:scans?|images?|photos?|pictures?|pages?) (?:in)?to (?:a |one )?pdf|ctrl f`,
   handwritten: String.raw`handwrit\w*|hand writ\w*|written by hand|cursive|scribbl\w*|scrawl\w*|pen written|htr|icr`,
   findShot: String.raw`which (?:of (?:my|these) )?(?:screenshot|screen ?grab|screen ?cap|capture|image|picture|photo)s?|find (?:\w+ ){0,3}screenshots?|search (?:\w+ ){0,3}(?:screenshots|screen captures|screen grabs)|camera roll|somewhere in my|dig (?:it )?(?:out|up)`,
-  speakers: String.raw`diari[sz]\w*|speakers?|who (?:said|spoke|talks|is talking|s talking|is speaking)|two (?:people|voices|person)|tell apart|my side|their side|one side|other person|interviewer|versus themselves|only (?:want |keep )?(?:the |my |their )?(?:customer|guest|interviewee|host|agent|caller|interviewer) s?(?:transcript|side|lines|parts|answers)?`,
+  speakers: String.raw`diari[sz]\w*|speakers?|who (?:said|spoke|talks|is talking|s talking|is speaking)|two (?:people|voices|person)|tell apart|my side|their side|one side|other person|interviewer|versus themselves|who s talking|who is talking|talking when|host and guest|guest turns|not my questions|which parts are (?:mine|me)|(?:caller|customer|guest|interviewee|host) s side|(?:my|her|his|their) side of|(?:keep|only want|want only|keep only) (?:\w+ ){0,3}(?:her|his|their|my) (?:answers|side|parts|lines)|only (?:want |keep )?(?:the |my |their )?(?:customer|guest|interviewee|host|agent|caller|interviewer) s?(?:transcript|side|lines|parts|answers)?`,
   fillers: String.raw`filler|fillers|ums?|uhs?|you knows?|false starts?|restarts?|stumbl\w*|stutter\w*|flub\w*|fumbl\w*|tangent|ripple delete|paper edit|text based edit\w*|edit (?:\w+ ){0,3}like a (?:text )?document`,
   // One object picked out of a photo that holds several things.
   oneObject: (() => {
@@ -162,9 +161,9 @@ const signal = {
     return String.raw`(?:${pick}).*\b(?:${clutter})|(?:${clutter}).*\b(?:${pick})|tap\w*|click to|segment\w*|single object|one object|one item|lift\w* (?:\w+ ){0,2}out|onto nothing`;
   })(),
   shop: String.raw`products?|listings?|shop|store|storefront|marketplace|catalog|e ?commerce|packshots?|merchandise|resale|selling`,
-  missingReceipts: String.raw`(?:missing|no|without|lack\w*|unmatched|backup) (?:\w+ ){0,2}receipts?|receipts? (?:\w+ ){0,3}(?:missing|statement|card|charges|transactions)|(?:statement|charges|transactions|purchases|card|swipes) (?:\w+ ){0,6}receipts?|unreceipted|unsubstantiated|undocumented|reconcil\w*|proof of (?:payment|purchase)|can t (?:i )?(?:prove|back up)|prove (?:\w+ ){0,2}with a receipt|pair\w* (?:\w+ ){0,3}receipts?|have receipts`,
-  dupes: String.raw`dedup\w*|de dup\w*|duplicates?|dupes|double entries|repeats|repeated (?:people|entries|contacts|names)|listed (?:\w+ ){0,3}times|same (?:people|person|email)|consolidat\w*`,
-  survey: String.raw`surveys?|feedback|customers?|reviews|complain\w*|nps|verbatims|respondents|voice of (?:the )?customer|form answers|feedback form|poll|support chat`,
+  missingReceipts: String.raw`(?:missing|no|without|lack\w*|unmatched|backup) (?:\w+ ){0,2}receipts?|receipts? (?:\w+ ){0,3}(?:missing|statement|card|charges|transactions)|(?:statement|charges|transactions|purchases|card|swipes) (?:\w+ ){0,6}receipts?|unreceipted|unsubstantiated|undocumented|reconcil\w*|proof of (?:payment|purchase)|can t (?:i )?(?:prove|back up)|prove (?:\w+ ){0,2}with a receipt|(?:don t|doesn t|do not) have (?:a |any )?(?:\w+ )?(?:slip|receipt)s?|bank bill|pair\w* (?:\w+ ){0,3}receipts?|have receipts`,
+  dupes: String.raw`dedup\w*|de dup\w*|duplicates?|dupes|double entries|(?:only )?(?:appears|shows up|listed) once|(?:appear|listed) (?:twice|more than once)|repeats|repeated (?:people|entries|contacts|names)|listed (?:\w+ ){0,3}times|same (?:people|person|email)|consolidat\w*`,
+  survey: String.raw`surveys?|feedback|customers?|reviews|(?:course )?evaluations?|questionnaires?|complain\w*|nps|verbatims|respondents|voice of (?:the )?customer|form answers|feedback form|poll|support chat`,
   multiDoc: String.raw`multiple|several|various|(?:different|three|four|five|two) (?:files|documents|docs|pdfs|articles|sources|reports|papers|handouts|manuals|sections|parts)|across (?:\w+ ){0,2}(?:files|documents|docs|pdfs|sources)|back to back|in order|in sequence|in a row|one after (?:the )?other|queue|playlist|run sheet|rundown|sections from|then (?:the )?(?:conclusion|section|chapter|pages?)`,
   long: String.raw`audiobooks?|chapters?|ebook|novel|manuscript|thesis|whitepaper|textbook|handbook|\d+ pages?|\d+ page`,
   longish: String.raw`book|long|lengthy|whole|entire|report|article|essay|blog post|paper`,
@@ -178,20 +177,20 @@ const signal = {
 const terms = {
   voice: [
     [String.raw`tts|text to (?:speech|audio|voice)|voice ?over|voice ?overs|scratch vo|temp (?:vo|narration)|vo|speech synthesis|synthes\w+|computer voice|robot\w* voice|ai voice|ivr|phone greeting|greeting|voicemail greeting`, 10],
-    [String.raw`read (?:\w+ ){0,4}(?:aloud|out loud|out|back to me|slowly)|say (?:this|it|these|that)|saying|(?:say|says) \w+|make (?:\w+ ){0,3}(?:say|talk|speak)|speak (?:this|it|these|my|the)|spoken version|out loud|aloud|talk out loud|hear (?:how|what) (?:it|this|my)|in a (?:warm|deep|calm|different|friendly|british|american) voice|different voices?|pick a voice|choose a voice|into a wav|wav of|someone (?:saying|reading)|(?:have|let) a voice|read (?:them|it|this|these) to me|(?:in)?to speech|as speech|generate (?:\w+ ){0,2}(?:speech|voice|narration)|(?:hear|listen to) (?:this|my|the|a) (?:\w+ )?(?:message|line|sentence|paragraph|intro|greeting|text|toast|reminder|draft|email|reply|script)`, 8],
+    [String.raw`read (?:\w+ ){0,6}(?:aloud|out loud|out|back to me|slowly)|say (?:this|it|these|that|the words|hello|welcome)|(?:wav|mp3|recording|audio|file|clip) of (?:someone |a voice )?saying|spoken (?:recording|version|audio|greeting)|into (?:a )?(?:spoken|audio) (?:recording|file|version)|phone line|voicemail greeting|hear how (?:it|this|my \w+) (?:\w+ )?sounds?|sounds? spoken|make (?:\w+ ){0,3}(?:say|talk|speak)|speak (?:this|it|these|my|the)|spoken version|out loud|aloud|talk out loud|hear (?:how|what) (?:it|this|my)|in a (?:warm|deep|calm|different|friendly|british|american) voice|different voices?|pick a voice|choose a voice|into a wav|wav of|someone (?:saying|reading)|(?:have|let) a voice|read (?:them|it|this|these) to me|(?:in)?to speech|as speech|generate (?:\w+ ){0,2}(?:speech|voice|narration)|(?:hear|listen to) (?:this|my|the|a) (?:\w+ )?(?:message|line|sentence|paragraph|intro|greeting|text|toast|reminder|draft|email|reply|script)`, 8],
     [String.raw`paste|pasted|couple of lines|few lines|this (?:message|reminder|line|sentence|paragraph|text)|welcome message|listen|hear`, 4],
     ["long", -4], ["longish", -2], ["multiDoc", -4], ["wantTimed", -6], [String.raw`voicemail(?! greeting)|instead of (?:playing|listening)`, -8],
   ],
   transcribe: [
     [String.raw`transcribe|transcript|transcription|transcribed|speech to text|stt|speech recognition|asr|dictat\w*|talk to type|voice typing|record (?:myself|me) (?:talking|speaking)|(?:talk|speak|talking|speaking) into the mic`, 10],
-    [String.raw`(?:write|type|jot) (?:\w+ ){0,3}(?:down|up|out)|written (?:notes|record|version|copy)|meeting notes|minutes|verbatim|word for word|every word|into (?:\w+ )?(?:text|words|writing|paragraphs|document)|to text|as text|what (?:was|is|they|he|she|we|i) (?:said|say|says)|what (?:exactly )?(?:does|did|do) (?:he|she|they|i|we|you|it) say|everything (?:that was )?said|read (?:\w+ ){0,3}(?:voicemail|recording|memo|audio)|instead of (?:playing|listening)`, 6],
+    [String.raw`(?:write|type|jot) (?:\w+ ){0,3}(?:down|up|out)|written down|typed (?:up|out)|written (?:notes|record|version|copy)|meeting notes|minutes|verbatim|word for word|every word|into (?:\w+ )?(?:text|words|writing|paragraphs|document)|to text|as text|what (?:was|is|they|he|she|we|i) (?:said|say|says)|what (?:exactly )?(?:does|did|do) (?:he|she|they|i|we|you|it) say|everything (?:that was )?said|read (?:\w+ ){0,3}(?:voicemail|recording|memo|audio)|instead of (?:playing|listening)`, 6],
     [String.raw`(?:make|get|give me|need|want) (?:\w+ ){0,3}transcript|transcript of|readable transcript`, 4],
     ["speakers", -5], ["fillers", -3], ["handwritten", -10], ["youtube", -8],
     [String.raw`(?:make|cut|save) a clip|clip (?:from|of)|trim\w*|snip\w*|excerpt|sound ?bites?|listen to (?:it|that|the part)|(?:save|keep|export) (?:\w+ ){0,4}(?:audio|wav|mp3)|as (?:its own|an) audio`, -6],
   ],
   youtube: [[String.raw`youtube|youtu be|yt`, 30], [String.raw`upload (?:it )?to youtube|for (?:my )?youtube|youtube upload`, -24]],
   redact: [
-    [String.raw`redact\w*|black ?(?:out|bars?|boxes?)|blackout|block out|box out|cover (?:up )?(?:\w+ ){0,3}(?:names?|numbers?|details|info|emails?|address\w*|signatures?)|cross out|censor\w*|mask\w*|hide|hidden|scrub|obscure|flatten\w*|sanitize|remove (?:\w+ ){0,3}(?:address|names?|numbers?|details|info)`, 8],
+    [String.raw`redact\w*|black ?(?:out|bars?|boxes?)|blacked out|blackout|block out|box out|cover (?:up )?(?:\w+ ){0,3}(?:names?|numbers?|details|info|emails?|address\w*|signatures?)|cross out|censor\w*|mask\w*|hide|hidden|scrub|obscure|flatten\w*|sanitize|remove (?:\w+ ){0,3}(?:address|names?|numbers?|details|info)`, 8],
     [String.raw`ssn|social security|account (?:numbers?|id)|phone numbers?|emails?|address\w*|personal (?:info|information|details)|pii|sensitive|confidential|privileged|tin|date of birth|dob|names?|signatures?|street|apartment`, 5],
     ["faces", -6], ["aliases", -6], ["bug", -8], ["audio", -6], ["clientNames", -6], [String.raw`across (?:\w+ ){0,2}(?:files|documents|docs|transcripts|notes|folder)`, -5],
   ],
@@ -211,7 +210,7 @@ const terms = {
   ],
   spreadsheet: [
     [String.raw`receipts?|invoices?|line items|ledger|expense report|bookkeep\w*|price (?:list|table)|tabular`, 7],
-    [String.raw`slips|totals?|amounts|table|rows|columns|cells|data entry|key in`, 4],
+    [String.raw`slips|totals?|amounts|rows|columns|cells|data entry|key in`, 4],
     ["wantTable", 8], ["missingReceipts", -10], ["dupes", -10], ["survey", -4], [String.raw`type (?:\w+ ){0,2}out|what (?:does|did) (?:\w+ ){0,6}say`, -6],
   ],
   caption: [
@@ -221,30 +220,30 @@ const terms = {
     ["spanish", -9],
   ],
   audiobook: [
-    ["long", 6], ["longish", 3],
+    ["long", 4], ["longish", 2],
     [String.raw`audio version|into audio|to audio|as (?:an? |one )?(?:\w+ )?audio(?: file)?|audio file (?:of|from)|read (?:\w+ ){0,4}(?:aloud|out loud|to me)|narrat\w*|where i left off|pick up where`, 7],
     [String.raw`listen\w*|hear|spoken|by ear|commute|while (?:i )?(?:cook|drive|run|walk|commute)|on the (?:plane|train|bus)|listen later|(?:break|split) (?:\w+ ){0,2}into (?:\w+ ){0,2}(?:sections|parts|chapters)`, 4],
-    ["multiDoc", -6], [String.raw`paste|pasted|couple of lines|few lines|sentence|this (?:message|reminder|line)|welcome message`, -5],
+    ["multiDoc", -6], [String.raw`diagrams?|figures?|charts?|graphs?|tables? as|images`, -6], [String.raw`paste|pasted|couple of lines|few lines|sentence|this (?:message|reminder|line)|welcome message`, -5],
   ],
   clip: [
-    [String.raw`clip (?:out|the|a|it|that|from|of)|make a clip|save a clip|as a clip|snip\w*|excerpt|sound ?bites?|soundbite|sot|pull quote|(?:just|only) (?:the )?(?:part|bit|line|sentence|quote|moment|audio|answer)|the (?:part|bit|line|moment|sentence|quote|one) where|(?:cut|trim|grab|save|pull|extract|keep) (?:\w+ ){0,4}(?:quote|line|sentence|part|bit|moment|phrase|answer)|quote|own audio file|as (?:its own|an) audio|as a wav|segment|portion|short (?:part|piece|bit)|trim\w* (?:\w+ ){0,3}(?:recording|audio|podcast|interview|episode)`, 7],
+    [String.raw`clip (?:out|the|a|it|that|from|of)|make a clip|save a clip|as a clip|snip\w*|excerpt|sound ?bites?|soundbite|sot|pull quote|(?:just|only) (?:the |that |this )?(?:part|bit|line|sentence|quote|moment|audio|answer)|the (?:part|bit|line|moment|sentence|quote|one) where|(?:cut|trim|grab|save|pull|extract|keep) (?:\w+ ){0,4}(?:quote|line|sentence|part|bit|moment|phrase|answer)|quote|own audio file|as (?:its own|an) audio|as a wav|segment|portion|short (?:part|piece|bit)|trim\w* (?:\w+ ){0,3}(?:recording|audio|podcast|interview|episode)`, 7],
     ["proof", -6], ["fillers", -4], [String.raw`comparison|compare|bids?|estimates?|scope|inclusions|exclusions`, -6],
   ],
-  trace: [[String.raw`colou?ring|colou?r in|crayons?|markers|line ?art|outlines?|outline drawing|ink(?:ing)? (?:sketch|outline|pass)|trace|tracing|stencil|activity (?:page|sheet)|printable (?:page|sheet|outline)|fill in`, 10], [String.raw`toy|plush|stuffed|teddy|kids?|son|daughter|child`, 3]],
+  trace: [[String.raw`colou?ring|colou?r in|to colou?r|colou?r (?:it|them|with)|crayons?|markers|line ?art|line drawings?|outlines?|outline drawing|ink(?:ing)? (?:sketch|outline|pass)|trace|tracing|stencil|activity (?:page|sheet)|printable (?:page|sheet|outline)|fill in`, 10], [String.raw`toy|plush|stuffed|teddy|kids?|son|daughter|child`, 3]],
   erase: [
-    [String.raw`(?:remove|erase|delete|get rid of|paint (?:\w+ )?out|painted out|brush (?:out|over|away)|take out|clean up|heal out|clone out) (?:\w+ ){0,4}(?:object|thing|distraction|leash|cord|cable|wire|power line|can|bottle|cup|sticker|speck|litter|blemish|trash|bag|backpack|person|sign|fly|smudge|item)|inpaint\w*|content aware|healing brush|clone stamp|retouch\w*|blemish|disappear|never there|filled in|fill (?:in )?(?:the )?(?:gap|background|hole)|unwanted|distraction`, 10],
+    [String.raw`(?:remove|erase|delete|get rid of|paint (?:\w+ )?out|painted out|brush (?:out|over|away)|take out|clean up|heal out|clone out) (?:\w+ ){0,4}(?:object|thing|distraction|leash|cord|cable|wire|power line|can|bottle|cup|sticker|speck|litter|blemish|trash|bag|backpack|person|sign|fly|smudge|item)|inpaint\w*|content aware|healing brush|clone stamp|retouch\w*|blemish|disappear|never there|filled in|fill (?:in )?(?:the )?(?:gap|background|hole)|unwanted|distraction|stray|(?:remove|delete|erase|get rid of) (?:a |the |that |this )?(?:random|small|little|tiny) \w+|(?:sock|soda can|bottle|cup|cord|cable|power line|trash can|leash|litter|speck|wire) (?:\w+ ){0,8}(?:get rid of|remove|erase|gone|disappear)`, 10],
   ],
   compare: [
-    [String.raw`diff|what changed|redline|blackline|track changes|compare (?:\w+ ){0,3}(?:versions?|drafts?|revisions?|copies|copy|documents?)|revisions?|drafts?|edits? (?:my|the) \w+ made|old and new|old (?:\w+ ){0,2}(?:with|and|vs|versus) (?:the )?new|revised|v\d|new version|what (?:s|is) different|differences? (?:in|between)|highlight changes|changes? between|changed between|(?:what|which) (?:\w+ ){0,5}changed`, 8],
+    [String.raw`diff|what changed|redline|blackline|track changes|compare (?:\w+ ){0,3}(?:versions?|drafts?|revisions?|copies|copy|documents?)|revisions?|drafts?|edits? (?:my|the) \w+ made|old and new|old (?:\w+ ){0,2}(?:with|and|vs|versus) (?:the )?new|revised|v\d|new version|what (?:s|is) different|differences? (?:in|between)|highlight changes|changes? between|changed between|(?:what|which) (?:\w+ ){0,5}changed|what (?:did|has) (?:\w+ ){0,3}change|compared to (?:my |the )?original|tracked changes|what (?:they|he|she) (?:touched|changed|edited)|with edits`, 8],
     [String.raw`changes|changed|differences?|versions?|original|updated|edited`, 4],
     ["estimates", -6],
   ],
-  "client-check": [["clientNames", 8], [String.raw`company names?|organi[sz]ation names?|brand s name|proposal|pitch|statement of work|sow|reused|copy pasted|template|before (?:i )?(?:send|email)\w*|only (?:mentions|names)|names? (?:still )?in`, 5]],
+  "client-check": [["clientNames", 8], [String.raw`(?:wrote|made|written) (?:it |this )?for originally|mention of (?:the |a )?(?:old|previous|other|original)|(?:one|client|company|customer) i (?:wrote|made) it for`, 8], [String.raw`company names?|organi[sz]ation names?|brand s name|proposal|pitch|statement of work|sow|reused|copy pasted|template|before (?:i )?(?:send|email)\w*|only (?:mentions|names)|names? (?:still )?in`, 5]],
   "fit-thread": [
     [String.raw`chat (?:history|log|export|excerpts?)|conversation|thread|email chain|messages|context (?:window|handoff)|handoff|new (?:chat|session|conversation)|fresh (?:chat|session|conversation)|carry over|token budget|top k`, 8],
     [String.raw`length limit|character (?:limit|budget)|chars|fits?|under \d+|within \d+|relevant`, 4],
   ],
-  dumpling: [[String.raw`dumplings?|selfie (?:\w+ ){0,3}(?:sticker|gif|animat\w*|emoji)|sticker (?:from|of) (?:my )?selfie|animated (?:sticker|emoji|avatar)|animate|gif|face ?(?:mirroring|tracked|tracking)|mimic\w*|copies (?:my|your) (?:face|expression)|like me|cartoon (?:food|character|buddy)|food character|reaction|avatar puppet|my (?:face|expression)|expressions?|wink\w*|smiles?`, 9], [String.raw`selfie|face`, 3]],
+  dumpling: [[String.raw`dumplings?|face animation|animat\w* (?:\w+ ){0,2}sticker|selfie (?:\w+ ){0,3}(?:sticker|gif|animat\w*|emoji)|sticker (?:from|of) (?:my )?selfie|animated (?:sticker|emoji|avatar)|animate|gif|face ?(?:mirroring|tracked|tracking)|mimic\w*|copies (?:my|your) (?:face|expression)|like me|cartoon (?:food|character|buddy)|food character|reaction|avatar puppet|my (?:face|expression)|expressions?|wink\w*|smiles?`, 9], [String.raw`selfie|face`, 3]],
   upscale: [
     [String.raw`upscal\w*|upsize|enlarge\w*|bigger|larger|blow (?:it )?up|blown up|higher res\w*|resolution|more pixels|increase (?:\w+ ){0,2}(?:resolution|size)|low res\w*|super ?resolution|pixelated|blocky|resample|enhance (?:\w+ ){0,2}(?:image|photo|picture|resolution|quality)|improve (?:\w+ ){0,2}(?:quality|resolution)|sharpen\w*|unblur`, 8],
     [String.raw`blurry|tiny|small|three times|3x|triple|300|print size|2x|4x`, 4],
@@ -256,24 +255,24 @@ const terms = {
   "missing-receipts": [["missingReceipts", 10], [String.raw`missing|without|unmatched|transactions|charges|purchases|expenses|receipts?`, 3]],
   "blur-faces": [["faces", 7], [String.raw`blur\w*|pixelat\w*|fuzz\w*|obscure|anonymi[sz]\w*|hide|mask\w*|unblurred|recogni[sz]\w*|identit\w*|people|kids|children|students|minors|attendees|everyone`, 5]],
   "support-ticket": [["bug", 9], [String.raw`report|ticket|steps|step by step|write ?up|vendor|developers|dev team|qa|backlog|explain|error|problem|issue|failure|login`, 4], ["screenshot", 3]],
-  "compare-estimates": [["estimates", 7], [String.raw`old|new one|revised|revision|updated|previous version|versions?`, -6], [String.raw`(?:line up|compare|side by side) (?:\w+ ){0,3}(?:quotes|prices|offers|proposals)|(?:quotes|prices|offers|proposals) (?:\w+ ){0,3}side by side|repair prices|(?:missing|leave out|left out|leaves out|includ\w*|exclud\w*|omit\w*) (?:\w+ ){0,4}(?:others?|each)`, 8], [String.raw`quotes|proposals|offers|vendors?|left out|leave out|leaves out|missing|omit\w*|exclud\w*|includ\w*|inclusions|exclusions|doesn t cover|not covered|scope|line items|side by side|line up|hidden costs|leveling|repair prices|prices`, 5]],
+  "compare-estimates": [["estimates", 7], [String.raw`old|new one|revised|revision|updated|previous version|versions?`, -6], [String.raw`(?:line up|compare|side by side) (?:\w+ ){0,3}(?:quotes|prices|offers|proposals)|(?:quotes|prices|offers|proposals) (?:\w+ ){0,3}side by side|repair prices|price offers?|(?:missing|leave out|left out|leaves out|forgot|includ\w*|exclud\w*|omit\w*) (?:\w+ ){0,4}(?:others?|each)|quotes (?:we|i) (?:got|received)|(?:between|across) (?:the |these )?(?:\w+ )?(?:quotes|bids|offers)|differ between`, 8], [String.raw`quotes|proposals|offers|vendors?|left out|leave out|leaves out|missing|omit\w*|exclud\w*|includ\w*|inclusions|exclusions|doesn t cover|not covered|scope|line items|side by side|line up|hidden costs|leveling|repair prices|prices`, 5]],
   "speaker-turns": [["speakers", 10], ["wantTimed", -6], [String.raw`voices|speaker turns|guest|host b|co host|witness|separate|split (?:up )?(?:the )?(?:voices|speakers|conversation)|label|keep (?:just|only) (?:the )?(?:guest|my|their)`, 4]],
   "product-photos": [["shop", 5], [String.raw`white|square\w*|uniform|consistent|same size|match\w*|center\w*|1 1|1200|items|sell`, 5]],
   "searchable-pdf": [["searchablePdf", 10], [String.raw`selectable|copy from|search inside|merge\w*|combine\w*|scans|scanned pages`, 3]],
-  bleep: [[String.raw`bleep\w*|beep (?:out|over)|beeped|curse|cuss|swear\w*|profanit\w*|bad language|explicit|expletives?|naughty|rude|radio edit|mute|silence (?:\w+ ){0,3}(?:words?|name|address|number|where)|blank\w* out|in place|keep (?:the )?(?:timing|length|runtime|duration)|without changing (?:\w+ ){0,2}length|same length|censor\w*|mask (?:\w+ ){0,2}spoken|spoken (?:\w+ ){0,2}(?:details|names?|numbers?|words)`, 9]],
+  bleep: [[String.raw`bleep\w*|beep (?:out|over)|beeped|curse|cuss|swear\w*|profanit\w*|bad language|explicit|expletives?|naughty|rude|radio edit|mut(?:e|ed|ing)|silence (?:\w+ ){0,3}(?:words?|name|address|number|where)|blank\w* out|in place|keep (?:the )?(?:timing|length|runtime|duration)|without changing (?:\w+ ){0,2}length|same length|censor\w*|mask (?:\w+ ){0,2}spoken|spoken (?:\w+ ){0,2}(?:details|names?|numbers?|words)`, 9]],
   "clean-contacts": [["dupes", 9], [String.raw`contacts?|address (?:book|list)|mailing list|subscribers|members?|guest list|crm|leads|customers|clients|phone list|records|merge|combine|people`, 5]],
   feedback: [["survey", 7], [String.raw`how many (?:people )?(?:said|mentioned)|what (?:people|customers|attendees|respondents|users|students) (?:said|say|wrote|mentioned)|post event form|form (?:answers|responses|replies)`, 7], [String.raw`feedback|responses|replies|comments|open ended|what (?:people|customers) (?:said|say|are saying|care)|themes?|thematic|recurring|coding|code|counts?|how many|quotes|examples`, 5]],
   "translate-subtitles": [["spanish", 10], ["wantTimed", 5]],
   "edit-audio": [["fillers", 10], [String.raw`(?:make|get|need|want|give me) (?:\w+ ){0,3}transcript|transcript of`, -8], [String.raw`ramble\w*|mistakes|repeated|strike (?:out )?|cross\w* out|by transcript|from the (?:text|transcript)|tighter|shorter|delete (?:a |the )?sentence|cut (?:\w+ ){0,3}(?:sentence|words)|take out the sentence|wrong date|cut (?:them|words|it) (?:\w+ ){0,3}from|(?:tap|pick|select) (?:\w+ ){0,2}words`, 6]],
-  "fill-forms": [[String.raw`forms?|fillable|fields|boxes|paperwork|applications?|intake|enrollment|registration|onboarding|acroform|autofill|auto fill|populate|retyp\w*|type (?:\w+ ){0,2}once|enter\w* (?:\w+ ){0,3}once|same (?:info|answers|details|name)`, 7]],
+  "fill-forms": [[String.raw`forms?|fillable|fields|boxes|paperwork|applications?|intake|enrollment|registration|onboarding|acroform|autofill|auto fill|populate|retyp\w*|type (?:\w+ ){0,2}once|enter\w* (?:\w+ ){0,3}once|one time|keep (?:entering|typing|retyping)|same (?:\w+ )?(?:info|answers|details|name)`, 7]],
   "find-screenshot": [["findShot", 9], [String.raw`grep|recall|remember\w*|pile of|hundreds|folder of|had the|with the|contains?|mentions?|says?`, 4], ["screenshot", 5]],
-  handwriting: [["handwritten", 12], [String.raw`pen|jotted|penmanship|decipher|make out|sticky note|note`, 4]],
-  "listening-queue": [["multiDoc", 8], [String.raw`files|documents|docs|pdfs|articles|sources|handouts|manuals|papers|reports|exhibit files|snippets|passages|excerpts`, 2], [String.raw`listen|hear|read (?:\w+ ){0,3}(?:aloud|out)|narrat\w*|audio|tts|playback|play`, 3]],
-  "find-sound": [[String.raw`applause|clapp\w*|clap|laugh\w*|cheer\w*|music|doorbell|siren|barking|bark|dog barking|crowd|sound events?|non speech|sfx|sound effects?|reaction cues|audience|sounds`, 9]],
+  handwriting: [["handwritten", 12], [String.raw`messy (?:note|writing)|(?:sticky note|notepad|napkin|journal page)|line of (?:\w+ )?(?:manuscript|writing)|(?:i|we) wrote (?:\w+ ){0,5}on (?:a |my |the )?(?:sticky note|note|card|napkin)`, 8], [String.raw`pen|jotted|penmanship|decipher|make out|note`, 4]],
+  "listening-queue": [["multiDoc", 10], [String.raw`of one (?:pdf|file|document|report) and|of another|reading list|(?:several|multiple|different) sources`, 8], [String.raw`files|documents|docs|pdfs|articles|sources|handouts|manuals|papers|reports|exhibit files|snippets|passages|excerpts`, 2], [String.raw`listen|hear|read (?:\w+ ){0,3}(?:aloud|out)|narrat\w*|audio|tts|playback|play`, 3]],
+  "find-sound": [[String.raw`applause|clapp\w*|clap|laugh\w*|cheer\w*|music|doorbell|siren|barking|bark|dog barking|crowd|sound events?|non speech|sfx|sound effects?|reaction cues|audience|(?:find|list|detect|locate|which) (?:\w+ ){0,3}sounds|sounds in`, 9]],
   attention: [[String.raw`heat ?maps?|saliency|attention|eye\w*|look (?:at )?first|notice\w*|stand(?:s)? out|pops?|draws? (?:the )?(?:eye|focus|attention)|grabs? (?:the )?(?:eye|attention)|focus|fixation|glance|visual hierarchy|gaze|catch(?:es)? (?:the |my |your |people s )?eye|eye ?catching|seen first|stands out`, 9]],
   charts: [[String.raw`charts?|graphs?|figures?|diagrams?|exhibits|schedules|illustrations|plots?|pie|bar charts?|tables as images|as (?:images|pictures|pngs|png)|standalone images|images from`, 8]],
-  grab: [["oneObject", 10], [String.raw`transparent|alpha|cut ?out|isolate|sticker|png`, 3]],
-  whiteboard: [[String.raw`white ?boards?|dry erase|marker board|board|chalkboard|flip ?chart|straighten\w*|skew\w*|deskew|keystone|perspective|squared? up|crooked|tilted|slanted|at an angle|glare|shadows?|four corners`, 8]],
+  grab: [["oneObject", 10], [String.raw`pull (?:the |a |one |my )?\w+ out of (?:a |the |my |this )?(?:\w+ )?(?:photo|picture|image|shot)`, 8], [String.raw`transparent|alpha|cut ?out|isolate|sticker|png`, 3]],
+  whiteboard: [[String.raw`white ?boards?|dry erase|marker board|(?:class(?:room)?|meeting|brainstorm|planning|team|school|kanban) board|board (?:photo|picture|pic|snapshot|image|notes)|photo of (?:the|our|my) board|chalkboard|flip ?chart|straighten\w*|skew\w*|deskew|keystone|perspective|squared? up|crooked|tilted|slanted|at an angle|glare|shadows?|four corners`, 8]],
   takes: [[String.raw`takes|(?:best|good|keeper|approved|marked) takes?|thumbs? ?up|thumb|gesture\w*|hand signals?|keepers?|circle takes|approved|attempts|tries|in and out|in out points|good ones|best ones|signal\w*`, 9]],
 };
 

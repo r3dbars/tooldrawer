@@ -37,7 +37,7 @@ const intents = {
   "edit-audio":
     /false starts?|fillers?|stutters?|\bums\b|\buhs\b|(?:edit|remove|delete|cut).*(?:by words|by text|by editing|from (?:my |the )?transcript|words? from|mistakes|bad take|flubs?)/,
   "clip-proof":
-    /(?:audio|clip|quote|recording|spoken|evidence|call|promis).*(?:context|proof|timestamp|promis|evidence|padding)|(?:proof|promis|evidence|timestamped quote|context around).*(?:call|clip|record|said|audio|quote|meeting)|clip the proof/,
+    /(?:audio|clip|quote|recording|spoken|evidence|call|promis).*(?:context|proof|promis|evidence|padding)|(?:proof|promis|evidence|timestamped quote|context around).*(?:call|clip|record|said|audio|quote|meeting)|clip the proof/,
 };
 export function workflowIntent(q) {
   const text = String(q)

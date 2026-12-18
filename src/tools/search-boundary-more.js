@@ -8,11 +8,17 @@ const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rt
 
 export const moreBoundaryRules = [
   {
+    id: "duplicate-files",
+    message: "ToolDrawer can't find or delete duplicate files or photos.",
+    instead: [],
+    test: (q) => /\b(?:find|delete|remove|clean up) (?:\w+ ){0,3}duplicate (?:photos|pictures|images|files|songs|videos)\b/.test(q),
+  },
+  {
     id: "file-format",
     message: "ToolDrawer can't convert file formats.",
     instead: [],
     test: (q) => {
-      const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: files?)? (?:in)?to (?:an? )?(${boundaryDataFile}|pdf)\b`));
+      const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?))? (?:in)?to (?:an? )?(${boundaryDataFile}|pdf)\b`));
       return Boolean(pair && pair[1] !== pair[2]);
     },
   },
@@ -41,7 +47,7 @@ export const moreBoundaryRules = [
     test: (q) =>
       /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio))\b/.test(q) &&
       /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
-      /\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,3}(?:in)?to (?:an? )?(?:animated )?gifs?\b/.test(q) && !/\b(?:dumpling|selfie|face)\b/.test(q),
+      /\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) && !/\b(?:dumpling|selfie|face)\b/.test(q),
   },
   {
     id: "make-audio",

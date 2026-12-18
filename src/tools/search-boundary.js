@@ -31,7 +31,7 @@ const boundaryRules = [
     message: "ToolDrawer can't open or convert Word files.",
     instead: [],
     test: (q) =>
-      /\b(?:word|docx?|google docs?)(?: (?:doc|docs|document|documents|file|files))? (?:in)?to (?:an? )?(?:pdf|jpe?g|png|image|epub)\b/.test(q),
+      /\b(?:word|docx?|google docs?)(?: (?:doc|docs|document|documents|file|files|resume|letter))? (?:in)?to (?:an? )?(?:pdf|jpe?g|png|image|epub)\b/.test(q),
   },
   {
     id: "slides",
