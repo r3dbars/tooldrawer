@@ -354,6 +354,36 @@ async function runBuild() {
 
   try {
     const modelFilesRaw = JSON.parse(fs.readFileSync(path.join(root, "src/tools/model-files.json"), "utf8"));
+    // Source patches and import swaps fail the build when their target is gone,
+    // so a reformat or rename can't silently ship unpruned code. patch checks
+    // its text even when apply is false.
+    function patch(src, file, from, to, apply = true) {
+      if (!(typeof from === "string" ? src.includes(from) : from.test(src)))
+        throw Error(`build-html: ${file} no longer contains ${from}. Update scripts/build-html.mjs.`);
+      return apply ? src.replace(from, to) : src;
+    }
+    // Swap an import for a module that re-exports `keep` from the real file and
+    // leaves `drop` undefined, so the bundler can tree-shake the dropped code.
+    // Every swap registered must fire in some build (checked after the builds).
+    const swaps = new Map(), swapped = new Set();
+    function swapImport(build, importer, spec, keep, drop) {
+      const key = importer + " -> " + spec;
+      swaps.set(key, { real: path.join(root, path.dirname(importer), spec), keep, drop });
+      const filter = new RegExp("^" + spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$");
+      build.onResolve({ filter }, args => {
+        if (!args.importer.replaceAll("\\", "/").endsWith("/" + importer)) return;
+        swapped.add(key);
+        return { path: key, namespace: "swapped-import" };
+      });
+      build.onLoad({ filter: /.*/, namespace: "swapped-import" }, ({ path: k }) => {
+        const { real, keep, drop } = swaps.get(k);
+        return {
+          contents: (keep.length ? `export { ${keep.join(", ")} } from ${JSON.stringify(real)};\n` : "") +
+            (drop.length ? `export const ${drop.map(name => name + " = undefined").join(", ")};\n` : ""),
+          loader: "js",
+        };
+      });
+    }
     const packedManifestCache = new Map();
     function buildPackedManifest(subset, key) {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
@@ -379,8 +409,8 @@ async function runBuild() {
         setup(build) {
           if (stripExamplePrompt) {
             // The app picker never displays the server's sample prompts.
-            build.onLoad({ filter: /\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => ({
-              contents: (await fs.promises.readFile(p, "utf8")).replace("    examplePrompt,", ""),
+            build.onLoad({ filter: /\/src\/tools\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => ({
+              contents: patch(await fs.promises.readFile(p, "utf8"), p, "    examplePrompt,\n", ""),
               loader: "js",
             }));
           }
@@ -445,67 +475,25 @@ async function runBuild() {
         // behavior instead of the SDK protocol layer and its schema library.
         // tests/directory-app.test.mjs compares the two.
         build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
-        build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("voice")) {
-            src = src
-              .replace(/^import \{ createVoiceTool \} from "\.\/voice\.js";\n/m, "")
-              .replace("mount: createVoiceTool,", "mount: null,");
-          }
-          return { contents: src, loader: "js" };
-        });
+        if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
-          if (!anyInDir(["attention", "charts", "grab", "whiteboard", "takes"])) {
-            src = src.replace('if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);', "");
-          }
-          if (!anyInDir(["upscale", "trace", "erase"])) {
-            src = src.replace('const photo = await import("./photos.js");', "const photo = null;");
-          }
-          if (!dirSet.has("dumpling")) {
-            src = src.replace('case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "");
-          }
-          if (!anyInDir(["clean-audio", "caption", "clip", "audiobook"])) {
-            src = src
-              .replace(/case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "")
-              .replace('return (await import("./sound.js")).soundTool(ctx, file);', "");
-          }
-          if (!dirSet.has("cutout")) {
-            src = src.replace('return (await import("./local-vision.js")).cutout(ctx, file);', "");
-          }
+          src = patch(src, p, 'if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);', "",
+            !anyInDir(["attention", "charts", "grab", "whiteboard", "takes"]));
+          src = patch(src, p, 'const photo = await import("./photos.js");', "const photo = null;", !anyInDir(["upscale", "trace", "erase"]));
+          src = patch(src, p, 'case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "", !dirSet.has("dumpling"));
+          const sound = !anyInDir(["clean-audio", "caption", "clip", "audiobook"]);
+          src = patch(src, p, /case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "", sound);
+          src = patch(src, p, 'return (await import("./sound.js")).soundTool(ctx, file);', "", sound);
+          src = patch(src, p, 'return (await import("./local-vision.js")).cutout(ctx, file);', "", !dirSet.has("cutout"));
           return { contents: src, loader: "js" };
         });
-        build.onLoad({ filter: /\/src\/tools\/workflow-text\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("listening-queue")) {
-            src = src
-              .replace(/^import \{ narrate \} from "\.\/sound\.js";\n/m, "")
-              .replace(/return narrate\([^)]*\);/, "");
-          }
-          return { contents: src, loader: "js" };
-        });
-        build.onLoad({ filter: /\/src\/tools\/workflows\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("edit-audio")) {
-            src = src
-              .replace(/^import \{ editSample, sampleRate \} from "\.\/edit-sample\.js";\n/m, "")
-              .replace("const [take] = await editSample(await response.arrayBuffer());", "const [take] = [];")
-              .replace("encodeWav([take], sampleRate)", "new ArrayBuffer(0)");
-          }
-          if (!anyInDir(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound", "translate-subtitles"])) {
-            src = src
-              .replace(/^import \{ audioWorkflow, subtitlesWorkflow \} from "\.\/workflow-audio\.js";\n/m, "")
-              .replace("return audioWorkflow(ctx, files[0]);", "")
-              .replace("return subtitlesWorkflow(ctx, files[0]);", "");
-          }
-          if (!anyInDir(["searchable-pdf", "handwriting", "blur-faces", "product-photos"])) {
-            src = src
-              .replace('import { images, forms, formSample, searchable } from "./workflow-images.js";', 'import { forms, formSample } from "./workflow-images.js";')
-              .replace("return searchable(ctx, files);", "")
-              .replace("return images(ctx, files);", "");
-          }
-          return { contents: src, loader: "js" };
-        });
+        if (!dirSet.has("listening-queue")) swapImport(build, "src/tools/workflow-text.js", "./sound.js", [], ["narrate"]);
+        if (!dirSet.has("edit-audio")) swapImport(build, "src/tools/workflows.js", "./edit-sample.js", [], ["editSample", "sampleRate"]);
+        if (!anyInDir(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound", "translate-subtitles"]))
+          swapImport(build, "src/tools/workflows.js", "./workflow-audio.js", [], ["audioWorkflow", "subtitlesWorkflow"]);
+        if (!anyInDir(["searchable-pdf", "handwriting", "blur-faces", "product-photos"]))
+          swapImport(build, "src/tools/workflows.js", "./workflow-images.js", ["forms", "formSample"], ["images", "searchable"]);
       },
     };
 
@@ -563,36 +551,12 @@ async function runBuild() {
             return { path: path.join(root, "src/ui/app-extras-lazy.js") };
           }
         });
-        build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          src = src
-            .replace(/^import \{ intentFor \} from "\.\/intent\.js";\n/m, "")
-            .replace(/^import \{ mountDrawer \} from "\.\/studio\.js";\n/m, "")
-            .replace(/^import \{ createVoiceTool \} from "\.\/voice\.js";\n/m, "")
-            .replace(/^import \{ createTranscribeTool \} from "\.\/transcribe\.js";\n/m, "")
-            .replace(/mount: createVoiceTool,/g, "mount: null,")
-            .replace(/mount: createTranscribeTool,/g, "mount: null,")
-            .replace("mount: options => mountDrawer(tool, options),", "mount: null,")
-            .replace("intent = intentFor(query)", "intent = null")
-            .replace(
-              /export function loadTool\(\) \{\s*return Promise\.resolve\(\);\s*\}/,
-              `const _loads = new Map();
-export function loadTool(id) {
-  const def = toolById(id);
-  if (!def || def.mount) return Promise.resolve();
-  const kind = id === "voice" ? "voice" : (id === "transcribe" || id === "youtube") ? "transcribe" : "studio";
-  if (!_loads.has(kind)) {
-    const p = kind === "voice"
-      ? import("./voice.js").then(m => { const v = toolById("voice"); if (v) v.mount = m.createVoiceTool; })
-      : kind === "transcribe"
-      ? import("./transcribe.js").then(m => { for (const k of ["transcribe", "youtube"]) { const t = toolById(k); if (t) t.mount = m.createTranscribeTool; } })
-      : import("./studio.js").then(m => { for (const t of TOOL_REGISTRY) { if (t.id !== "voice" && t.id !== "transcribe" && t.id !== "youtube") t.mount = opts => m.mountDrawer(t, opts); } });
-    _loads.set(kind, p.catch(err => { _loads.delete(kind); throw err; }));
-  }
-  return _loads.get(kind);
-}`
-            );
-          return { contents: src, loader: "js" };
+        // registry.js mounts every tool up front through registry-mounts.js.
+        // Here it gets registry-mounts-lazy.js, which loads each tool on first use.
+        build.onResolve({ filter: /^\.\/registry-mounts\.js$/ }, ({ importer }) => {
+          if (!importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) return;
+          swapped.add("lazy registry mounts");
+          return { path: path.join(root, "src/tools/registry-mounts-lazy.js") };
         });
       },
     };
@@ -709,6 +673,8 @@ export function loadTool(id) {
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
     if (!dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
+    for (const key of [...swaps.keys(), "lazy registry mounts"])
+      if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
