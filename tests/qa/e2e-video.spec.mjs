@@ -649,10 +649,17 @@ async function captionFlow(s, { detailed }) {
 
 // Start over, cancel a run, and fail on a damaged file, then retry.
 const DAMAGED = { name: "e2e-private-damaged.mp4", mimeType: "video/mp4", buffer: Buffer.from("not a video ".repeat(400)) };
-async function drawerShell(s, damaged = DAMAGED) {
+// A tool that keeps its model loaded can finish the sample before Cancel is
+// reachable. Pass `slow`, a long input, to cancel that run instead.
+async function drawerShell(s, damaged = DAMAGED, slow) {
   await button(s, "Start over").click();
   await expect(s.panel.locator(".pick")).toBeVisible();
   await button(s, "Try a sample").click();
+  if (slow) {
+    await expect(button(s, "Start over")).toBeVisible({ timeout: 120_000 });
+    await button(s, "Start over").click();
+    await s.choose([slow]);
+  }
   await button(s, "Cancel").click();
   await expect(s.panel.locator(".readout .note")).toContainText("Stopped");
   await s.choose([damaged]);
@@ -1026,7 +1033,9 @@ test(`${TAG} @translate-subtitles chat card and website: Spanish SRT to English 
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "translate-subtitles");
   await translateFlow(s, { detailed: true });
-  await drawerShell(s, { name: "e2e-private-broken.srt", mimeType: "application/x-subrip", buffer: Buffer.from("1\nnot a timing\nHola\n") });
+  const longSrt = Array.from({ length: 150 }, (_, i) => `${i + 1}\n00:${String(i >> 4).padStart(2, "0")}:${String((i % 16) * 3).padStart(2, "0")},000 --> 00:${String(i >> 4).padStart(2, "0")}:${String((i % 16) * 3 + 2).padStart(2, "0")},500\n${SPANISH[i % SPANISH.length]}`).join("\n\n") + "\n";
+  await drawerShell(s, { name: "e2e-private-broken.srt", mimeType: "application/x-subrip", buffer: Buffer.from("1\nnot a timing\nHola\n") },
+    { name: "e2e-private-long.srt", mimeType: "application/x-subrip", buffer: Buffer.from(longSrt) });
   await expectControls(s.capture, "translate-subtitles", ["studio.cue_edit", "studio.save_srt", "studio.save_vtt", ...SHELL]);
   const detailed = s.capture.events().filter(e => !basicViews.has(e.view_id));
   checkEvents(detailed, { surface: "panel", basic: false, extraPrivate: ["meeting", "reunión", ...contentWords(english)] });
