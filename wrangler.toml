@@ -21,8 +21,10 @@ MCP_METRICS = "off"
 MCP_POSTHOG = "off"
 APP_METRICS = "off"
 POSTHOG_REGION = "us"
-# Claude's full and focused domains plus the observed ToolDrawer ChatGPT sandbox.
-PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com,https://tooldrawer-app.web-sandbox.oaiusercontent.com"
+# Claude's full and focused domains, the published ChatGPT app's sandbox, and the
+# sandbox ChatGPT gives a connector added by URL (mcp-endpoint-<first 32 hex of
+# SHA-256 of https://tooldrawer.app/mcp>, the same hash as the Claude domain).
+PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com,https://tooldrawer-app.web-sandbox.oaiusercontent.com,https://mcp-endpoint-3da28b88c7427c8a7884cee6973cfb50.web-sandbox.oaiusercontent.com"
 
 [[analytics_engine_datasets]]
 binding = "MCP_USAGE"
