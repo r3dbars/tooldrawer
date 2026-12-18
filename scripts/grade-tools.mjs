@@ -6,7 +6,8 @@
 //   npm run tools:grade -- --server /mcp      one server (/mcp, /mcp/claude or local)
 //   npm run tools:grade -- --url https://tooldrawer.app/mcp   a live endpoint
 //   npm run tools:grade -- --check            exit 1 below --min (4.5) or on any overlap
-//   npm run tools:grade -- --judge            also ask `claude -p` (heavy job: take a slot)
+//   npm run tools:grade -- --judge            also ask `claude -p`, median of 3 runs (heavy job: take a slot)
+//   npm run tools:grade -- --judge --offline  report cached judge runs only, with no new calls
 import { parseArgs } from "node:util";
 import { DIMENSIONS, SHORT, gradeServer, round1, tier } from "./tool-grade/rubric.mjs";
 import { SERVERS, fileTools, urlTools } from "./tool-grade/sources.mjs";
@@ -20,6 +21,8 @@ const { values: opts } = parseArgs({
     check: { type: "boolean" },
     min: { type: "string", default: "4.5" },
     judge: { type: "boolean" },
+    runs: { type: "string", default: "3" },
+    offline: { type: "boolean" },
     model: { type: "string", default: "sonnet" },
     concurrency: { type: "string", default: "4" },
     verbose: { type: "boolean", short: "v" },
@@ -48,19 +51,24 @@ for (const [label, load] of targets) {
   report.server = label;
   if (opts.judge) {
     const { judgeServer, judgeCoherence } = await import("./tool-grade/judge.mjs");
-    const judged = await judgeServer(tools, { model: opts.model, concurrency: Number(opts.concurrency), log: (m) => !opts.json && console.error(m) });
+    const judged = await judgeServer(tools, { model: opts.model, concurrency: Number(opts.concurrency), runs: Number(opts.runs), offline: opts.offline, log: (m) => !opts.json && console.error(m) });
     judgeCalls += judged.calls;
     const byName = new Map(judged.results.map((r) => [r.name, r]));
-    for (const tool of report.tools) tool.judge = byName.get(tool.name);
-    const coh = await judgeCoherence(label, tools, { model: opts.model });
+    for (const tool of report.tools) tool.judge = byName.get(tool.name) ?? null;
+    const coh = await judgeCoherence(label, tools, { model: opts.model, offline: opts.offline })
+      ?? { scores: {}, score: NaN, calls: 0 };
     judgeCalls += coh.calls;
     const tenths = judged.results.map((r) => Math.round(r.tdqs * 10));
     const sum = tenths.reduce((a, b) => a + b, 0);
     const lowest = Math.min(...tenths);
     const quality = round1(6 * sum + 4 * tenths.length * lowest, 100 * tenths.length);
     const overall = round1(7 * Math.round(quality * 10) + 3 * Math.round(coh.score * 10), 100);
+    const spreads = judged.results.map((r) => r.spread);
     report.judge = {
-      model: opts.model, meanTdqs: round1(sum, 10 * tenths.length), minTdqs: lowest / 10,
+      model: opts.model, runs: Number(opts.runs), judged: judged.results.length,
+      atBar: judged.results.filter((r) => r.tdqs >= min).length,
+      meanSpread: Math.round((spreads.reduce((a, b) => a + b, 0) / spreads.length) * 100) / 100,
+      maxSpread: Math.max(...spreads), meanTdqs: round1(sum, 10 * tenths.length), minTdqs: lowest / 10,
       descriptionQuality: quality, coherence: coh, overall, overallTier: tier(overall),
       contradictions: judged.results.filter((r) => r.annotation_contradiction).map((r) => r.name),
     };
@@ -80,18 +88,21 @@ for (const [label, load] of targets) {
     `Overlapping pairs: ${overlaps.length} of ${report.pairs.length} near pairs.`);
   if (report.judge) {
     const j = report.judge;
-    console.log(`Judge (${j.model}): mean ${fmt(j.meanTdqs)}, min ${fmt(j.minTdqs)}, tool quality ${fmt(j.descriptionQuality)}, ` +
+    console.log(`Judge (${j.model}, median of ${j.runs} runs, ${j.judged} tools judged, ${j.atBar} at or above ${min}): ` +
+      `spread mean ${j.meanSpread}, max ${j.maxSpread}; mean ${fmt(j.meanTdqs)}, min ${fmt(j.minTdqs)}, tool quality ${fmt(j.descriptionQuality)}, ` +
       `coherence ${fmt(j.coherence.score)} (${Object.entries(j.coherence.scores).map(([k, v]) => `${k} ${v}`).join(", ")}), overall ${fmt(j.overall)} ${j.overallTier}.` +
       (j.contradictions.length ? ` Annotation contradictions: ${j.contradictions.join(", ")}.` : ""));
   }
   console.log("");
-  console.log(report.judge ? "| Tool | Rules | Lowest | Judge | Judge lowest |" : "| Tool | Score | Lowest | Why |");
-  console.log(report.judge ? "| --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |");
+  console.log(report.judge ? "| Tool | Rules | Lowest | Judge median | Runs | Judge lowest |" : "| Tool | Score | Lowest | Why |");
+  console.log(report.judge ? "| --- | --- | --- | --- | --- | --- |" : "| --- | --- | --- | --- |");
   for (const t of [...report.tools].sort((a, b) => a.tdqs - b.tdqs || a.name.localeCompare(b.name))) {
     const low = `${SHORT[t.lowest]} ${t.scores[t.lowest]}`;
-    if (t.judge) {
+    if (t.judge !== undefined && !t.judge) {
+      console.log(`| ${t.name} | ${fmt(t.tdqs)} | ${low} | not judged |  |  |`);
+    } else if (t.judge) {
       const jl = DIMENSIONS.map(([k]) => k).sort((a, b) => t.judge.scores[a] - t.judge.scores[b])[0];
-      console.log(`| ${t.name} | ${fmt(t.tdqs)} | ${low} | ${fmt(t.judge.tdqs)} | ${SHORT[jl]} ${t.judge.scores[jl]} |`);
+      console.log(`| ${t.name} | ${fmt(t.tdqs)} | ${low} | ${fmt(t.judge.tdqs)} | ${t.judge.runs.map(fmt).join(" ")} | ${SHORT[jl]} ${t.judge.scores[jl]} |`);
     } else {
       console.log(`| ${t.name} | ${fmt(t.tdqs)} | ${low} | ${t.notes[t.lowest] ?? ""} |`);
     }

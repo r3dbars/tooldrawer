@@ -8,6 +8,7 @@ npm run proof -- --list              # proofs, what each needs, and its mutation
 npm run proof -- --only field-regression,panel-outcome
 npm run proof -- --mutate            # also break each feature and expect its proof to fail
 npm run proof -- --mutate-only --only hill-climb
+npm run proof -- --host m1mac --only field-regression   # on a fleet computer, report kept here
 ```
 
 | Exit | Meaning |
@@ -49,9 +50,25 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 | NOT CAUGHT (invalid mutation) | The patch did not apply, or left a file that does not parse |
 - Proofs that need `slot` take one of the three shared heavy-job slots before running.
 
+## Run on another computer
+
+`--host <alias>[,<alias>]` runs the chosen proofs on [QA fleet](qa-fleet.md) computers over SSH and keeps their reports on this Mac. It takes `--only`, `--skip`, `--mutate`, `--mutate-only` and `--timeout-min`. The code is [`scripts/proof/remote.mjs`](../scripts/proof/remote.mjs).
+
+```sh
+npm run proof -- --host m1mac --only field-regression
+npm run proof -- --host m1mac,omarchy --mutate-only --only field-regression
+npm run proof -- --host local --only field-regression   # the same steps in a fresh folder here
+```
+
+- **What goes.** Every Git-listed file as it is in the working tree, one archive for all hosts, checked by SHA-256 on arrival. Environment files are refused. Add a new proof file to Git before running it remotely.
+- **What the host does.** It unpacks into `~/.cache/tooldrawer-qa/proof-<id>/repo` and commits the files to a throwaway Git repo there, so patch mutations get scratch worktrees as they do here. It links `node_modules` from `~/.cache/tooldrawer-qa/proof-modules/<lock digest>`, running `npm ci --ignore-scripts` once per `package-lock.json`. Then it runs `npm run proof` with its loop home, temp folder and heavy-job slots beside the checkout. A passing run folder is removed; a failed one stays for diagnosis. It needs Node, npm, Bun, Git and tar, and changes nothing outside `~/.cache/tooldrawer-qa` except npm's download cache.
+- **What comes back.** The host's `report.json`, saved as `dist/proof/<stamp>-<label>/` and `$TOOLDRAWER_LOOP_HOME/proofs/<stamp>-<label>.json`. `host` is the alias up to its first dot, lowercased, such as `m1mac`; aliases with a user part are refused. `commit` and `dirty` are this checkout's, `source_sha256` digests the file names and contents sent, and `machine` is the host's OS, CPU architecture, Node version and core count. A run on this Mac has `host: "local"`.
+- **What stays here.** Proofs that need `iphone` or `keychain` refuse to run with `--host`, and a run on a fleet host refuses them too (exit 2).
+- **When a host is unreachable.** The command exits 1 and names the reason, such as `SSH denied by tailnet policy` or `SSH connection refused (port 22)`. No report is stored, because no proof ran. The host's full output is in `dist/proof/hosts-<id>/<label>.log`.
+
 ## The proof page
 
-`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history and whether each mutation was caught. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. A run older than `--max-age-days` (default 7) shows as stale and does not count toward the headline. The page holds what the reports hold: labels, numbers and local paths.
+`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history, whether each mutation was caught, and the computer each run happened on, with the newest result per host. Reports without a `host` field ran on this Mac. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. A run older than `--max-age-days` (default 7) shows as stale and does not count toward the headline. The page holds what the reports hold: labels, numbers and local paths.
 
 ## Proofs
 
