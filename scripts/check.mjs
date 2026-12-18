@@ -46,6 +46,7 @@ try {
   console.log("Worker runtime constructed both telemetry requests.");
   run("node", "tests/mcp-smoke.mjs", base);
   run("node", "tests/mcp-client.mjs", base);
+  run("node", "tests/directory-acceptance.mjs", base);
   run("node", "tests/search-smoke.mjs", base);
   run("node", "tests/agent-smoke.mjs", base);
 } finally {

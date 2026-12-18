@@ -6,6 +6,8 @@ The first successful run ends when someone has a useful local result. Opening a 
 
 To add a tool to MCP or change the panel, follow [adding a tool to MCP](mcp-tools.md). Its host table lists what each client receives and its known quirks.
 
+For the Claude directory build and the ChatGPT review cases, use [directory acceptance](directory-acceptance.md): `npm run test:directory`, `npm run qa:directory`, the coverage matrix and the signed-in checklist.
+
 
 Run `npm run qa:connectors` for the three simulated chat hosts. This uses Chrome, synthetic inputs and local inference. Some speech tests fetch public model weights. The routing sweep opens every live tool at phone and desktop widths, varies the order, resizes the card, and mixes input-first, result-only and duplicate notifications. It checks the selected panel, overflow and unintended transfers. Opening a tool does not establish the quality of its output.
 
