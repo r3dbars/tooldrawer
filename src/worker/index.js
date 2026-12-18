@@ -101,7 +101,7 @@ function drawerTool(name, description, textDescription) {
 }
 
 const DRAWER_TOOLS = [
-  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Pick " + t.formats + " locally. " + guides[t.id].limit)),
+  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Choose " + t.inputs + " in the panel. Files are processed locally. " + guides[t.id].limit)),
   drawerTool(
     "redact",
     "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel.",
@@ -152,7 +152,7 @@ const DRAWER_TOOLS = [
   drawerTool("takes", "Find video takes marked with a thumbs-up. Open a video with a thumbs-up after each good take. Choose a take and adjust its start and end in seconds. Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate. Files are chosen locally."),
   drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
   drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
-  drawerTool("compare", "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("compare", "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
   drawerTool("client_check", "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
   drawerTool("fit_thread", "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
   drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),
@@ -192,16 +192,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: {
-        youtube_url: {
-          type: "string",
-          description: "Optional HTTPS YouTube video link. Only the video ID is needed for lookup.",
-        },
-        hint: {
-          type: "string",
-          description: "Optional short note about what the user wants to do with the transcript.",
-        },
-      },
+      properties: {},
     },
     _meta: { ...UI_TOOL_META },
   },
@@ -256,10 +247,6 @@ const TOOLS = [
           type: "string",
           description: "Optional voice ID or name (for voice).",
         },
-        hint: {
-          type: "string",
-          description: "Optional short note about the task (for transcribe).",
-        },
       },
       required: ["tool_id"],
     },
@@ -288,7 +275,6 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = { ...t.inputSchema, properties: {
         tool_id: { type: "string", enum: ["home", ...directoryIds] },
         text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
-        hint: t.inputSchema.properties.hint,
       }};
     }
     return entry;
@@ -568,7 +554,6 @@ function getDefaultLaunchEntry(origin, focused, tool) {
     const localCli = localCliFor("transcribe", focused);
     payload = {
       tab: "transcribe",
-      hint: "",
       webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
       ...(localCli ? { localCli } : {}),
       note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
@@ -630,7 +615,6 @@ function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolv
     const localCli = localCliFor("transcribe", focused);
     return {
       tab: "transcribe",
-      hint: typeof args.hint === "string" ? args.hint : "",
       webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
       ...(localCli ? { localCli } : {}),
       note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
@@ -1047,9 +1031,16 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
       let argCount = 0;
       for (const key in args) {
         if (!Object.hasOwn(args, key)) continue;
-        argCount++;
-        if (!Object.hasOwn(props, key))
+        if (!Object.hasOwn(props, key)) {
+          // Earlier tool lists declared these. The panel never read hint, so ignore it.
+          if (key === "hint" && (name === "transcribe_audio" || name === "open_tool")) continue;
+          if (key === "youtube_url" && name === "transcribe_audio")
+            return jsonRpcError(id, -32602, toolMap.has("youtube_transcript")
+              ? "For YouTube links call youtube_transcript with youtube_url."
+              : "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
           return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
+        }
+        argCount++;
         if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
       }
 

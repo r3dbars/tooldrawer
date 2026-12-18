@@ -23,7 +23,7 @@ const batch = [
   { jsonrpc: "2.0", method: "notifications/initialized" },
   call("find_tool", { query: "remove background" }),
   call("read_aloud", { text: canary }),
-  call("open_tool", { tool_id: "extract", hint: canary }),
+  call("open_tool", { tool_id: "extract", note: canary }),
   call("open_tool", { tool_id: canary }),
   call("find_tool", { query: { trim: canary } }),
 ];

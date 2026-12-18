@@ -95,14 +95,14 @@ const FILE_DRAWERS = [
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
-  { name: "transcribe_audio", tab: "transcribe", fields: ["hint", "youtube_url"] },
+  { name: "transcribe_audio", tab: "transcribe", fields: [] },
   { name: "youtube_transcript", tab: "youtube", fields: ["youtube_url"] },
   ...FILE_DRAWERS,
 ];
 const CONTRACTS = [
   ...DRAWERS,
   { name: "find_tool", fields: ["query"] },
-  { name: "open_tool", fields: ["tool_id", "text", "voice", "hint"], required: ["tool_id"] },
+  { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
 const TABS = DRAWERS.map(({ tab }) => tab);
@@ -524,12 +524,24 @@ async function expectInvalidParams(name, args, reason) {
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
-await expectInvalidParams("transcribe_audio", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
-{
+await expectInvalidParams("youtube_transcript", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
+// transcribe_audio no longer takes a link: the open-world lookup belongs to youtube_transcript alone.
+const linkToTranscribe = await rpcResponse("tools/call", {
+  name: "transcribe_audio", arguments: { youtube_url: "https://fixture.invalid/abcDE123_-4" },
+});
+assert(linkToTranscribe.error?.code === -32602 && /youtube_transcript/.test(linkToTranscribe.error.message), "Point YouTube links to youtube_transcript");
+assert(!JSON.stringify(linkToTranscribe).includes("fixture.invalid"), "Error reflected an unsupported argument");
+// Older tool lists declared an unused hint. Ignore it instead of failing the launch.
+for (const [name, args] of [["transcribe_audio", { hint: "HINT_CANARY_7" }], ["open_tool", { tool_id: "transcribe", hint: "HINT_CANARY_7" }]]) {
+  const legacy = await rpc("tools/call", { name, arguments: args });
+  assert(legacy.structuredContent.tab === "transcribe" && !JSON.stringify(legacy).includes("HINT_CANARY_7"), `${name} legacy hint`);
+}
+for (const path of ["/mcp"]) {
   const result = await rpc("tools/call", {
-    name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
-  });
-  assert(result.structuredContent.webUrl === ORIGIN + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
+    name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
+  }, 1, {}, path);
+  const prefix = path === "/mcp" ? "" : "/claude";
+  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
   assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
 }
 await expectInvalidParams("read_aloud", {}, "missing text");

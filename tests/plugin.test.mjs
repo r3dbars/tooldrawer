@@ -73,6 +73,14 @@ test("submission cases match live tool names and the ToolDrawer support route", 
   }
 });
 
+test("review cases need no account and state the expected outcome", () => {
+  const { positive, negative } = plugin.extensions["com.openai"].review.test_cases;
+  assert.ok(ui.developerName.trim());
+  // Reviewers get no credentials: every positive case uses a built-in sample or chat text.
+  for (const example of positive) assert.match(example.expected_behavior, /^No sign-in or account\./);
+  for (const example of negative) assert.match(example.description, /Expected: /);
+});
+
 test("private install ZIP stays loadable in Codex and public review declares no auth", () => {
   execFileSync(process.execPath, ["scripts/package-plugin.mjs"]);
   for (const target of ["plugin", "portable", "openai-review"]) {
