@@ -39,18 +39,41 @@ test("ordinary sentence ends do not continue", () => {
   assert.equal(continuesSentence("Dr, hi", 2), false);
 });
 
+test("a lone capital is an initial only when a name can follow it", () => {
+  assert.equal(at("Plan B. Then we go."), false);
+  assert.equal(at("Plan B. We go."), false);
+  assert.equal(at("Take vitamin C. It helps."), false);
+  assert.equal(at("Grade A. The rest failed."), false);
+  assert.equal(at("Option A. A better one exists."), false);
+  assert.equal(at("Row Z. Where next?"), false);
+  assert.equal(at('Plan B. "Go," she said.'), false);
+  assert.equal(at("Plan B. 3 people agreed."), false);
+  assert.equal(at("Meet J. R. R. Tolkien.", 0), true);
+  assert.equal(at("Meet J. R. R. Tolkien.", 1), true);
+  assert.equal(at("Meet J. R. R. Tolkien.", 2), true);
+  assert.equal(at("John F. Kennedy spoke."), true);
+  assert.equal(at("Ask A. Whitney first."), true);
+  assert.equal(at("Ask T. Herbert first."), true);
+  assert.equal(at("Ask T. Ian first."), true);
+  assert.equal(at("Plan B. and then plan C."), true);
+});
+
 test("helper stays compact when minified", async () => {
   const { readFile } = await import("node:fs/promises");
   const { minify } = await import("terser");
   const source = await readFile(new URL("../src/tools/voice-boundary.js", import.meta.url), "utf8");
   const { code } = await minify(source, { module: true });
-  assert.ok(Buffer.byteLength(code) < 360, `${Buffer.byteLength(code)} bytes`);
+  assert.ok(Buffer.byteLength(code) < 560, `${Buffer.byteLength(code)} bytes`);
 });
 
 import { splitSentences } from "../src/tools/voice.js";
 import corpus from "./fixtures/voice-corpus.json" with {type:"json"};
 test("the shipped splitter handles titles and retains every spoken word in the corpus", () => {
   assert.deepEqual(splitSentences("Dr. J. R. R. Tolkien paid 3.50. Then he left."), ["Dr. J. R. R. Tolkien paid 3.50.", "Then he left."]);
+  assert.deepEqual(splitSentences("We need Plan B. Then we go."), ["We need Plan B.", "Then we go."]);
+  assert.deepEqual(splitSentences("Take vitamin C. Where is it?"), ["Take vitamin C.", "Where is it?"]);
+  assert.deepEqual(splitSentences("John F. Kennedy spoke. Then E. B. White wrote."), ["John F. Kennedy spoke.", "Then E. B. White wrote."]);
+  assert.deepEqual(splitSentences("Ask Mr. A. Whitney. It works."), ["Ask Mr. A. Whitney.", "It works."]);
   for (const {text} of corpus) {
     const parts = splitSentences(text);
     assert.equal(parts.join(" "), text.replace(/\s+/g," ").trim());
