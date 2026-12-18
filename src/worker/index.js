@@ -1574,6 +1574,10 @@ async function route(request, env, ctx) {
 
     if (pathname === "/mcp" || pathname === "/mcp/claude") {
       if (method === "POST") {
+        // Native hosts may only support configuring a connector URL. Scope
+        // this opt-in to MCP, with the explicit smoke/audit header taking priority.
+        if (!env?.PROBE && url.searchParams.get("td_probe") === "audit")
+          env = Object.assign(Object.create(env || null), { PROBE: "audit" });
         const origin = url.origin;
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
@@ -1598,7 +1602,11 @@ async function route(request, env, ctx) {
           try {
             const ref = callId && {id:callId};
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
-              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family); }
+              try {
+                ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family, {
+                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1",
+                });
+              }
               catch { /* Reporting must never prevent a launch. */ }
             }
             response = await handleRpc(message, origin, pathname, getHostHint, ref);

@@ -316,3 +316,18 @@ test("the collector enforces the basic contract on its own", async t => {
   const res = await collect(req, { APP_METRICS: "on", PANEL_ORIGINS: CARD_ORIGIN }, { waitUntil() {} });
   assert.equal(res.status, 400);
 });
+
+test("a native test card flushes its signed audit ticket before switching to a personal call", async t => {
+  const p = await page(t, {embedded:true});
+  const audit = await issueTicket(KEY, Date.now(), "grok", {audit:true, parts:true});
+  const normal = await issueTicket(KEY, Date.now(), "grok");
+  p.m.acceptPanelTicket(audit);
+  assert.equal(p.m.testVoiceParts(), true);
+  p.m.opened("voice", "host");
+  p.m.acceptPanelTicket(normal);
+  assert.equal(p.m.testVoiceParts(), false);
+  p.m.opened("transcribe", "host");
+  p.flush();
+  assert.equal(p.posts[0].body.ticket, audit);
+  assert.equal(p.posts.at(-1).body.ticket, normal);
+});

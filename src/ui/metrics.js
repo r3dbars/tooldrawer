@@ -125,8 +125,12 @@ const canSend = () => {
   return true;
 };
 
+// A native QA connector can select a test transfer without any custom headers.
+// Only the collector can verify the signature and classify its reports.
+export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
+
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:parts\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
   if (rejectedTickets.has(value)) return;
   if (value === panelTicket) {
     showDiagnostics();
@@ -153,7 +157,8 @@ function flush(keepalive = false) {
     if (panel && (basic || hadTicket) && !ticket) return;
     while (events.length) {
       const batch = events.splice(0, 8);
-      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8056 : 8192)) events.unshift(batch.pop());
+      const limit = ticket ? 8192 - JSON.stringify({ticket, events:[]}).length + 2 : 8192;
+      while (batch.length > 1 && JSON.stringify(batch).length > limit) events.unshift(batch.pop());
       const active = visit;
       // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
       // Routine in-session fetches avoid Chromium's browser-process keepalive
@@ -179,7 +184,7 @@ function flush(keepalive = false) {
           if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
           response = await send(false);
         }
-        if (response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
+        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
         if (response.status === 401 || response.status === 403) {
           if (ticket) rejectPanelTicket(ticket);
           else if (active === visit) collectorBlocked = true;

@@ -1426,7 +1426,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 
 // Simulated hosts only. Run the real Worker in process and keep its MCP replies
 // and vendor-bound rows in memory, so nothing reaches PostHog or a collector.
-async function memoryWorker() {
+async function memoryWorker(endpoint = "/mcp") {
   const {default:worker} = await import("../../src/worker/index.js");
   const { randomUUID } = await import("node:crypto");
   const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
@@ -1458,7 +1458,7 @@ async function memoryWorker() {
     rows, errors, post,
     // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
     async offer(text, headers) {
-      const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
+      const response = await post(endpoint,{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
         params:{name:"read_aloud",arguments:{voice:"af_nova",text}}},headers);
       return (await response.json()).result;
     },
@@ -2052,13 +2052,14 @@ for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives 
   await frame.locator("#v-cancel").click();
 });
 
-for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","grok",true],["Claude","claude",false],["ChatGPT","openai",false],["T3 Code","t3",false]]) test("@telemetry "+host+" signed reports from an opaque iPhone card " +
-  (stripped ? "without result metadata" : "with result metadata"), async ({page,request}) => {
-  const worker = await memoryWorker();
+for (const [host,client,stripped,audit = false] of [["Grok Bot","grok",false,true],["Grok Bot","grok",false],["Grok Bot","grok",true],["Claude","claude",false],["ChatGPT","openai",false],["T3 Code","t3",false]]) test("@telemetry "+host+" signed reports from an opaque iPhone card " +
+  (stripped ? "without result metadata" : "with result metadata") + (audit ? " via QA connector" : ""), async ({page,request}) => {
+  const endpoint = audit ? "/mcp?td_probe=audit&td_parts=1" : "/mcp";
+  const worker = await memoryWorker(endpoint);
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
   if (stripped) await page.addInitScript(() => Object.defineProperty(crypto,"randomUUID",{value:undefined}));
   // The product that makes the call and the app rendering it may differ.
-  const init = await worker.post("/mcp",{jsonrpc:"2.0",id:1,method:"initialize",
+  const init = await worker.post(endpoint,{jsonrpc:"2.0",id:1,method:"initialize",
     params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Cursor",version:"1"}}});
   const result = await worker.offer(radio, {"Mcp-Session-Id":init.headers.get("Mcp-Session-Id")});
   const ticket = result._meta["tooldrawer/report"];
@@ -2127,6 +2128,10 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
   expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.voice_id && ["chrome","safari","firefox","edge","other"].includes(r.properties.browser) && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
+  for (const {properties} of worker.rows) {
+    expect(properties.release).toBe(audit ? "local" : "a".repeat(40));
+    expect(properties.audit_release).toBe(audit ? "a".repeat(40) : undefined);
+  }
   expect(JSON.stringify(rows)).not.toContain(ticket);
   expect(JSON.stringify(rows)).not.toContain("windowsill");
   expect(statuses.every(n=>n===202)).toBe(true);

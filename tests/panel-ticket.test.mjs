@@ -118,3 +118,52 @@ test("PostHog receives both caller and card families without the reporting ticke
   assert.equal(row.properties.client, "grok");
   assert.equal(row.properties.call_id, undefined);
 });
+
+test("a signed QA label cannot be added, removed or forged", async () => {
+  const key = randomUUID(), now = Date.now();
+  const qa = await issueTicket(key, now, "cursor", {audit:true});
+  assert.deepEqual(await verifyTicket(key, qa), {family:"cursor", audit:true});
+  assert.equal(await verifyTicket(key, qa.replace(".audit.", ".")), false);
+  assert.equal(await verifyTicket(key, qa.replace(".audit.", ".audit.parts.")), false);
+  const normal = await issueTicket(key, now, "cursor");
+  assert.equal(await verifyTicket(key, normal.replace(".cursor.", ".cursor.audit.")), false);
+});
+
+test("native MCP audit URL marks both tool and headerless card reports, scoped to that ticket", async t => {
+  const {default:worker} = await import("../src/worker/index.js");
+  const env = {APP_METRICS:"on", MCP_POSTHOG:"on", MCP_SESSION_KEY:randomUUID(),
+    POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", RELEASE_SHA:"abc1234", EVENT_LIMIT:{limit:async()=>({success:true})}};
+  const jobs = [], rows = [], ctx = {waitUntil:task=>jobs.push(task)};
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    rows.push(...JSON.parse(opts.body).batch);
+    return new Response();
+  });
+  const post = (path, body, headers) => worker.fetch(new Request("https://tooldrawer.app" + path,
+    {method:"POST", headers, body:JSON.stringify(body)}), env, ctx);
+  for (const [query, audit] of [
+    ["?td_probe=audit", true], ["?td_probe=audit&td_parts=1", true],
+    ["?td_parts=1", false], ["", false], ["?td_probe=anything", false],
+  ]) {
+    const call = await post("/mcp" + query, {jsonrpc:"2.0", id:1, method:"tools/call",
+      params:{name:"read_aloud", arguments:{text:"Canary private phrase"}}}, {"content-type":"application/json"});
+    const ticket = (await call.json()).result._meta["tooldrawer/report"];
+    const verified = await verifyTicket(env.MCP_SESSION_KEY, ticket);
+    assert.ok(verified);
+    assert.equal(!!verified.audit, audit);
+    assert.equal(ticket.includes(".audit.parts."), audit && query.includes("td_parts=1"));
+    const events = [{id:randomUUID(), visit:randomUUID(), surface:"panel", edition:"full", client:"grok",
+      basic:true, event:"playback", action:"started", tool:"voice"}];
+    const res = await post("/api/panel-events", {ticket, events}, {origin:"null","content-type":"text/plain"});
+    assert.equal(res.status, 202);
+    await Promise.all(jobs);
+    assert.deepEqual(rows.map(r=>r.event).sort(), ["$mcp_tool_call", "td_playback"]);
+    for (const {properties:p} of rows) {
+      assert.equal(p.release, audit ? "local" : env.RELEASE_SHA);
+      assert.equal(p.audit_release, audit ? env.RELEASE_SHA : undefined);
+    }
+    assert.equal(rows.find(r=>r.event==="td_playback").properties.call_id, undefined);
+    assert.ok(!JSON.stringify(rows).includes(ticket));
+    assert.ok(!JSON.stringify(rows).includes("Canary private phrase"));
+    rows.length = 0;
+  }
+});

@@ -1533,7 +1533,7 @@ export async function collect(request, env, ctx, card = false) {
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the
     // mark only moves reports out of adoption counts. It is never forwarded.
-    let audit = false;
+    let audit = ticket?.audit === true;
     for (const e of events)
       if (e && typeof e === "object" && Object.hasOwn(e, "probe")) {
         if (e.probe === "audit") audit = true;

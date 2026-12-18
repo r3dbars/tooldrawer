@@ -34,6 +34,8 @@ To bootstrap or rotate the Worker secrets with a release, set `TOOLDRAWER_SECRET
 
 The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery writes. Synthetic end-to-end probes use `X-ToolDrawer-Probe: audit`. These appear as `release=local` with `audit_release` set to the deployed commit in PostHog, as `audit-<commit>` in Cloudflare and in the Sentry `audit` environment. These labels are reporting hints, not authentication. Exclude them when measuring adoption.
 
+For native hosts that cannot add headers, register a **separate QA connector** at `https://tooldrawer.app/mcp?td_probe=audit` (or `/mcp/claude?td_probe=audit` for the focused catalog). Keep the personal connector unchanged. The Worker signs the audit flag into each tool result’s reporting ticket. A headerless report with that ticket stays in the audit cohort. This does not enable reporting, override privacy settings or identify earlier tests. If the host strips the query or ticket, verify which events arrived before counting the test.
+
 A report sent as a page closes can lose the probe header. So the collector tells an audit page with an `X-ToolDrawer-Probe: audit` reply header, and the page then adds `probe: "audit"` to every later event, including the batch sent on `pagehide`. A website probe can also open any page with `?td_probe=audit` to mark the tab from its first report; `?td_probe=0` clears it. The mark lives in memory and, on the website, in `sessionStorage` for that tab only. The collector treats a batch with the mark like the header and removes the field before validation, so it never reaches PostHog. It can only move reports out of adoption counts.
 
 ### Reporting levels
@@ -275,7 +277,7 @@ One event per failure, with the original error object, reported before the page 
 | `status` | HTTP status, 0–599, when known |
 | `online` | `navigator.onLine` at the time |
 | `model_id`, `backend`, `attempt` (≤ 10), `fallback`, `ms` | When the caller knows them |
-| `asset`, `transfer` | Which model file and how it arrived: `weights`, `tokenizer`, `lexicon`, `voice`, `runtime`, `other`; `stream`, `native`, `gzip`, `cache`, `other` |
+| `asset`, `transfer` | Which model file and how it arrived: `weights`, `tokenizer`, `lexicon`, `voice`, `runtime`, `other`; `stream`, `native`, `gzip`, `parts`, `cache`, `other` |
 | `format`, `bytes_mb` | MIME major type (`audio`, `video`, `image`, `text`, `application`, `other`) and size in MB (≤ 1024) |
 | `err_msg` | Detailed only. A scrubbed developer message, 1–160 characters. |
 

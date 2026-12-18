@@ -2,7 +2,7 @@
 // desktop card cannot navigate a nested player or compile WebAssembly. Its
 // voice (Kokoro) and Transcribe (Moonshine) run in pinned plain-JavaScript
 // engines instead.
-import { reportError } from "./metrics.js";
+import { testVoiceParts, reportError } from "./metrics.js";
 
 // One pinned engine script: Kokoro voice or Moonshine speech. `factory` is
 // the name the script sets on its own <script> element in a workerless card.
@@ -72,7 +72,7 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
       if (record?.kind === "error" || record?.err) recorded++;
       post(record);
     };
-    const run = factory(progress => post({progress}), lifetime.signal, assets, report);
+    const run = factory(progress => post({progress}), lifetime.signal, assets, report, globalThis.origin === "null" && testVoiceParts());
     const port = {
       async postMessage({input}) {
         const before = recorded;
