@@ -36,6 +36,8 @@ export const BASIC_DATA = Object.freeze([
   "model_id", "cache", "transfer", "asset", "bytes_mb", "mb", "attempt", "fallback", "warm",
   "generation_pct", "audio_s", "stalls", "stall_ms", "rate_pct", "position_s", "direction", "jump_s",
   "blocked_ms", "long_tasks", "heap_pct", "hidden", "format", "reused",
+  // Which voice file served the model: compact, a cached original, or why not.
+  "compact",
   "err_name", "err_code", "status", "online",
   "mode", "handshake_ms", "on",
   // Time to first value (fixed stage and input labels, and the setup step

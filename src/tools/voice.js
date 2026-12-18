@@ -165,8 +165,9 @@ export function createVoiceTool({
   // A replacement frame can select different weights after an idle reset.
   // Keep complete takes playable, but only splice sentences from this frame.
   let frameGeneration = 0;
+  // iPhones stay on the CPU. The 326 MB WebGPU session crashed the page on a
+  // physical iPhone before it could report a failure; see docs/local-runtime-plan.md.
   const engine = createEngine("voice", {
-    allowIPhoneGPU: !restricted,
     frame: restricted ? (signal, assets) => {
       frameGeneration++;
       return (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal, grokPhone(), assets) : voiceFrame();

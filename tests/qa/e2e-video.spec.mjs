@@ -975,14 +975,21 @@ test(`${TAG} @clip-proof chat card and website: passage search, excerpt WAV, rev
 
 // Speaker Turns: names, A/B picks, turn edits, replay, filter and the review text.
 async function speakerFlow(s, { detailed }) {
+  async function replayTurn() {
+    const deck = s.panel.getByRole("group", { name: "Original recording controls" });
+    // A timestamp already starts the original player. Pause that turn before
+    // testing Play again, otherwise the short sample can finish mid-click.
+    await s.panel.locator(".wf-list button").first().click();
+    await deck.getByRole("button", { name: "Pause", exact: true }).click();
+    await transportControls(s, deck);
+  }
   const names = [s.panel.getByRole("textbox", { name: "Speaker A" }), s.panel.getByRole("textbox", { name: "Speaker B" })];
   await expect(names[0]).toBeVisible({ timeout: 240_000 });
   const review = s.panel.getByRole("textbox", { name: "Review result" });
   const text = await review.inputValue();
   expect(text).toMatch(/^\d\d:\d\d:\d\d\.\d{3} Speaker [AB] · \S/m);
   if (!detailed) {
-    await s.panel.locator(".wf-list button").first().click();
-    await transportControls(s, s.panel.getByRole("group", { name: "Original recording controls" }));
+    await replayTurn();
     return text;
   }
   await names[0].fill("Rowan");
@@ -997,8 +1004,7 @@ async function speakerFlow(s, { detailed }) {
   await words.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
   await words.type(" zephyrine");
   await words.blur();
-  await s.panel.locator(".wf-list button").first().click();
-  await transportControls(s, s.panel.getByRole("group", { name: "Original recording controls" }));
+  await replayTurn();
   const filter = s.panel.getByRole("combobox", { name: "Keep turns" });
   await filter.selectOption("0");
   await filter.selectOption("all");

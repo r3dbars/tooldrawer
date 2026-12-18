@@ -40,7 +40,7 @@ async function openVoiceLibrary(frame) {
   await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
 }
 
-async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket, onReports) {
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket, onReports, allow) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
@@ -55,7 +55,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? (models ? route.fallback() : route.abort()));
   if (onReports) await page.route("**/api/panel-events", onReports);
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
+    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${allow ? `allow="${allow}"` : ""} ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
   await page.evaluate(({ html, host, earlyOutput }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
@@ -348,8 +348,17 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await expect.poll(() => events.some(e => e.event === "audio_control" && e.action === "play")).toBe(true);
       await panel.locator("#tx-play").click();
       await panel.locator("#tx-edit").click();
-      await panel.locator("#tx-editor").fill((await panel.locator("#tx-editor").inputValue()) + " Reviewed.");
+      const original = await panel.locator("#tx-editor").inputValue();
+      await panel.locator("#tx-editor").fill("Discard synthetic-cedar");
+      await panel.locator("#tx-edit-cancel").click();
       await panel.locator("#tx-edit").click();
+      await expect(panel.locator("#tx-editor")).toHaveValue(original);
+      await panel.locator("#tx-editor").fill(original + " Reviewed.");
+      await panel.locator("#tx-edit").click();
+      await expect.poll(() => events.filter(e => e.event === "control" &&
+        ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
+        .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
+      expect(JSON.stringify(events)).not.toContain("synthetic-cedar");
       await panel.locator("#tx-txtBtn").click();
     } else {
       const ready = async () => {
@@ -524,7 +533,9 @@ for (const host of ["Claude", "ChatGPT"]) {
   });
 }
 
-for (const host of ["Restricted", "Grok Bot"]) test(host + " @mcp @transcribe @connectors WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
+// Grok Bot also blocks WebAssembly, but runs Moonshine in plain JavaScript (below).
+test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
+  const host = "Restricted";
   await connect(page, request, false, host, null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
   await frame.locator("body").evaluate(() => {
@@ -553,6 +564,138 @@ for (const host of ["Restricted", "Grok Bot"]) test(host + " @mcp @transcribe @c
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// Grok Bot cards cannot compile WebAssembly. Transcribe runs the same pinned
+// Moonshine model in plain JavaScript: a blob worker on desktop, the card
+// itself on iPhone. Real weights from the mirror; transcripts are checked.
+const JFK = "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.";
+async function openGrokTranscribe(page, request, iphone, allow) {
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app";
+  const scripts = [], calls = [];
+  // This host's policy disallows the local model-cache redirect.
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
+  await page.context().route("https://tooldrawer.app/moonshine-local-*.js", async route => {
+    scripts.push(route.request().resourceType());
+    const response = await request.get(new URL(route.request().url()).pathname);
+    expect(response.headers()["access-control-allow-origin"]).toBe("*");
+    await route.fulfill({ response });
+  });
+  page.context().on("request", req => calls.push(req.url()));
+  await connect(page, request, true, "Grok Bot", null, iphone
+    ? `script-src 'unsafe-inline' ${domains}; connect-src ${domains}; worker-src 'none'; media-src data: blob:; frame-src 'none'`
+    : `default-src 'none'; script-src 'self' 'unsafe-inline' ${domains}; style-src 'self' 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src 'self' data: ${domains}; font-src 'self' ${domains}; media-src 'self' data: blob: ${domains}; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'`, true,
+    undefined, undefined, allow);
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(() => { try { new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)); return true; } catch { return false; } })).toBe(false);
+  return { panel, scripts, calls };
+}
+
+test("@mcp @transcribe @connectors Grok Bot transcribes the sample and a chosen file in plain JavaScript", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, scripts, calls } = await openGrokTranscribe(page, request, false);
+  await panel.evaluate(main => {
+    const label = main.querySelector("#tx-progLabel");
+    window.labels = [];
+    new MutationObserver(() => window.labels.push(label.textContent)).observe(label, { childList: true, characterData: true, subtree: true });
+  });
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toHaveText(JFK, { timeout: 240_000 });
+  const progress = await panel.evaluate(() => window.labels);
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+  // A blob worker from this opaque card has no Web Crypto: native SRI, no byte counts.
+  expect(progress, progress.join(" | ")).toContain("Loading speech model…");
+  // A blob worker on desktop: the pinned script is fetched, not inserted.
+  expect(scripts).toEqual(["fetch"]);
+  expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
+  expect(calls.filter(url => url.startsWith("https://models.tooldrawer.app/")).length).toBe(3);
+
+  // Choose audio: a short street recording from the site's examples.
+  await panel.locator("#tx-file").setInputFiles("public/examples/street.m4a");
+  await expect(panel.locator("#tx-output")).toHaveText(/a red kite flew across the sky\. I could hear the ocean\./i, { timeout: 60_000 });
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(scripts).toEqual(["fetch"]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// Whether the real card allows the microphone is not known here. Where it
+// does, a take is transcribed in plain JavaScript; where the card's policy
+// denies it, Record says so with a fixed code and Choose audio still works.
+// Chrome's fake microphone cannot reach this opaque card, so the "microphone"
+// plays the sample into the recorder.
+test("@mcp @transcribe @connectors @mic Grok Bot records and transcribes in plain JavaScript", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, scripts } = await openGrokTranscribe(page, request, false, "microphone *");
+  await panel.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      await context.resume();
+      const response = await fetch("https://tooldrawer.app/examples/jfk.wav");
+      const source = context.createBufferSource();
+      source.buffer = await context.decodeAudioData(await response.arrayBuffer());
+      const out = context.createMediaStreamDestination();
+      source.connect(out);
+      source.start();
+      return out.stream;
+    };
+  });
+  const record = panel.locator("#tx-recBtn");
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording", { timeout: 15_000 });
+  await page.waitForTimeout(12_000);
+  await record.click();
+  await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 120_000 });
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+  expect(scripts).toEqual(["fetch"]);
+});
+
+test("@mcp @transcribe @connectors @mic Grok Bot without microphone permission explains Record and keeps Choose audio", async ({ page, request, context }) => {
+  await context.grantPermissions(["microphone"]);
+  const { panel, scripts } = await openGrokTranscribe(page, request, false);
+  await panel.locator("#tx-recBtn").click();
+  await expect(panel.locator("#tx-err")).toHaveText("Microphone recording is unavailable in this host. Choose a file instead.");
+  await expect(panel.locator("#tx-recBtn")).toHaveAccessibleName("Start recording");
+  await expect(panel.locator("#tx-pickBtn")).toBeEnabled();
+  await expect(panel.locator("#tx-sampleBtn")).toBeEnabled();
+  expect(scripts).toEqual([]);
+});
+
+test("@mcp @transcribe @connectors Grok Bot iPhone transcribes the sample inside the card without a worker", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+    Object.defineProperty(crypto, "subtle", { value: undefined });
+  });
+  const { panel, scripts, calls } = await openGrokTranscribe(page, request, true);
+  await panel.locator("#tx-sampleBtn").click();
+  // The card stays responsive while the graph runs between yields.
+  let longest = 0;
+  const watch = panel.evaluate(() => new Promise(resolve => {
+    let last = performance.now(), worst = 0;
+    const tick = () => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+      if (document.querySelector("#tx-output")?.textContent) resolve(worst);
+      else setTimeout(tick, 10);
+    };
+    tick();
+  }));
+  await expect(panel.locator("#tx-output")).toHaveText(JFK, { timeout: 240_000 });
+  longest = await watch;
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(scripts).toEqual(["script"]);
+  expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
+  await test.info().attach("longest-main-thread-gap.txt", { body: Math.round(longest) + " ms" });
 });
 
 // Hold the built-in sample so a chat transcription stays in progress.

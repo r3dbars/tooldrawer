@@ -173,6 +173,7 @@ describe("tooldrawer stdio MCP server", () => {
     const childEnv = {
       ...getDefaultEnvironment(),
       TD_SPEECH_DIR: tmpDir,
+      TOOLDRAWER_DIAGNOSTICS: "0",
     };
     for (const key of ["TOOLDRAWER_CACHE_DIR", "XDG_CACHE_HOME", "QA_MODEL_DIR"]) {
       if (process.env[key]) childEnv[key] = process.env[key];

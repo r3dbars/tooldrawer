@@ -408,6 +408,17 @@ async function runBuild() {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,
     });
+    // Grok Bot's Transcribe engine reads only the encoder, merged decoder and tokenizer.
+    const moonshineFiles = modelFilesRaw["moonshine-tiny-ONNX"].files;
+    const moonshineLocalFiles = Object.fromEntries(
+      ["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx", "tokenizer.json"]
+        .map(name => [name, { bytes: moonshineFiles[name].bytes, sha256: moonshineFiles[name].sha256,
+          ...(moonshineFiles[name].gzip && { gzip: true }) }])
+    );
+    const moonshineLocalManifest = manifestPlugin(null, "moonshine-local", {
+      stripExamplePrompt: false,
+      customContents: `export default ${JSON.stringify({ "moonshine-tiny-ONNX": { files: moonshineLocalFiles } })}`,
+    });
 
     // Remove literal schema descriptions and mark unreferenced Zod constructors
     // pure inside the pinned client SDK. Keep all active validation and server-side
@@ -628,6 +639,11 @@ export function loadTool(id) {
         plugins: [kokoroLocalManifest],
         target: "browser", minify: true, write: false,
       }),
+      Bun.build({
+        entrypoints: [path.join(root, "src/tools/moonshine-js/worker.js")],
+        plugins: [moonshineLocalManifest],
+        target: "browser", minify: true, write: false,
+      }),
       buildChat({}),
       buildChat({ __DIRECTORY_BUILD__: "true" }),
     ]);
@@ -673,11 +689,12 @@ export function loadTool(id) {
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
     const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
 
-    const [site, panelSite, voiceEngine, localVoice, uiChatBundle, dirChatBundle] = await buildsPromise;
+    const [site, panelSite, voiceEngine, localVoice, localSpeech, uiChatBundle, dirChatBundle] = await buildsPromise;
     if (!site.success) throw new AggregateError(site.logs, "Site bundle failed");
     if (!panelSite.success) throw new AggregateError(panelSite.logs, "Panel bundle failed");
     if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
     if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
+    if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
     if (!dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
 
@@ -685,9 +702,10 @@ export function loadTool(id) {
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
     const panelEntry = panelSite.outputs.find(o => o.kind === "entry-point");
     const panelChunks = panelSite.outputs.filter(o => o.kind === "chunk");
-    const [engineRaw, localRaw, entryRaw, panelEntryRaw, uiChatRaw, dirChatRaw, ...allChunkRaws] = await Promise.all([
+    const [engineRaw, localRaw, speechRaw, entryRaw, panelEntryRaw, uiChatRaw, dirChatRaw, ...allChunkRaws] = await Promise.all([
       voiceEngine.outputs[0].text(),
       localVoice.outputs[0].text(),
+      localSpeech.outputs[0].text(),
       entry.text(),
       panelEntry.text(),
       uiChatBundle.outputs[0].text(),
@@ -715,6 +733,7 @@ export function loadTool(id) {
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
       { id: "local", code: compactMarkup(localRaw), options: topOpts, keepSmaller: true, weight: localRaw.length },
+      { id: "speech", code: compactMarkup(speechRaw), options: topOpts, keepSmaller: true, weight: speechRaw.length },
       ...siteChunks.map((chunk, i) => ({
         id: "chunk:/" + path.basename(chunk.path),
         code: compactMarkup(chunkRaws[i]),
@@ -785,22 +804,27 @@ export function loadTool(id) {
     const localJs = outMap.get("local");
     const localPath = "/kokoro-local-" + crypto.createHash("sha256").update(localJs).digest("hex").slice(0, 12) + ".js";
     const localHash = crypto.createHash("sha256").update(localJs).digest("base64");
-    const chunks = { [enginePath]: engineJs, [localPath]: localJs };
+    const speechJs = outMap.get("speech");
+    const speechPath = "/moonshine-local-" + crypto.createHash("sha256").update(speechJs).digest("hex").slice(0, 12) + ".js";
+    const speechHash = crypto.createHash("sha256").update(speechJs).digest("base64");
+    // Point chat code at the pinned engine scripts and their SRI digests.
+    const pinEngines = code => code
+      .replaceAll("__KOKORO_JS_PATH__", localPath)
+      .replaceAll("__KOKORO_JS_HASH__", localHash)
+      .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
+      .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
+    const chunks = { [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
     for (const chunk of panelChunks) {
       const name = "/" + path.basename(chunk.path);
-      chunks[name] = outMap.get("pchunk:" + name)
-        .replaceAll("__KOKORO_JS_PATH__", localPath)
-        .replaceAll("__KOKORO_JS_HASH__", localHash);
+      chunks[name] = pinEngines(outMap.get("pchunk:" + name));
     }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const panelJs = compactChat(outMap.get("panel"), "module")
-      .replaceAll("__KOKORO_JS_PATH__", localPath)
-      .replaceAll("__KOKORO_JS_HASH__", localHash);
+    const panelJs = pinEngines(compactChat(outMap.get("panel"), "module"));
     const panelJsVersion = crypto.createHash("sha256").update(panelJs).digest("hex").slice(0, 12);
     const panelPreloads = [...new Set([...panelJs.matchAll(/from"\.\/(panel-[^"]+\.js)"/g)].map(m => m[1]))];
     const panelPreloadLinks = panelPreloads.map(c => `<link rel="modulepreload" href="/${c}">`).join("");
@@ -850,7 +874,7 @@ export function loadTool(id) {
     // pre-parse, and keeps its names off the window.
     const makeHtml = source => embeddedShell
       .replace("https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version)
-      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replaceAll("__KOKORO_JS_PATH__", localPath).replaceAll("__KOKORO_JS_HASH__", localHash)}})();`);
+      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${pinEngines(source)}})();`);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);

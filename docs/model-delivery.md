@@ -75,7 +75,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
 Order for one file, in `download()` in `delivery.js`:
 
 1. **Local rebuild.** For Kokoro Q8 only, `cachedKokoroQ8` tries to rebuild the file from a cached original FP32 file and a small pinned patch. Any problem returns nothing and moves on.
-2. **Compact.** If the file has `compact` and the page passes the decoder, download `v1/<compact sha256>.bin`, check its blocks, decode, check size and decoded hash. On any failure, `stats.compact` records why (`download`, `hash`, `decode`, `size`, `memory`) and delivery moves on. When the page keeps original files (`kokoro-original-guard.js`, currently some embedded chat panels on iOS WebKit) it records `guard`.
+2. **Compact.** If the file has `compact` and the page passes the decoder, download `v1/<compact sha256>.bin`, check its blocks, decode, check size and decoded hash. On any failure, `stats.compact` records why (`download`, `hash`, `decode`, `size`, `memory`) and delivery moves on. A page that passes `"guard"` instead of a decoder skips the compact file and records `guard`. Nothing passes it today; it is kept for a future host that needs the original files.
 3. **Gzip mirror**, if `gzip` is set: `v1/<sha256>.bin.gz`.
 4. **Original mirror:** `v1/<sha256>.bin`.
 5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.

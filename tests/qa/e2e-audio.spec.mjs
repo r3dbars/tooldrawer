@@ -54,7 +54,8 @@ const LEAKS = [NAME, "Marigold", "Pennington", "lantern", "harbor", "lighthouse"
 // its own. Every batch must be accepted whole.
 async function sink(page, worker) {
   const events = [], bodies = [], statuses = [], seen = new Set();
-  let marked = 0;
+  let marked = 0, pending = 0;
+  const acceptedIds = new Set();
   worker ??= PROD ? null : await memoryWorker();
   await page.route(/\/api\/(panel-)?events$/, async route => {
     const req = route.request();
@@ -81,11 +82,16 @@ async function sink(page, worker) {
     const headers = { ...req.headers(), ...AUDIT, origin: card ? CLAUDE_ORIGIN : "https://tooldrawer.app" };
     let status, accepted;
     if (PROD) {
-      const response = await route.fetch({ headers });
-      status = response.status();
-      accepted = response.headers()["x-accepted-events"];
-      statuses.push({ status, accepted, size: list.length });
-      return route.fulfill({ response });
+      pending++;
+      try {
+        const response = await route.fetch({ headers });
+        status = response.status();
+        accepted = response.headers()["x-accepted-events"];
+        statuses.push({ status, accepted, size: list.length });
+        if (status === 202 && Number(accepted) === list.length)
+          for (const e of list) acceptedIds.add(e.id);
+        return await route.fulfill({ response });
+      } finally { pending--; }
     }
     const res = await worker.post(path, body, headers);
     status = res.status;
@@ -93,7 +99,8 @@ async function sink(page, worker) {
     statuses.push({ status, accepted, size: list.length });
     return route.fulfill({ status, headers: { "access-control-allow-origin": "*", "x-accepted-events": accepted ?? "" }, body: "" });
   });
-  const reports = { events, bodies, statuses, worker, marked: () => marked };
+  const reports = { events, bodies, statuses, worker, marked: () => marked,
+    outstanding: () => pending + seen.size - acceptedIds.size };
   sinks.push(reports);
   return reports;
 }
@@ -113,6 +120,12 @@ function delivered(reports) {
 const sent = [];
 test.afterEach(async ({}, info) => {
   const checked = sinks.splice(0);
+  // Capturing the last control happens before route.fetch finishes. Keep the
+  // page open for the actual response, including a possible rate-limit retry.
+  if (PROD && info.status === "passed") await expect.poll(
+    () => checked.reduce((total, s) => total + s.outstanding(), 0),
+    { timeout: 30_000, message: "Every captured audio event accepted by the live collector" },
+  ).toBe(0);
   if (info.status === "passed") for (const reports of checked) delivered(reports);
   if (rum.length) info.annotations.push({ type: "cloudflare-rum", description: rum.splice(0).length + " page-load beacons" });
   const events = sent.splice(0);

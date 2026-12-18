@@ -11,6 +11,27 @@ const OVERRIDES = ["paused", "ended", "currentTime", "duration", "playbackRate",
 // Seconds per character before the first sentence of a chapter is measured.
 const PACE = 0.065;
 
+// A short play can end before the first 250 ms clock tick. The final update
+// already says paused, so compare positions from actual playback, ignoring seeks.
+export function onChapterProgress(media, first) {
+  let from, done = false;
+  const start = () => { from = media.currentTime; };
+  const check = () => {
+    if (!done && media.currentTime > from) {
+      done = true;
+      first();
+    }
+  };
+  media.addEventListener("playing", start);
+  media.addEventListener("seeking", () => { from = undefined; });
+  media.addEventListener("seeked", () => { if (!media.paused) start(); });
+  media.addEventListener("timeupdate", check);
+  media.addEventListener("pause", () => {
+    check();
+    from = undefined;
+  });
+}
+
 export class ChapterStream {
   // units: each sentence's length, in order. shared: { ctx }, one audio
   // context for every chapter of the book.
