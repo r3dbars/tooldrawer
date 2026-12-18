@@ -293,9 +293,9 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
  * Search the drawer by plain keywords.
  * Blank queries return everything: live tools first, then the ones in the workshop.
  */
-const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't do this job. None of its tools match the request." });
+const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
 // Weight of the job vocabulary in src/tools/search-terms.js against the keyword index.
-const TERM_WEIGHT = 2.5;
+const TERM_WEIGHT = 3;
 
 export function searchCatalog(query, scope) {
   const typed = typeof query === "string" ? query : "";
