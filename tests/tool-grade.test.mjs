@@ -84,3 +84,17 @@ test("the judge scores a tool as the median of its runs and records the spread",
   // With only two cached runs the lower one counts, so a partial run never flatters.
   assert.equal(medianRun([run(4.6), run(4.4)]).tdqs, 4.4);
 });
+
+test("the judge prompt fills every placeholder, including ones that contain braces", async () => {
+  const { toolMessage } = await import("../scripts/tool-grade/judge.mjs");
+  // The published template's placeholders, in the same forms.
+  const template = 'TOOL NAME: {name}\nTITLE: {title | "null"}\n"{description}"\n<input-schema>\n{inputSchema JSON | "{}"}\n</input-schema>\n' +
+    '<output-schema>\n{outputSchema JSON | "None provided"}\n</output-schema>\n{annotations JSON | "None provided"}\n' +
+    '- {paramCount} {requiredParamCount} {schemaDescriptionCoverage}% {paramsWithEnums} {hasNestedObjects}\n{sibling tool names, one per line | "None"}';
+  const t = tool("redact", "Cover names with solid boxes. Call with {} to open the panel.", { text: { type: "string", description: "Optional text already in chat." } });
+  const message = toolMessage(template, t, ["private_copy"]);
+  assert.match(message, /"text": \{\n\s+"type": "string"/, "the input schema reaches the judge");
+  assert.doesNotMatch(message, /\{(?:inputSchema|outputSchema|annotations) JSON/);
+  assert.match(message, /None provided/, "no output schema says so");
+  assert.match(message, /Call with \{\} to open/, "braces inside the description stay");
+});

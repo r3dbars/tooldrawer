@@ -37,8 +37,11 @@ export async function loadPrompts() {
   return { toolSystem, toolUser, serverSystem, serverUser };
 }
 
+// Bump when the message sent to the judge changes, so older answers stop counting.
+// 2: the input schema is filled in (version 1 left its placeholder unfilled).
+const MESSAGE_VERSION = 2;
 const definitionHash = (tool) => createHash("sha256").update(JSON.stringify({
-  name: tool.name, title: tool.title ?? null, description: tool.description ?? null,
+  message: MESSAGE_VERSION, name: tool.name, title: tool.title ?? null, description: tool.description ?? null,
   inputSchema: tool.inputSchema ?? null, outputSchema: tool.outputSchema ?? null, annotations: tool.annotations ?? null,
 })).digest("hex").slice(0, 16);
 
@@ -59,8 +62,14 @@ function toolMessage(template, tool, siblings) {
     hasNestedObjects: String(props.some((p) => p?.type === "object")),
     'sibling tool names, one per line | "None"': siblings.length ? siblings.join("\n") : "None",
   };
-  return template.replace(/\{([^{}]+)\}/g, (all, key) => (key in fill ? fill[key] : all));
+  // Fill each placeholder by its exact text: some contain braces, such as {inputSchema JSON | "{}"}.
+  let out = template;
+  for (const [key, value] of Object.entries(fill)) out = out.split(`{${key}}`).join(value);
+  const left = out.match(/\{(?:name|description|paramCount|[a-zA-Z]+ JSON \|[^\n]*)\}/);
+  if (left) throw new Error(`judge prompt still has a placeholder: ${left[0]}`);
+  return out;
 }
+export { toolMessage };
 
 function runClaude(system, message, model) {
   return new Promise((resolve, reject) => {
