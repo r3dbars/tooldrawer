@@ -11,21 +11,20 @@ import { fileURLToPath } from "node:url";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 
-// Minimum first-choice and top-three rates per set, checked by --check.
-// "sealed" sets were scored only after the last ranker change; see the doc.
+// Minimum first-choice and top-three rates per set, checked by --check. Each
+// floor sits at or just under the score measured when the set was added, so a
+// drop shows up. Which sets were seen during tuning is in docs/search-measurement.md.
 export const DISCOVERY_SETS = {
-  queries: { top1: 0.9, top3: 0.95 },
-  holdout: { top1: 0.9, top3: 0.95 },
-  "holdout-v2": { top1: 0.9, top3: 0.95 },
-  "adversarial-dev": { top1: 0.9, top3: 0.95 },
-  // A second training set: exact duplicates of other sets removed, so 5 to 10 per tool.
-  "dev-2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
-  "dev-3": { top1: 0.9, top3: 0.95, minPerTool: 5 },
-  // Second sealed round, written after the first sealed sets were scored. Exact
-  // duplicates of training phrases dropped, so 5 to 10 per tool.
-  "holdout-v3": { top1: 0.9, top3: 0.95, minPerTool: 5 },
-  "adversarial-v2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
-  adversarial: { top1: 0.9, top3: 0.95 },
+  queries: { top1: 0.98, top3: 0.99 },
+  holdout: { top1: 0.98, top3: 0.99 },
+  "adversarial-dev": { top1: 0.98, top3: 0.99 },
+  "dev-2": { top1: 0.98, top3: 0.99, minPerTool: 5 },
+  "dev-3": { top1: 0.97, top3: 0.98, minPerTool: 5 },
+  "holdout-v2": { top1: 0.98, top3: 0.99 },
+  adversarial: { top1: 0.98, top3: 0.99 },
+  // The second sealed round. Exact duplicates of training phrases dropped, so 5 to 10 per tool.
+  "holdout-v3": { top1: 0.96, top3: 0.98, minPerTool: 5 },
+  "adversarial-v2": { top1: 0.95, top3: 0.97, minPerTool: 5 },
 };
 
 const NEGATIVES = "unsupported.json";

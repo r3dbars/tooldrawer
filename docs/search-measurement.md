@@ -2,27 +2,46 @@
 
 ## Check tool selection locally
 
-`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list the misses. Each set holds ten unbranded English requests per live tool in `tests/<set>/<tool id>.json`. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
+`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list the misses. Each set holds unbranded English requests for every live tool in `tests/<set>/<tool id>.json`: ten each, or five to ten in sets that dropped duplicates. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
 
-| Set | What it is | Use |
+| Set | What it is | Status |
 | --- | --- | --- |
 | `queries` | The first ten requests per tool, mostly short. | Training |
 | `holdout` | Held back for the first evaluation, then reviewed during tuning. | Training |
-| `adversarial-dev` | Agent-style `find_tool` queries plus 70 unsupported requests. Same recipe as `adversarial`, from a separate run. | Training |
-| `holdout-v2` | Plain requests from people, written fresh in December 2026. | Sealed at first, see below |
-| `adversarial` | Agent-style queries: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Plus 70 unsupported requests: near-miss file jobs and jobs outside the drawer. | Sealed at first, see below |
+| `adversarial-dev` | Agent-style `find_tool` queries plus 70 unsupported requests. | Training |
+| `dev-2`, `dev-3` | Half agent-style, half plain requests, plus unsupported ones. Each was scored once before tuning on it. | Training |
+| `holdout-v2`, `adversarial` | First sealed round, written December 2026. Scored once at `780f541b`. | Training since then |
+| `holdout-v3`, `adversarial-v2` | Second sealed round. Scored once at `358da25c`. | Scored; not yet in the word model |
+
+Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
 
 `npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
 
 ### How the sets were written
 
-A separate `claude -p` process wrote each new set from the public MCP description of every tool and a short brief, without the ranker or the older fixtures in view. Every label was reviewed by hand against the tool descriptions. Exact duplicates across sets were rewritten in the training copy. The sets were committed, with their baseline scores in the commit message, before any ranker change.
+A separate `claude -p` process wrote each new set from the public MCP description of every tool and a short brief, without the ranker or the older fixtures in view. Every label was reviewed by hand against the tool descriptions. Exact duplicates of another set were rewritten in the first round and dropped in later sets, so no phrase appears twice. The sets were committed, with their baseline scores in the commit message, before any ranker change.
 
 ### The rule for honest numbers
 
-A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/`, a new entry in `DISCOVERY_SETS`, and the set names in `scripts/check-fast.mjs`, `scripts/check.mjs` and `scripts/new-tool/plan.mjs`) and commit it before changing the ranker.
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/`, a new entry in `DISCOVERY_SETS`, and the set names in `scripts/check-fast.mjs`, `scripts/check.mjs` and `scripts/new-tool/plan.mjs`) and commit it before changing the ranker. Add a retired set to `TRAINING_SETS` in `scripts/build-search-model.mjs` only after it has been scored.
 
-RESULTS_PLACEHOLDER
+### Results, December 2026
+
+Each row is the first score of a set taken after the last change to the search, from `node tests/discovery-bench.mjs --set <set> --quiet`. Baselines are from the commit that added the set, before any change it informed.
+
+| Set | Scored at | Top-1 before | Top-1 after | Top-3 after | Unsupported after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `holdout-v2` | `780f541b` | 71.6% | 94.8% (417/440) | 96.8% | n/a |
+| `adversarial` | `780f541b` | 64.5% | 97.8% (499/510) | 98.4% | 67/70 |
+| `holdout-v3` | `358da25c` | 95.0% | 96.6% (403/417) | 98.6% | n/a |
+| `adversarial-v2` | `358da25c` | 96.3% | 97.2% (449/462) | 97.6% | 54/60 |
+
+The goal of 95% top-1 on agent-style requests is met on both sealed rounds. The goal of 98% top-1 on held-out plain requests is not: the best sealed score is 96.6%. Training sets now score 98% to 100% because the word model has seen them, so they only catch regressions.
+
+Two fresh training sets were also scored once before tuning on them: `dev-2` at 89.8% and `dev-3` at 88.9% with the hand-written vocabulary alone. The word model raised `dev-3` to 95.4% in a leave-one-set-out check. Tuning the vocabulary on one set raised the next fresh set's score very little, so the word model, not more rules, carried the gain.
+
+Known misses on the second sealed round include requests that mention a side job the drawer lacks ("summarize the expected vs actual result", "for a collage"), which a narrow unsupported rule answers instead of the tool; one-object requests that go to Background Remover instead of Grab Anything; and unsupported requests close to a real tool ("trim the first 10 seconds off intro.mp4", "make an infographic chart").
+
 
 ### How find_tool ranks
 

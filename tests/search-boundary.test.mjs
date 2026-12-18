@@ -167,9 +167,10 @@ test("a one-word or browse request still lists tools", () => {
   for (const query of ["pdf", "photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
 });
 
-test("no request in a training discovery set is treated as unsupported", () => {
-  // The sealed sets (holdout-v2, adversarial) are scored only by tests/discovery-bench.mjs.
-  for (const folder of ["queries", "holdout", "adversarial-dev"]) {
+test("no supported request in the tuned discovery sets is treated as unsupported", () => {
+  // holdout-v3 and adversarial-v2 hold known false unsupported answers (see
+  // docs/search-measurement.md); the discovery bench scores them.
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;
