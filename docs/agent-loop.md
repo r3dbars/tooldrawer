@@ -320,7 +320,8 @@ npm run loop:fix -- <id> --score "npm run bench:models -- --run missing-receipts
 ```
 
 - `--repeat N` runs every score command N times a side, alternating base and head so the shared machine's load lands on both. `score compare` reads the repeats as one median with a spread, and the spread widens the tolerance. Use 3 for in-process timings (mcp-perf), 2 for a browser bench.
-- `--target <check>/<metric>` names the score the fix is for. Only its move counts as an improvement: on a shared machine a run of 400 timings always has a few that drift the better way. The target counts when compare calls it improved, or, with at least two repeats a side, when it moved the better way past the spread (3 robust deviations of the difference) and by at least 1% of its base. Budgets are regression allowances, 10% for bytes and times, so they are too high a bar for a real 5% cut.
+- `--target <check>/<metric>` names the score the fix is for. Only its move counts as an improvement: on a shared machine a run of 400 timings always has a few that drift the better way. The target counts when compare calls it improved, or, with at least two repeats a side, when it moved the better way past the spread (3 robust deviations of the difference) and by at least 0.2% of its base (`--min-gain` sets the share). Budgets are regression allowances, 10% for bytes and times, so they are too high a bar for a real 0.4% cut.
+- With `--target`, the runner runs the score commands once on the base before the agent starts and copies what they wrote (score records, `dist/bench-*/results.json`, mcp-perf reports) to `dist/loop/base/` in the worktree. A bench that needs Chrome or a model download cannot run in the agent's sandbox, so without this the agent fixes blind. The bench keeps each case's text in `results.json` (one per receipt for Missing Receipts). The gate then measures both sides again from scratch.
 - `--budgets file.mjs` gives compare another budgets file, such as one still in review.
 - `--step-timeout-min` (default 30) limits each repro, check and score command. A score command that runs past it stops the run as broken.
 
@@ -332,7 +333,14 @@ What the first real targets showed (2026-12-18, shared Mac at load 20 to 30, `--
 | Same, `--repeat 3` | Nothing | 1 regressed (a 1 µs warm call), 3 improved; the panel moved by 1 byte |
 | No-op comment in `src/tools/formats.js` | Nothing | check:fast failed: the CLI package keeps a copy, and the fixer could not run `node scripts/sync-cli-shared.mjs`. Now it may. |
 | No-op, chat panel bytes, `--repeat 3 --target`, budgets from the targets branch | Nothing | 459 keys unchanged; target 245323 to 245324 bytes, spread 0: REVERT at improvement, 2 min |
-| No-op in `formats.js` plus sync, Missing Receipts bench, `--repeat 2 --target` | Nothing | 204 keys unchanged (first load 1116 to 3380 ms between draws, inside the spread); target 0.5217 both sides: REVERT at improvement, 1 min |
+| No-op in `formats.js` plus sync, Missing Receipts bench, `--repeat 2 --target` | Nothing | 204 keys unchanged (first load 1017 to 2480 ms between draws, inside the spread); target 0.5217 both sides: REVERT at improvement, 1 min |
+| Real fixer, Missing Receipts `cell_f1.small`, before the base was measured for it | The parser, for guessed OCR slips | Target 0.5217 both sides: REVERT at improvement. The agent said it could not see the OCR text. $1.24, 24 turns, 4 min |
+| Real fixer, same target, base measured first | The total checked against subtotal plus tax | Target 0.5217 to 0.6957 (precision 0.55 to 0.73, recall 0.50 to 0.67, exact rows 0 to 0.25), 200 keys unchanged: KEEP. $0.70, 21 turns, 4 min |
+| Real fixer, chat panel `resources_read.gzip_bytes` | Less string interning in the panel build, plus a gzip budget test | 245584 to 244666 bytes (-0.37%, spread 0), 459 keys unchanged. REVERT under the first 1% floor; the same patch replayed with the 0.2% floor: KEEP. $2.07, 66 turns, 9 min |
+
+Across three repeats a side of mcp-perf, the median in-process timing moved 21 to 24% between draws and the 90th percentile 73 to 90%, which is why one draw a side cannot judge a 10% budget. Quality scores and bytes did not move at all between repeats.
+
+The fixer now sees the scored cases' own output. Missing Receipts has no held-out receipts yet, so a fix could fit those four; keep the held-out bar in mind when a target has no holdout.
 
 ### The fixer's permissions
 
