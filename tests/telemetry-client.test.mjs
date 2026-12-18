@@ -149,7 +149,8 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
   assert.equal(first.attempt, 2);
   assert.equal(first.online, true);
   assert.equal(first.filename, undefined);
-  assert.doesNotMatch(first.err_msg, /secret|someone/);
+  assert.equal(first.err_msg, undefined, "a browser message without a fixed code stays on the device");
+  assert.doesNotMatch(JSON.stringify(sent), /secret|someone/);
   assert.equal(first.host_app, "browser");
   assert.equal(typeof first.os_major, "number");
 
@@ -357,7 +358,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   const long = "Fetch failed while loading the local model in a worker after several tries ".repeat(3);
   for (let i = 0; i < 8; i++) {
     clock.now += 2001;
-    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503 }), { model_id: "kokoro", backend: "webgpu",
+    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503, code: "fetch_failed" }), { model_id: "kokoro", backend: "webgpu",
       attempt: 2, fallback: true, asset: "weights", transfer: "stream", format: "audio", bytes_mb: 92, ms: 1000 });
   }
   const sent = events();
@@ -399,11 +400,21 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
 
   const { m, events } = await page(t, { consent: true });
   m.reportError("host", new Error("Download refused for Avery budget plan"));
-  m.reportError("export", new Error("Encoder stopped"));
+  m.reportError("export", Object.assign(new Error("Encoder stopped"), { code: "encode_failed" }));
+  m.reportError("input_read", new DOMException("Cannot open Avery budget.pdf", "NotReadableError"));
+  m.reportError("worker", { name: "ErrorEvent", message: "Uncaught Error: Avery", code: "not_a_code" });
+  m.reportError("model_session", { name: "ErrorEvent", message: "Uncaught Error: Avery notes", code: "worker_crashed" });
   const sent = events().filter(e => e.event === "error");
   const host = sent.find(e => e.action === "host"), exp = sent.find(e => e.action === "export");
-  assert.ok(host && exp);
+  const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
+  assert.ok(host && exp && read && worker);
   assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
-  assert.equal(exp.err_msg, "Encoder stopped");
+  assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
+  assert.equal(read.err_msg, undefined, "a browser message is never sent");
+  assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
+  const crash = sent.find(e => e.action === "model_session");
+  assert.ok(crash);
+  assert.equal(crash.err_code, "worker_crashed");
+  assert.equal(crash.err_msg, undefined, "a worker ErrorEvent message is never sent, even with a fixed code");
   assert.doesNotMatch(JSON.stringify(sent), /Avery/);
 });
