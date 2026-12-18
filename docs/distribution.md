@@ -7,7 +7,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- npm 0.5.0 provides nine tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
+- The npm package provides nine tools and needs Node 20.10 or newer. The current version is the one in `packages/tooldrawer/package.json` and `server.json` ([versions and publishing](agent-cli.md#versions-and-publishing)). Check npm with `npm view tooldrawer version engines`.
 - The GitHub repository is private. Its homepage and topics are set, but signed-out visitors cannot view the source.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
@@ -61,7 +61,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
-1. Commit the 0.5.0 version bump and the workflow to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card says 0.5.0.
+1. Commit the version bump to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card reports the version in `server.json`.
 2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. Private repositories have a limited allowance of free Actions minutes. This run takes under a minute.
 3. Verify the listing from a signed-out shell:
 
@@ -100,4 +100,4 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 
 ## After each listing goes live
 
-Install it from a fresh, signed-out or unrelated account. Run the discovery prompt and one sample from [directory submission](connector-submission.md#manual-acceptance). Record the public URL, the tested release and the date in the status table.
+Install it from a fresh, signed-out or unrelated account. Run the discovery prompt and one sample from [directory submission](connector-submission.md#manual-acceptance). Record the public URL, the tested release and the date in the State column of the [directory table](#additional-directories). Add a row for a listing that is not in it yet, such as the Claude or ChatGPT directory.
