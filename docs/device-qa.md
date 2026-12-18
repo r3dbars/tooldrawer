@@ -19,7 +19,7 @@ Cover at least these runtime paths when a change touches models (from `src/tools
 - **iPad, Android Chrome, iPadOS desktop mode.** Voice always uses CPU Q8, like iPhone.
 - **iPhone in a restricted chat panel.** Voice runs in the `tooldrawer.app/voice-engine.html` frame on CPU.
 - **Claude on iPhone or iPad.** Uses the compact Kokoro files like every other host. Check `compact` in its reports: `used` means the small file worked; anything else means it fell back to the original.
-- **Grok Bot on iPhone.** Pure-JavaScript Kokoro in the card, no worker, no WASM.
+- **Grok Bot on iPhone.** Pure-JavaScript Kokoro and Moonshine in the card, no worker, no WASM.
 - **Data saver or a slow connection.** Nothing downloads until Play. CPU only.
 
 Restricted frames and the Grok script load from production `tooldrawer.app`. A local change to them is not on the phone until it is released. Use the browser QA routes to test them locally first.
@@ -51,6 +51,16 @@ Use a synthetic article of at least 1,200 words with distinct opening, middle an
 - [ ] On a restricted iPhone card, use **Open article in browser**. Confirm both ends of the article survive, the address bar clears the fragment and playback starts on Play. Check the switch from streamed speech to the finished WAV for a restart or skipped words. Repeat with playback paused during generation. Record a browser result separately from inline playback.
 - [ ] Check the local listening option where available. Interrupt it and try **Continue listening**. Verify it resumes at the interrupted sentence. Edit the text, check that the prefilled link disappears, then use Copy text and compare the last line. No chat message or browser navigation should happen on its own.
 - [ ] Repeat with a public article link to test whether the host can retrieve its text. Record retrieval, tool selection, text transfer and playback separately.
+
+## Grok Bot Transcribe on a physical iPhone and desktop
+
+Transcribe runs Moonshine in plain JavaScript there (`src/tools/moonshine-js/`). Record the app build, iOS version, release, cold or warm start, and the times below. Keep the phone and account details private.
+
+- [ ] Ask Grok to transcribe audio so it opens the ToolDrawer Transcribe card. Tap **Try an 11-second sample**. The transcript must read “And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.” Record the time from tap to transcript, cold and again warm.
+- [ ] During the cold run, note whether the card stays responsive (scrolling, Cancel) and whether the page reloads on its own. A reload is a memory crash.
+- [ ] **Choose audio** with a synthetic recording of about 20 seconds. Check the words and the replay.
+- [ ] **Record** a short synthetic phrase. If the card cannot use the microphone, the message must say so (“Microphone recording is unavailable in this host” or “Microphone access blocked”) and Choose audio must still work. Record which one appeared.
+- [ ] Repeat the sample on Grok Bot desktop (blob worker). Its reports should show `backend: javascript` and `model_id: moonshine`.
 
 ## Repeat per browser and build
 

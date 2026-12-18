@@ -1272,7 +1272,7 @@ const CHUNK_JS_CORS_INIT = Object.freeze({
 });
 const CHUNK_MAP = new Map();
 for (const path of Object.keys(CHUNKS)) {
-  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-");
+  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-") || path.startsWith("/moonshine-local-");
   CHUNK_MAP.set(path, {
     data: CHUNKS[path],
     bytes: null,

@@ -366,8 +366,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           loaded(Object.keys(extra).length ? extra : undefined);
         }
         // Opaque iPhone cards without Web Crypto use native fetch integrity.
-        // No intermediate bytes are visible while the 92 MB model downloads.
-        arm(voice && !ready && event.phase === "buffered-download" ? 4 * stallMs : runMs());
+        // No intermediate bytes are visible while the model downloads (92 MB
+        // for voice, 20 MB for the largest JavaScript speech file).
+        arm(!ready && event.phase === "buffered-download" ? 4 * stallMs : runMs());
         onProgress(event);
       }
       const noteFrom = data => { if (live()) forwarded = forward(data, input, gpu, attemptNo) || forwarded; };

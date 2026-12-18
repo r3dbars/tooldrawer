@@ -17,6 +17,7 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Kokoro voice, no WASM (Grok Bot) | `src/tools/kokoro-js/`, `src/ui/grok-voice.js` | pure JavaScript graph, optional WebGL 2 matrix products | `javascript` | Q8 file only |
 | Quick voices (Kitten) | `src/tools/kitten.js` | onnxruntime-web 1.22.0 | `wasm`, 1 thread | Kitten files, SHA-256 checked |
 | Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.1 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
+| Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
 | Whisper, cutout | `src/tools/inference.js` | Transformers 4.3.1 | `wasm`, `q8` | `whisper-tiny.en`, `ormbg-ONNX` |
 | Cluster, compare, upscale, trace, erase, fit-thread, client-check | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision |
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
@@ -68,11 +69,16 @@ Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 
 | Opaque-origin sandbox (`self.origin === "null"`) | The frame must echo a random fragment before it gets any input. No Web Crypto, so downloads use native fetch integrity and show a buffered phase. The stall timer is four times longer. | `voice-frame.js`, `engine.js` `progress()` |
 | Grok Bot, desktop | No WASM and no nested frame. The pinned `kokoro-local-<hash>.js` script is fetched with SRI and run as a blob worker. | `src/ui/grok-voice.js` `localWorker` |
 | Grok Bot, iPhone | No worker. The same script runs in the card through a `<script>` tag with SRI. `synthesizeInPage` yields between graph steps. Audio plays as `data:` URLs. | `grok-voice.js` `inCard`, `kokoro-js/worker.js` |
+| Grok Bot, Transcribe | The sample, Choose audio and Record run Moonshine in the pinned `moonshine-local-<hash>.js` script: a blob worker on desktop, the card itself on iPhone, yielding about every 16 ms between graph nodes. Audio decodes with Web Audio. No helper workers. Its blob worker has no Web Crypto or Cache Storage, so downloads use native SRI with no byte counts ("Loading speech model…") and rely on the HTTP cache. Record keeps its fixed codes (`mic_unavailable`, `mic_denied`, `timeout`) when the card denies the microphone. | `transcribe.js`, `grok-voice.js` `localSpeech`, `moonshine-js/worker.js` |
 | ChatGPT | Media URLs restricted; see browser QA. iPhone `canplay` handoff to the full WAV is skipped there. | `voice.js` |
 
-The restricted frame and the Grok script always load from production `tooldrawer.app`. A local change to `src/ui/voice-engine.js` or `src/tools/kokoro-js/` reaches a real chat only after release. Browser QA reroutes `https://tooldrawer.app/voice-engine*` to the local build (`tests/qa/embedded.spec.mjs`).
+The restricted frame and the Grok scripts always load from production `tooldrawer.app`. A local change to `src/ui/voice-engine.js`, `src/tools/kokoro-js/` or `src/tools/moonshine-js/` reaches a real chat only after release. Browser QA reroutes `https://tooldrawer.app/voice-engine*`, `kokoro-local-*` and `moonshine-local-*` to the local build (`tests/qa/embedded.spec.mjs`).
 
 The `kokoro-js` engine only implements the operations in the Kokoro Q8 graph. Any other operation throws `Unknown Kokoro operation` (`graph.js`). It cannot run the FP32 file, a different model or a changed export.
+
+`moonshine-js` runs only the pinned Moonshine Tiny Q8 encoder and merged decoder. It reuses the Kokoro kernels where their ONNX semantics match and adds named inputs and outputs, If branches, Slice with steps, Erf, InstanceNormalization, Trilu, and MatMulInteger and DynamicQuantizeLinear with ONNX Runtime's integer arithmetic and rounding. Constants fold once at load. The 288 × 32768 output projection stays uint8 (a transposed view of the embedding) instead of 38 MB of floats. Decoding matches the WebAssembly path: greedy from token 1, at most 6 new tokens per whole second, stop at token 2, special tokens skipped. Any other operation throws `Unknown Moonshine operation`.
+
+Parity and speed (December 2026, Apple silicon desktop): `node scripts/bench/moonshine-parity.mjs` gave transcripts identical to Transformers.js 4.3.2 on ONNX Runtime for six clips (the 11 s sample, synthetic speech of 4.6 to 21.7 s and 3 s of noise). For the 11 s sample, desktop Chrome took about 1.1 s in the encoder and 14 ms per token (27 tokens), 1.45 s in all; WebKit was about the same. Parsing and constant folding took 0.3 to 0.4 s once per load. The WebAssembly library takes about 0.55 s for the same clip in Node. A 21.7 s chunk took 4.5 s in Node. A single graph node can hold the iPhone card's main thread; the longest gap measured in simulated-iPhone Chrome was 0.3 s. Physical-iPhone timing and memory are not measured yet.
 
 ## Workers, threads, warm-up and memory (Exists)
 

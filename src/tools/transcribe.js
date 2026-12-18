@@ -68,6 +68,7 @@ export function createTranscribeTool({
   openLocal,
   onResult,
   isConnected,
+  grokVoice,
 }) {
   let busy = false, tabAudio;
   let lastTranscript = "", hasTranscript = false;
@@ -75,7 +76,14 @@ export function createTranscribeTool({
   let lastFilename = "";
   let recorder = null;
   let recStream = null;
-  const engine = createEngine("transcribe", { tool: "transcribe" });
+  // Grok Bot cards cannot compile WebAssembly. There the same Moonshine model
+  // runs in plain JavaScript (src/tools/moonshine-js): a blob worker on
+  // desktop, the card itself on iPhone. See docs/local-runtime-plan.md.
+  const restricted = typeof __SITE_BUILD__ === "undefined" && globalThis.self !== globalThis.top && !canCompile();
+  const javascript = () => restricted && !!grokVoice?.localSpeech && grokVoice.matches();
+  const engine = createEngine("transcribe", { tool: "transcribe", ...restricted && grokVoice?.localSpeech && {
+    frame: (signal, assets) => grokVoice.localSpeech(signal, /iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone", assets),
+  } });
   let helpers = [];
   let job, micTimer, failedTake;
   let micRevision = 0;
@@ -328,7 +336,7 @@ export function createTranscribeTool({
   // A chat can expose WebAssembly while forbidding compilation. Check a valid
   // empty module before requesting the mic, reading a file or fetching weights.
   function canTranscribeHere() {
-    if (isStandalone() || canCompile()) return true;
+    if (isStandalone() || canCompile() || javascript()) return true;
     recordBlock("transcribe", "wasm-blocked");
     showError("This chat blocks local transcription. Open ");
     errEl.append(browserLink(), " in your browser to record or choose audio there.");
@@ -634,7 +642,9 @@ export function createTranscribeTool({
     // Time to first value: a retry keeps the clock of a take with no words yet.
     inputGiven(toolId, kind === "mic" || kind === "tab" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
     const warmStart = engine.ready;
-    const firstWords = () => firstValue(toolId, "first_words", { warm: warmStart, model_id: "moonshine", backend: "wasm" });
+    // Moonshine runs on the CPU, in WebAssembly or (Grok Bot) plain JavaScript.
+    const backend = speech.backend = javascript() ? "javascript" : "wasm";
+    const firstWords = () => firstValue(toolId, "first_words", { warm: warmStart, model_id: "moonshine", backend });
     showError("");
     hasTranscript = false;
     lastTranscript = "";
@@ -646,8 +656,8 @@ export function createTranscribeTool({
     outputEl.hidden = false;
     keepTake(null);
     // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
-    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,backend:"wasm",...extra});
-    const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
+    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,backend,...extra});
+    const stats = {stage:"read",model:"moonshine",backend,chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     // Whether a failure was already reported where it happened. The engine
     // times the speech model load and reports its own failures.
@@ -671,7 +681,7 @@ export function createTranscribeTool({
     const timeout = setTimeout(() => {
       if (job !== current) return;
       reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
-        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend: "wasm" });
+        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend });
       finish("timeout",stats);
       cancelJob();
       keepTake(take);
@@ -754,7 +764,8 @@ export function createTranscribeTool({
       // chunks after the main worker's next one; the preview adds no helper.
       let assist = () => {
         assist = () => {};
-        for (let n = helperCount(totalChunks - 2); n--;) {
+        // The JavaScript engine has no cached-weights warm-up for helpers.
+        for (let n = backend === "javascript" ? 0 : helperCount(totalChunks - 2); n--;) {
           const helper = createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
           helper.warm(true).then(() => helper.ready && job === current && work(helper))
@@ -781,6 +792,11 @@ export function createTranscribeTool({
           stats.stage = engine.ready ? "infer" : "load";
           try {
             res = await eng.run(slice, main ? event => {
+              // The JavaScript engine reports how far it got through this chunk.
+              if (event.phase === "infer") {
+                if (job === current && i === shown) setProgress(45 + 55 * (shown + Math.min(1, event.fraction || 0)) / totalChunks);
+                return;
+              }
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
               if(event.phase === "ready") {
                 stats.stage = "infer";
@@ -795,7 +811,9 @@ export function createTranscribeTool({
                 assist();
               } else {
                 const mb = Math.round(event.mb || 0);
-                setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : "Preparing transcription…", "Loading speech model");
+                // A card without Web Crypto checks the download natively, with no byte counts.
+                setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : event.phase === "buffered-download"
+                  ? "Loading speech model…" : "Preparing transcription…", "Loading speech model");
                 onStatusHtml?.("<b>Moonshine</b> · Loading");
               }
             } : undefined);
@@ -879,8 +897,8 @@ export function createTranscribeTool({
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
       if (!reported) {
-        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId, backend: "wasm" });
-        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend: "wasm" });
+        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId, backend });
+        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend });
         else reportError("run", err, speech);
       }
       // Audio that could not be read or decoded needs no model. Stop its early load.

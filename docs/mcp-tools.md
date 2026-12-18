@@ -95,7 +95,7 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | --- | --- | --- |
 | Claude (web, desktop, iPhone) | `_meta.ui.domain` = first 32 hex of SHA-256 of the MCP URL + `.claudemcpcontent.com`. The focused endpoint always uses this. | |
 | ChatGPT | `domain` `https://tooldrawer.app`, plus `openai/widgetDomain`, `openai/widgetCSP` and related keys | May block WebAssembly. Text to Speech then runs in `/voice-engine.html` through a `frameDomains` entry, which only `/mcp` sends. |
-| Grok Bot and links-only hosts | Neutral metadata | Opaque sandbox (`sand-mcp-app:`), often only `openLinks`. Speech uses the Grok voice path in [src/ui/grok-voice.js](../src/ui/grok-voice.js). |
+| Grok Bot and links-only hosts | Neutral metadata | Opaque sandbox (`sand-mcp-app:`), often only `openLinks`. Speech and Transcribe use the plain-JavaScript engines in [src/ui/grok-voice.js](../src/ui/grok-voice.js). |
 | Unknown or mixed agents | Neutral metadata, no `domain` | Must still open the panel or offer `webUrl`. |
 | Codex plugin | Same as unknown | Codex 0.177.1 skips a server with a per-server `extensions` field. Only the review ZIP adds it (`npm run package:plugin`). |
 
