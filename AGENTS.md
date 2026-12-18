@@ -44,6 +44,7 @@ When delegating product work, include the user outcome and these guide paths in 
 - "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
 - Production requires Justin's explicit request to release or go live. Use `npm run release` on a clean, pushed `dev` that contains `origin/main`, and use its exact command for the approved commit. Recheck if the candidate changed. Do not deploy with raw Wrangler or push directly to main. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
 - After publishing, verify the public site and report the release tag and remaining test gaps, including signed-in hosts (`npm run verify:connectors -- --status`). Keep the local checkout on `dev`.
+- This checkout's remote is the private `r3dbars/tooldrawer-dev`. The public `r3dbars/tooldrawer` is a release mirror with its own history. Never add it as a remote here or push this history, a branch or a tag to it. Update it only when Justin asks, following [the mirror steps](docs/distribution.md#github).
 - Keep model execution local, except for Pro tools (below). Preserve the no-account flow and avoid adding hosted infrastructure without discussing it with Justin.
 
 ## Pro: hosted large models

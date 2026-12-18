@@ -42,7 +42,7 @@ Steps for Justin:
 3. Deploy the commit that contains the route, then check `curl -s https://tooldrawer.app/.well-known/glama.json` matches and finish the claim in Glama.
 4. Keep the secret set. Glama starts a seven-day grace period if the file disappears.
 
-A public repository could instead use `glama.json` at its root. The repository is private, so use the connector claim.
+The public repository could instead carry `glama.json` at its root. Add it in the development repository so the next mirror update includes it, or use the connector claim.
 
 ## awesome-remote-mcp-servers
 
@@ -80,7 +80,7 @@ Steps for Justin:
 
 ## mcp.so
 
-Submit form at `https://mcp.so/submit`, type **Remote Server**. It asks for a public GitHub repository URL and reads the description and install config from that README. With the repository private, recheck whether it accepts `https://tooldrawer.app` before submitting. Name: ToolDrawer. Use the one-liner if it asks for a description.
+Submit form at `https://mcp.so/submit`, type **Remote Server**. It asks for a public GitHub repository URL and reads the description and install config from that README. Use `https://github.com/r3dbars/tooldrawer`. Name: ToolDrawer. Use the one-liner if it asks for a description.
 
 ## mcpservers.org
 
@@ -92,7 +92,7 @@ Mirrors official registry entries. Its site blocked automated access, so check b
 
 ## Cline marketplace
 
-GitHub issue on `cline/mcp-marketplace` with a repository URL, a 400 × 400 PNG and a reason. Reviewers also check that Cline can install the server from the README or an `llms-install.md`. Blocked while the repository is private. Reason, for when it is public:
+GitHub issue on `cline/mcp-marketplace` with a repository URL, a 400 × 400 PNG and a reason. Reviewers also check that Cline can install the server from the README or an `llms-install.md`. The repository is public, so this can be filed. Reason:
 
 > Coding agents often need to produce or check media: narrate a release note, transcribe a recording, cut out a product photo, OCR a screenshot or redact contact details before sharing. ToolDrawer runs these on local files with `npx -y tooldrawer mcp`, with no account or API key.
 
