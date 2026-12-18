@@ -60,6 +60,8 @@ export const CHECKS = [
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "discovery", run: DISCOVERY_SET_NAMES.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]),
     roots: ["tests/discovery-bench.mjs"], paths: DISCOVERY_SET_NAMES.map(set => `tests/${set}/`) },
+  { id: "search-model", run: [["node", "scripts/build-search-model.mjs", "--check"]],
+    roots: ["scripts/build-search-model.mjs"], paths: [...DISCOVERY_SET_NAMES.map(set => `tests/${set}/`), "src/tools/search-terms.js"] },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
   { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },

@@ -336,3 +336,16 @@ export function scoreTerms(query) {
   }
   return { scores, evidence, facts: f, text: q };
 }
+
+// Words a request is made of, for the word model in src/tools/search-model.js:
+// the normalized words minus filler, roughly stemmed, plus each pair of
+// neighbouring words. scripts/build-search-model.mjs uses the same function.
+const modelFiller = new Set("a an and the to of for in on my me i is it this that with from as be can so want need please user has have like".split(" "));
+export function requestFeatures(query) {
+  const words = normalizeRequest(query).trim().split(" ")
+    .filter((w) => w && !modelFiller.has(w))
+    .map((w) => w.replace(/(?:ing|ed|es|s)$/, ""));
+  const out = new Set(words);
+  for (let i = 0; i + 1 < words.length; i++) out.add(words[i] + "_" + words[i + 1]);
+  return [...out];
+}

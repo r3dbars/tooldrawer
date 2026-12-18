@@ -1,12 +1,47 @@
 // The search behind find_tool: the catalog ranker plus the job vocabulary in
 // src/tools/search-terms.js (synonyms, trade words, typos and the evidence a
-// request needs before any tool is offered). Kept apart from catalog.js so the
-// browser bundles, which also import the catalog, do not carry the vocabulary.
+// request needs before any tool is offered), then the word model in
+// src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
+// the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
-import { searchCatalog } from "./catalog.js";
+import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
+import { rankByModel } from "../tools/search-model.js";
+
+// How much more likely, in log terms, the model's first choice must be than its
+// second before it overrules the ranker.
+const MODEL_MARGIN = 3;
+const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
+const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
+
+/** find_tool search with a given word model ranker; tests use it for cross-checks. */
+export function searchWith(rank) {
+  return (query, scope) => search(query, scope, rank);
+}
 
 /** find_tool search: same result shape as searchCatalog. */
-export function searchTools(query, scope) {
-  return searchCatalog(query, scope, jobTerms);
+export const searchTools = searchWith(rankByModel);
+
+function search(query, scope, rank) {
+  const result = searchCatalog(query, scope, jobTerms);
+  // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
+  if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
+  if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
+  if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
+
+  const ranked = rank(query).filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
+  if (ranked.length < 2) return result;
+  const [best, second] = ranked;
+  const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
+  if (best.id === current || best.score - second.score <= MODEL_MARGIN) return result;
+
+  if (best.id === "unsupported") {
+    return { ...result, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+  }
+  const chosen = live.get(best.id);
+  const rest = result.boundary
+    ? ranked.slice(1).filter((r) => r.id !== "unsupported").slice(0, 2).map((r) => live.get(r.id))
+    : result.liveMatches.filter((t) => t !== chosen);
+  const { boundary, ...found } = result;
+  return { ...found, liveMatches: [chosen, ...rest] };
 }
