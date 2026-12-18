@@ -290,11 +290,13 @@ Either way the runner stays the same, and outward actions (issues, pushes, relea
 1. **Worktree**: reads the finding's ledger entry and brief, fetches `origin/dev` (or `--base <ref>`), and creates branch `loop/fix-<finding-id>` (with `-2`, `-3` when taken) in a worktree under the loop home. A second, detached worktree at the base runs the base side of each check. Both share the checkout's `node_modules` when the lockfiles list the same packages (the package's own version may differ); otherwise they run `npm ci`. The brief goes to `dist/loop/brief.md` in the worktree, outside Git.
 2. **Agent**: in a heavy-job slot (see [Heavy-job slots](#heavy-job-slots); `--no-slot` skips it), `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it.
 3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself is a revert: `scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/` and `.claude/`. That includes what the gates run from the fix's own tree: `package.json` and `package-lock.json` (they define `check:fast` and the repro), and the discovery benchmark with its query sets (`tests/discovery-bench.mjs`, `tests/queries/`, `tests/holdout/`). So is a change under any `--protect <path>` (loop:auto protects a benchmark's own references).
+2. **Agent**: `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it.
+3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself (`scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/`, `.claude/`) is a revert. So is a change to the measurement (`MEASURE_PATHS` in `scripts/loop/fix.mjs`): the discovery queries and holdout, the bench references, fixtures, scoring and runners. Score commands run each side's own copy of the bench, so a fix could otherwise move its own score. Bench adapters (`scripts/bench/models.mjs`, `browser.mjs`) stay editable.
 4. **Gates**, in order:
-   - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
+   - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. A score target (`--score` given) needs none. A repro that is also a score command is not run again: the first score run's exit on each side stands in for it. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
    - `npm run check:fast -- --base <base>` must pass on the fix. When its only failures are up to three unit test files, those files rerun once with `node --test`. A pass then counts, and the pull request names the files as flaky. Failed checks never rerun.
    - Both sides run the score commands from a clean `dist/scores`: the discovery benchmark (`--scores` and `--scores --holdout`) plus each `--score "<command>"`. Then `score-cli compare` from the runner's own checkout, so a fix cannot change its own budgets, must say keep: nothing regressed or missing.
-   - Something must measurably improve: a score moved the better way, or the repro failed on the base.
+   - Something must measurably improve: the repro failed on the base, or a score moved the better way. A timing measured once a side does not count. With `--target`, only the target counts (see below).
 5. **Keep**: pushes the branch, makes sure the `needs-owner-approval` label exists, and opens a pull request against `dev` with that label. Its body holds the verdict, the gates, the scores table, the agent's summary and the brief. `--no-pr` stops before the push.
 
 | Exit | Meaning | Worktree | Pull request |
@@ -308,11 +310,35 @@ Either way the runner stays the same, and outward actions (issues, pushes, relea
 
 Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run`, up to 20 in `fix_runs`): verdict, step, base, head, branch, pull request number and the comparison counts. Keep with a pull request moves the entry to `fix_pr_open`; revert moves it to `reverted` with the failed gate and, for a revert, its reason. Broken and interrupted leave the status alone; an interrupted run keeps its fixed reason (the signal, `parent process gone`, `loop:auto crashed`), a broken one none. All writes go through `scripts/loop/ledger.mjs`. `npm run loop:ledger -- sync` moves it on once the owner merges. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
 
+### Score targets
+
+A hill-climb target (`scripts/loop/targets.mjs`) is a score to push, not a failure to fix. Run it with the score command, the target and repeats:
+
+```sh
+npm run loop:fix -- <id> --score "npm run bench:models -- --run missing-receipts" \
+  --target bench.missing-receipts/cell_f1.small --repeat 2 --step-timeout-min 20 --max-budget-usd 4 --port 9176
+```
+
+- `--repeat N` runs every score command N times a side, alternating base and head so the shared machine's load lands on both. `score compare` reads the repeats as one median with a spread, and the spread widens the tolerance. Use 3 for in-process timings (mcp-perf), 2 for a browser bench.
+- `--target <check>/<metric>` names the score the fix is for. Only its move counts as an improvement: on a shared machine a run of 400 timings always has a few that drift the better way. The target counts when compare calls it improved, or, with at least two repeats a side, when it moved the better way past the spread (3 robust deviations of the difference) and by at least 1% of its base. Budgets are regression allowances, 10% for bytes and times, so they are too high a bar for a real 5% cut.
+- `--budgets file.mjs` gives compare another budgets file, such as one still in review.
+- `--step-timeout-min` (default 30) limits each repro, check and score command. A score command that runs past it stops the run as broken.
+
+What the first real targets showed (2026-12-18, shared Mac at load 20 to 30, `--no-pr` in a temp loop home):
+
+| Run | What changed | Result |
+| --- | --- | --- |
+| No-op comment, chat panel bytes, mcp-perf once a side | Nothing | 8 timings regressed, 96 improved, all noise. Before this change a quieter draw could have kept it. |
+| Same, `--repeat 3` | Nothing | 1 regressed (a 1 µs warm call), 3 improved; the panel moved by 1 byte |
+| No-op comment in `src/tools/formats.js` | Nothing | check:fast failed: the CLI package keeps a copy, and the fixer could not run `node scripts/sync-cli-shared.mjs`. Now it may. |
+| No-op, chat panel bytes, `--repeat 3 --target`, budgets from the targets branch | Nothing | 459 keys unchanged; target 245323 to 245324 bytes, spread 0: REVERT at improvement, 2 min |
+| No-op in `formats.js` plus sync, Missing Receipts bench, `--repeat 2 --target` | Nothing | 204 keys unchanged (first load 1116 to 3380 ms between draws, inside the spread); target 0.5217 both sides: REVERT at improvement, 1 min |
+
 ### The fixer's permissions
 
 The runner writes a settings file for each run (`fixerSettings()` in `scripts/loop/fix.mjs`) and starts `claude` with `--permission-mode dontAsk`, `--permission-prompts none`, `--setting-sources project`, `--strict-mcp-config` and `--disable-slash-commands`. Anything not allowed is denied without a prompt, and deny rules beat allow rules. A trial run checked this: an edit in the worktree and `npm test` ran; `git push`, `curl`, a `node` network call and writes outside the worktree were denied.
 
-- **Allowed**: reading and editing inside the worktree, reading the shared `node_modules`, and Bash commands that start with the npm scripts for checks, tests, QA, benchmarks and scores, `node --test`, `node tests/`, read-only Git (`status`, `diff`, `log`, `show`, `blame`, `grep`), and read-only shell tools.
+- **Allowed**: reading and editing inside the worktree, reading the shared `node_modules`, and Bash commands that start with the npm scripts for checks, tests, QA, benchmarks and scores, `node --test`, `node tests/`, `node scripts/sync-cli-shared.mjs`, read-only Git (`status`, `diff`, `log`, `show`, `blame`, `grep`), and read-only shell tools.
 - **Denied**: `git push`, `commit`, `checkout`, `reset`, `rebase`, `merge`, `fetch`, `remote`, `config` and other Git writes; `gh`, `curl`, `wget`, `ssh`, `npx`, `wrangler`; `npm install`, `ci` and `publish`; release, deploy, dev server, telemetry pull, fleet and connector checks; web fetch and search; subagents; edits to `.git` and to the gate files.
 - **Sandbox**: every Bash command runs in the OS sandbox. It writes only in the worktree and the temp folder, reaches only local servers, and cannot retry outside the sandbox. Worker checks that probe the model mirror (the status check in `mcp-smoke`) fail inside it, so the agent's own `check:fast` may fail there. The runner's `check:fast` runs outside the sandbox and is the gate.
 
