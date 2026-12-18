@@ -131,3 +131,46 @@ test("an audit mark in the body labels the batch like the probe header and is ne
   assert.equal(headed.reply.headers.get("X-ToolDrawer-Probe"), "audit");
   assert.equal(JSON.parse(headed.sent).batch[0].properties.release, "local");
 });
+
+test("a probe-marked failure reaches Sentry in the audit environment and its receipt reconciles one to one", async t => {
+  const bodies = capture(t);
+  const { reconcileSentry } = await import("../scripts/analytics/sentry-receipts.mjs");
+  const release = "abc1234def";
+  const env = { APP_METRICS: "on", RELEASE_SHA: release, ...PH, SENTRY_DSN: "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1",
+    EVENT_LIMIT: limiter(100), EVENT_IP_LIMIT: limiter(100) };
+  const visit = randomUUID(), run = randomUUID();
+  // Sent as the page closes: no probe header, only the page's own mark.
+  const batch = [
+    event(visit, { probe: "audit" }),
+    event(visit, { event: "error", action: "model_fetch", tool: "voice", err_name: "TypeError", err_code: "http_503", status: 503, probe: "audit" }),
+    event(visit, { event: "run_finished", action: "failed", tool: "voice", run, probe: "audit" }),
+  ];
+  const c = ctx();
+  const reply = await collect(post(batch), env, c);
+  await Promise.all(c.jobs);
+  assert.equal(reply.status, 202);
+  assert.equal(reply.headers.get("X-Accepted-Events"), "3");
+  const sent = bodies.splice(0);
+  assert.doesNotMatch(sent.map(b => b.body).join(""), /"probe"/);
+  const events = sent.filter(b => b.url.includes("posthog")).flatMap(b => JSON.parse(b.body).batch);
+  assert.equal(events.length, 3);
+  for (const e of events) {
+    assert.equal(e.properties.release, "local");
+    assert.equal(e.properties.audit_release, release);
+  }
+  // One Sentry envelope per failure; the page view never goes to Sentry.
+  const rows = sent.filter(b => b.url.includes("sentry")).map(b => {
+    const parts = b.body.split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const item = parts.find(p => "environment" in p);
+    return { event_id: parts[0].event_id, release: item.release, environment: item.environment };
+  });
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.deepEqual([row.release, row.environment], [release, "audit"]);
+
+  const audit = reconcileSentry(events, rows, { environment: "audit" });
+  assert.equal(audit.failures, 2);
+  assert.equal(audit.verified, 2);
+  assert.equal(audit.ok, true);
+  // The same rows never pass as production evidence.
+  assert.equal(reconcileSentry(events, rows).ok, false);
+});
