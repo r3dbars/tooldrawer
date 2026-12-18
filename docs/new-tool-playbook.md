@@ -76,6 +76,8 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 `src/tools/transport.js` is the media scrubber, not network code.
 
+**Single-file runtimes.** Load a self-contained module from jsDelivr with `verifiedImport(url, sha256)` from `src/tools/verified-import.js`, which runs it only if its bytes match the pinned hash. Compute the hash from the exact versioned URL. A module that loads relative files keeps a plain `import()`.
+
 **Files to touch.** For an image model with one ONNX or LiteRT file, add a branch to the visual worker. For a transformers.js pipeline, add a case to `workflowModels()` in workflow-models.js. Add a GPU path only after the CPU path works. Copy the adapter check from `supportsFastVoice`.
 
 **How to check it.** [tests/qa/visual.spec.mjs](../tests/qa/visual.spec.mjs) or [tests/qa/workflows.spec.mjs](../tests/qa/workflows.spec.mjs) on desktop and mobile widths. Then a physical phone per [docs/device-qa.md](device-qa.md). Time cold start and second run separately.

@@ -1,4 +1,5 @@
 import { modelBytes } from "./cached-model.js";
+import { verifiedImport } from "./verified-import.js";
 import { el, button, line, save } from "./controls.js";
 import { raster } from "./local-vision.js";
 import * as vision from "./local-vision.js";
@@ -193,7 +194,8 @@ async function expressions(ctx, file) {
 // Encode the 24 drawn frames. Only the drawing enters the GIF.
 async function drawGif(ctx, seq) {
   const url = "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js";
-  const { GIFEncoder, quantize, applyPalette } = await import(url);
+  const { GIFEncoder, quantize, applyPalette } = await verifiedImport(url,
+    "217761244379253ba5815510d3048a4fb1f4c4dbe9fb51a5cfbfe26f34eec093");
   const gif = GIFEncoder(),
     c = el("canvas");
   c.width = c.height = 256;
