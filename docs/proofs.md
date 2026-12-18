@@ -30,6 +30,8 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 | `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 | `ios-download-retry` | nothing | An iPhone voice download that the network dropped is named `fetch_failed` and retried once on the same backend, never after the model loaded, offline or for a code bug |
 | `ios-retry-device` | `iphone`, `production`, `network` | The same retry on the paired physical iPhone in Safari: this checkout's site code runs in the released `/voice` page, the load the person's tap waits on is dropped with WebKit's own network error, and one tap still saves a WAV the local transcriber reads back. Setup: [device QA](device-qa.md#a-dropped-voice-download-on-a-physical-iphone) |
+| `production` | `production`, `network` | tooldrawer.app serves the newest `live-*` tag: `/health` and `/api/status` name it, its own MCP smoke test passes, about 260 served bodies match its build byte for byte, and a marker from each commit in the latest release is live. Read-only. See [below](#production-production-serves-the-newest-live-tag) |
+| `panel-outcome` | `slot` | In a simulated chat host, a panel run's outcome arrives with fixed labels only, and nothing arrives without model context, with Global Privacy Control or with Card diagnostics off. See [below](#panel-outcome-the-run-outcome-reaches-the-host-content-free) |
 
 ## Reports
 
@@ -170,3 +172,46 @@ Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.
 | `budget-allows-lost-faces` | the Blur Faces budget lets face recall fall a whole point | revert names `face_recall` |
 | `tiles-lose-offset` | tiled detection drops each tile's offset in `face-tiles.js` | keep: more faces, none lost |
 | `scorer-counts-faces-as-covered` | the bench scorer's pooled `face_recall` counts every face as covered | scorer cross-check |
+### `production`: production serves the newest live tag
+
+Read-only checks of https://tooldrawer.app after a release. It never deploys or writes, and its requests carry `X-ToolDrawer-Probe: smoke`.
+
+1. `git fetch --tags origin`, then the newest `live-*` tag by tag date. `npm run release` adds that tag only after the deploy passed its checks, so the tag names the commit that should be live.
+2. It checks out that commit in a scratch worktree, runs `npm run build:ui`, and runs the commit's own Worker in-process with [`scripts/proof/served-expected.mjs`](../scripts/proof/served-expected.mjs). The Worker gets the production `[vars]` and the switches the release turns on, and requests are routed the way Cloudflare does: `run_worker_first` paths go to the Worker, other files in `public/` are served as they are.
+3. It checks the live site against that build:
+   - `/health` and `/api/status` name the tag's commit, build (`app_build`) and version. `/api/status` lists the tag's pinned models, a `manifest_sha` equal to the SHA-256 of its `src/tools/model-files.json`, the tool counts, the reporting switches on, and the model mirror answering `?check=mirror`.
+   - The tag's own `tests/mcp-smoke.mjs` passes against the site, and the tool list it prints is the tag's. It runs from the tag, not from `dev`. `dev` is usually ahead, and its smoke test checks the next release.
+   - Every route `/health` lists, the versioned bundles, every chunk, every text file in `public/`, MCP `tools/list` and `resources/read` on `/mcp` and `/mcp/claude`, and every same-origin text path those link to (about 260 bodies) is byte-identical. `tools/list` names and descriptions are also compared one by one.
+   - For each commit since the previous live tag that changed `src/` or `public/`, a string literal it added, not in the previous tag's tree, is in the served bodies. Commits that change no served file, or add no served string (code-only changes), are listed in the evidence. The byte comparison still covers them.
+   - `/health` names the same release at the end of the run, so a deploy in the middle fails the proof instead of mixing two builds.
+
+One part of a build cannot be byte-compared: Bun names the panel's entry chunk with a hash of the absolute folder it was built in. The proof replaces that 8-character name, and the `/panel.js?v=` and `/in-chat/page.js?v=` hashes computed from those bytes, with placeholders before hashing ([`scripts/proof/lib/served.mjs`](../scripts/proof/lib/served.mjs)). The evidence counts both raw and normalized matches. A build of the tag served by `wrangler dev` matches byte for byte with no normalizing.
+
+`PROOF_SITE` points the proof at another URL. `PROOF_SITE=local` serves the live tag with `wrangler dev` on a free port from 9381 (or `PROOF_PORT`) in a heavy-job slot, which is a control: it should pass. Production cannot be broken on purpose, so each mutation serves a broken copy of the live tag locally:
+
+| Mutation | Break | Caught by |
+| --- | --- | --- |
+| `status-field-dropped` | `/api/status` omits `manifest_sha` | the status checks and the body comparison |
+| `tool-description-changed` | `find_tool`'s description reworded | `tools/list` comparison |
+| `bundle-changed` | one extra statement in the panel bundle | `app_build` and the body comparison |
+| `stale-release` | the tag's code reporting the previous tag as its release | `/health` and `/api/status` release |
+
+A mutation whose break no longer matches the live tag fails with an error and is not counted as caught: update the mutation.
+
+### `panel-outcome`: the run outcome reaches the host, content-free
+
+Runs the real Playwright spec [`tests/qa/run-outcome.spec.mjs`](../tests/qa/run-outcome.spec.mjs) from `ctx.root` on its own `QA_PORT` (9351 to 9359, or `PROOF_QA_PORT`). A simulated host loads the MCP resource in an iframe and records every message the panel posts. After each case the spec attaches what the host received, reduced to outcome labels, fixed sentences, method names and counts, to the JSON report. The proof reads those attachments and checks them against its own copy of the contract in [run outcomes](mcp-tools.md#run-outcomes):
+
+- A host that takes text and structured context gets `voice ok audio saved no` with a valid time band once the run ends. The text is exactly the fixed sentence for those labels, and a save through the host turns it to `saved yes`. The person's Send stays a separate share.
+- Every outcome in every case has only the documented keys, label values from the fixed lists, and none of the script's words. Its structured content holds nothing beyond the outcome and an earlier share's keys.
+- A structured-only host gets Background Remover's failed run with a fixed `err_code` and no text.
+- A host without model context gets no `ui/update-model-context` or `ui/message` after a finished run. Global Privacy Control sends no outcome. Card diagnostics off sends no outcome, and turning it back on brings the next run's outcome.
+
+The "nothing sent" cases wait until the run has finished (the WAV can be saved) plus the 250 ms coalescing, so they prove nothing would have arrived.
+
+| Mutation | Break |
+| --- | --- |
+| `outcome-not-sent` | the panel builds the outcome but never posts it |
+| `wrong-status` | a finished run is reported as `failed` |
+| `diagnostics-off-ignored` | Card diagnostics off, GPC and DNT no longer stop the outcome |
+| `run-details-leak` | the outcome carries the run's own details beside its labels |
