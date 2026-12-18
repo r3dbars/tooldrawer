@@ -87,35 +87,82 @@ function newId() {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
-let panelTicket, diagnosticButton, diagnosticStatus, diagnosticHeading;
+const TICKET_LIFETIME_MS = 30 * 60 * 1000;
+let panelTicket, panelTicketAt = 0, hadTicket = false, collectorBlocked = false;
+let diagnosticButton, diagnosticStatus, diagnosticHeading;
 let basic = false, openedAction;
+const rejectedTickets = new Set();
+
+function rejectPanelTicket(value) {
+  if (typeof value === "string" && value) {
+    if (rejectedTickets.size >= 32) rejectedTickets.delete(rejectedTickets.values().next().value);
+    rejectedTickets.add(value);
+  }
+  if (panelTicket === value) {
+    panelTicket = null;
+    panelTicketAt = 0;
+    clearTimeout(timer);
+    timer = null;
+    // Basic card diagnostics require a valid ticket. Drop unsent events so
+    // they never fall back to the unsigned endpoint or resend a dead ticket.
+    if (panel) queue = [];
+  }
+}
+
+function activePanelTicket() {
+  if (typeof __SITE_BUILD__ !== "undefined" || !panel || !panelTicket) return false;
+  if (Date.now() - panelTicketAt >= TICKET_LIFETIME_MS) {
+    rejectPanelTicket(panelTicket);
+    return false;
+  }
+  return panelTicket;
+}
+
+const canSend = () => {
+  if (collectorBlocked) return false;
+  if (!panel) return true;
+  if (basic || hadTicket) return !!activePanelTicket();
+  return true;
+};
 
 export function acceptPanelTicket(value) {
   if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
-  if (panelTicket && panelTicket !== value) flush();
+  if (rejectedTickets.has(value)) return;
+  if (value === panelTicket) {
+    showDiagnostics();
+    return;
+  }
+  if (panelTicket) flush();
   panelTicket = value;
+  panelTicketAt = Date.now();
+  hadTicket = true;
+  collectorBlocked = false;
   showDiagnostics();
 }
 
-function flush() {
+function flush(keepalive = false) {
   clearTimeout(timer);
   timer = null;
   if (!queue.length) return;
   const events = queue;
   queue = [];
   try {
-    if (!consentCurrent()) return;
+    if (!consentCurrent() || !canSend()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
-    const ticket = typeof __SITE_BUILD__ === "undefined" && panel && panelTicket;
+    const ticket = activePanelTicket();
+    if (panel && (basic || hadTicket) && !ticket) return;
     while (events.length) {
       const batch = events.splice(0, 8);
       while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8056 : 8192)) events.unshift(batch.pop());
       const active = visit;
-      const send = () => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+      // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
+      // Routine in-session fetches avoid Chromium's browser-process keepalive
+      // loader quota and duplicate/ERR_ABORTED network log noise.
+      const send = (bg) => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
         method: "POST",
         credentials: "omit",
         referrerPolicy: "no-referrer",
-        keepalive: true,
+        ...(bg ? { keepalive: true } : {}),
         headers: { "Content-Type": ticket ? "text/plain" : "application/json" },
         body: JSON.stringify(ticket ? {ticket, events:batch} : batch),
         redirect: "error",
@@ -123,16 +170,22 @@ function flush() {
       // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
       const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
-      send().then(async response => {
+      send(keepalive).then(async response => {
         // A refusal before ingest is safe to resend: once soon, and once more
         // after the rate window has moved on if the collector is still busy.
         for (const wait of [1500, 15000 + Math.random() * 5000]) {
           if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
           await new Promise(resolve => setTimeout(resolve, wait));
-          if (active !== visit || !consentCurrent()) return;
-          response = await send();
+          if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
+          response = await send(false);
         }
         if (response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
+        if (response.status === 401 || response.status === 403) {
+          if (ticket) rejectPanelTicket(ticket);
+          else if (active === visit) collectorBlocked = true;
+          failed();
+          return;
+        }
         if (!response.ok) failed();
         else if (active === visit) {
           const n = response.headers?.get("X-Accepted-Events");
@@ -200,6 +253,7 @@ function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
   lost = errors = seq = 0;
+  collectorBlocked = false;
   activeRuns.clear();
   queue = [];
   binding = undefined;
@@ -249,7 +303,7 @@ export function metric(event, action, data = {}) {
 
 // Queue one event. Returns whether it was queued for this consent period.
 function send(event, action, data) {
-  if (!visit) return false;
+  if (!visit || !canSend()) return false;
   try {
     if (context.backend || context.gpu_vendor) data = { ...context, ...data };
     // Every event carries its offset into the view, so a timeline needs no batch time.
@@ -294,7 +348,7 @@ function send(event, action, data) {
     lost = 0;
     if (queue.length >= 8 || event === "run_started" ||
         (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
-    else timer ??= setTimeout(flush, 450);
+    else timer ??= setTimeout(() => flush(), 450);
     return true;
   } catch {
     /* Reporting is best effort. */
@@ -613,7 +667,7 @@ export function startMetrics(page, embedded = false) {
   }
   window.addEventListener("pagehide", () => {
     if (globalThis.document?.addEventListener) metric("lifecycle","exit");
-    flush();
+    flush(true);
   });
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, e => {

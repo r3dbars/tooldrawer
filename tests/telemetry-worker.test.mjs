@@ -233,6 +233,10 @@ test("collector rejections are counted by reason and summarised at most once a m
   const card = new Request(SITE + "/api/panel-events", { method: "POST", headers: { origin: "null", "content-type": "text/plain" },
     body: JSON.stringify({ ticket: "bad", events: [] }) });
   assert.equal((await collect(card, { ...env, MCP_SESSION_KEY: "k".repeat(32) }, ctx, true)).status, 403);
+  const badCardOrigin = new Request(SITE + "/api/panel-events", { method: "POST",
+    headers: { origin: "https://avery.example", "content-type": "text/plain" },
+    body: JSON.stringify({ ticket: "bad", events: [] }) });
+  assert.equal((await collect(badCardOrigin, { ...env, MCP_SESSION_KEY: "k".repeat(32) }, ctx, true)).status, 403);
   const badMsg = { ...valid(), event: "error", action: "ui", err_msg: "mail avery@example.com" };
   assert.equal((await collect(eventsRequest([valid(), { bad: true }, badMsg]), env, ctx)).status, 202);
   // Probes are never counted.
@@ -241,7 +245,7 @@ test("collector rejections are counted by reason and summarised at most once a m
   await Promise.all(jobs.splice(0));
 
   assert.deepEqual(collectorRejectStats(), {
-    web_schema: 1, web_size: 1, web_origin: 1, web_type: 1, web_rate: 1, web_config: 1, panel_ticket: 1,
+    web_schema: 1, web_size: 1, web_origin: 1, web_type: 1, web_rate: 1, web_config: 1, panel_ticket: 1, panel_origin: 1,
     dropped_events: 2, msg_stripped: 1,
   });
   assert.equal(bodies.filter((b) => b.body.includes("td_collector_rejects")).length, 0, "nothing before a minute passes");

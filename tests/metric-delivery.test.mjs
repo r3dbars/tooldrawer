@@ -97,3 +97,183 @@ test("a busy collector gets a second, later retry before a batch counts as lost"
   await new Promise(resolve => delay(resolve, 5));
   assert.equal(requests.at(-1)[0].missing_events, undefined);
 });
+
+// Helper for embedded panel tests with full fetch request metadata and controllable Date.now.
+function panelPage(t, { reply = () => new Response(null, { status: 202 }), origin = "https://tooldrawer-app.web-sandbox.oaiusercontent.com" } = {}) {
+  const storage = () => {
+    const data = new Map();
+    return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) };
+  };
+  const calls = [];
+  const el = () => ({ style: {}, children: [], append() {}, prepend() {}, before() {}, setAttribute() {}, addEventListener() {} });
+  const doc = Object.assign(new EventTarget(), {
+    hidden: false,
+    body: el(),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: el,
+  });
+  const globals = {
+    self: globalThis,
+    window: new EventTarget(),
+    document: doc,
+    innerWidth: 390,
+    location: { search: "", origin, protocol: new URL(origin).protocol },
+    navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36", maxTouchPoints: 0, onLine: true },
+    sessionStorage: storage(),
+    localStorage: storage(),
+    fetch: async (url, init) => {
+      const entry = { url: String(url), init, body: JSON.parse(init.body) };
+      calls.push(entry);
+      return reply(calls.length, entry);
+    },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]);
+  }
+  return { calls, doc };
+}
+
+const TICKET_A = "1765000000000.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "A".repeat(43) + "=";
+const TICKET_B = "1765000000001.1f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "B".repeat(43) + "=";
+
+test("routine panel batches send once without keepalive; pagehide and hidden visibilitychange use keepalive", async t => {
+  const { calls, doc } = panelPage(t);
+  const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?keepalive-split");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(TICKET_A);
+  // Trigger a routine immediate flush via run_started.
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 1, "exactly one POST for the batch, no duplicate");
+  assert.equal(calls[0].url, "https://tooldrawer.app/api/panel-events");
+  assert.equal(calls[0].init.keepalive, undefined, "routine flush omits keepalive");
+
+  // Wait for interaction.js listener installation, then hide the document.
+  await new Promise(resolve => setTimeout(resolve, 20));
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].init.keepalive, true, "hidden visibilitychange uses keepalive");
+
+  // pagehide also uses keepalive.
+  metric("playback", "paused");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].init.keepalive, true, "pagehide uses keepalive");
+});
+
+test("a card stops cleanly after a 403 ticket rejection, ignores replays of that ticket, and resumes on a fresh ticket", async t => {
+  const { calls } = panelPage(t, {
+    reply: (_, entry) => new Response(null, { status: entry.body.ticket === TICKET_A ? 403 : 202 }),
+  });
+  const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?ticket-403");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(TICKET_A);
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://tooldrawer.app/api/panel-events");
+
+  // Subsequent events and a replay of the same rejected ticket send nothing (no 403 spam, no /api/events fallback).
+  acceptPanelTicket(TICKET_A);
+  begin("voice", "script");
+  metric("playback", "started");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(calls.length, 1, "stopped sending after 403 rejection");
+
+  // A fresh ticket from a new tool call resumes reporting cleanly.
+  acceptPanelTicket(TICKET_B);
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://tooldrawer.app/api/panel-events");
+  assert.equal(calls[1].body.ticket, TICKET_B);
+});
+
+test("an open card stops sending once its ticket reaches the 30-minute lifetime without hitting the collector", async t => {
+  let now = 1_766_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const { calls } = panelPage(t);
+  const { startMetrics, connected, acceptPanelTicket, begin } = await import("../src/ui/metrics.js?ticket-ttl");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(TICKET_A);
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 1);
+
+  // Replaying the same ticket at 20 minutes must not extend its local lifetime.
+  now += 20 * 60 * 1000;
+  acceptPanelTicket(TICKET_A);
+  // At 30 minutes total elapsed, the card stops sending without making a doomed POST.
+  now += 10 * 60 * 1000;
+  begin("voice", "script");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(calls.length, 1, "no doomed POST after 30m local expiry");
+
+  // A genuinely new ticket resumes reporting.
+  acceptPanelTicket(TICKET_B);
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.ticket, TICKET_B);
+});
+
+test("end-to-end collector integration: a stale card across a deploy causes at most one panel_ticket reject", async t => {
+  const { issueTicket } = await import("../src/worker/panel-ticket.js");
+  const { collect } = await import("../src/worker/observability.js");
+  const key = "ab".repeat(32);
+  let now = 1_766_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  // Ticket issued 35 minutes earlier (e.g. card stayed open across a deploy).
+  const staleTicket = await issueTicket(key, now - 35 * 60 * 1000, "openai");
+  const freshTicket = await issueTicket(key, now, "openai");
+  const origin = "https://mcp-endpoint-3da28b88c7427c8a7884cee6973cfb50.web-sandbox.oaiusercontent.com";
+  const env = { APP_METRICS: "on", PROBE: "smoke", MCP_SESSION_KEY: key };
+  const statuses = [];
+  const inflight = [];
+  const settle = async () => { await Promise.all(inflight.splice(0)); await tick(); };
+  const { calls } = panelPage(t, {
+    origin,
+    reply: (_, entry) => {
+      const req = new Request(entry.url, {
+        method: "POST",
+        headers: { origin, "content-type": entry.init.headers["Content-Type"] },
+        body: entry.init.body,
+      });
+      const p = collect(req, env, { waitUntil() {} }, entry.url.endsWith("/api/panel-events"))
+        .then(res => { statuses.push(res.status); return res; });
+      inflight.push(p);
+      return p;
+    },
+  });
+  const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?e2e-stale");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(staleTicket);
+  begin("voice", "script");
+  await settle();
+  // Further events must not spam the collector with more 403s.
+  begin("voice", "script");
+  metric("playback", "started");
+  window.dispatchEvent(new Event("pagehide"));
+  await settle();
+  assert.deepEqual(statuses, [403]);
+  assert.equal(calls.length, 1);
+
+  // Fresh ticket succeeds with 202.
+  acceptPanelTicket(freshTicket);
+  begin("voice", "script");
+  await settle();
+  assert.deepEqual(statuses, [403, 202]);
+});

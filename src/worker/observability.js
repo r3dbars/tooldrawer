@@ -1236,6 +1236,28 @@ function isAllowedPanelOrigin(raw, origin) {
   return cachedPanelOriginsSet.has(origin);
 }
 
+const SIGNED_CARD_OPENAI_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)?web-sandbox\.oaiusercontent\.com$/;
+const SIGNED_CARD_CLAUDE_RE = /^https:\/\/[a-f0-9]{32}\.claudemcpcontent\.com$/;
+const SIGNED_CARD_GROK_RE = /^sand-mcp-app:\/\/[a-z0-9.-]*$/i;
+const SIGNED_CARD_VSCODE_RE = /^vscode-webview:\/\/[a-z0-9.-]+$/i;
+
+// The signed collector (/api/panel-events) requires a valid HMAC ticket, so it
+// accepts opaque/absent sandbox origins and verified host sandbox categories
+// without widening the unsigned /api/events allowlist or returning wildcard CORS.
+function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
+  if (origin === null || origin === "null" || origin === "https://grok.com") return true;
+  if (typeof origin !== "string" || !origin) return false;
+  if (sameOrigin(requestUrl, origin)) return true;
+  if (origin.startsWith("https://")) {
+    return (
+      isAllowedPanelOrigin(rawPanelOrigins, origin) ||
+      SIGNED_CARD_OPENAI_RE.test(origin) ||
+      SIGNED_CARD_CLAUDE_RE.test(origin)
+    );
+  }
+  return SIGNED_CARD_GROK_RE.test(origin) || SIGNED_CARD_VSCODE_RE.test(origin);
+}
+
 // ---------------------------------------------------------------------------
 // Server-side failures and collector rejections. Fixed labels only: never a
 // URL, path, query string, header value, request body or error message.
@@ -1424,9 +1446,7 @@ export async function collect(request, env, ctx, card = false) {
   if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
   const origin = request.headers.get("origin");
   if (card && request.method !== "POST") return reject(env, ctx, card, "method", 403, NO_STORE_HEADERS);
-  if (card && (
-      !(origin?.startsWith("https://") && isAllowedPanelOrigin(env.PANEL_ORIGINS, origin)) &&
-      !["null", "https://grok.com"].includes(origin) && !/^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin)))
+  if (card && !isAllowedCardOrigin(request.url, env.PANEL_ORIGINS, origin))
     return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   if (!card && (!origin || origin === "null")) return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   const panel = card || !sameOrigin(request.url, origin);
@@ -1447,7 +1467,9 @@ export async function collect(request, env, ctx, card = false) {
       },
     });
   }
-  const headers = { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin };
+  const headers = origin
+    ? { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin }
+    : { "Cache-Control": "no-store", Vary: "Origin" };
   if (method !== "POST") return reject(env, ctx, card, "method", 405, headers);
   const type = request.headers.get("content-type");
   if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")

@@ -2,6 +2,9 @@
 // issuance only. Neither a client name nor a ticket authenticates a person.
 const utf8 = new TextEncoder();
 const lifetime = 30 * 60 * 1000;
+// Allow brief clock skew across edge isolates/PoPs (e.g. tools/call issued on
+// one PoP and panel-events verified milliseconds later on another or after deploy).
+const clockSkew = 60 * 1000;
 const keyFor = secret => crypto.subtle.importKey("raw", utf8.encode(secret),
   { name:"HMAC", hash:"SHA-256" }, false, ["sign", "verify"]);
 const message = value => utf8.encode("tooldrawer:panel-events:v1:" + value);
@@ -22,8 +25,9 @@ export async function verifyTicket(secret, ticket, now = Date.now()) {
   const fields = ticket.split(".");
   const signature = fields.pop();
   const [time, , family] = fields;
+  const issued = Number(time);
   if (family && !familyName.test(family)) return false;
-  if (time > now || now - time >= lifetime) return false;
+  if (issued > now + clockSkew || now - issued >= lifetime) return false;
   const verified = await crypto.subtle.verify("HMAC", await keyFor(secret),
     Uint8Array.from(atob(signature), c => c.charCodeAt(0)), message(fields.join(".")));
   return verified && {family};
