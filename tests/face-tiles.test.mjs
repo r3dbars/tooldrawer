@@ -31,7 +31,7 @@ test("small faces found only in tiles come back in image coordinates", () => {
     return c;
   };
   const boxes = detectTiled(detect, image, { makeCanvas });
-  assert.equal(made, 13);
+  assert.equal(made, 9);
   assert.ok(boxes.length >= 1);
   // Each box sits inside a tile that holds (700, 700), shifted back by that tile's offset.
   for (const b of boxes) assert.ok(b.originX >= 300 && b.originY >= 300 && b.originX < 700 && b.originY < 700, JSON.stringify(b));

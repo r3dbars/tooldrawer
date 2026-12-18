@@ -4,6 +4,7 @@
 // the app and the model bench (scripts/bench/models.mjs) run the same code.
 
 // Overlapping tile rectangles: a k by k grid for each k in `grids`, each tile grown by `overlap`.
+// The app uses one 3x3 grid: on the bench it found more faces than 2x2 plus 3x3, at two thirds of the time.
 export function tileRects(width, height, grids = [2, 3], overlap = 0.25) {
   const rects = [];
   for (const k of grids) {
@@ -43,7 +44,7 @@ export function mergeBoxes(boxes, { iou = 0.3, inside = 0.6 } = {}) {
 
 // detect(image) returns MediaPipe-style { detections: [{ boundingBox, categories }] }.
 // Returns boxes { originX, originY, width, height, score } in the image's pixels.
-export function detectTiled(detect, image, { grids = [2, 3], overlap = 0.25, minSide = 256, tileScore = 0.6, makeCanvas } = {}) {
+export function detectTiled(detect, image, { grids = [3], overlap = 0.25, minSide = 256, tileScore = 0.6, makeCanvas } = {}) {
   const width = image.width, height = image.height;
   const boxesOf = (found, dx, dy, min) => found.detections
     .map(({ boundingBox: b, categories }) => ({ originX: b.originX + dx, originY: b.originY + dy, width: b.width, height: b.height,
