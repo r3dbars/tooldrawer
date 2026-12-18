@@ -242,7 +242,7 @@ export function createTranscribeTool({
   function showTranscript(text) {
     outputEl.replaceChildren(...text.split(/^(\[\d{2,}:\d{2}\])/m).map(part => {
       const at = /^\[(\d+):(\d{2})\]$/.exec(part);
-      if (!at || !audio.src) return part;
+      if (!at) return part;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "tx-at";

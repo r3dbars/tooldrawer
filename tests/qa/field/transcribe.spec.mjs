@@ -158,11 +158,13 @@ test("@transcribe @keyboard a paragraph's time plays the recording from there an
   const second = times.nth(1);
   const start = Number((await second.innerText()).match(/:(\d\d)\]/)[1]);
   const audio = page.locator("#tx-original");
+  // Where the tap put the playhead, before playback moves it on.
+  await audio.evaluate(el => el.addEventListener("seeking", () => { window.seekedTo ??= el.currentTime; }));
   await second.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#tx-play")).toHaveAccessibleName("Pause recording");
-  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThanOrEqual(start);
-  expect(await audio.evaluate(el => el.currentTime)).toBeLessThan(start + 3);
+  await expect.poll(() => page.evaluate(() => window.seekedTo)).toBe(start);
+  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(start);
   // The times are part of the text. Copy and TXT match what is shown.
   const shown = await output.innerText();
   expect(shown).toMatch(/^\[00:00\] [\s\S]+\n\n\[00:2\d\] /);
