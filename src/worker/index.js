@@ -165,6 +165,15 @@ const directoryMeta = {
 const DIRECTORY_ID_SET = new Set(directoryIds);
 const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
 
+// Panels that accept text from chat through open_tool. Text to Speech (voice)
+// takes text too but is handled on its own. The open_tool text description
+// lists these by display name in this order.
+const TEXT_CAPABLE_TOOL_IDS = new Set(["audiobook", "redact", "compare", "client-check", "fit-thread", "cluster"]);
+const OPEN_TOOL_TEXT_NAMES = ["Text to Speech", ...[...TEXT_CAPABLE_TOOL_IDS].map(id => getToolById(id).name)];
+const OPEN_TOOL_TEXT_DESCRIPTION =
+  "Optional text already in chat for " + OPEN_TOOL_TEXT_NAMES.slice(0, -1).join(", ") + " or " + OPEN_TOOL_TEXT_NAMES.at(-1) +
+  ". Pick private files in the local panel.";
+
 // Both editions come from one builder. The focused Claude edition (/mcp/claude)
 // keeps only directory tools plus find_tool and open_tool, and its wording
 // never points at tools it does not list.
@@ -261,11 +270,12 @@ function buildTools(focused) {
               },
               text: {
                 type: "string",
-                description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
+                description: OPEN_TOOL_TEXT_DESCRIPTION,
               },
               voice: {
                 type: "string",
-                description: "Optional voice ID or name (for voice).",
+                enum: KOKORO_VOICES,
+                description: "Optional voice ID for tool_id voice (default: af_heart).",
               },
             },
         required: ["tool_id"],
@@ -334,7 +344,6 @@ for (const tool of LIVE_TOOLS) {
 const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 const DIRECTORY_TOOLS_BY_NAME = new Map(directoryTools.map((t) => [t.name, t]));
 const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, TOOL_BY_KEY.get(t.name.toLowerCase())]));
-const TEXT_CAPABLE_TOOL_IDS = new Set(["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"]);
 const VOICE_TOOL = { id: "voice" };
 const TRANSCRIBE_TOOL = { id: "transcribe" };
 

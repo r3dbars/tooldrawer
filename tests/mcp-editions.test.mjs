@@ -38,3 +38,29 @@ test("focused tool descriptions do not route to unlisted tools", { skip }, async
     for (const other of allNames) assert.ok(!JSON.stringify(tool).includes(other), `${tool.name} mentions ${other}`);
   }
 });
+
+test("open_tool offers the read_aloud voices and names every text-capable panel", { skip }, async () => {
+  const tools = await list("/mcp");
+  const byName = new Map(tools.map(t => [t.name, t]));
+  const open = byName.get("open_tool").inputSchema.properties;
+  assert.deepEqual(open.voice.enum, byName.get("read_aloud").inputSchema.properties.voice.enum);
+  assert.equal(
+    open.text.description,
+    "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel."
+  );
+  // Every drawer with a text argument is named, so the list cannot drift.
+  const { getToolById } = await import("../src/worker/catalog.js");
+  for (const tool of tools) {
+    if (tool.name === "open_tool" || tool.name === "read_aloud" || !tool.inputSchema.properties.text) continue;
+    const name = getToolById(tool.name).name;
+    assert.ok(open.text.description.includes(name), `${tool.name} (${name}) is named`);
+  }
+});
+
+test("open_tool keeps accepting voice names at runtime and passes text to text-capable panels", { skip }, async () => {
+  const call = args => rpc("/mcp", "tools/call", { name: "open_tool", arguments: args });
+  const voice = await call({ tool_id: "voice", text: "Hello from Example Co.", voice: "George" });
+  assert.equal(voice.structuredContent.voice, "bm_george");
+  const redact = await call({ tool_id: "redact", text: "Synthetic line for Alex" });
+  assert.ok(JSON.stringify(redact).includes("Synthetic line for Alex"));
+});
