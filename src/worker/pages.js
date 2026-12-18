@@ -60,7 +60,7 @@ const ORIGIN_TOKEN = "__TOOLDRAWER_ORIGIN__";
 const HEAD_RE = /<title>.*?<\/title>\s*<meta name="description"[^>]*>/;
 const ICON_RE = /<link rel="icon"[^>]*>/;
 const BEFORE_HEAD_CONFLICT_RE =
-  /<link rel="icon"|<body>|id="topbar" aria-label="ToolDrawer" hidden|class="intro" id="intro" hidden|<h1><\/h1>|<p><\/p>|<!--TOOL_GUIDE-->/;
+  /<link rel="icon"|<body>|id="topbar" aria-label="ToolDrawer" hidden|class="intro" id="intro" hidden|<h1><\/h1>|<p><\/p>|aria-label="Switch tool\. Text to Speech is open\."|<span class="sw-name" id="toolSwitchName">Text to Speech<\/span>|<!--TOOL_GUIDE-->/;
 
 const toolRouteMetaCache = Object.create(null);
 
@@ -93,6 +93,8 @@ function getToolRouteMeta(tool) {
     preloads,
     h1Tag: `<h1>${escName}</h1>`,
     pTag: `<p>${escTagline}</p>`,
+    switchAria: `aria-label="Switch tool. ${escName} is open."`,
+    switchName: `<span class="sw-name" id="toolSwitchName">${escName}</span>`,
     guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
       <section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
@@ -137,6 +139,31 @@ const TOPBAR_SHOWN = 'id="topbar" aria-label="ToolDrawer"';
 const INTRO_HIDDEN = 'class="intro" id="intro" hidden';
 const INTRO_SHOWN = 'class="intro" id="intro"';
 const ICON_PREFIX = '<link rel="icon"';
+const SWITCH_ARIA_DEFAULT = 'aria-label="Switch tool. Text to Speech is open."';
+const SWITCH_NAME_DEFAULT = '<span class="sw-name" id="toolSwitchName">Text to Speech</span>';
+
+function splitSwitchSlots(s3) {
+  const iAria = s3.indexOf(SWITCH_ARIA_DEFAULT);
+  const iName =
+    iAria !== -1
+      ? s3.indexOf(SWITCH_NAME_DEFAULT, iAria + SWITCH_ARIA_DEFAULT.length)
+      : s3.indexOf(SWITCH_NAME_DEFAULT);
+  if (iAria !== -1 && iName !== -1) {
+    return {
+      s3a: s3.slice(0, iAria),
+      s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length, iName),
+      s3c: s3.slice(iName + SWITCH_NAME_DEFAULT.length),
+      switchMode: 3,
+    };
+  }
+  if (iAria !== -1) {
+    return { s3a: s3.slice(0, iAria), s3b: s3.slice(iAria + SWITCH_ARIA_DEFAULT.length), s3c: "", switchMode: 1 };
+  }
+  if (iName !== -1) {
+    return { s3a: s3.slice(0, iName), s3b: s3.slice(iName + SWITCH_NAME_DEFAULT.length), s3c: "", switchMode: 2 };
+  }
+  return { s3a: s3, s3b: "", s3c: "", switchMode: 0 };
+}
 
 function compileAppTemplate(html) {
   const mHead = HEAD_RE.exec(html);
@@ -166,6 +193,7 @@ function compileAppTemplate(html) {
               INTRO_SHOWN +
               afterHead.slice(iIntro + INTRO_HIDDEN.length, iH1);
             const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
+            const s3Parts = splitSwitchSlots(afterHead.slice(iP + 7, iGuide));
             return {
               fast: true,
               s0: beforeHead,
@@ -173,7 +201,7 @@ function compileAppTemplate(html) {
               s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
               hasPreload: iPreload !== -1,
               s2: afterHead.slice(iH1 + 9, iP),
-              s3: afterHead.slice(iP + 7, iGuide),
+              ...s3Parts,
               s4: afterHead.slice(iGuide + 17),
               tails: Object.create(null),
               curr: null,
@@ -197,6 +225,7 @@ function compileAppTemplate(html) {
           if (fGuide !== -1) {
             const s1Full = staticAfterHead.slice(0, fH1);
             const iPreload = s1Full.indexOf("<!--TOOL_PRELOADS-->");
+            const s3Parts = splitSwitchSlots(staticAfterHead.slice(fP + 7, fGuide));
             return {
               fast: true,
               s0: beforeHead,
@@ -204,7 +233,7 @@ function compileAppTemplate(html) {
               s1b: iPreload !== -1 ? s1Full.slice(iPreload + 20) : "",
               hasPreload: iPreload !== -1,
               s2: staticAfterHead.slice(fH1 + 9, fP),
-              s3: staticAfterHead.slice(fP + 7, fGuide),
+              ...s3Parts,
               s4: staticAfterHead.slice(fGuide + 17),
               tails: Object.create(null),
               curr: null,
@@ -333,7 +362,15 @@ export function injectAppRouteMeta(html, pathname, origin) {
   if (tpl.fast) {
     let tail = tpl.tails[tool.id];
     if (tail === undefined) {
-      tail = tpl.s1a + (tpl.hasPreload ? meta.preloads : "") + tpl.s1b + meta.h1Tag + tpl.s2 + meta.pTag + tpl.s3 + meta.guideBlock + tpl.s4;
+      const mid =
+        tpl.switchMode === 3
+          ? tpl.s3a + meta.switchAria + tpl.s3b + meta.switchName + tpl.s3c
+          : tpl.switchMode === 1
+            ? tpl.s3a + meta.switchAria + tpl.s3b
+            : tpl.switchMode === 2
+              ? tpl.s3a + meta.switchName + tpl.s3b
+              : tpl.s3a;
+      tail = tpl.s1a + (tpl.hasPreload ? meta.preloads : "") + tpl.s1b + meta.h1Tag + tpl.s2 + meta.pTag + mid + meta.guideBlock + tpl.s4;
       tpl.tails[tool.id] = tail;
     }
     rendered = tpl.s0 + head + tail;
@@ -347,6 +384,8 @@ export function injectAppRouteMeta(html, pathname, origin) {
       .replace(INTRO_HIDDEN, INTRO_SHOWN)
       .replace("<h1></h1>", () => meta.h1Tag)
       .replace("<p></p>", () => meta.pTag)
+      .replace(SWITCH_ARIA_DEFAULT, () => meta.switchAria)
+      .replace(SWITCH_NAME_DEFAULT, () => meta.switchName)
       .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
   }
 

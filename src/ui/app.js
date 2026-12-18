@@ -23,6 +23,7 @@ import { browserLink } from "../tools/controls.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
+import { tryChunkReload, clearChunkReloadGuard, renderChunkRecovery } from "./chunk-recovery.js";
 
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
@@ -226,6 +227,29 @@ function hostNotice(message, error = false) {
   status.textContent = message;
 }
 
+function clearRecovery() {
+  appEl?.querySelectorAll?.(".td-boot-recovery").forEach((el) => el.remove());
+}
+
+function showToolLoadRecovery(tabId, { embedded = false, switching = false, onRetry } = {}) {
+  clearRecovery();
+  const def = toolById(tabId);
+  const toolLabel = tabId === "home" ? "ToolDrawer home" : def?.label || "";
+  const hasMounted = switching && state.mountedTools.size > 0;
+  const targetPath = !embedded && hasMounted && def?.path ? (directoryBuild ? "/claude" : "") + def.path : undefined;
+  renderChunkRecovery(panelsEl, {
+    toolLabel,
+    offline: navigator.onLine === false,
+    embedded,
+    canReload: /^https?:$/.test(location.protocol),
+    switching: hasMounted,
+    targetPath,
+    onRetry,
+    onDismiss: clearRecovery,
+    prepend: hasMounted,
+  });
+}
+
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
   const def = toolById(tabId);
@@ -237,10 +261,22 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
         state.pendingTab = null;
         setActiveTab(tabId, playSound, { updateUrl });
       }
-    }).catch(lazyFailed(tabId, "ui"));
+    }).catch((err) => {
+      if (state.pendingTab === target) state.pendingTab = null;
+      lazyFailed(tabId, "ui")(err);
+      showToolLoadRecovery(tabId, {
+        embedded: !state.standalone,
+        switching: state.mountedTools.size > 0,
+        onRetry: () => {
+          clearRecovery();
+          setActiveTab(tabId, playSound, { updateUrl });
+        },
+      });
+    });
     return;
   }
   state.pendingTab = null;
+  clearRecovery();
   const tool = ensureTool(tabId);
   if (!tool) return;
   const prevId = state.activeTab;
@@ -362,8 +398,12 @@ function ensureTool(id) {
           }
           else target.applyInput(payload);
         };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, lazyFailed(id, "panel"));
-        else finish();
+        if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
+          loadTool(id).then(finish, (err) => {
+            lazyFailed(id, "panel")(err);
+            showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+          });
+        } else finish();
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
@@ -373,8 +413,12 @@ function ensureTool(id) {
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
         };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice", "panel"));
-        else finish();
+        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) {
+          loadTool("voice").then(finish, (err) => {
+            lazyFailed("voice", "panel")(err);
+            showToolLoadRecovery("voice", { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+          });
+        } else finish();
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
@@ -783,7 +827,17 @@ function showLibrary() {
   if (!home) {
     const lib = getLibrary();
     if (!lib) {
-      loadLibrary().then(() => showLibrary()).catch(lazyFailed("home"));
+      loadLibrary().then(() => showLibrary()).catch((err) => {
+        lazyFailed("home")(err);
+        showToolLoadRecovery("home", {
+          embedded: !state.standalone,
+          switching: state.mountedTools.size > 0,
+          onRetry: () => {
+            clearRecovery();
+            showLibrary();
+          },
+        });
+      });
       return;
     }
     const panel = document.createElement("main");
@@ -796,6 +850,7 @@ function showLibrary() {
     id => state.mountedTools.get(id)?.modelReady);
     state.mountedTools.set("home", home);
   }
+  clearRecovery();
   voiceModes.hidden = true;
   state.activeTab = "home";
   opened("home","library");
@@ -1151,15 +1206,30 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
   const hinted = tabHint && toolById(tabHint);
   const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
+  state.activeTab = route.id;
+  syncSwitcher(route.id);
+  let loaded = true;
   try {
     await loadTool(route.id);
+    clearChunkReloadGuard({ embedded });
   } catch (err) {
+    loaded = false;
     reportError(loadStage(err, "network"), err, { tool: route.id });
-    throw err;
+    if (tryChunkReload(err, { embedded })) return;
   }
   setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
-  state.activeTab = route.id;
-  setActiveTab(route.id, false, { updateUrl: false });
+  if (loaded) {
+    setActiveTab(route.id, false, { updateUrl: false });
+  } else {
+    showToolLoadRecovery(route.id, {
+      embedded,
+      switching: false,
+      onRetry: () => {
+        clearRecovery();
+        setActiveTab(route.id, false, { updateUrl: false });
+      },
+    });
+  }
   window.addEventListener("pagehide", stopActiveTool);
   window.addEventListener("pageshow", event => {
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
@@ -1206,7 +1276,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   if (embedded) {
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
-    applyQueryPrefill(route);
+    if (loaded) applyQueryPrefill(route);
     setupStandalone(installAddDialog);
   }
 

@@ -17,10 +17,10 @@ export function loadIntentHelpers() {
     intentFor: a.intentFor,
     fallbackTools: a.fallbackTools,
     workflowIntent: b.workflowIntent,
-  }), failed));
+  }), err => { intentP = null; return failed(err); }));
 }
 export function getLibrary() { return libFn; }
 export function loadLibrary() {
   if (libFn) return Promise.resolve(libFn);
-  return (libP ??= import("./library.js").then(m => (libFn = m.library), failed));
+  return (libP ??= import("./library.js").then(m => (libFn = m.library), err => { libP = null; return failed(err); }));
 }
