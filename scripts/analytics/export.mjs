@@ -1,6 +1,6 @@
 // Generate a narrow HogQL projection. Exclude free-form properties and person data.
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
-import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
+import { outsideQa, QA_WINDOWS } from "./voice-dashboard.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";

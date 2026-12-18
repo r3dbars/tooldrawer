@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { health, diagnostics, ttfv, MODEL_FUNNEL, MCP_ARG_KEYS } from "../scripts/app-health.mjs";
-import { QA_WINDOWS, outsideQa } from "../scripts/voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa } from "../scripts/analytics/voice-dashboard.mjs";
 import { example, report } from "../scripts/agent-report.mjs";
 import { exportQuery } from "../scripts/analytics/export.mjs";
 import { DIAGNOSTIC_EVENTS } from "../scripts/analytics/diagnostic-events.mjs";

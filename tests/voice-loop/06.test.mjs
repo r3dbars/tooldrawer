@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyProbe } from "../../scripts/voice-probe.mjs";
+import { verifyProbe } from "../../scripts/voice/probe.mjs";
 
 // A manifest as sendProbe saves it: six disposable v4 ids and the live release.
 const RELEASE = "3f9c2a7e1b5d8046c2e9a1f7b3d5e8c0a4f6b2d9";
@@ -94,7 +94,7 @@ test("a correct PostHog export with a Sentry receipt from the previous release f
 });
 
 test("rereading the same audit uses a fixed time window and checks full Sentry connector results", async () => {
-  const {probeQuery} = await import("../../scripts/voice-probe.mjs");
+  const {probeQuery} = await import("../../scripts/voice/probe.mjs");
   const m = {...manifest, sent_at:Date.parse("2026-12-14T21:30:23Z")/1000};
   const a = probeQuery(m), b = probeQuery(m, 1);
   assert.notEqual(a,b);

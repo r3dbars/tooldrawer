@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { requiredTitles, verifySuite } from "../../scripts/voice-qa.mjs";
+import { requiredTitles, verifySuite } from "../../scripts/voice/qa.mjs";
 
 const clean = (extra = {}) => ({ expected: 0, unexpected: 0, flaky: 0, skipped: 0, ...extra });
 const once = () => ({ status: "expected", results: [{ status: "passed", retry: 0 }] });

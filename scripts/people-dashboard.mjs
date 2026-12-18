@@ -1,7 +1,7 @@
 // The top dashboard: what people do with ToolDrawer, in one place. Offline definitions.
 // scripts/posthog-publish.mjs saves the new tables and attaches the shared charts by name.
 import { pathToFileURL } from "node:url";
-import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa } from "./analytics/voice-dashboard.mjs";
 import { ADOPTION_SQL } from "./posthog-scope.mjs";
 
 export const dashboard = {

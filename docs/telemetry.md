@@ -780,7 +780,7 @@ claiming playback coverage. A playback start only confirms player activity.
 
 ## Reading the 30-day health tables
 
-The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/voice-health.mjs) exclude local releases, audit events and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
+The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/analytics/voice-health.mjs) exclude local releases, audit events and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
 
 * [Usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998) lists every live tool, the reported actions and gaps in the client sequence. Zero means no observation. A fresh random `view_id` and increasing `seq` belong to one consent period on one page. Count gaps across the whole view even when a host identifies itself late. Missing final batches and wholly silent views cannot be measured this way.
 * [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) separates protocol calls from panel reports. The server groups eligible requests in batches of up to 50. Notifications without IDs have no response to measure. A host can report its underlying provider. Only an explicit T3 name earns the T3 label. Opaque origins require a signed ticket.

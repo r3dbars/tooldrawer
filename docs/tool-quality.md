@@ -14,7 +14,7 @@ Run these from the repository root on `dev`. Use synthetic or public inputs only
 6. The tool has a row in the [sample and export checklist](sample-checks.md), and a person has reopened the exported file and checked its contents.
 7. The [human review](#human-review-for-each-tool) below passes.
 8. If the tool adds or changes a model, also meet [Models](#models).
-9. If the change touches Text to Speech, run `npm run qa:voice:loop` on a clean commit. It runs the check, quick, sweep and benchmark phases and the receipt gate ([voice-loop.mjs](../scripts/voice-loop.mjs)).
+9. If the change touches Text to Speech, run `npm run qa:voice:loop` on a clean commit. It runs the check, quick, sweep and benchmark phases and the receipt gate ([scripts/voice/loop.mjs](../scripts/voice/loop.mjs)).
 
 Only one Playwright run can use a port. The default is 8937 and the server is never reused. Give parallel runs their own port, for example `QA_PORT=8941 npm run qa -- ...`. Results then go to `dist/qa-8941/`.
 

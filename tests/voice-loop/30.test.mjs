@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reconcileSentry } from "../../scripts/analytics/sentry-receipts.mjs";
-import { verifyProbe } from "../../scripts/voice-probe.mjs";
+import { verifyProbe } from "../../scripts/voice/probe.mjs";
 import { forward, validEvent } from "../../src/worker/observability.js";
 
 // Synthetic ids and sinks only. Every id carries letters so a case change is visible.

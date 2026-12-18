@@ -3,9 +3,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { validEvent } from "../src/worker/observability.js";
-import { reconcileSentry } from "./analytics/sentry-receipts.mjs";
-import { connectorRows } from "./analytics/export.mjs";
+import { validEvent } from "../../src/worker/observability.js";
+import { reconcileSentry } from "../analytics/sentry-receipts.mjs";
+import { connectorRows } from "../analytics/export.mjs";
 
 const steps = [
   ["run_started","script"], ["run_finished","ready"], ["playback","blocked"],

@@ -1,18 +1,18 @@
 // Local preflight for saved Voice QA receipts. Reads the receipt files it is given and the
 // local Git HEAD and status, nothing else: no network, browser, build or Git writes.
-// A pass means one fresh quick, sweep and bench receipt from scripts/voice-qa.mjs for this
+// A pass means one fresh quick, sweep and bench receipt from scripts/voice/qa.mjs for this
 // exact clean commit. It is local browser evidence only. It never stands in for signed-in
 // ChatGPT, vendor delivery or a deployment, which need their own receipts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { requiredTitles } from "./voice-qa.mjs";
+import { requiredTitles } from "./qa.mjs";
 
 export const MODES = Object.freeze(["quick", "sweep", "bench"]);
 export const MAX_AGE_HOURS = 24;
 const SKEW_MS = 5 * 60_000;
 const RERUN = { quick: "npm run qa:voice -- --quick", sweep: "npm run qa:voice", bench: "npm run qa:voice -- --bench" };
-// voice-qa.mjs writes these as "unchecked": a local browser run cannot see them.
+// scripts/voice/qa.mjs writes these as "unchecked": a local browser run cannot see them.
 const UNCHECKED = ["signed_in_chatgpt", "posthog_delivery", "sentry_delivery"];
 const NOT_CHECKED = "Local browser evidence only. Not checked: signed-in ChatGPT, PostHog delivery, Sentry delivery, deployment.";
 // Shape of tests/qa/perf/voice-loop.spec.mjs as benchmarkSummary accepts it.
@@ -23,7 +23,7 @@ const RANKS = ["p50", "p90", "p95", "p99", "max"];
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const short = sha => String(sha).slice(0, 7);
-// voice-qa.mjs copies Playwright's startTime, an ISO 8601 string in UTC. Only that shape with an
+// scripts/voice/qa.mjs copies Playwright's startTime, an ISO 8601 string in UTC. Only that shape with an
 // explicit zone and a real calendar day is accepted: Date.parse reads a zone-less time in the
 // checker's own zone and rolls a day like 2026-02-29 into the next month.
 const ISO_START = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
@@ -45,7 +45,7 @@ function parseStarted(s) {
 const rankIndex = (rank, n) => (rank === "max" ? n : Math.ceil((Number(rank.slice(1)) * n) / 100));
 const listRanks = ks => (ks.length > 1 ? ks.slice(0, -1).join(", ") + " and " + ks.at(-1) : ks[0]);
 
-/** How many named passes voice-qa.mjs requires today, from the shared suite definition. */
+/** How many named passes scripts/voice/qa.mjs requires today, from the shared suite definition. */
 export function requiredPasses(mode) {
   if (!MODES.includes(mode)) throw Error("Unknown Voice QA mode: " + mode);
   return requiredTitles(mode).length;
@@ -101,7 +101,7 @@ export function checkReceipt(r, { head, now, maxAgeMs }) {
   if (!isObject(r)) return ["is not a voice-qa receipt object"];
   if (!MODES.includes(r.mode)) return [`mode is ${JSON.stringify(r.mode)}; expected quick, sweep or bench`];
   const out = [], rerun = "Rerun: " + RERUN[r.mode];
-  if (r.local !== true) out.push("is not marked local; voice-qa.mjs receipts always are");
+  if (r.local !== true) out.push("is not marked local; scripts/voice/qa.mjs receipts always are");
   if (typeof r.commit !== "string" || !/^[0-9a-f]{40}$/.test(r.commit)) out.push("has no full commit SHA. " + rerun);
   else if (r.commit !== head) out.push(`was made at ${short(r.commit)}, but HEAD is ${short(head)}. ${rerun}`);
   if (r.dirty !== false) out.push((r.dirty === true ? "was made with uncommitted changes. " : "has no clean-tree flag. ") + rerun);
@@ -112,7 +112,7 @@ export function checkReceipt(r, { head, now, maxAgeMs }) {
     out.push(`started ${((now - started) / 3_600_000).toFixed(1)} h ago, older than ${maxAgeMs / 3_600_000} h. ${rerun}`);
   const required = requiredPasses(r.mode);
   if (r.required !== required)
-    out.push(`covers ${r.required} required passes; voice-qa.mjs now requires ${required}. ${rerun}`);
+    out.push(`covers ${r.required} required passes; scripts/voice/qa.mjs now requires ${required}. ${rerun}`);
   if (!Number.isSafeInteger(r.passed) || r.passed < required)
     out.push(`records passed=${JSON.stringify(r.passed)}; needs a whole number of at least ${required}. ${rerun}`);
   for (const k of UNCHECKED) {
@@ -172,9 +172,9 @@ function readGit() {
   return { head: git("rev-parse", "HEAD"), cleanTree: !git("status", "--porcelain") };
 }
 
-const USAGE = `Usage: node scripts/voice-gate.mjs <receipt> <receipt> <receipt> [--max-age-hours N]
+const USAGE = `Usage: node scripts/voice/gate.mjs <receipt> <receipt> <receipt> [--max-age-hours N]
 
-Checks one quick, one sweep and one bench receipt from scripts/voice-qa.mjs against the
+Checks one quick, one sweep and one bench receipt from scripts/voice/qa.mjs against the
 current clean HEAD, today's required passes, freshness (default ${MAX_AGE_HOURS} h) and
 benchmark latency sanity. Exit 0 passes, 1 fails, 2 is a usage error.`;
 
