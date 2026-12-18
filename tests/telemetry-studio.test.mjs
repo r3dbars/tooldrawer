@@ -7,7 +7,7 @@ import { classifyError } from "../src/telemetry/vocab.js";
 import { control, diagnosticLog } from "../src/ui/metrics.js";
 import { editSession, parseCues } from "../src/tools/workflow-audio.js";
 
-const sources = ["../src/tools/studio.js", "../src/tools/workflow-audio.js"].map(
+const sources = ["../src/tools/studio.js", "../src/tools/workflow-audio.js", "../src/tools/sound.js"].map(
   (p) => readFileSync(new URL(p, import.meta.url), "utf8"),
 );
 
@@ -19,7 +19,9 @@ test("studio control labels are sorted, unique, valid and all registered", () =>
 });
 
 test("every studio label the drawers emit is listed, and every listed label is emitted", () => {
-  const used = new Set(sources.flatMap((s) => s.match(/"studio\.[a-z0-9_]+"/g) ?? []).map((s) => s.slice(1, -1)));
+  // A literal ending in "_" is the prefix of a composed label ("studio.save_" + ext).
+  const used = new Set(sources.flatMap((s) => s.match(/"studio\.[a-z0-9_]+"/g) ?? []).map((s) => s.slice(1, -1))
+    .filter((id) => !id.endsWith("_")));
   assert.deepEqual([...used].sort(), studio);
 });
 

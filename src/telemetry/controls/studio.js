@@ -2,8 +2,10 @@
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
 // The shared file drawer (src/tools/studio.js) and the audio workflows
 // (src/tools/workflow-audio.js: bleep, edit-audio, clip-proof, find-sound,
-// speaker-turns, translate-subtitles). Every event carries `tool`.
+// speaker-turns, translate-subtitles) and the narrator shared by Audiobook and
+// Listening Queue (src/tools/sound.js). Every event carries `tool`.
 export default [
+  "studio.book_edit",
   "studio.cancel",
   "studio.clip_end",
   "studio.clip_pick",
@@ -15,6 +17,7 @@ export default [
   "studio.mark_numbers",
   "studio.mark_phrase",
   "studio.mark_repeats",
+  "studio.narrator",
   "studio.paste_continue",
   "studio.paste_edit",
   "studio.pick",

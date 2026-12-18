@@ -834,6 +834,17 @@ export function narrate(ctx, text) {
     clearMedia(output);
   };
   area.oninput = voice.onchange = update;
+  // Telemetry: which narrator and how much the text changed, never the text.
+  // One event per pick and one per editing session (focus to change).
+  voice.addEventListener("change", () => {
+    try { control("studio.narrator", { tool: ctx.tool.id, voice_id: voice.value }); } catch {}
+  });
+  let before = area.value;
+  area.addEventListener("focus", () => (before = area.value));
+  area.addEventListener("change", () => {
+    try { control("studio.book_edit", { tool: ctx.tool.id, ...editShape(before, area.value) }); } catch {}
+    before = area.value;
+  });
   update();
   ctx.show(count, area, line(voice, generate), output);
 }

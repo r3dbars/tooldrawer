@@ -275,7 +275,7 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `transcribe` | [transcribe.js](../src/telemetry/controls/transcribe.js) | Speech to Text: edit save and cancel, handoffs to Voice, Redact and Sort notes |
 | `clean_audio` | [clean_audio.js](../src/telemetry/controls/clean_audio.js) | Empty on purpose. Clean Audio presses stay in `td_audio_control`. |
 | `player` | [player.js](../src/telemetry/controls/player.js) | Shared audio transport: play, pause, scrub drag, seek, key seek, speed |
-| `studio` | [studio.js](../src/telemetry/controls/studio.js) | File drawer shell (pick, sample, paste, cancel, retry, start over, replace) and audio workflows (word marks, clips, speaker turns, subtitle cues) |
+| `studio` | [studio.js](../src/telemetry/controls/studio.js) | File drawer shell (pick, sample, paste, cancel, retry, start over, replace), audio workflows (word marks, clips, speaker turns, subtitle cues) and the Audiobook and Listening Queue narrator and text edits |
 | `workflow` | [workflow.js](../src/telemetry/controls/workflow.js) | Shared workflow cards: move up, result edits, review gate |
 | `text_tools` | [text_tools.js](../src/telemetry/controls/text_tools.js) | Private Copy, Compare Estimates, Support Ticket, Listening Queue, Feedback, source search |
 | `table_tools` | [table_tools.js](../src/telemetry/controls/table_tools.js) | Clean Contacts and Missing Receipts |

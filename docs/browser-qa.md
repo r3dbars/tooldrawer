@@ -138,6 +138,12 @@ QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm ru
 
 Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](../README.md#audio-performance). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
 
+## Audio tools end to end
+
+`npm run qa -- e2e-audio.spec.mjs` runs Text to Speech, Audiobook, Clean Audio, Bleep, Edit Audio, Find Sound, Listening Queue and Takes on the website and in a simulated chat card. Each test checks the saved file, presses every control in that tool's catalog and passes each report batch through the real collector in memory. It checks basic reports by default, the first value, start and finish pairs, forced failures, the off switches, GPC and DNT, and that no typed text or filename leaves the page.
+
+To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDIT_LOG=<file outside the repo> npx playwright test --config=tests/qa/e2e-prod.config.mjs e2e-audio.spec.mjs`. Then look up the logged event IDs in PostHog by `uuid` with `properties.audit_release` set to the deployed commit. The collector limits each address to 60 batches a minute, so parallel probes from one machine can see 429s that the page retries once. Keep runs small.
+
 ## Review the evidence
 
 - `dist/qa/results.json` contains statuses, timings, failures and attachments. `npm run qa:report` opens the interactive local report. A new run replaces the previous default report. Set `QA_PORT=8940` to run on a different loopback port and preserve a separate `dist/qa-8940` report.
