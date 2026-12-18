@@ -629,6 +629,52 @@ test("@mcp @transcribe @keyboard Grok Bot arrow keys move the chat panel recordi
   await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
 });
 
+test("@mcp @transcribe @mic stopping a chat transcription keeps the recording for Transcribe again", async ({ page, request, context }) => {
+  await context.grantPermissions(["microphone"]);
+  const { panel, release: releaseSample } = await openHeldTranscribe(page, request, "ChatGPT");
+  releaseSample();
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route(/^https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, async route => {
+    await held;
+    await route.fallback().catch(() => {});
+  });
+  // The microphone take is the built-in speech sample.
+  await panel.evaluate(async () => {
+    const take = await (await fetch("https://tooldrawer.app/examples/jfk.wav")).blob();
+    window.MediaRecorder = class {
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => { this.ondataavailable({ data: take }); this.onstop(); });
+      }
+    };
+  });
+  const app = page.frameLocator("iframe");
+  const record = panel.locator("#tx-recBtn"), recovery = panel.locator("#tx-recovery");
+  const loading = () => expect(panel.locator("#tx-progLabel")).toHaveText(/Loading speech model|Preparing transcription/, { timeout: 30_000 });
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await record.click();
+  await loading();
+  // A tool switch in the panel stops the work but not the take.
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="voice"]').click();
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="transcribe"]').click();
+  await expect(recovery).toBeVisible();
+  await expect(recovery).toContainText("Recording kept in this tab");
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await loading();
+  await panel.locator("#tx-cancel").click();
+  await expect(recovery).toBeVisible();
+  release();
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(recovery).toBeHidden();
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
 test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
