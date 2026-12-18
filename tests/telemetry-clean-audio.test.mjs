@@ -8,14 +8,19 @@ import { registerHooks } from "node:module";
 import { validEvent } from "../src/worker/observability.js";
 
 // sound.js loads RNNoise from a CDN. Give every import a fresh mock module so
-// a failed download in one test does not stay cached for the next.
+// a failed download in one test does not stay cached for the next. Its pinned
+// hash check has its own tests, so import the mock directly here.
 let imports = 0;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.includes("rnnoise-wasm")) return { shortCircuit: true, url: "mock:rnnoise?" + ++imports };
+    if (specifier === "./verified-import.js") return { shortCircuit: true, url: "mock:verified-import" };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url === "mock:verified-import") {
+      return { shortCircuit: true, format: "module", source: "export const verifiedImport = (url) => import(url);" };
+    }
     if (url.startsWith("mock:rnnoise")) {
       if (globalThis.__failDownload) throw new TypeError("Failed to fetch");
       return {

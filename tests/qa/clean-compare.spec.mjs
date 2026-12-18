@@ -1,5 +1,6 @@
 import { previewDigest } from "./clean-preview.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
+import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 
 // Clean Audio is a comparison. Someone stops at a moment, switches between
 // Original and Cleaned to hear the same words both ways, then saves the
@@ -12,10 +13,7 @@ const RATE = 48000;
 const FRAME = 480;
 
 async function standInModel(page) {
-  await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@shiguredo\/rnnoise-wasm@[^/]+\/dist\/rnnoise\.js$/, route => route.fulfill({
-    contentType: "text/javascript",
-    headers: { "access-control-allow-origin": "*" },
-    body: `export const Rnnoise = { load: async () => ({
+  await standInRnnoise(page, `export const Rnnoise = { load: async () => ({
       frameSize: ${FRAME},
       createDenoiseState() {
         let held = new Float32Array(${FRAME}), delayed = held;
@@ -29,8 +27,7 @@ async function standInModel(page) {
           destroy() {},
         };
       },
-    }) };`,
-  }));
+    }) };`);
 }
 
 // Mono 16-bit speech stand-in: a pitch that steps up each second marks the

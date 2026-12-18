@@ -16,6 +16,7 @@ import { shortenPauses } from "./pauses.js";
 import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
+import { verifiedImport } from "./verified-import.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -171,7 +172,7 @@ async function loadNoiseModel() {
   try {
     timer.mark("start", { tool: CLEAN });
     timer.mark("fetch_start");
-    const { Rnnoise } = await import(url);
+    const { Rnnoise } = await verifiedImport(url, "e6958293a0118bf9860cb2753332f7562531cc987c914552c426cd7d7180a63e");
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await Rnnoise.load();
