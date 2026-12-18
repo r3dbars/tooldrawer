@@ -41,3 +41,10 @@ simple = { limit = 120, period = 60 }
 name = "EVENT_IP_LIMIT"
 namespace_id = "41207"
 simple = { limit = 300, period = 60 }
+
+# Caption lookups (/api/youtube/<id>) from one address. Each lookup costs
+# several upstream requests, so this budget is much smaller than the collector's.
+[[ratelimits]]
+name = "YOUTUBE_LIMIT"
+namespace_id = "41208"
+simple = { limit = 30, period = 60 }

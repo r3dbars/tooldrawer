@@ -201,7 +201,7 @@ test("youtubeResponse extracts INNERTUBE_API_KEY after decoys in large HTML and 
   const res = await youtubeResponse(id, fakeFetch);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
-  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
   assert.deepEqual(await res.json(), {
     title: "Large Page Test",
     language: "en-US",
