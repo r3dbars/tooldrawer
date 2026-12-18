@@ -401,6 +401,7 @@ export function createTranscribeTool({
 
   function cancelJob() {
     if (!job) return;
+    const { take } = job;
     job.abort();
     job = null;
     engine.cancel();
@@ -408,6 +409,8 @@ export function createTranscribeTool({
     setBusy(false);
     setProgress(null);
     sourceStatus();
+    // Cancelling the work keeps a finished recording until it is used or discarded.
+    keepTake(take);
   }
   cancelBtn.addEventListener("click", () => {
     if (job) cancelJob();
@@ -647,7 +650,7 @@ export function createTranscribeTool({
     let reported = false;
     const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
-    const current = job = new AbortController(), mine = helpers = [];
+    const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
     setBusy(true);
     showError("");
     resetActions();
