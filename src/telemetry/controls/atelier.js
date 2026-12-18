@@ -13,7 +13,6 @@ export default [
   "atelier.add_hero",
   "atelier.all_tools",
   "atelier.back_to_top",
-  "atelier.chapter_link",
   "atelier.chat_demo",
   "atelier.composer_edit",
   "atelier.composer_file",
