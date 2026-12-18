@@ -283,11 +283,12 @@ export function makeWorker(compact) {
 
 // Sandboxed hosts can block blob workers. Install the same verified download
 // path once per document, even when a cancelled job recreates the runtime.
+// Without Web Crypto delivery refuses model files (not_supported) instead of
+// letting the library fetch unpinned, unverified weights.
 let directTransfer;
 const directStats = {};
 
 export function directRuntime(compact) {
-  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8,
-    decodeKokoroCompact);
+  directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8, decodeKokoroCompact);
   return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats);
 }
