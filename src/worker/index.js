@@ -407,31 +407,46 @@ const FULL_UI_META_PREFIX = FULL_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call"
 const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
 const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
 
-const INITIALIZE_TAIL_BYTES = new Map(
-  ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
-    protocolVersion,
-    UTF8_ENCODER.encode(
-      ',"result":' +
-        JSON.stringify({
-          protocolVersion,
-          capabilities: {
-            tools: {},
-            resources: {},
-            extensions: {
-              "io.modelcontextprotocol/ui": {
-                mimeTypes: [RESOURCE_MIME_TYPE],
+// The focused edition lists no caption, read_aloud or voice panel, so its
+// instructions must not route there.
+const INSTRUCTIONS_BASE =
+  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}.";
+const MCP_INSTRUCTIONS = {
+  full:
+    INSTRUCTIONS_BASE +
+    " Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
+  focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
+};
+
+function initializeTails(instructions) {
+  return new Map(
+    ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
+      protocolVersion,
+      UTF8_ENCODER.encode(
+        ',"result":' +
+          JSON.stringify({
+            protocolVersion,
+            capabilities: {
+              tools: {},
+              resources: {},
+              extensions: {
+                "io.modelcontextprotocol/ui": {
+                  mimeTypes: [RESOURCE_MIME_TYPE],
+                },
               },
             },
-          },
-          serverInfo: SERVER_INFO,
-          instructions:
-            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}. Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
-        }) +
-        "}"
-    ),
-  ])
-);
+            serverInfo: SERVER_INFO,
+            instructions,
+          }) +
+          "}"
+      ),
+    ])
+  );
+}
+const INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.full);
+const DIRECTORY_INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.focused);
 const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get("2025-06-18");
+const DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES = DIRECTORY_INITIALIZE_TAIL_BYTES.get("2025-06-18");
 const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
 const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
 const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
@@ -1017,7 +1032,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
   switch (method) {
     case "initialize": {
       const pv = params?.protocolVersion;
-      const tailBytes = (pv && INITIALIZE_TAIL_BYTES.get(pv)) || DEFAULT_INITIALIZE_TAIL_BYTES;
+      const tails = focused ? DIRECTORY_INITIALIZE_TAIL_BYTES : INITIALIZE_TAIL_BYTES;
+      const tailBytes = (pv && tails.get(pv)) || (focused ? DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES : DEFAULT_INITIALIZE_TAIL_BYTES);
       return jsonRpcOkTail(id, tailBytes);
     }
 
