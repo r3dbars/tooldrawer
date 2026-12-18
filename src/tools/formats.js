@@ -1,7 +1,7 @@
 // Treat automatic masks as suggestions. The final document is rasterized.
 const email = /[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}/;
 const otherPrivateText =
-  /\+?\d?[ \t.-]?\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account)\s*[:#]\s*[^\n]+/gi;
+  /(?:\+?\d[ \t.-]?|\+)?\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account)\s*[:#]\s*[^\n]+/gi;
 const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi");
 
 // Without @, skip retrying the email pattern at every suffix of long OCR tokens.

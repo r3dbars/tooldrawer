@@ -35,3 +35,9 @@ test("a stray @ leaves non-emails intact and preserves the same wrapped phone ma
     assert.deepEqual(maskedLines(lines), lines.slice(1, 3));
   }
 });
+
+test("a phone mask keeps the space before it", () => {
+  assert.equal(mask("Call 415-555-0186 or (415) 555-0186, not 4155550186."),
+    "Call [redacted] or [redacted], not [redacted].");
+  assert.equal(mask("Call +1 312-555-0144 now"), "Call [redacted] now");
+});
