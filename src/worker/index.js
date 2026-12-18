@@ -28,6 +28,8 @@ import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
+import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
+import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -1218,7 +1220,7 @@ const HEALTH_TOTAL = CATALOG_LIST.length;
 const HEALTH_ROUTES = [
   ...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt",
   "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
-  "/health", "/mcp", "/mcp/claude", "/support",
+  "/health", "/mcp", "/mcp/claude", "/support", "/api/status",
 ];
 const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
   .map(agent => "User-agent: " + agent)
@@ -1521,6 +1523,46 @@ async function getHealthJsonBytes(origin, release) {
   return boundedSet(healthCache, key, bytes);
 }
 
+const STATUS_HEADERS = {
+  "content-type": "application/json",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  ...CORS_HEADER_OBJ,
+};
+const STATUS_MODELS = modelSummaries(MODEL_FILES);
+let statusManifestSha;
+const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), path: mirrorProbePath(MODEL_FILES) });
+
+// Live facts for agents: release, tool counts, pinned models and reporting
+// switches. `?check=mirror` adds one shared, cached HEAD to the model mirror,
+// rate limited per address like the collector.
+async function statusResponse(request, url, env, isHead) {
+  let mirror;
+  if (url.searchParams.get("check") === "mirror") {
+    const limiter = env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT;
+    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    if (limiter && !(await limiter.limit({ key: "status|" + ip })).success) {
+      return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: "rate_limited" } }),
+        { status: 429, headers: STATUS_HEADERS });
+    }
+    mirror = await statusMirror();
+  }
+  statusManifestSha ??= manifestSha(MODEL_FILES);
+  const body = buildStatus({
+    release: env?.RELEASE_SHA || "local",
+    appBuild: APP_BUILD,
+    version: SERVER_INFO.version,
+    editions: [{ path: "/mcp", tools: TOOLS.length }, { path: "/mcp/claude", tools: directoryTools.length }],
+    live: HEALTH_LIVE_IDS.length,
+    total: HEALTH_TOTAL,
+    models: STATUS_MODELS,
+    manifestSha: await statusManifestSha,
+    env,
+    mirror,
+  });
+  return new Response(isHead ? null : JSON.stringify(body), { status: body.ok ? 200 : 503, headers: STATUS_HEADERS });
+}
+
 const worker = {
   // Record a bounded category for an exception on a non-MCP route, then let it
   // propagate exactly as before. MCP failures are recorded by mcp-analytics.
@@ -1698,6 +1740,9 @@ async function route(request, env, ctx) {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
           return new Response(isHead ? null : payload, JSON_CORS_INIT);
         }
+
+        case "/api/status":
+          return statusResponse(request, url, env, isHead);
 
         case "/robots.txt":
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));

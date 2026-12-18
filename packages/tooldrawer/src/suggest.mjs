@@ -2,7 +2,7 @@
 // an unknown name still fails with invalid_input, and the hint names the command.
 import { LOCAL_TOOLS } from "./catalog.mjs";
 
-export const UTILITY_COMMANDS = Object.freeze(["mcp", "list", "schema", "cache", "help", "version"]);
+export const UTILITY_COMMANDS = Object.freeze(["mcp", "list", "schema", "cache", "doctor", "help", "version"]);
 
 // Names people bring from the website, hosted MCP tools and other apps.
 const COMMON_NAMES = Object.freeze({
@@ -33,6 +33,7 @@ const COMMON_NAMES = Object.freeze({
   mcp: ["server", "serve", "stdio", "mcp-server"],
   list: ["ls", "tools"],
   cache: ["models", "download", "prepare"],
+  doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest", "self-test"],
 });
 
 const ALIAS_TO_COMMAND = new Map(

@@ -180,6 +180,73 @@ async function downloadBufferImpl(
   }
 }
 
+async function lookupCached(file, preferCompact, searchDirs) {
+  for (const dir of searchDirs) {
+    const standardPath = join(dir, `${file.sha256}.bin`);
+    const standardBytes = await readVerifiedFile(standardPath, {
+      expectedBytes: file.bytes,
+      expectedSha256: file.sha256,
+    });
+    if (standardBytes) {
+      return {
+        bytes: standardBytes,
+        path: standardPath,
+        sha256: file.sha256,
+        cached: true,
+        source: "cache",
+      };
+    }
+
+    if (preferCompact && file.compact?.decoded) {
+      const compactPath = join(dir, `${file.compact.decoded}.bin`);
+      const compactBytes = await readVerifiedFile(compactPath, {
+        expectedSha256: file.compact.decoded,
+      });
+      if (compactBytes) {
+        return {
+          bytes: compactBytes,
+          path: compactPath,
+          sha256: file.compact.decoded,
+          cached: true,
+          source: "compact-cache",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+// Read-only check for `tooldrawer doctor`: is a verified copy of this file in
+// the cache or a fallback cache? Never downloads, copies or writes.
+export async function findCachedAsset(modelKey, fileName, { preferCompact = false } = {}) {
+  const file = manifest[modelKey]?.files?.[fileName];
+  if (!file) {
+    throw inputError(
+      `Unknown model asset: ${modelKey}/${fileName}`,
+      "Verify the model key and file path in the asset manifest.",
+      { modelKey, fileName },
+    );
+  }
+  const found = await lookupCached(file, preferCompact, getSearchDirs());
+  return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
+}
+
+// The same places ensureTesseractLangDir looks, read-only.
+export async function findCachedTesseract() {
+  const fileName = "eng.traineddata.gz";
+  const file = manifest.tesseract?.files?.[fileName];
+  if (!file) return null;
+  const expected = { expectedBytes: file.bytes, expectedSha256: file.sha256 };
+  const paths = [join(getCacheDir(), `tesseract-${file.sha256}`, fileName)];
+  for (const dir of getSearchDirs()) {
+    paths.push(join(dir, `${file.sha256}.bin`), join(dir, fileName), join(dir, `tesseract-${file.sha256}`, fileName));
+  }
+  for (const path of paths) {
+    if (await readVerifiedFile(path, expected)) return { path, sha256: file.sha256, source: "cache" };
+  }
+  return null;
+}
+
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
 async function fetchAssetImpl(
   modelKey,
@@ -199,40 +266,7 @@ async function fetchAssetImpl(
   const cacheDir = getCacheDir();
   const searchDirs = getSearchDirs();
 
-  const lookup = async () => {
-    for (const dir of searchDirs) {
-      const standardPath = join(dir, `${file.sha256}.bin`);
-      const standardBytes = await readVerifiedFile(standardPath, {
-        expectedBytes: file.bytes,
-        expectedSha256: file.sha256,
-      });
-      if (standardBytes) {
-        return {
-          bytes: standardBytes,
-          path: standardPath,
-          sha256: file.sha256,
-          cached: true,
-          source: "cache",
-        };
-      }
-
-      if (preferCompact && file.compact?.decoded) {
-        const compactPath = join(dir, `${file.compact.decoded}.bin`);
-        const compactBytes = await readVerifiedFile(compactPath, {
-          expectedSha256: file.compact.decoded,
-        });
-        if (compactBytes) {
-          return {
-            bytes: compactBytes,
-            path: compactPath,
-            sha256: file.compact.decoded,
-            cached: true,
-            source: "compact-cache",
-          };
-        }
-      }
-    }
-  };
+  const lookup = () => lookupCached(file, preferCompact, searchDirs);
   const cached = await lookup();
   if (cached) return cached;
 

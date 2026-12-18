@@ -219,6 +219,7 @@ function mainHelpText() {
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
+    "  doctor        Check Node, the cache, model files and the model host",
     "  help [cmd]    Show general help or help for a specific command",
     "",
     "Global Options:",
@@ -422,6 +423,23 @@ const COMMAND_HELP = {
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
+  ].join("\n"),
+
+  doctor: [
+    "Usage: tooldrawer doctor [--json] [--offline] [--site <url>]",
+    "",
+    "Check that this machine can run the local tools: Node version, OS and CPU,",
+    "a writable model cache, free disk, verified model files per tool, the model",
+    "host, and whether the site's /api/status pins the same models as this CLI.",
+    "Read-only: it never downloads models or reads your files.",
+    "",
+    "Options:",
+    "  --offline     Skip the model host and site checks",
+    "  --site <url>  Site to compare with (default: TOOLDRAWER_SITE or https://tooldrawer.app)",
+    "  --json        Emit the report as JSON only to stdout",
+    "",
+    "Exit codes: 0 ready (warnings allowed), 1 cache not writable, 3 model host",
+    "unreachable with models missing, 4 Node too old.",
   ].join("\n"),
 };
 
@@ -695,6 +713,40 @@ async function executeCli(argv, io) {
             ? `Did you mean \`tooldrawer cache prepare ${prepareTarget.cliName}\`?`
             : "Use `tooldrawer cache status`, `tooldrawer cache clear` or `tooldrawer cache prepare <tool>`.",
         );
+      }
+
+      case "doctor": {
+        const { values } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: false,
+          options: {
+            offline: { type: "boolean" },
+            site: { type: "string" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.doctor);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
+        const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
+        const report = await runDoctor({ ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        if (jsonMode) {
+          const failed = report.problems.find((p) => p.status === "fail");
+          const error = failed
+            ? { error: { code: failed.check === "node" ? "unsupported" : failed.check === "network" ? "network_error" : "error",
+                message: failed.message, hint: failed.hint, exitCode: report.exitCode } }
+            : {};
+          writeOut(JSON.stringify({ ...report, ...error }));
+        } else {
+          writeOut(formatDoctor(report));
+        }
+        return report.exitCode;
       }
 
       case "mcp": {
