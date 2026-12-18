@@ -13,11 +13,14 @@ export function watchPlayback(media, tool, report = mediaPlayback(tool), quiet =
   if (!media || watched.has(media)) return;
   watched.add(media);
   let source, heard = false, live = false, ended = false, asked = null, stall = null, from = null, last = 0, timer;
-  const shown = () => media.isConnected && !!media.getAttribute("src");
+  // An Audiobook chapter that plays before its WAV exists (chapter-stream.js)
+  // sets data-stream, and data-source keeps it one source when the WAV arrives.
+  const streaming = () => !!media.dataset?.stream;
+  const shown = () => media.isConnected && (!!media.getAttribute("src") || streaming());
   const send = (action, data) => {
     try {
       report(action, {
-        player: "media", position_s: seconds(media.currentTime),
+        player: streaming() ? "stream" : "media", position_s: seconds(media.currentTime),
         rate_pct: Math.min(200, Math.round(media.playbackRate * 100)), ...data,
       });
     } catch { /* Best effort. */ }
@@ -35,7 +38,7 @@ export function watchPlayback(media, tool, report = mediaPlayback(tool), quiet =
     try { fn(); } catch { /* Best effort. */ }
   });
   on("play", () => {
-    const src = media.getAttribute("src");
+    const src = media.dataset?.source ?? media.getAttribute("src");
     if (src !== source) {
       source = src;
       heard = false;

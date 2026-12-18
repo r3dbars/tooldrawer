@@ -136,6 +136,10 @@ test("@audiobook a chapter plays while it renders, on one clock, and saves the s
   expect(finished).toMatchObject({ action: "step_complete", gaps: 0, gap_ms: 0, gap_max_ms: 0 });
   const value = events.find(e => e.event === "ttfv" && e.tool === "audiobook");
   expect(value).toMatchObject({ ttfv_stage: "first_audio", run: finished.run });
+  // Playback reports name the stream and time Play to sound.
+  const started = events.find(e => e.event === "playback" && e.tool === "audiobook" && e.action === "started");
+  expect(started).toMatchObject({ player: "stream" });
+  expect(started.ms).toBeGreaterThanOrEqual(0);
   // Pause hands the chapter its WAV at the same place and speed.
   const media = deck.locator("audio");
   await deck.getByRole("button", { name: "Pause" }).click();
@@ -146,6 +150,10 @@ test("@audiobook a chapter plays while it renders, on one clock, and saves the s
   await deck.getByRole("button", { name: "Play" }).click();
   await expect.poll(() => media.evaluate((a, at) => !a.paused && a.currentTime > at + 0.1, at)).toBe(true);
   await deck.getByRole("button", { name: "Pause" }).click();
+  // After the handoff the same chapter resumes from its WAV.
+  await expect.poll(() => events.filter(e => e.event === "playback" && e.tool === "audiobook").map(e => e.action + ":" + e.player))
+    .toEqual(expect.arrayContaining(["started:stream", "speed:stream", "paused:stream", "resumed:media", "paused:media"]));
+  expect(events.filter(e => e.event === "playback" && e.tool === "audiobook" && e.action === "started")).toHaveLength(1);
   // The exports are exactly the rendered sentences with their pauses.
   for (const [i, sentences] of CHAPTERS.entries())
     expect((await download(page, saves.nth(i), new RegExp("chapter-" + (i + 1) + "\\.wav$"))).equals(chapterWav(sentences))).toBe(true);
@@ -196,6 +204,9 @@ test("@audiobook a stream that outruns rendering waits, resumes in place and rep
   expect(finished.gaps).toBeGreaterThan(0);
   expect(finished.gap_ms).toBeGreaterThan(0);
   expect(finished.gap_max_ms).toBeLessThanOrEqual(finished.gap_ms);
+  // The wait is also a stalled and recovered playback report.
+  const playback = events.filter(e => e.event === "playback" && e.tool === "audiobook").map(e => e.action + ":" + e.player);
+  expect(playback).toEqual(expect.arrayContaining(["started:stream", "stalled:stream", "recovered:stream"]));
   // No sentence was scheduled over another after the wait.
   const schedule = await page.evaluate(() => schedule.slice());
   for (let i = 1; i < schedule.length; i++)

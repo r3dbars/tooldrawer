@@ -7,7 +7,7 @@ import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 // of the listener, and each new sentence joins the same clock. Once the WAV
 // is ready and the chapter is not playing (paused, ended or never started),
 // the element gets the file and its native properties return.
-const OVERRIDES = ["paused", "currentTime", "duration", "playbackRate", "play", "pause"];
+const OVERRIDES = ["paused", "ended", "currentTime", "duration", "playbackRate", "play", "pause"];
 // Seconds per character before the first sentence of a chapter is measured.
 const PACE = 0.065;
 
@@ -29,8 +29,12 @@ export class ChapterStream {
     this.streamed = false;
     this.stallGaps = { gaps: 0, gap_ms: 0, gap_max_ms: 0 };
     this.queue = new SpeechQueue(() => this.drained());
+    // Playback reports (playback.js) call this a stream, one source throughout.
+    media.dataset.stream = "1";
+    media.dataset.source = "chapter";
     Object.defineProperties(media, {
       paused: { configurable: true, get: () => !this.wanted },
+      ended: { configurable: true, get: () => !this.wanted && this.file !== undefined && this.offset >= this.end - 0.01 },
       currentTime: { configurable: true, get: () => this.time, set: t => this.seek(t) },
       duration: { configurable: true, get: () => this.estimate() },
       playbackRate: { configurable: true, get: () => this.rate, set: r => this.setRate(r) },
@@ -95,6 +99,7 @@ export class ChapterStream {
     this.streamed = true;
     queue.offset = this.offset;
     queue.start(this.parts, this.rate);
+    this.fire("playing");
   }
   play() {
     if (this.released || this.wanted) return;
@@ -128,6 +133,7 @@ export class ChapterStream {
   }
   seek(t) {
     if (this.released || !Number.isFinite(t)) return;
+    this.fire("seeking");
     if (this.queue.playing) this.queue.pause();
     this.offset = Math.min(Math.max(0, t), this.end);
     // Waiting after a seek is the listener's choice, not a gap.
@@ -163,6 +169,7 @@ export class ChapterStream {
     // forecast allows. The silence until then is a gap.
     this.stalled = performance.now();
     this.stalls++;
+    this.fire("waiting");
     try { this.resume(); } catch {}
   }
   noteStall(ms) {
@@ -194,6 +201,7 @@ export class ChapterStream {
     try { this.queue.pause(); } catch {}
     this.parts = [];
     for (const key of OVERRIDES) delete this.media[key];
+    delete this.media.dataset.stream;
   }
 }
 

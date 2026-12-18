@@ -70,3 +70,21 @@ test("a new source starts over, and clearing a player reports no pause", () => {
   media.pause();
   assert.deepEqual(sent, ["started", "started"]);
 });
+
+test("a chapter that streams before its WAV reports as a stream and stays one source when the WAV arrives", () => {
+  const media = new Media(), sent = [];
+  media.src = null;
+  media.dataset = { stream: "1", source: "chapter" };
+  watchPlayback(media, "audiobook", (action, data) => sent.push({ action, ...data }), 20);
+  media.play();
+  media.tick(2.4);
+  media.fire("waiting");
+  media.fire("playing");
+  media.pause();
+  // The WAV replaces the stream at the same place.
+  delete media.dataset.stream;
+  media.src = "blob:chapter";
+  media.play();
+  assert.deepEqual(sent.map(e => e.action + ":" + e.player),
+    ["started:stream", "stalled:stream", "recovered:stream", "paused:stream", "resumed:media"]);
+});
