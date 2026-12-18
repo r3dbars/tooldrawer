@@ -609,6 +609,7 @@ async function enlarge(ctx, file, step) {
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
+    viewport.setAttribute("data-focus-result", "");
     const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");

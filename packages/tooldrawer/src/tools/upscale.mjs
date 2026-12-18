@@ -21,6 +21,21 @@ async function readImage(path) {
   return { rgb: data, width: info.width, height: info.height };
 }
 
+// Enlarge 3x with output pixel 3x+1 centered on input pixel x, like the
+// model's tiles and the browser canvas. sharp's resize lands half an output
+// pixel down and right, which blurs the blend and offsets color from detail.
+// Copy the edge outward first so the border does not fade into the background.
+export async function enlargeBase({ rgb, width, height }) {
+  const pad = 2, wide = width + 2 * pad, w = width * 3, h = height * 3;
+  const padded = await sharp(rgb, { raw: { width, height, channels: 4 } })
+    .extend({ top: pad, bottom: pad, left: pad, right: pad, extendWith: "copy" }).raw().toBuffer();
+  const big = await sharp(padded, { raw: { width: wide, height: height + 2 * pad, channels: 4 } })
+    .affine([[3, 0], [0, 3]], { interpolator: "bicubic", odx: 1, ody: 1 }).raw().toBuffer();
+  const base = Buffer.alloc(w * h * 4), stride = wide * 3 * 4;
+  for (let y = 0; y < h; y++) big.copy(base, y * w * 4, (y + 3 * pad) * stride + 3 * pad * 4, (y + 3 * pad) * stride + (3 * pad + w) * 4);
+  return base;
+}
+
 export async function upscale({
   inputPath, outputPath, width, detail = 50, offline = false, signal, onProgress,
 } = {}) {
@@ -48,8 +63,7 @@ export async function upscale({
     await session.release();
   }
   signal?.throwIfAborted();
-  const base = await sharp(source.rgb, { raw: { width: source.width, height: source.height, channels: 4 } })
-    .resize(w, h, { fit: "fill" }).raw().toBuffer();
+  const base = await enlargeBase(source);
   const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);
   // Match the panel's Detail slider. Preserve interpolated color and alpha.
   const strength = detail / 100;
