@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { formatDump, lineDiff, parseDump } from "./helpers.mjs";
+import { withBuildFiles } from "./build-output.mjs";
 
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
 const snapshotUrl = new URL("./fixtures/mcp-responses.json", import.meta.url);
@@ -19,7 +20,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const SESSION = /<uuid>\.\d+\.([^.]+)\.([^.]+)\.([^."]+)\.[A-Za-z0-9_-]{43}/g;
 
 async function transcript() {
-  const generated = await import(generatedUrl.href);
+  const generated = withBuildFiles(await import(generatedUrl.href));
   const { default: worker } = await import("../src/worker/index.js");
   const build = [
     [generated.UI_HTML, "<UI_HTML>"],

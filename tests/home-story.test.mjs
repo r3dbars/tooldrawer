@@ -4,8 +4,9 @@ import worker from "../src/worker/index.js";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { HOME_DESCRIPTION } from "../src/worker/site.js";
 import { siteTools } from "../src/worker/site-tools.js";
+import { publicAssets } from "./build-output.mjs";
 
-const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), {});
+const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), { ASSETS: publicAssets });
 
 test("the homepage describes itself in its lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();

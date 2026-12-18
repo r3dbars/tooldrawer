@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright";
-import { UI_HTML, CHUNKS, UI_HASH } from "../../src/worker/html.generated.js";
+import * as generated from "../../src/worker/html.generated.js";
+import { withBuildFiles } from "../../tests/build-output.mjs";
 import { inspectWav } from "../voice-wav.mjs";
 
+const { UI_HTML, CHUNKS, UI_HASH } = withBuildFiles(generated);
 const text = readFileSync(new URL("river.txt", import.meta.url), "utf8").trim();
 assert.equal(text.split(/\s+/).length, 1253);
 const useWebKit = process.argv.includes("--webkit");

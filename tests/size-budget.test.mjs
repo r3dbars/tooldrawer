@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { withBuildFiles } from "./build-output.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const generatedPath = path.join(root, "src/worker/html.generated.js");
@@ -14,11 +15,14 @@ const gzip = text => gzipSync(text).length;
 const kb = n => (n / 1024).toFixed(1) + " KB";
 
 test("generated bundle stays inside its size budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
-  const gen = await import("../src/worker/html.generated.js");
+  const gen = withBuildFiles(await import("../src/worker/html.generated.js"));
 
-  // Measured 3,428,768 bytes.
+  // The Worker parses this module on every cold start. Chunks and versioned
+  // scripts and styles are static files in public/, so only the chat
+  // resources and page templates stay inline. Measured 1,404,834 bytes
+  // (3,467,589 when everything was inline).
   const total = fs.statSync(generatedPath).size;
-  assert.ok(total < 3_950_000, `html.generated.js is ${kb(total)}, over the 3,950,000 byte budget`);
+  assert.ok(total < 1_620_000, `html.generated.js is ${kb(total)}, over the 1,620,000 byte budget`);
 
   // The home page script. Measured 55,964 bytes gzipped.
   const client = gzip(gen.CLIENT_JS);
@@ -33,8 +37,7 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   // The worker serves the story page scripts from this minified build, never
   // their public/in-chat source (wrangler.toml run_worker_first).
   // Measured 51,909 and 12,576 bytes gzipped.
-  const assets = gen.DESIGN?.assets;
-  assert.ok(assets, "html.generated.js should carry the DESIGN site assets");
+  const assets = gen.ASSETS;
   for (const [file, limit] of [["/in-chat/page.js", 60_000], ["/in-chat/add-to-ai.js", 14_500]]) {
     assert.ok(assets[file], `${file} should be in the generated site assets`);
     const { data } = assets[file];
