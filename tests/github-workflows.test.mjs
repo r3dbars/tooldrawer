@@ -51,6 +51,7 @@ test("dependabot watches both npm projects and the workflow actions", async () =
   const yml = await read("dependabot.yml");
   assert.match(yml, /package-ecosystem: npm\n\s+directory: "\/"\n/);
   assert.match(yml, /package-ecosystem: npm\n\s+directory: "\/packages\/tooldrawer"\n/);
+  assert.equal(yml.match(/target-branch: dev/g)?.length, 3, "update PRs target dev, not main");
   assert.match(yml, /package-ecosystem: github-actions/);
   assert.equal(yml.match(/interval: weekly/g)?.length, 3);
 });
