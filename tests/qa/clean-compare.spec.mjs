@@ -86,12 +86,15 @@ function studioOf(page) {
     a.currentSrc === a.src && a.readyState >= 2 && !a.seeking,
   )).toBe(true);
   const time = () => audio.evaluate(a => a.currentTime);
+  // Until Original is chosen, the preview is the cleaned WAV alone.
   const heard = (at, channel) => audio.evaluate(async (a, [at, rate, channel]) => {
     const view = new DataView(await (await fetch(a.currentSrc)).arrayBuffer());
-    const count = (view.byteLength - 44) / 4;
+    const stride = 2 * view.getUint16(22, true);
+    if (channel * 2 >= stride) throw Error("Channel " + channel + " is not in this preview");
+    const count = (view.byteLength - 44) / stride;
     const start = Math.min(Math.round(at * rate), count - rate / 50);
     const window = [];
-    for (let i = 0; i < rate / 50; i++) window.push(view.getInt16(44 + 4 * (start + i) + 2 * channel, true));
+    for (let i = 0; i < rate / 50; i++) window.push(view.getInt16(44 + stride * (start + i) + 2 * channel, true));
     return { src: a.currentSrc, paused: a.paused, window };
   }, [at, RATE, channel]);
   return { studio, get, audio, settled, time, heard };
@@ -134,6 +137,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   expect(cleaned.paused).toBe(true);
 
   // Paused: a click, the arrow keys and a quick double switch all keep the moment.
+  // The first Original builds the shared preview that every later switch keeps.
   await get("Original").click();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "false");
@@ -141,9 +145,11 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
   const original = await heard(moment, 1);
-  expect(original.src).toBe(cleaned.src);
+  const pair = original.src;
+  expect(pair).not.toBe(cleaned.src);
   expect(original.paused).toBe(true);
   sameMoment(cleaned.window, original.window);
+  sameMoment((await heard(moment, 0)).window, original.window);
 
   await page.keyboard.press("ArrowRight");
   await expect(get("Cleaned")).toBeFocused();
@@ -151,13 +157,13 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Save clean WAV")).toBeVisible();
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(pair);
   await page.keyboard.press("ArrowLeft");
   await expect(get("Original")).toBeFocused();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect(await audio.evaluate(a => a.currentSrc)).toBe(original.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(pair);
 
   await get("Cleaned").click();
   await get("Original").click();
@@ -165,7 +171,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true");
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(pair);
 
   // Playing: the switch continues from where the listener was, not from the start
   // and not ahead of the clock, and the samples there are the same moment.
@@ -181,7 +187,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
     expect(after).toBeGreaterThanOrEqual(before - 0.05);
     expect(after - before).toBeLessThan((Date.now() - start) / 1000 + 0.1);
     expect(await audio.evaluate(a => a.paused)).toBe(false);
-    expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
+    expect(await audio.evaluate(a => a.currentSrc)).toBe(pair);
     sameMoment((await heard(after, 0)).window, (await heard(after, 1)).window);
     await expect.poll(time).toBeGreaterThan(after + 0.1);
   }
@@ -294,6 +300,9 @@ test("@clean-audio rapid comparisons change the audible mix without interrupting
   const { studio, get, audio } = studioOf(page);
   const { buffer } = recording(12, 42);
   await studio.locator("input[type=file]").setInputFiles({ name: "rapid.wav", mimeType: "audio/wav", buffer });
+  // The first Original builds the mixer. Later switches only change its gains.
+  await get("Original").click();
+  await get("Cleaned").click();
   await get("Play").click();
   const level = () => page.evaluate(() => {
     const data = new Float32Array(window.previewMeter.fftSize);

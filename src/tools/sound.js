@@ -144,7 +144,9 @@ function comparison(ctx, player, clean, original) {
     audio?.close();
   }
 }
-export async function mono(file, rate) {
+// A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
+// holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
+export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer, data;
   try {
@@ -155,6 +157,8 @@ export async function mono(file, rate) {
     reportError(data ? "input_decode" : "input_read", error);
     throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
+  data = null;
+  if (buffer.length > rate * maxSeconds) throw Object.assign(new Error(tooLong), { code: "too_large" });
   try {
     return mixMono(buffer);
   } catch (error) {
@@ -264,9 +268,10 @@ async function denoise(ctx, pcm, model) {
   const clean = version(out, "clean"), original = version(pcm, "original");
   const player = el("audio"), display = line(clean.plot);
   player.playsInline = true;
-  const mix = comparison(ctx, player, out, pcm);
-  if (mix) original.src = mix.src;
-  player.src = clean.src = mix?.src ?? ctx.url(clean.file);
+  // The interleaved comparison doubles the preview's memory. Build it the first time
+  // someone asks for Original, so a listen-and-save run never holds it.
+  let mix, mixed = false;
+  player.src = clean.src = ctx.url(clean.file);
   let shortened, selected = clean;
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
@@ -295,9 +300,19 @@ async function denoise(ctx, pcm, model) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
+    const playing = selected.src;
+    if (next === original && !mixed) {
+      mixed = true;
+      mix = comparison(ctx, player, out, pcm);
+      if (mix) {
+        original.src = clean.src = mix.src;
+        // Safari needs resume inside the tap, before the asynchronous play event.
+        if (!player.paused) mix.resume();
+      }
+    }
     // Only the shortened edit has a different timeline. Native-only players
     // also need to change files, so preserve their last known position.
-    if (next.src !== selected.src) {
+    if (next.src !== playing) {
       const from = pending ?? { time: player.currentTime, playing: !player.paused };
       const time = selected === shortened || next === shortened ? 0 : from.time;
       player.src = next.src ??= ctx.url(next.file);
@@ -374,10 +389,13 @@ async function denoise(ctx, pcm, model) {
   firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
   ctx.show(compare, deck, keys, more);
 }
+// Cleaning keeps the original, the result and a comparison at 48 kHz in memory.
+// Same length limit as the audio edits in workflow-audio.js.
+export const CLEAN_MAX_SECONDS = 600;
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";
   const [pcm, model] = await Promise.all([
-    mono(file, clean ? 48000 : 16000),
+    clean ? mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean.") : mono(file, 16000),
     clean && (noiseModel ??= loadNoiseModel().catch(error => {
       noiseModel = null;
       throw error;
