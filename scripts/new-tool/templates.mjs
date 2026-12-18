@@ -60,6 +60,18 @@ test("@${o.id} runs the sample and saves the result", async ({ page }) => {
 `;
 }
 
+// The tool's quality metric slot: a reference fixture stub. tests/tool-quality.test.mjs fails
+// until the TOOL_METRICS entry has a bench task, this reference and a threshold (or info).
+export function referenceStub(o) {
+  return JSON.stringify({
+    tool: o.id,
+    todo: marker(o.id) + ": replace with small seeded references (text or JSON only, no audio, images or weights). " +
+      "See docs/model-benchmarks.md#tool-quality-metrics.",
+    seed: 1,
+    cases: [],
+  }, null, 2) + "\n";
+}
+
 // Small deterministic variation so two stub icons never render to the same bytes.
 function seed(id) {
   return createHash("sha256").update(id).digest()[0];

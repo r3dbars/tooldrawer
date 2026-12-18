@@ -194,8 +194,10 @@ Next steps
        UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
   5. Draw the icon in art/tools/${o.id}.svgfrag and public/art/flat/${o.id}.svg, then:
        node scripts/render-tool-icons.mjs ${o.id}
-  6. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
-  7. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
+  6. Give it a quality metric: scripts/bench/references/${o.id}.json, a bench task, then its
+     TOOL_METRICS entry in scripts/bench/tool-metrics.mjs (tests/tool-quality.test.mjs fails until then).
+  7. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
+  8. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
   Optional: directoryIds in src/edition.js, an intentFor rule in src/tools/intent.js,
   websiteApps in src/website.js, and the CLI (docs/agent-cli.md).
   Undo everything: node scripts/new-tool.mjs ${o.id} --remove`;

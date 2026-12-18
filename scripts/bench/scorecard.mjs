@@ -3,7 +3,18 @@ import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr"]);
+// Tool quality tasks: one short summary per case, "case value / case value".
+const pct = v => (100 * v).toFixed(1) + "%";
+const TOOL_TASKS = {
+  caption: ["Word p95 ms", s => (s.p95Ms == null ? "—" : Math.round(s.p95Ms)) + " (match " + pct(s.matchRate) + ")"],
+  spreadsheet: ["Cell F1", s => pct(s.f1) + " (exact rows " + pct(s.exactRowRate) + ")"],
+  "missing-receipts": ["Field F1", s => pct(s.f1)],
+  "blur-faces": ["Faces covered", s => s.covered + "/" + s.faces + " (IoU " + s.iou.toFixed(2) + ")"],
+  "translate-subtitles": ["chrF", s => s.chrf.toFixed(1)],
+  "transcribe-hard": ["WER", s => pct(s.rate)],
+  "cutout-hard": ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
+};
+const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;
 const HEADER = [
   "| Task | Adapter | Cold bytes | First ms | Repeat ms | RSS Δ MiB | Quality |",
@@ -65,6 +76,13 @@ export function quality(row) {
   const len = scores.length;
   for (let i = 0; i < len; i++) {
     if (!isRecord(scores[i])) throw Error(`Invalid score entry [${i}] in ${ctx}`);
+  }
+
+  if (Object.hasOwn(TOOL_TASKS, task)) {
+    const [label, format] = TOOL_TASKS[task];
+    return label + " " + scores.map(item => {
+      try { return String(item.name).replace(BAD_ID_RE, " ") + " " + format(item); } catch { throw Error(`Invalid scores in ${ctx}`); }
+    }).join(" / ");
   }
 
   if (task === "cleanup") {
