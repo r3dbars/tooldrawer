@@ -1,7 +1,7 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import { guides } from "../guides.js";
 import { examples } from "../examples.js";
-import { HOSTED_MCP_URL } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 
 const MAX_ORIGINS = 16;
@@ -12,6 +12,24 @@ const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
 const summary = "ToolDrawer runs free AI tools in your browser or a compatible chat panel. No ToolDrawer account or API key is required.";
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
+
+const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
+
+const LOCAL_CLI_SECTION = `## Run locally in coding agents & terminals
+
+Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once from ToolDrawer R2 and cache in \`~/.cache/tooldrawer\`.
+
+Start the local stdio MCP server:
+
+\`\`\`sh
+npx -y tooldrawer mcp
+\`\`\`
+
+Or run individual tools directly with structured \`--json\` output:
+
+\`\`\`sh
+${LOCAL_CLI_COMMANDS_BLOCK}
+\`\`\``;
 
 const AGENT_INDEX_HEAD = `# ToolDrawer
 
@@ -24,6 +42,8 @@ ${privacy}
 MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}
 
 ${instructions}
+
+${LOCAL_CLI_SECTION}
 
 ## Tools
 
@@ -120,6 +140,18 @@ function renderToolMarkdown(tool, site, level) {
     if (i > 0) related += "\n";
     related += `- [${guides[key].linkText}](${site}/${key}.md)`;
   }
+  const localCli = LOCAL_CLI_EXAMPLES[id];
+  const localSection = localCli
+    ? `\n${level}# Run locally from a terminal or coding agent\n\n${
+        id === "youtube"
+          ? "Run directly from a terminal with zero API keys, or connect via local stdio MCP (`npx -y tooldrawer mcp`):"
+          : "Run directly on local files with zero API keys or uploads (model weights cache in `~/.cache/tooldrawer`), or connect via local stdio MCP (`npx -y tooldrawer mcp`):"
+      }\n\n\`\`\`sh\n${localCli}\n\`\`\`${
+        id === "youtube"
+          ? `\n\nYou can also fetch public captions directly as JSON via \`GET ${site}/api/youtube/<video_id>\` (returns \`{ title, language, automatic, cues }\`).`
+          : ""
+      }\n`
+    : "";
   return `${level} ${name} | ${g.linkText}
 
 ${g.description}
@@ -143,7 +175,7 @@ ${g.answer}
 ${level}# Use in chat
 
 ${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
-
+${localSection}
 ${level}# Related tools
 
 ${related}
@@ -191,6 +223,8 @@ function getFullReferenceEntry(site) {
   const text = `${FULL_REF_HEAD}${site}/tools.json).
 
 [Connection guide](${site}/docs) · [Privacy](${site}/privacy)
+
+${LOCAL_CLI_SECTION}
 
 ${body}`;
   return cachePut(fullReferenceCache, site, { text, bytes: null });

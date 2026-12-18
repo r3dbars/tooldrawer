@@ -9,7 +9,7 @@ import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
-import { HOSTED_MCP_URL } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
@@ -462,6 +462,13 @@ function howToOpen(tool) {
     : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
 }
 
+const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
+
+function localCliFor(toolId, focused = false) {
+  if (focused && !DIRECTORY_ID_SET.has(toolId)) return undefined;
+  return LOCAL_CLI_EXAMPLES[toolId];
+}
+
 function getSummaryMap(origin, focused) {
   const key = focused ? origin + "\0f" : origin;
   let byId = toolSummaryCache.get(key);
@@ -469,6 +476,7 @@ function getSummaryMap(origin, focused) {
   byId = new Map();
   for (let i = 0; i < LIVE_TOOLS.length; i++) {
     const tool = LIVE_TOOLS[i];
+    const localCli = localCliFor(tool.id, focused);
     byId.set(tool.id, {
       id: tool.id,
       mcpToolName: tool.mcpToolName,
@@ -479,6 +487,7 @@ function getSummaryMap(origin, focused) {
       tagline: tool.tagline,
       webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
       howToOpen: howToOpen(tool),
+      ...(localCli ? { localCli } : {}),
     });
   }
   return boundedSet(toolSummaryCache, key, byId, MAX_ORIGINS * 2);
@@ -487,6 +496,7 @@ function getSummaryMap(origin, focused) {
 function summarizeLiveTool(tool, origin, focused = false) {
   const cached = getSummaryMap(origin, focused).get(tool.id);
   if (cached !== undefined) return cached;
+  const localCli = localCliFor(tool.id, focused);
   return {
     id: tool.id,
     mcpToolName: tool.mcpToolName,
@@ -497,6 +507,7 @@ function summarizeLiveTool(tool, origin, focused = false) {
     tagline: tool.tagline,
     webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
     howToOpen: howToOpen(tool),
+    ...(localCli ? { localCli } : {}),
   };
 }
 
@@ -528,26 +539,33 @@ function getDefaultLaunchEntry(origin, focused, tool) {
       note: "Choose a task in ToolDrawer. If you cannot confirm the panel is visible, share webUrl as a clickable link to the tool library. Only say the panel opened if you can see it. Files selected in ToolDrawer stay on this device. No files were accessed.",
     };
   } else if (tool.id === "voice") {
+    const localCli = localCliFor("voice", focused);
     payload = {
       tab: "voice",
       text: "",
       voice: DEFAULT_VOICE,
       webUrl: focused ? origin + "/claude/voice" : origin + "/voice",
-      note: "This opens the Text to Speech player. No audio has been generated yet. Paste a script in Edit or choose a sample and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.",
+      ...(localCli ? { localCli } : {}),
+      note: "This opens the Text to Speech player. No audio has been generated yet. Paste a script in Edit or choose a sample and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl." + (localCli ? LOCAL_CLI_NOTE : ""),
     };
   } else if (tool.id === "transcribe") {
+    const localCli = localCliFor("transcribe", focused);
     payload = {
       tab: "transcribe",
       hint: "",
       webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
-      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+      ...(localCli ? { localCli } : {}),
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
     };
   } else {
+    const localCli = localCliFor(tool.id, focused);
+    const baseNote = TOOL_STATIC_NOTE.get(tool.id) ??
+      `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`;
     payload = {
       tab: tool.id,
       webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
-      note: TOOL_STATIC_NOTE.get(tool.id) ??
-        `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`,
+      ...(localCli ? { localCli } : {}),
+      note: localCli ? baseNote + LOCAL_CLI_NOTE : baseNote,
     };
   }
   const resultObj = {
@@ -570,36 +588,44 @@ function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolv
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
     const webUrl = buildVoiceWebUrl(origin, text, voice);
     const hasText = text.trim().length > 0;
+    const localCli = localCliFor("voice", focused);
     return {
       tab: "voice",
       text,
       voice,
       webUrl: focused ? origin + "/claude/voice" : webUrl,
-      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}`,
+      ...(localCli ? { localCli } : {}),
+      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}${localCli ? LOCAL_CLI_NOTE : ""}`,
     };
   }
 
   if (tool.id === "transcribe") {
     const ytId = resolvedYtId !== undefined ? resolvedYtId : youtubeId(args.youtube_url);
     if (ytId) {
+      const localCli = localCliFor("youtube", focused);
       return {
         tab: "youtube",
         youtube_url: videoUrl(ytId),
         webUrl: (focused ? origin + "/claude/youtube#youtube=" : origin + "/youtube#youtube=") + ytId,
-        note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet.",
+        ...(localCli ? { localCli } : {}),
+        note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet." + (localCli ? LOCAL_CLI_NOTE : ""),
       };
     }
+    const localCli = localCliFor("transcribe", focused);
     return {
       tab: "transcribe",
       hint: typeof args.hint === "string" ? args.hint : "",
       webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
-      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+      ...(localCli ? { localCli } : {}),
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click." + (localCli ? LOCAL_CLI_NOTE : ""),
     };
   }
 
+  const localCli = localCliFor(tool.id, focused);
   const payload = {
     tab: tool.id,
     webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+    ...(localCli ? { localCli } : {}),
   };
   if (TEXT_CAPABLE_TOOL_IDS.has(tool.id) && typeof args.text === "string" && args.text) {
     payload.text = args.text;
@@ -607,12 +633,13 @@ function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolv
       const next =
         "In the panel, review the prefilled text and select " +
         (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.");
-      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.`;
+      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
       return payload;
     }
   }
-  payload.note = TOOL_STATIC_NOTE.get(tool.id) ??
+  const baseNote = TOOL_STATIC_NOTE.get(tool.id) ??
     `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`;
+  payload.note = localCli ? baseNote + LOCAL_CLI_NOTE : baseNote;
   return payload;
 }
 
@@ -1296,19 +1323,27 @@ function toolDirectory(origin) {
   return {
     name: BRAND.name,
     mcpUrl: HOSTED_MCP_URL,
+    localCli: {
+      package: "tooldrawer",
+      mcpCommand: "npx -y tooldrawer mcp",
+    },
     docs: origin + "/docs",
-    usage: "Call mcpToolName with inputSchema arguments, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
-    tools: LIVE_TOOLS.map(tool => ({
-      ...summarizeLiveTool(tool, origin),
-      description: guides[tool.id].description,
-      input: guides[tool.id].input,
-      output: guides[tool.id].output,
-      limitation: guides[tool.id].limit,
-      example: examples[tool.id],
-      guideUrl: origin + tool.path + ".md",
-      examplePrompt: tool.examplePrompt,
-      inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
-    })),
+    usage: "Call mcpToolName with inputSchema arguments, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    tools: LIVE_TOOLS.map(tool => {
+      const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
+      return {
+        ...summarizeLiveTool(tool, origin),
+        ...(cliCommand ? { cliCommand } : {}),
+        description: guides[tool.id].description,
+        input: guides[tool.id].input,
+        output: guides[tool.id].output,
+        limitation: guides[tool.id].limit,
+        example: examples[tool.id],
+        guideUrl: origin + tool.path + ".md",
+        examplePrompt: tool.examplePrompt,
+        inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
+      };
+    }),
   };
 }
 

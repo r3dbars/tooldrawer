@@ -14,5 +14,21 @@
       "type": "streamable-http",
       "url": "https://tooldrawer.app/mcp"
     }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "tooldrawer",
+      "version": "0.4.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
   ]
 }

@@ -16,6 +16,23 @@ export const CLI_COMMANDS = [
   { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add --transport http tooldrawer " + HOSTED_MCP_URL },
 ];
 
+export const LOCAL_CLI_COMMANDS = [
+  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "cli", name: "Direct CLI", cmd: "npx -y tooldrawer <tool> --json" },
+];
+
+export const LOCAL_CLI_EXAMPLES = Object.freeze({
+  voice: 'npx -y tooldrawer speak "Your script here" -o voiceover.wav --json',
+  transcribe: "npx -y tooldrawer transcribe ./recording.wav --format srt --json",
+  cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
+  "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
+  extract: "npx -y tooldrawer ocr ./screenshot.png --json",
+  redact: "npx -y tooldrawer redact ./screenshot.png -o redacted.png --json",
+  youtube: 'npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json',
+});
+
 export const SETUP = {
   claude: {
     steps: "Choose Continue → No sign-in → Add. Turn on ToolDrawer in chat. If the form doesn’t open, go to Customize → Connectors → Add custom connector. Enter ToolDrawer and the URL above.",

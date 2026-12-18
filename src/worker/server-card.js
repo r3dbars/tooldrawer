@@ -1,8 +1,8 @@
 import registry from "../../server.json" with { type: "json" };
 
 // Experimental discovery: https://github.com/modelcontextprotocol/ext-server-card/blob/main/docs/discovery.md
-// Advertise only the hosted transport. Clients list tools and resources after connecting.
-const { name, title, description, version, repository, websiteUrl, remotes } = registry;
+// Advertise the hosted transport alongside the local npm stdio package. Clients list tools and resources after connecting.
+const { name, title, description, version, repository, websiteUrl, remotes, packages } = registry;
 const { type, url } = remotes.find((remote) => remote.type === "streamable-http");
 
 export const serverCard = {
@@ -14,6 +14,7 @@ export const serverCard = {
   repository,
   websiteUrl,
   remotes: [{ type, url }],
+  ...(Array.isArray(packages) && packages.length ? { packages } : {}),
 };
 
 export const aiCatalog = {

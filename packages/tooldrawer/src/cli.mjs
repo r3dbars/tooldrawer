@@ -1,0 +1,1140 @@
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
+import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
+import { formatBytes, stderrLog } from "./core/io.mjs";
+import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+
+const VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.4.1";
+  } catch {
+    return "0.4.1";
+  }
+})();
+
+const COMMAND_ALIASES = new Map([
+  ["clean_audio", "clean-audio"],
+  ["youtube_transcript", "youtube"],
+]);
+
+const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
+
+function hasFlagBeforeDoubleDash(argv, flag) {
+  for (const arg of argv) {
+    if (arg === "--") break;
+    if (arg === flag) return true;
+  }
+  return false;
+}
+
+function sanitizeJson(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return value;
+  }
+  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeJson(item)).filter((item) => item !== undefined);
+  }
+  if (typeof value === "object") {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      const cleaned = sanitizeJson(val);
+      if (cleaned !== undefined) out[key] = cleaned;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function parseFiniteNumber(raw, flagName, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  if (raw === undefined) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) {
+    throw inputError(`${flagName} requires a numeric value.`);
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    throw inputError(`${flagName} must be a valid number (received "${raw}").`);
+  }
+  if (integer && !Number.isInteger(num)) {
+    throw inputError(`${flagName} must be an integer (received "${raw}").`);
+  }
+  if (num < min || num > max) {
+    const range =
+      Number.isFinite(min) && Number.isFinite(max)
+        ? `between ${min} and ${max}`
+        : Number.isFinite(min)
+          ? `>= ${min}`
+          : `<= ${max}`;
+    throw inputError(`${flagName} must be ${range} (received ${num}).`);
+  }
+  return num;
+}
+
+function normalizeFormat(raw, flagName = "--format") {
+  if (raw === undefined) return undefined;
+  const val = String(raw).trim().toLowerCase();
+  const mapped = val === "txt" ? "text" : val;
+  if (!VALID_FORMATS.has(mapped)) {
+    throw inputError(
+      `Unsupported ${flagName} "${raw}".`,
+      "Choose one of: json, text, srt, vtt.",
+    );
+  }
+  return mapped;
+}
+
+function inferFormatFromPath(filePath) {
+  if (typeof filePath !== "string") return undefined;
+  const lower = filePath.trim().toLowerCase();
+  if (lower.endsWith(".srt")) return "srt";
+  if (lower.endsWith(".vtt")) return "vtt";
+  if (lower.endsWith(".json")) return "json";
+  if (lower.endsWith(".txt")) return "text";
+  return undefined;
+}
+
+function parseTerms(rawList) {
+  if (!rawList || rawList.length === 0) return undefined;
+  const terms = [];
+  for (const entry of rawList) {
+    for (const part of String(entry).split(",")) {
+      const cleaned = part.trim();
+      if (cleaned) terms.push(cleaned);
+    }
+  }
+  return terms.length > 0 ? terms : undefined;
+}
+
+async function readStreamText(stream) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function createProgressLogger(logErr, quiet) {
+  if (quiet) return undefined;
+  let lastStage = null;
+  let lastStepBucket = -1;
+  const downloadBuckets = new Map();
+
+  return (event) => {
+    if (!event) return;
+    if (typeof event === "string") {
+      logErr(event);
+      return;
+    }
+
+    if (typeof event.modelKey === "string" && typeof event.fileName === "string") {
+      const loaded = Number(event.loaded ?? 0);
+      const total = Number(event.total ?? 0);
+      const key = `${event.modelKey}/${event.fileName}`;
+      const pct = total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
+      const bucket = pct === 100 ? 4 : Math.floor(pct / 25);
+      if (downloadBuckets.get(key) === bucket && pct < 100) return;
+      downloadBuckets.set(key, bucket);
+      const sizeText =
+        total > 0 ? `${formatBytes(loaded)} / ${formatBytes(total)} (${pct}%)` : formatBytes(loaded);
+      logErr(`[download] ${key}: ${sizeText}`);
+      return;
+    }
+
+    const stage = event.stage ?? "progress";
+    const message = event.message ?? stage;
+    const progress = typeof event.progress === "number" && Number.isFinite(event.progress)
+      ? Math.max(0, Math.min(1, event.progress))
+      : null;
+
+    if (progress === null) {
+      if (stage !== lastStage) {
+        lastStage = stage;
+        logErr(`[${stage}] ${message}`);
+      }
+      return;
+    }
+
+    const pct = Math.round(progress * 100);
+    const bucket = pct === 100 ? 5 : Math.floor(pct / 20);
+    if (stage === lastStage && bucket === lastStepBucket) return;
+    lastStage = stage;
+    lastStepBucket = bucket;
+    logErr(`[${stage}] ${message} (${pct}%)`);
+  };
+}
+
+function mainHelpText() {
+  const rows = LOCAL_TOOLS.map(
+    (t) => `  ${t.cliName.padEnd(13)} ${t.summary}`,
+  ).join("\n");
+
+  return [
+    `tooldrawer v${VERSION} — local AI CLI and stdio MCP server (zero uploads, zero API keys)`,
+    "",
+    "Usage:",
+    "  tooldrawer <command> [arguments] [options]",
+    "",
+    "AI Tools:",
+    rows,
+    "",
+    "Utility & Agent Commands:",
+    "  mcp           Start the local stdio MCP server (7 tools)",
+    "  list          List all local tools, models, sizes, and example commands",
+    "  schema [tool] Print JSON Schema input/output contracts for coding agents",
+    "  cache         Inspect or clear ~/.cache/tooldrawer (status | clear)",
+    "  help [cmd]    Show general help or help for a specific command",
+    "",
+    "Global Options:",
+    "  --json        Emit strict JSON only to stdout ({ ok: true, ... } or { ok: false, error })",
+    "  -q, --quiet   Suppress progress notes on stderr",
+    "  -h, --help    Show help",
+    "  -V, --version Print version",
+    "",
+    "Examples:",
+    '  tooldrawer speak "Build passed." -v "warm female" -o done.wav --json',
+    "  tooldrawer transcribe meeting.wav --format srt -o meeting.srt --json",
+    "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
+    "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
+    "  tooldrawer ocr scan.png --json",
+    '  tooldrawer redact invoice.png --terms "Acme Corp" -o safe.png --json',
+    "  tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format text --json",
+    "  tooldrawer mcp",
+  ].join("\n");
+}
+
+const COMMAND_HELP = {
+  speak: [
+    "Usage: tooldrawer speak [text] [options]",
+    "",
+    "Synthesize English speech locally with Kokoro-82M into a 24 kHz mono WAV.",
+    "Reads stdin automatically when no text argument or --text-file is provided.",
+    "",
+    "Options:",
+    "  --text-file <path>   Read English script from a UTF-8 text file",
+    "  -v, --voice <name>   Voice ID, name, or description (default: af_heart / Heart)",
+    "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
+    "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
+    "  -o, --out <path>     Output WAV path",
+    "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  transcribe: [
+    "Usage: tooldrawer transcribe <file> [options]",
+    "",
+    "Transcribe English audio locally with Moonshine-Tiny ONNX.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Write transcript to a file instead of printing raw text",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --chunk-sec <num>    Chunk window in seconds (5–60, default: 25)",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  cutout: [
+    "Usage: tooldrawer cutout <file> [options]",
+    "",
+    "Remove photo backgrounds locally with OR-MBG ONNX and export a PNG.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output PNG path",
+    "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
+    "  --trim               Trim transparent padding around the subject",
+    "  --square <px>        Center cutout on a square canvas of <px> x <px>",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  "clean-audio": [
+    "Usage: tooldrawer clean-audio <file> [options]",
+    "",
+    "Denoise voice recordings locally with bundled RNNoise WASM and export a 48 kHz WAV.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output WAV path",
+    "  --shorten-pauses     Shorten long silent intervals between words",
+    "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
+    "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  ocr: [
+    "Usage: tooldrawer ocr <file> [options]",
+    "",
+    "Extract printed English text and bounding boxes from a local image or PDF.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Write extracted text/JSON to a file",
+    "  --offline            Fail instead of downloading missing Tesseract data",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  redact: [
+    "Usage: tooldrawer redact [file] [options]",
+    "",
+    "Detect and mask PII (emails, phones, SSNs, card numbers, labeled fields) and custom terms.",
+    "For images/PDFs, exports a flattened copy with solid mask boxes (no hidden text layer).",
+    "Reads stdin as plain text when no file or --text is provided.",
+    "",
+    "Options:",
+    "  --text <str>         Raw text string to redact locally",
+    "  -o, --out <path>     Output path (flattened PNG/PDF or redacted text file)",
+    "  --terms <a,b>        Comma-separated custom terms to mask (repeatable)",
+    "  --color <#hex>       Solid mask box hex color (default: #000000)",
+    "  --pad <px>           Padding pixels around redacted boxes (default: 4)",
+    "  --offline            Fail instead of downloading missing Tesseract data",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  youtube: [
+    "Usage: tooldrawer youtube [url-or-id] [options]",
+    "",
+    "Fetch public captions for a YouTube URL/video ID, or parse pasted transcripts offline.",
+    "",
+    "Options:",
+    "  --paste <str>        Pasted YouTube transcript text (offline)",
+    "  --paste-file <path>  Local file containing pasted transcript text (offline)",
+    "  -o, --out <path>     Write transcript to a file",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --no-timestamps      Omit timestamps in text format",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  mcp: [
+    "Usage: tooldrawer mcp",
+    "",
+    "Start ToolDrawer's stdio MCP server exposing 7 local tools:",
+    "  speak, transcribe, cutout, clean_audio, ocr, redact, youtube_transcript",
+  ].join("\n"),
+
+  list: [
+    "Usage: tooldrawer list [--json]",
+    "",
+    "List all 7 local commands/MCP tools with model, size, and example invocation.",
+  ].join("\n"),
+
+  schema: [
+    "Usage: tooldrawer schema [tool]",
+    "",
+    "Print JSON Schema contracts for one tool or all tools to stdout.",
+    "Accepts CLI names or MCP names (e.g. clean-audio or clean_audio).",
+  ].join("\n"),
+
+  cache: [
+    "Usage: tooldrawer cache [status|clear] [--json]",
+    "",
+    "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
+    "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
+  ].join("\n"),
+};
+
+function formatHumanList() {
+  const lines = [`ToolDrawer local tools (v${VERSION})`, ""];
+  for (const tool of LOCAL_TOOLS) {
+    lines.push(`${tool.cliName}  (MCP: ${tool.mcpName}) — ${tool.title}`);
+    lines.push(`  Model:   ${tool.model} (${tool.approxSize})`);
+    lines.push(`  Summary: ${tool.summary}`);
+    lines.push(`  Example: ${tool.exampleCli}`);
+    lines.push("");
+  }
+  return lines.join("\n").trimEnd();
+}
+
+export async function runCli(argv = process.argv.slice(2), io = {}) {
+  const stdin = io.stdin ?? process.stdin;
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const signal = io.signal;
+
+  const writeOut = (text) => {
+    const str = String(text ?? "");
+    stdout.write(str.endsWith("\n") ? str : `${str}\n`);
+  };
+
+  const writeErr = (text, quiet = false) => {
+    if (quiet) return;
+    if (stderr === process.stderr) {
+      stderrLog(text, { quiet });
+    } else {
+      const str = String(text ?? "");
+      stderr.write(str.endsWith("\n") ? str : `${str}\n`);
+    }
+  };
+
+  const args = Array.isArray(argv) ? argv.map(String) : [];
+  const first = args[0];
+
+  if (!first || first === "-h" || first === "--help") {
+    writeOut(mainHelpText());
+    return EXIT_CODES.OK;
+  }
+
+  if (first === "-V" || first === "--version" || first === "version") {
+    if (hasFlagBeforeDoubleDash(args.slice(1), "--json")) {
+      writeOut(JSON.stringify({ ok: true, name: "tooldrawer", version: VERSION }));
+    } else {
+      writeOut(VERSION);
+    }
+    return EXIT_CODES.OK;
+  }
+
+  const rawCommand = first.toLowerCase();
+  const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
+  const rest = args.slice(1);
+  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(rest, "--json");
+
+  try {
+    if (command === "help") {
+      const target = rest[0] ? (COMMAND_ALIASES.get(rest[0].toLowerCase()) ?? rest[0].toLowerCase()) : null;
+      if (!target) {
+        writeOut(mainHelpText());
+        return EXIT_CODES.OK;
+      }
+      const helpText = COMMAND_HELP[target];
+      if (!helpText) {
+        throw inputError(
+          `Unknown command "${rest[0]}".`,
+          "Run `tooldrawer --help` to see all available commands.",
+        );
+      }
+      writeOut(helpText);
+      return EXIT_CODES.OK;
+    }
+
+    switch (command) {
+      case "list": {
+        const { values } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: false,
+          options: {
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.list);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        if (jsonMode) {
+          writeOut(
+            JSON.stringify({
+              ok: true,
+              name: "tooldrawer",
+              version: VERSION,
+              count: LOCAL_TOOLS.length,
+              tools: LOCAL_TOOLS,
+            }),
+          );
+        } else {
+          writeOut(formatHumanList());
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "schema": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.schema);
+          return EXIT_CODES.OK;
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected at most one tool name.", "Usage: tooldrawer schema [tool]");
+        }
+        if (positionals.length === 1) {
+          const tool = findTool(positionals[0]);
+          if (!tool) {
+            const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
+            throw inputError(`Unknown tool "${positionals[0]}".`, `Valid tools: ${valid}.`);
+          }
+          writeOut(
+            JSON.stringify(
+              {
+                ok: true,
+                id: tool.id,
+                cliName: tool.cliName,
+                mcpName: tool.mcpName,
+                title: tool.title,
+                model: tool.model,
+                approxSize: tool.approxSize,
+                summary: tool.summary,
+                exampleCli: tool.exampleCli,
+                input: tool.jsonSchema.input,
+                output: tool.jsonSchema.output,
+                jsonSchema: tool.jsonSchema,
+              },
+              null,
+              2,
+            ),
+          );
+          return EXIT_CODES.OK;
+        }
+
+        const toolsMap = {};
+        for (const tool of LOCAL_TOOLS) {
+          toolsMap[tool.id] = {
+            id: tool.id,
+            cliName: tool.cliName,
+            mcpName: tool.mcpName,
+            title: tool.title,
+            model: tool.model,
+            approxSize: tool.approxSize,
+            summary: tool.summary,
+            exampleCli: tool.exampleCli,
+            input: tool.jsonSchema.input,
+            output: tool.jsonSchema.output,
+          };
+        }
+        writeOut(
+          JSON.stringify(
+            {
+              ok: true,
+              $schema: "https://json-schema.org/draft/2020-12/schema",
+              name: "tooldrawer",
+              version: VERSION,
+              tools: toolsMap,
+            },
+            null,
+            2,
+          ),
+        );
+        return EXIT_CODES.OK;
+      }
+
+      case "cache": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.cache);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        if (positionals.length > 1) {
+          throw inputError("Too many arguments.", "Usage: tooldrawer cache [status|clear]");
+        }
+        const action = (positionals[0] ?? "status").toLowerCase();
+        if (action === "status" || action === "list") {
+          const info = await listCache();
+          const normalized = Array.isArray(info)
+            ? {
+                cacheDir: getCacheDir(),
+                fileCount: info.length,
+                totalBytes: info.reduce((sum, f) => sum + (f.bytes ?? f.size ?? 0), 0),
+                files: info,
+              }
+            : { cacheDir: getCacheDir(), ...info };
+          if (jsonMode) {
+            writeOut(JSON.stringify({ ok: true, action: "status", ...normalized }));
+          } else {
+            const count = normalized.fileCount ?? normalized.files?.length ?? 0;
+            const total = normalized.totalBytes ?? 0;
+            const lines = [
+              `Cache directory: ${normalized.cacheDir}`,
+              `Cached files:    ${count} (${formatBytes(total)})`,
+            ];
+            if (normalized.fallbackDirs?.length) {
+              lines.push(`Fallback caches: ${normalized.fallbackDirs.join(", ")}`);
+            }
+            for (const file of normalized.files ?? []) {
+              lines.push(`  - ${file.name} (${formatBytes(file.bytes ?? file.size ?? 0)})`);
+            }
+            writeOut(lines.join("\n"));
+          }
+          return EXIT_CODES.OK;
+        }
+        if (action === "clear") {
+          const cleared = await clearCache();
+          const normalized =
+            cleared && typeof cleared === "object"
+              ? { cacheDir: getCacheDir(), ...cleared }
+              : { cacheDir: getCacheDir(), cleared: true };
+          if (jsonMode) {
+            writeOut(JSON.stringify({ ok: true, action: "clear", ...normalized }));
+          } else {
+            const removed = normalized.removedFiles ?? 0;
+            const freed = normalized.freedBytes ?? 0;
+            writeOut(
+              `Cleared ${removed} cached file${removed === 1 ? "" : "s"} (${formatBytes(freed)}) from ${normalized.cacheDir}`,
+            );
+          }
+          return EXIT_CODES.OK;
+        }
+        throw inputError(
+          `Unknown cache action "${positionals[0]}".`,
+          "Use `tooldrawer cache status` or `tooldrawer cache clear`.",
+        );
+      }
+
+      case "mcp": {
+        const { values } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: false,
+          options: {
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.mcp);
+          return EXIT_CODES.OK;
+        }
+        const { startMcpServer } = await import("./mcp-server.mjs");
+        await startMcpServer({ version: VERSION });
+        return EXIT_CODES.OK;
+      }
+
+      case "speak": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            "text-file": { type: "string" },
+            voice: { type: "string", short: "v" },
+            speed: { type: "string" },
+            out: { type: "string", short: "o" },
+            compact: { type: "boolean" },
+            "no-compact": { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.speak);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (values["text-file"] && positionals.length > 0) {
+          throw inputError("Provide either inline text or --text-file, not both.");
+        }
+
+        let text;
+        if (values["text-file"]) {
+          try {
+            text = await readFile(values["text-file"], "utf8");
+          } catch (err) {
+            throw inputError(
+              `Could not read --text-file "${values["text-file"]}": ${err?.message || err}`,
+              "Check that the text file exists and is readable.",
+            );
+          }
+        } else if (positionals.length > 0) {
+          text = positionals.join(" ");
+        } else if (!stdin.isTTY) {
+          text = await readStreamText(stdin);
+        } else {
+          throw inputError(
+            "Missing text to speak.",
+            'Pass text as an argument, use --text-file <path>, or pipe via stdin (e.g. echo "Hello" | tooldrawer speak).',
+          );
+        }
+
+        if (!text.trim()) {
+          throw inputError("Input text is empty.", "Provide non-empty English text to synthesize.");
+        }
+
+        const speed = parseFiniteNumber(values.speed, "--speed", { min: 0.5, max: 2.0 });
+        const compact = values["no-compact"] ? false : (values.compact ?? true);
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { speak } = await import("./tools/speak.mjs");
+        const result = await speak({
+          text,
+          voice: values.voice,
+          speed,
+          outputPath: values.out,
+          compact,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else {
+          const outPath = cleaned.path ?? cleaned.outputPath ?? "";
+          if (quiet) {
+            writeOut(outPath);
+          } else {
+            const voiceLabel = cleaned.voiceName
+              ? `${cleaned.voiceName} (${cleaned.voice})`
+              : (cleaned.voice ?? "");
+            const dur = typeof cleaned.durationSec === "number" ? `${cleaned.durationSec.toFixed(2)}s` : "";
+            const size = typeof cleaned.bytes === "number" ? formatBytes(cleaned.bytes) : "";
+            const meta = [voiceLabel, dur, size].filter(Boolean).join(" · ");
+            writeOut(meta ? `${outPath}\n${meta}` : outPath);
+          }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "transcribe": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            format: { type: "string" },
+            "chunk-sec": { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.transcribe);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing audio file path.", "Usage: tooldrawer transcribe <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError(
+            "Expected a single audio file path.",
+            "Quote paths that contain spaces.",
+          );
+        }
+
+        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
+        const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 1, max: 60 });
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { transcribe } = await import("./tools/transcribe.mjs");
+        const result = await transcribe({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          format,
+          chunkSec,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else if (values.out) {
+          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+        } else if (format === "json") {
+          writeOut(JSON.stringify(cleaned, null, 2));
+        } else if (format === "srt" || format === "vtt") {
+          writeOut(cleaned.formatted ?? cleaned[format] ?? cleaned.text ?? "");
+        } else {
+          writeOut(cleaned.text ?? cleaned.formatted ?? "");
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "cutout": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            bg: { type: "string" },
+            background: { type: "string" },
+            trim: { type: "boolean" },
+            square: { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.cutout);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing image file path.", "Usage: tooldrawer cutout <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
+        }
+
+        const square = parseFiniteNumber(values.square, "--square", { min: 1, max: 4096, integer: true });
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { cutout } = await import("./tools/cutout.mjs");
+        const result = await cutout({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          background: values.bg ?? values.background,
+          trim: Boolean(values.trim),
+          square,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else {
+          const outPath = cleaned.path ?? cleaned.outputPath ?? "";
+          if (quiet) {
+            writeOut(outPath);
+          } else {
+            const dims =
+              cleaned.width && cleaned.height ? `${cleaned.width}x${cleaned.height}` : "";
+            const size = typeof cleaned.bytes === "number" ? formatBytes(cleaned.bytes) : "";
+            const meta = [dims, cleaned.background, size].filter(Boolean).join(" · ");
+            writeOut(meta ? `${outPath}\n${meta}` : outPath);
+          }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "clean-audio": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            "shorten-pauses": { type: "boolean" },
+            "keep-ms": { type: "string" },
+            "min-ms": { type: "string" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["clean-audio"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing audio file path.", "Usage: tooldrawer clean-audio <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single audio file path.", "Quote paths that contain spaces.");
+        }
+
+        const keepPauseMs = parseFiniteNumber(values["keep-ms"], "--keep-ms", { min: 0, max: 10000 });
+        const minPauseMs = parseFiniteNumber(values["min-ms"], "--min-ms", { min: 50, max: 30000 });
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { cleanAudio } = await import("./tools/clean-audio.mjs");
+        const result = await cleanAudio({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          shortenPauses: Boolean(values["shorten-pauses"]),
+          keepPauseMs,
+          minPauseMs,
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else {
+          const outPath = cleaned.path ?? cleaned.outputPath ?? "";
+          if (quiet) {
+            writeOut(outPath);
+          } else {
+            const dur = typeof cleaned.durationSec === "number" ? `${cleaned.durationSec.toFixed(2)}s` : "";
+            const cuts =
+              typeof cleaned.pauseCuts === "number" && cleaned.pauseCuts > 0
+                ? `${cleaned.pauseCuts} pause${cleaned.pauseCuts === 1 ? "" : "s"} trimmed (-${cleaned.removedSec ?? 0}s)`
+                : "";
+            const size = typeof cleaned.bytes === "number" ? formatBytes(cleaned.bytes) : "";
+            const meta = [dur, cuts, size].filter(Boolean).join(" · ");
+            writeOut(meta ? `${outPath}\n${meta}` : outPath);
+          }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "ocr": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.ocr);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing image or PDF file path.", "Usage: tooldrawer ocr <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single input file path.", "Quote paths that contain spaces.");
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const { extractText } = await import("./tools/ocr-redact.mjs");
+        const result = await extractText({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else if (values.out) {
+          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+        } else {
+          writeOut(cleaned.text ?? "");
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "redact": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            text: { type: "string" },
+            out: { type: "string", short: "o" },
+            terms: { type: "string", multiple: true },
+            color: { type: "string" },
+            pad: { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.redact);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length > 1) {
+          throw inputError("Expected at most one input file path.", "Quote paths that contain spaces.");
+        }
+        if (positionals.length === 1 && values.text !== undefined) {
+          throw inputError("Provide either an input file path or --text, not both.");
+        }
+
+        let inputPath;
+        let text;
+        if (positionals.length === 1) {
+          inputPath = positionals[0];
+        } else if (values.text !== undefined) {
+          text = values.text;
+        } else if (!stdin.isTTY) {
+          text = await readStreamText(stdin);
+        } else {
+          throw inputError(
+            "Missing input to redact.",
+            "Pass an image/PDF file path, --text <string>, or pipe text via stdin.",
+          );
+        }
+
+        const pad = parseFiniteNumber(values.pad, "--pad", { min: 0, max: 200 });
+        const terms = parseTerms(values.terms);
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { redact } = await import("./tools/ocr-redact.mjs");
+        const result = await redact({
+          inputPath,
+          text,
+          outputPath: values.out,
+          terms,
+          color: values.color,
+          pad,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else if (cleaned.path || cleaned.outputPath) {
+          writeOut(cleaned.path ?? cleaned.outputPath);
+        } else {
+          writeOut(cleaned.redactedText ?? cleaned.text ?? "");
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "youtube": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            paste: { type: "string" },
+            "paste-file": { type: "string" },
+            out: { type: "string", short: "o" },
+            format: { type: "string" },
+            timestamps: { type: "boolean" },
+            "no-timestamps": { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.youtube);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+
+        if (positionals.length > 1) {
+          throw inputError("Expected at most one YouTube URL or video ID.");
+        }
+
+        const url = positionals[0];
+        let paste = values.paste;
+        const pasteFile = values["paste-file"];
+
+        if (!url && paste === undefined && !pasteFile) {
+          if (!stdin.isTTY) {
+            paste = await readStreamText(stdin);
+          } else {
+            throw inputError(
+              "Missing YouTube URL/ID or pasted transcript.",
+              "Pass <url-or-id>, --paste <text>, --paste-file <path>, or pipe pasted captions via stdin.",
+            );
+          }
+        }
+
+        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
+        const timestamps = values["no-timestamps"] ? false : (values.timestamps ?? true);
+
+        const { youtubeTranscript } = await import("./tools/youtube.mjs");
+        const result = await youtubeTranscript({
+          url,
+          paste,
+          pasteFile,
+          outputPath: values.out,
+          format,
+          timestamps,
+          signal,
+        });
+
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else if (values.out) {
+          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+        } else if (format === "json") {
+          writeOut(JSON.stringify(cleaned, null, 2));
+        } else if (format === "srt" || format === "vtt") {
+          writeOut(cleaned.formatted ?? cleaned[format] ?? cleaned.text ?? "");
+        } else {
+          writeOut(cleaned.formatted ?? cleaned.text ?? "");
+        }
+        return EXIT_CODES.OK;
+      }
+
+      default:
+        throw inputError(
+          `Unknown command "${first}".`,
+          "Run `tooldrawer --help` to see available commands.",
+        );
+    }
+  } catch (err) {
+    const normalizedErr =
+      typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_")
+        ? inputError(
+            err.message,
+            COMMAND_HELP[command]
+              ? `Run \`tooldrawer ${command} --help\` for valid options.`
+              : "Run `tooldrawer --help` for usage.",
+          )
+        : err;
+
+    const serialized = serializeError(normalizedErr);
+    const exitCode = Number.isInteger(normalizedErr?.exitCode)
+      ? normalizedErr.exitCode
+      : Number.isInteger(serialized?.error?.exitCode)
+        ? serialized.error.exitCode
+        : EXIT_CODES.ERROR;
+
+    if (jsonMode) {
+      writeOut(JSON.stringify(serialized));
+    } else {
+      writeErr(`Error: ${serialized.error.message}`, false);
+      if (serialized.error.hint) {
+        writeErr(`Hint: ${serialized.error.hint}`, false);
+      }
+    }
+    return exitCode;
+  }
+}

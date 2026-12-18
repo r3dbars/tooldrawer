@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
+import { serverCard } from "../src/worker/server-card.js";
 
 const readJson = path => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const server = readJson("../server.json");
@@ -13,8 +14,21 @@ test("MCP Registry manifest identifies the current ToolDrawer release", () => {
   assert.ok(server.description.trim() && server.description.length <= 100);
 });
 
-test("MCP Registry exposes only the hosted connector without credentials", () => {
+test("MCP Registry exposes the hosted connector and local npm stdio package without credentials", () => {
   assert.equal(server.websiteUrl, new URL(HOSTED_MCP_URL).origin);
   assert.deepEqual(server.remotes, [{ type: "streamable-http", url: HOSTED_MCP_URL }]);
-  assert.equal(server.packages, undefined);
+  assert.deepEqual(server.packages, [
+    {
+      registryType: "npm",
+      identifier: "tooldrawer",
+      version: server.version,
+      transport: { type: "stdio" },
+      packageArguments: [{ type: "positional", value: "mcp" }],
+    },
+  ]);
+  for (const pkg of server.packages) {
+    assert.equal(pkg.environmentVariables, undefined);
+  }
+  assert.deepEqual(serverCard.remotes, [{ type: "streamable-http", url: HOSTED_MCP_URL }]);
+  assert.deepEqual(serverCard.packages, server.packages);
 });
