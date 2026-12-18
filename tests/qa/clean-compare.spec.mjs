@@ -365,3 +365,42 @@ test("@clean-audio a native-only host can still compare and save both versions",
       [...new Uint8Array(await crypto.subtle.digest("SHA-256", await (await fetch(a.src)).arrayBuffer()))]));
   }
 });
+
+test("@clean-audio the first Original while playing continues from the same moment", async ({ page }) => {
+  await standInModel(page);
+  await page.addInitScript(() => {
+    const split = AudioContext.prototype.createChannelSplitter;
+    AudioContext.prototype.createChannelSplitter = function (...args) {
+      const splitter = split.apply(this, args);
+      const meter = window.previewMeter = this.createAnalyser();
+      const connect = splitter.connect.bind(splitter);
+      splitter.connect = (node, ...ports) => {
+        node.connect(meter);
+        return connect(node, ...ports);
+      };
+      return splitter;
+    };
+  });
+  await page.goto("/clean-audio");
+  const { studio, get, audio, time } = studioOf(page);
+  const { buffer } = recording(12, 7);
+  await studio.locator("input[type=file]").setInputFiles({ name: "first-switch.wav", mimeType: "audio/wav", buffer });
+  await get("Play").click();
+  await expect.poll(time).toBeGreaterThan(1);
+  // The comparison is built on this tap. Playback keeps going from the heard moment.
+  const before = await time();
+  await get("Original").click();
+  await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
+  const level = () => page.evaluate(() => {
+    const data = new Float32Array(window.previewMeter.fftSize);
+    window.previewMeter.getFloatTimeDomainData(data);
+    return Math.sqrt(data.reduce((sum, value) => sum + value ** 2, 0) / data.length);
+  });
+  await expect.poll(level).toBeCloseTo(0.214, 2);
+  expect(await audio.evaluate(a => a.paused)).toBe(false);
+  const after = await time();
+  expect(after).toBeGreaterThanOrEqual(before - 0.05);
+  expect(after - before).toBeLessThan(1.5);
+  await get("Cleaned").click();
+  await expect.poll(level).toBeCloseTo(0.107, 2);
+});
