@@ -45,7 +45,8 @@ globalThis.document = {
 };
 globalThis.Option = function (text, value) { return Object.assign(new Node("option"), { text, value }); };
 
-const { textWorkflow, feedback, trackEdits } = await import("../src/tools/workflow-text.js");
+const { textWorkflow, feedback } = await import("../src/tools/workflow-text.js");
+const { trackEdits } = await import("../src/tools/workflow-kit.js");
 const metrics = await import("../src/ui/metrics.js");
 
 const walk = (node, out = []) => {

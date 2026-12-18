@@ -16,7 +16,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 1. **Declare the tool.** Add `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) or `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js). Both set `status: "live"`, `path` and `mcpToolName`. The registry, catalog, `find_tool`, `open_tool`, `/docs` and the panel pick it up from there.
 2. **Write the MCP description.**
-   - Workflow: nothing to write. The description is `tagline + " Choose " + inputs + " in the panel. Files are processed locally. " + limit`. `inputs` is the plain phrase beside each type in [src/tools/workflow-list.js](../src/tools/workflow-list.js). `limit` comes from the guide entry in [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry crashes the Worker at load.
+   - Workflow: nothing to write. The description is `tagline + " Choose " + inputs + " in the panel. Files are processed locally. " + limit`. `inputs` is the plain phrase beside each type in [src/tools/workflow-list.js](../src/tools/workflow-list.js). `limit` comes from the guide entry in [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry fails the Worker at load with an error that names the workflow.
    - Drawer: add `drawerTool(name, description, textDescription?)` to `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js). Nothing adds it for you.
 3. **Decide whether chat may pass text.** Most tools take no arguments. Files are never arguments. If the panel has a paste field and chat text is useful, do all four:
    - pass `textDescription` to `drawerTool`;

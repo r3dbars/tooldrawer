@@ -1,3 +1,4 @@
+import { workflows } from "./workflow-list.js";
 // Distinguish a specific result from the basic importer for the same file.
 const intents = {
   "translate-subtitles": /spanish|translat.*(?:subtitle|caption|srt|vtt)|(?:subtitle|caption|srt|vtt).*translat/,
@@ -39,6 +40,8 @@ const intents = {
   "clip-proof":
     /(?:audio|clip|quote|recording|spoken|evidence|call|promis).*(?:context|proof|timestamp|promis|evidence|padding)|(?:proof|promis|evidence|timestamped quote|context around).*(?:call|clip|record|said|audio|quote|meeting)|clip the proof/,
 };
+// An intent for a renamed or removed workflow would route searches nowhere.
+for (const id in intents) if (!workflows.some((t) => t.id === id)) throw Error(`workflow-intent.js names unknown workflow ${id}`);
 export function workflowIntent(q) {
   const text = String(q)
     .toLowerCase()

@@ -1,8 +1,8 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
+import { markReported } from "./workflow-kit.js";
 
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
-const REPORTED = Symbol.for("td.reported");
 
 // Page side. Time one infer() job of a worker model from the status messages
 // it already sends: "Loading…" statuses are the download, the first other
@@ -54,7 +54,7 @@ export async function timeModel(ctx, type, work) {
       // last file had finished and the session was starting.
       const named = /^model_(fetch|session|infer)$/.test(e?.stage) && e.stage;
       timer.fail(e, named || (ready ? "model_infer" : fetching && fraction >= 0.99 ? "model_session" : "model_fetch"), { tool });
-      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
+      markReported(e);
     });
     throw e;
   } finally {

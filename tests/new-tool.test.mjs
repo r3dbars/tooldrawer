@@ -98,8 +98,8 @@ test("a workflow gets its route, sample, guide, QA case and count, then removes 
     assert.equal(workflows.at(-1).accept, "audio/*,video/*");
     const { workflowGuides } = await import(join(root, "src/workflow-guides.js"));
     assert.ok(workflowGuides["night-ferry"].limit);
-    assert.match(read(root, "src/tools/workflows.js"), /case "night-ferry":\n      return \(await import\("\.\/night-ferry\.js"\)\)\.run\(ctx, files\);/);
-    assert.match(read(root, "src/tools/workflows.js"), /case "night-ferry":\n      return examples\("clip", ctx\);/);
+    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": async \(ctx, files\) => \(await import\("\.\/night-ferry\.js"\)\)\.run\(ctx, files\),\n/);
+    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": \(ctx\) => examples\("clip", ctx\),\n/);
     assert.match(read(root, "tests/qa/workflows.spec.mjs"), /case "night-ferry":/);
     const count = (src) => Number(src.match(/workflows\.length, (\d+)\)/)[1]);
     assert.equal(count(read(root, "tests/workflows.test.mjs")), count(before["tests/workflows.test.mjs"]) + 1);

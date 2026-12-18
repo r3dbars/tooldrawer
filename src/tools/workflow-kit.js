@@ -5,7 +5,25 @@ import { editShape } from "../telemetry/vocab.js";
 // Telemetry for every workflow drawer. Labels are fixed workflow.* IDs; edits
 // send only character counts. None of this changes what people see or when.
 const stages = new WeakMap();
-const REPORTED = Symbol.for("td.reported");
+// Tags an error already reported, so studio.js and outer runners skip it.
+// Symbol.for keeps the tag shared with files that do not import this one.
+export const REPORTED = Symbol.for("td.reported");
+// Mark an error reported without reporting it. Returns the error. Never throws.
+export function markReported(err) {
+  try {
+    if (err && typeof err === "object" && !err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true, writable: true, configurable: true });
+  } catch {}
+  return err;
+}
+// A plain message for people with a fixed reason (ERROR_CODES) for telemetry.
+export const coded = (message, code) => Object.assign(Error(message), { code });
+// A control event with the drawer's tool id: fixed labels, counts, lengths and
+// positions only, never text. Never throws.
+export function ctl(ctx, id, data) {
+  try {
+    control(id, { tool: ctx?.tool?.id, ...data });
+  } catch {}
+}
 const GUARDED = Symbol.for("td.guarded");
 // Remember where an error started so the step runner reports the right stage.
 export function markStage(err, stage) {
@@ -21,7 +39,7 @@ export function reportStep(ctx, err, stage = "run") {
     if (err == null || ctx?.signal?.aborted) return;
     if (typeof err === "object") {
       if (err[REPORTED]) return;
-      Object.defineProperty(err, REPORTED, { value: true });
+      markReported(err);
     }
     // Unmarked errors use the drawer's own stage rules so either reporter agrees.
     const where =
@@ -52,15 +70,24 @@ export function guardSteps(ctx) {
   ctx.run = guarded;
   return ctx;
 }
-// One control event per editing session, counts only.
-function trackEdits(input, id, data) {
+// One event per editing session: change fires once after a person edits a
+// field and leaves it, with the length change only, never the words.
+// Programmatic value changes fire nothing. onEdit errors are swallowed.
+export function editSession(input, onEdit) {
   let before = input.value;
   input.addEventListener("focus", () => (before = input.value));
   input.addEventListener("change", () => {
-    control(id, { ...data, ...editShape(before, input.value) });
+    try {
+      onEdit(editShape(before, input.value));
+    } catch {}
     before = input.value;
   });
+  return input;
 }
+// editSession reported as one control event. data is an object or a function
+// that returns one at the time of the edit. Returns the input.
+export const trackEdits = (input, id, data) =>
+  editSession(input, (shape) => control(id, { ...(typeof data === "function" ? data() : data), ...shape }));
 export const note = (text) => el("div", "note", text);
 export function field(label, value = "") {
   const input = el("input", "wf-input");

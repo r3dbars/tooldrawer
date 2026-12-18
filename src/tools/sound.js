@@ -8,6 +8,7 @@ import { encodeWav } from "./encode-wav.js";
 import { splitSentences } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
+import { ctl, editSession, markReported as reported } from "./workflow-kit.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
@@ -47,32 +48,10 @@ function play(media) {
     playFailed(e);
   });
 }
-// An error this file already reported. studio.js skips it instead of reporting it again.
-const REPORTED = Symbol.for("td.reported");
-function reported(error) {
-  try { if (error && typeof error === "object") error[REPORTED] = true; } catch {}
-  return error;
-}
 const CLEAN = "clean-audio";
-// Telemetry for Caption and Clip presses: fixed control labels, counts, lengths
-// and positions only, never the words. Never throws.
-function ctl(ctx, id, data) {
-  try {
-    control(id, { tool: ctx.tool.id, ...data });
-  } catch {}
-}
-// One event per editing session: change fires once after a person edits a
-// field and leaves it. Programmatic value changes fire nothing.
-function editSession(input, onEdit) {
-  let before = input.value;
-  input.addEventListener("focus", () => (before = input.value));
-  input.addEventListener("change", () => {
-    try {
-      onEdit(editShape(before, input.value));
-    } catch {}
-    before = input.value;
-  });
-}
+// Telemetry for Caption and Clip presses (ctl): fixed control labels, counts,
+// lengths and positions only, never the words. An error reported here is marked
+// (reported) so studio.js skips it instead of reporting it again.
 const since = (start) => Math.round(performance.now() - start);
 function clearMedia(output) {
   for (const media of output.querySelectorAll("audio,video")) {
