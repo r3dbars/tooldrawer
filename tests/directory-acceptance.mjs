@@ -150,7 +150,7 @@ async function claudeEdition() {
   const { tools } = await rpc(path, "tools/list", {}, UA.claude);
   const expected = [...directoryIds.map(id => byId(id).mcpToolName), "find_tool", "open_tool"];
   deepStrictEqual(tools.map(t => t.name).sort(), [...expected].sort(), `${label}: tools/list must match src/edition.js`);
-  check(tools.length === 19, `${label}: expected 19 tools, got ${tools.length}`);
+  check(tools.length === expected.length, `${label}: expected ${expected.length} tools, got ${tools.length}`);
   for (const tool of tools) checkAnnotations(tool, label);
   const uri = await checkResource(path, label);
   check(uri.startsWith("ui://tooldrawer/claude-"), `${label}: focused resource URI ${uri}`);
@@ -184,8 +184,8 @@ async function claudeEdition() {
     const base = tool.name === "open_tool" ? { tool_id: "extract" } : {};
     await expectRejected(path, tool.name, { ...base, [key]: "https://fixture.invalid/synthetic" }, key, UA.claude);
   }
-  if (directoryIds.includes("youtube"))
-    warnings.push(`${label}: youtube_transcript is in the edition and fetches third-party captions (policy §3F, see docs/connector-submission.md)`);
+  check(!directoryIds.includes("youtube"), `${label}: youtube_transcript fetches third-party captions and must stay out of the edition (see docs/connector-submission.md)`);
+  await expectRejected(path, "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" }, "a tool outside the edition", UA.claude);
   console.log(`${label}: ${tools.length} tools, resource ${uri}`);
   console.log("  review-prompt find_tool rank:", rows.map(r => r.join("=")).join(" "));
 }

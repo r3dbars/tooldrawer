@@ -6,7 +6,7 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 | Command | What it proves | Where |
 | --- | --- | --- |
-| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: exactly the 19 edition tools, titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins and YouTube in the Claude build). | Local Worker. Also runs inside `npm run check`. |
+| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: exactly the edition tools (18), titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins). Fails if YouTube Transcript returns to the Claude edition. | Local Worker. Also runs inside `npm run check`. |
 | `npm run test:directory -- https://tooldrawer.app` | The same checks against production. Read-only, every request sends `X-ToolDrawer-Probe: smoke`. | Production. |
 | `QA_PORT=4713 npm run qa:directory` | Simulated chat host at 390 × 844 with touch. Loads the resource each submission serves, applies a CSP built only from the domains that resource declares, opens each panel from the real `tools/call` result, runs the sample and checks the saved file through the host's download path (see below). Also checks no horizontal overflow, no CSP violation, and nothing shared with chat before **Send to chat**. | Local Worker. |
 | `QA_PORT=4713 QA_DIRECTORY_ORIGIN=https://tooldrawer.app npm run qa:directory` | The same browser cases using production's resources and tool results. Only GETs reach production. Card reports to `/api/panel-events` are answered locally, and any other write fails the test. | Production resources, local page shell. |
@@ -46,7 +46,7 @@ Status at the time of writing. **A** = automated and passing at 390 px in this s
 | Tool (call) | Submission | MCP | Simulated host 390 px | Standalone browser | Claude web | Claude phone | ChatGPT web | ChatGPT phone |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Transcribe (`transcribe_audio`) | Claude | M | A | S | — | — | n/a | n/a |
-| YouTube Transcript (`youtube_transcript`) | Claude | M | A, mocked captions | S | — | — | n/a | n/a |
+| YouTube Transcript (`youtube_transcript`) | Full /mcp only | M | A, mocked captions | S | — | — | n/a | n/a |
 | Extract (`extract`) | Claude | M | A | S | — | — | n/a | n/a |
 | Spreadsheet (`spreadsheet`) | Both | M | A, both hosts | S | — | — | — | — |
 | Redact (`redact`) | Both | M | A, both hosts plus text | S | — | — | — | — |
@@ -83,7 +83,7 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 19 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 18 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.
@@ -94,7 +94,7 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 - [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 17 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 17 tools.
 - [ ] **Transcribe** · “Open ToolDrawer to transcribe a voice memo.” → `transcribe_audio`. Try the 11-second sample. The transcript matches the speech. Edit a word, save TXT, reopen it. Tap **Send to chat** and ask for the opening words. Deny the microphone and confirm a file can still be chosen.
-- [ ] **YouTube Transcript** · “Get the transcript of this YouTube video: <public video link>.” → `youtube_transcript`. Get transcript. Compare the opening lines with the video's captions. Save TXT. (Owner decision pending: may be removed from the Claude build.)
+- [ ] **YouTube Transcript** · “Get the transcript of this YouTube video: <public video link>.” → `youtube_transcript`. Get transcript. Compare the opening lines with the video's captions. Save TXT. Full `/mcp` only: removed from the Claude edition, so run this in ChatGPT or via the full connector.
 - [ ] **Extract** · “Open ToolDrawer to extract text from a scan.” → `extract`. Sample shows “Lemon dressing”. Correct a line and confirm the edit in the TXT.
 - [ ] **Spreadsheet** · “Open ToolDrawer to turn receipts into a CSV.” → `spreadsheet`. Receipt sample totals 32.95 and 18.50. Edit a cell and confirm it in the CSV.
 - [ ] **Redact** · “Open ToolDrawer to hide contact details in a screenshot.” → `redact`. Email and phone are masked and the name is covered. Add one more mask by hand. Reopen the flattened PNG and confirm all are hidden.
