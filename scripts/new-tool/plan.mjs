@@ -36,7 +36,7 @@ export function plan(o) {
   files.push({ file: `public/art/flat/${o.id}.svg`, content: t.flatIcon(o), why: "flat icon stub" });
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, false), why: "discovery phrases (placeholders)" });
   // Every discovery set in tests/discovery-bench.mjs needs ten phrases per live tool.
-  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "adversarial"])
+  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "adversarial"])
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   if (o.kind === "drawer") {

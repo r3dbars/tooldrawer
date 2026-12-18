@@ -18,6 +18,8 @@ export const DISCOVERY_SETS = {
   holdout: { top1: 0.9, top3: 0.95 },
   "holdout-v2": { top1: 0.9, top3: 0.95 },
   "adversarial-dev": { top1: 0.9, top3: 0.95 },
+  // A second training set: exact duplicates of other sets removed, so 5 to 10 per tool.
+  "dev-2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
   adversarial: { top1: 0.9, top3: 0.95 },
 };
 
@@ -36,7 +38,7 @@ function readList(dir, name, folder) {
   return list;
 }
 
-export function loadFixtures(folder) {
+export function loadFixtures(folder, { minPerTool = 10 } = DISCOVERY_SETS[folder] ?? {}) {
   const dir = new URL(`./${folder}/`, import.meta.url);
   const files = new Set(readdirSync(dir).filter((name) => name.endsWith(".json")));
   const fixtures = new Map();
@@ -51,7 +53,9 @@ export function loadFixtures(folder) {
     const name = `${id}.json`;
     if (!files.delete(name)) throw new Error(`Missing tests/${folder}/${name}`);
     const queries = readList(dir, name, folder);
-    if (queries.length !== 10) throw new Error(`${folder}/${name}: expected an array of 10 nonempty strings`);
+    if (queries.length > 10 || queries.length < minPerTool) {
+      throw new Error(`${folder}/${name}: expected an array of ${minPerTool === 10 ? 10 : `${minPerTool} to 10`} nonempty strings`);
+    }
     for (const query of queries) unique(name, query);
     fixtures.set(id, queries);
   }
