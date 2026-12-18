@@ -1339,10 +1339,11 @@ const HOME_HTML_INIT = Object.freeze({
   }),
 });
 // Tool pages and the Claude directory pages change only with a deploy. Each
-// response carries an ETag, so a browser revalidates in one round trip after a
-// minute and may show its copy while it checks. COOP and COEP are response
-// headers, cached and revalidated with the page, so they need no no-store.
-const BUILD_HTML_CACHE = "public, max-age=60, stale-while-revalidate=600";
+// response carries an ETag, so a returning browser gets an empty 304 instead of
+// the page. It must revalidate every time: a page kept past a deploy would load
+// hashed chunks the new deploy no longer serves. COOP and COEP are response
+// headers, stored and revalidated with the page, so they need no no-store.
+const BUILD_HTML_CACHE = "no-cache";
 const CLAUDE_HTML_INIT = Object.freeze({
   status: 200,
   headers: new Headers({

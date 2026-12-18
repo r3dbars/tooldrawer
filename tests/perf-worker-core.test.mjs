@@ -336,7 +336,7 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   // Tool pages and the Claude directory pages revalidate by ETag instead of no-store.
   for (const page of ["/voice", "/claude/home", "/voice?comparison=1"]) {
     const res = await worker.fetch(new Request(origin + page), {});
-    assert.equal(res.headers.get("cache-control"), "public, max-age=60, stale-while-revalidate=600", page);
+    assert.equal(res.headers.get("cache-control"), "no-cache", page);
     const tag = res.headers.get("etag");
     assert.match(tag, /^"\w{8,16}"$/, page);
     const again = await worker.fetch(new Request(origin + page, { headers: { "if-none-match": tag } }), {});
