@@ -46,7 +46,7 @@ The final command runs seeds 825, 826 and 827 until a failure. Replay a failure 
 | stress | Quick cases and the full stress directory, including CPU inference |
 | sweep | Stress, all standalone tool pages and the simulated host cases |
 
-The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
+The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Text to Speech keeps Linux on the CPU ([local runtime](local-runtime-plan.md#how-the-voice-picks-gpu-or-cpu-exists)), so the gpu suite cannot pass there. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
 
 ## Read a run
 

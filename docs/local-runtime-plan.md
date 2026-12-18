@@ -29,12 +29,13 @@ Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library 
 
 ## How the voice picks GPU or CPU (Exists)
 
-`supportsFastVoice()` in `src/tools/engine.js` decides. It returns CPU when any of these is true:
+`voiceBackend()` in `src/tools/engine.js` decides, with the page rules in `cpuPolicyReason()` (`src/telemetry/capabilities.js`). It returns CPU when any of these is true:
 
 - Data saver is on, or the connection reports 2g or 3g (`deferVoiceDownload`).
 - `navigator.deviceMemory` is below 8.
 - The user agent is Android, iPhone, iPad or iPod. Only the CPU-versus-GPU measurement page in `scripts/iphone-voice/` passes `allowIPhoneGPU`; Text to Speech never does. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
 - iPadOS in desktop mode (`MacIntel` with touch points).
+- Linux or ChromeOS (`Linux`, `X11` or `CrOS` in the platform or user agent). In December 2026, Chromium 153 on Mesa Vulkan drivers (Asahi Apple M1 Pro and RADV Radeon RX 580) produced the same unintelligible buzz from fp32 Kokoro, with a click at the start and a tone burst at the end. Transcription found no speech even after a 20 dB boost. The same model on SwiftShader WebGPU and on WASM matched the expected waveform. Turn the GPU back on for a Linux driver only after its WebGPU take transcribes correctly.
 - `navigator.gpu` is missing, `requestAdapter()` takes over 1.5 s or returns null, or the adapter is a software fallback.
 
 After that, `voice.js` can still choose the small CPU model:

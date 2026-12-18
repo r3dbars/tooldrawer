@@ -132,7 +132,8 @@ test("cancelling a preload stops its worker and the next job loads again", async
 });
 
 for (const device of [{ gpu: null }, { connection: { saveData: true } }, { userAgent: "Android" },
-  { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 }]) {
+  { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 },
+  { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }, { platform: "Linux aarch64" }]) {
   test("smaller model for " + JSON.stringify(device), async t => {
     harness(t, (w, { gpu }) => w.reply({ result: gpu }), device);
     assert.equal(await createEngine("voice").run(voice), false);

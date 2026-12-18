@@ -155,7 +155,7 @@ export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", 
 export const CAPABILITY_ACTIONS = ["snapshot", "adapter", "backend"];
 // Why the app ran a model on the CPU (`cpu_reason`), at the decision point.
 export const CPU_REASONS = [
-  "low_ram", "mobile", "ipad", "save_data", "slow_net", "no_webgpu", "no_adapter",
+  "low_ram", "mobile", "ipad", "linux", "save_data", "slow_net", "no_webgpu", "no_adapter",
   "gpu_failed", "small_model", "cpu_only", "policy_other",
 ];
 // Power-of-two bands for WebGPU adapter limits (`gpu_buf`, `gpu_bind`).
