@@ -77,7 +77,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't write or fix code.",
     instead: [],
     test: (q) =>
-      /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|nginx|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
+      /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
       !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket)\b/.test(q),
   },
 ];
