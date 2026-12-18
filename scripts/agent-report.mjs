@@ -19,6 +19,7 @@ import { navigation } from "./analytics/navigation.mjs";
 import { eventSchema } from "../src/worker/observability.js";
 import { isDiagnostic } from "./analytics/diagnostic-events.mjs";
 import { diagnosticsSummary } from "./analytics/diagnostics-summary.mjs";
+import { isTestRow, isTestTraffic } from "./posthog-scope.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -73,7 +74,7 @@ function rows(input) {
         const distinct_id = colPlan.didIdx >= 0 ? row[colPlan.didIdx] : undefined;
         const rel = colPlan.relIdx >= 0 ? row[colPlan.relIdx] : undefined;
         const auditRel = colPlan.auditIdx >= 0 ? row[colPlan.auditIdx] : undefined;
-        if (!allowed.has(event) || auditRel || typeof uuid !== "string" || !uuid ||
+        if (!allowed.has(event) || isTestRow(rel, auditRel, undefined, timestamp) || typeof uuid !== "string" || !uuid ||
             typeof distinct_id !== "string" || !distinct_id || typeof timestamp !== "string" ||
             seen.has(uuid)) continue;
         if (rel !== lastValidRelease) {
@@ -110,7 +111,7 @@ function rows(input) {
     const { uuid, event, timestamp, distinct_id } = row;
     let p = row.properties ?? row;
     if (typeof p === "string") p = JSON.parse(p);
-    if (!allowed.has(event) || !p || p.audit_release ||
+    if (!allowed.has(event) || !p || isTestTraffic(p, timestamp) ||
         typeof uuid !== "string" || !uuid || typeof timestamp !== "string" ||
         typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
     const rel = p.release;
@@ -168,6 +169,7 @@ export function report(current, baseline, {build, diagnostics} = {}) {
   if (funnel.offered && !funnel.run_started)
     next.push("No linked panel starts. Verify consent, collector origin, call IDs and host delivery before investigating abandonment.");
   for (const r of (regression?.regressions ?? []).slice(0, 5)) next.push(r.advice);
+  for (const r of (regression?.cohorts?.regressions ?? []).slice(0, 3)) next.push(r.advice);
   for (const r of runs.rows.filter(r => r.unknown >= 3))
     next.push(`Check ${r.tool} on ${r.surface} for ${r.unknown} unmatched starts. Exclude cutoff effects, duplicate endings and delivery loss before reproducing interruption.`);
   for (const r of results.feedback.filter(r => r.unhelpful >= 3))

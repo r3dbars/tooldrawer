@@ -1,10 +1,8 @@
 // Rebuild the SQL tiles on the existing Voice dashboard. Never sends events.
-import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
+import { ADOPTION_SQL } from "./posthog-scope.mjs";
 import { pathToFileURL } from "node:url";
 
-const scope = `timestamp >= now() - INTERVAL 30 DAY
-  AND properties.release != 'local' AND properties.audit_release IS NULL
-  AND ${outsideQa(QA_WINDOWS)}`;
+const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const voice = scope + " AND properties.tool = 'voice'";
 const byDevice = "properties.surface AS app_surface, properties.client AS host, properties.platform AS os";
 function tile(name, description, query) {

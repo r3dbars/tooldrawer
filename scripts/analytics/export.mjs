@@ -1,6 +1,6 @@
 // Generate a narrow HogQL projection. Exclude free-form properties and person data.
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
-import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
+import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
@@ -12,6 +12,9 @@ const keys = [
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
   "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
   "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
+  // Cohort dimensions for regressions (COHORT_KEYS). All basic diagnostics; browser, client,
+  // backend and model are above, and model is detailed only.
+  "host_app", "platform", "device_class", "os_major", "gpu_vendor",
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
@@ -19,8 +22,7 @@ const keys = [
 // Other weekly queries (scripts/analytics/diagnostics-summary.mjs) share them so both windows match.
 export function exportScope(previous = false) {
   return [
-    "properties.release != 'local' AND properties.audit_release IS NULL",
-    "(properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    ADOPTION_SQL,
     "timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
     "timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
   ];
@@ -53,7 +55,7 @@ export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, c
     ]),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
-    ...exportScope(previous).slice(0, 2).map(clause => "  AND " + clause),
+    ...exportScope(previous).slice(0, 1).map(clause => "  AND " + clause),
     "  AND timestamp >= " + from,
     "  AND timestamp < " + to,
     ...(after ? ["  AND (timestamp > " + ts + " OR (timestamp = " + ts + " AND uuid > " + id + "))"] : []),
