@@ -11,7 +11,7 @@ import {
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
+import { BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
@@ -713,12 +713,17 @@ function errMsgAllowed(e, value) {
 // Basic diagnostics are on by default, so the collector enforces their
 // contract (src/telemetry/basic.js) itself: a basic event loses every field
 // outside the basic list, and validEvent rejects a basic event of any other
-// type.
+// type. A basic call_id survives only as a UUID on a card's run start or
+// finish; anywhere else it is stripped like any other non-basic field.
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
   if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
-  if (e.basic === true)
+  if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
+    if (Object.hasOwn(e, "call_id") &&
+        (e.surface !== "panel" || !BASIC_LINK_EVENTS.includes(e.event) || !isUuidV4(e.call_id)))
+      delete e.call_id;
+  }
   return e;
 }
 
@@ -738,6 +743,7 @@ export function validEvent(e) {
     (ev === "control" && e.basic) ||
     // Defaults stay narrow even if stripUnsafeFields was skipped.
     (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
+    (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.

@@ -2,7 +2,7 @@
 // website and in chat cards that carry a reporting ticket, so this list stays
 // short: fixed labels, coarse device bands, outcomes and timings. Never text,
 // names, filenames, URLs, queries, button or control names, voice choices,
-// error messages or chat request IDs. src/ui/metrics.js sends only these
+// error messages or the chat app's own request IDs. src/ui/metrics.js sends only these
 // events and fields with basic: true, and src/worker/observability.js enforces
 // the same contract on its own, whatever a client sends.
 
@@ -62,7 +62,16 @@ export const BASIC_DATA = Object.freeze([
   "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "cpu_reason",
 ]);
 
-export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);
+// The random call ID ToolDrawer's server minted for the tool result that opened
+// this card (`_meta["tooldrawer/call"]`, the same value as `call_id` on
+// `$mcp_tool_call`). A random UUID with no content, no account and no person
+// in it. Only on a card's run_started and run_finished, only in UUID form, and
+// held in memory for that card. metrics.js and the collector each check this
+// themselves; see stripUnsafeFields in src/worker/observability.js.
+export const BASIC_LINK = Object.freeze(["call_id"]);
+export const BASIC_LINK_EVENTS = Object.freeze(["run_started", "run_finished"]);
+
+export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA, ...BASIC_LINK]);
 export const BASIC_FIELD_SET = new Set(BASIC_FIELDS);
 export const BASIC_EVENT_SET = new Set(BASIC_EVENTS);
 
