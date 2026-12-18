@@ -93,6 +93,58 @@ The report's `next` lists data-health notes first (unconfirmed delivery, stale p
 `node scripts/loop/repro.mjs <findings.json> [--json] [--port 9116]` turns each finding into a ranked plan. It matches the cohort (tool, surface, host_app, backend, device_class, browser, platform) and the `repro` hint against the QA flow listing from `npm run qa -- --list --json`. Name a flow in `repro.qa_flow` by its listing label, such as `embedded` or `stress:roundtrip`, or by a tag.
 
 Each plan gives up to three local commands, each with what it covers and what it does not. A cohort on Linux or with a hardware GPU also gets a fleet command (`npm run qa:fleet -- <suite> <host>`). Some cohorts need hardware or clients the harness lacks: iOS or Safari, a real Android phone, a signed-in chat client, Windows, or a host with no simulated version. For those the plan says `not reproducible locally` and names the check in [device QA](device-qa.md) or [host acceptance](host-acceptance.md). `status` is `local` only when a flow covers the whole cohort with no manual step. Otherwise it is `partial`, `manual` or `none`. The harness is desktop Chrome with emulated viewports and simulated hosts, so a pass there is not a pass on the device.
+## Triage loop
+
+`npm run loop:triage` takes production data to a fix plan in one command. It runs the other loop commands as subprocesses, in order:
+
+1. **Pull**: `npm run telemetry:pull -- agent-current` and `agent-baseline` into `dist/telemetry/`, plus `diagnostics-current` and `diagnostics-baseline` when the pull script offers them.
+2. **Find**: `npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json --findings-out dist/loop/findings.json`. Every finding must pass `validateFinding()`.
+3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
+4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
+5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+
+If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No new regressions to brief. Known ones may still be open. |
+| 1 | It wrote at least one new, escalated or reopened brief. |
+| 2 | A required step was unavailable, failed or wrote invalid findings. |
+
+The runner writes local files only. It never opens issues, pushes, starts agents or schedules anything. It prints the next commands instead.
+
+### Statuses
+
+| Status | Set by | Meaning |
+| --- | --- | --- |
+| `open` | runner | Regressed, below the severity bar |
+| `brief_written` | runner | Briefed. Not briefed again unless severity rises |
+| `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
+| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort no longer regressed |
+| `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
+
+If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
+
+### Run it by hand
+
+```sh
+npm run loop:triage -- --demo                # synthetic data, no network, own ledger under dist/loop/demo
+npm run loop:triage                           # real data (needs the pull credentials of telemetry:pull)
+npm run loop:triage -- --min-severity medium --json
+npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
+npm run loop:triage -- --mark <finding-id> wont_fix
+```
+
+For each new brief, start a fixer agent in a fresh worktree off `dev` and give it the brief. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
+
+### Scheduling it
+
+Today the loop runs only when someone starts it. A schedule would be new infrastructure, so it needs Justin's approval first:
+
+- **Cloud scheduled task**: a daily agent runs `npm run loop:triage` in a fresh checkout. It needs read-only telemetry credentials in that environment and a place to keep the ledger between runs, because a fresh checkout has no home folder state. When the run exits 1, it could start a fixer agent per brief.
+- **Worker cron**: a Cloudflare cron trigger runs only steps 1 and 2 and stores labels and counts. It cannot run Git, QA or agents, so a person or agent still runs the rest locally. It adds a hosted job and its storage.
+
+Either way the runner stays the same, and outward actions (issues, pushes, releases) stay with a person.
 
 ## Rules
 

@@ -35,6 +35,7 @@
     "score:collect": "node scripts/loop/collect.mjs",
     "score": "node scripts/loop/score-cli.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
+    "loop:triage": "node scripts/loop/triage.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs",
     "score:history": "node scripts/loop/history.mjs",
