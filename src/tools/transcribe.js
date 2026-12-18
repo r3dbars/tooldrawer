@@ -422,7 +422,8 @@ export function createTranscribeTool({
       if (recorder || busy) control(recorder ? "record_discard" : "mic_cancel");
       stopRecording();
     }
-    if (simple) recBtn.focus();
+    // Cancel hides itself. Keep keyboard focus on the next take.
+    recBtn.focus();
     announce("Cancelled");
   });
 

@@ -591,6 +591,26 @@ test("@mcp @transcribe a file dropped during a chat transcription leaves no stal
   await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
 });
 
+test("@mcp @transcribe @keyboard Cancel in the chat panel keeps keyboard focus for the next take", async ({ page, request, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.grantPermissions(["microphone"]);
+  const { panel } = await openHeldTranscribe(page, request, "Claude");
+  const record = panel.locator("#tx-recBtn"), cancel = panel.locator("#tx-cancel");
+  await panel.locator("#tx-sampleBtn").focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-status")).toHaveText("Cancelled");
+  await expect(record).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Start recording");
+  await expect(record).toBeFocused();
+});
+
 test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
