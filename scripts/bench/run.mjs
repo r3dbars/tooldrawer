@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { alignTokenTimes, trimPauses } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
 import { benchScores } from "./scores.mjs";
-import { appendScores } from "../loop/contracts.mjs";
+import { writeGateScores } from "../loop/gate-scores.mjs";
 
 const groups = {
   voice: ["kokoro", "kitten", "kitten08"],
@@ -178,6 +178,6 @@ for (const [task, ids] of Object.entries(groups)) {
 // Score records (docs/agent-loop.md) for every finished row, after Moonshine graded the voices.
 // A row that failed or could not be measured records skip, never pass.
 const records = scored.flatMap(row => benchScores(row));
-const file = appendScores(records);
+const file = writeGateScores("bench", records).files[0];
 if (file) console.log(records.length + " scores appended to " + file);
 console.log(dir + "/results.json");

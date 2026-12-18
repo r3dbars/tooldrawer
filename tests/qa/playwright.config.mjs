@@ -19,8 +19,9 @@ export default defineConfig({
   metadata: { qa_run: process.env.QA_RUN },
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
+  // score-reporter.mjs writes qa.<flow> score records for every run (docs/agent-loop.md).
   reporter: [["list"], ["json", { outputFile: out + "/results.json" }],
-    ["html", { outputFolder: out + "/html", open: "never" }]],
+    ["html", { outputFolder: out + "/html", open: "never" }], ["./score-reporter.mjs"]],
   webServer: {
     command: "npm run dev -- --local --ip 127.0.0.1 --port " + port +
       " --inspector-port 0 --local-upstream " + host +

@@ -76,11 +76,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const output = dir+"/voice-"+mode+".json";
   rmSync(output,{force:true});
   if (bench) rmSync(dir+"/voice-latency.json",{force:true});
+  // Score records (docs/agent-loop.md): the receipt's counts when it is written, else a failed
+  // <mode>.passed with what did pass, so a broken run is recorded and never reads as a pass.
+  const { fromVoiceReceipt } = await import("./loop/collect.mjs");
+  const { score } = await import("./loop/contracts.mjs");
+  const { failedScore, writeGateScores } = await import("./loop/gate-scores.mjs");
+  const write = records => writeGateScores("voice-qa", records, {log:console.log});
+  const failed = () => {
+    let passed = null;
+    try { passed = JSON.parse(readFileSync(dir+"/results.json","utf8")).stats.expected; } catch { /* no report */ }
+    const fields = {check:"voice-qa", tool:"voice", metric:mode+".passed", unit:"count", better:"higher", git:{commit, dirty}};
+    write([Number.isInteger(passed) ? {...score({...fields, value:passed}), verdict:"fail"} : failedScore(fields)]);
+  };
   const result = spawnSync("npm",["run","qa","--",...args],{env,stdio:"inherit"});
-  if (result.status!==0) process.exit(result.status||1);
+  if (result.status!==0) { failed(); process.exit(result.status||1); }
   const data = JSON.parse(readFileSync(dir+"/results.json","utf8"));
+  let counts;
+  try { counts = verifySuite(data,mode); } catch (error) { failed(); throw error; }
   const receipt = {mode, commit, dirty, started:data.stats.startTime, local:true,
-    cached_weights_configured:env.QA_MODEL_CACHE==="1", ...verifySuite(data,mode),
+    cached_weights_configured:env.QA_MODEL_CACHE==="1", ...counts,
     signed_in_chatgpt:"unchecked", posthog_delivery:"unchecked", sentry_delivery:"unchecked"};
   if (bench) {
     const attachments = data.suites[0].specs[0].tests[0].results[0].attachments;
@@ -93,4 +107,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   receipt.dirty ||= !!git("status","--porcelain");
   writeFileSync(output,JSON.stringify(receipt,null,2));
   console.log(receipt);
+  write(fromVoiceReceipt(receipt));
 }
