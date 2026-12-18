@@ -106,8 +106,12 @@ export async function trace(ctx, file) {
 }
 async function traceSheet(ctx, file, step) {
   const original = await raster(file, true);
-  const photo = fit(original, 512, 8);
-  original.width = 0;
+  let photo;
+  try {
+    photo = fit(original, 512, 8);
+  } finally {
+    vision.release(original);
+  }
   const { width, height } = photo;
   step("model_infer");
   const edges = await infer(ctx, "trace", { width, height, rgb: pixels(photo).data });
@@ -354,8 +358,12 @@ export async function erase(ctx, file) {
     failed(ctx, "input_decode", err);
     throw err;
   }
-  const photo = fit(source, 1600);
-  source.width = 0;
+  let photo;
+  try {
+    photo = fit(source, 1600);
+  } finally {
+    vision.release(source);
+  }
   const { width, height } = photo;
   const preview = canvas(width, height),
     mask = canvas(width, height);
@@ -622,6 +630,6 @@ async function enlarge(ctx, file, step) {
       dimensions, line(zoom, saveButton));
     ctx.cleanup(() => { photo.width = 0; baseDiff = null; });
   } finally {
-    source.width = 0;
+    vision.release(source);
   }
 }
