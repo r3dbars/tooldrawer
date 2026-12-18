@@ -1,6 +1,7 @@
 import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
+import { detectTiled, canvasMaker } from "/face-tiles.js";
 
 const cdn = "https://cdn.jsdelivr.net/npm/";
 const wasm = { dtype: "q8", device: "wasm" };
@@ -59,7 +60,8 @@ async function faces() {
   if (hash !== "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f") throw Error("Face model hash mismatch");
   const model = await FaceDetector.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: bytes }, minDetectionConfidence: 0.45 });
   // Same padding as images() in src/tools/workflow-images.js (tests/tool-quality.test.mjs checks it).
-  return async input => model.detect(input).detections.map(({ boundingBox: b }) =>
+  // The app's own tiled detection (src/tools/face-tiles.js), then the same padding.
+  return async input => detectTiled(i => model.detect(i), input, { makeCanvas: canvasMaker }).map(b =>
     [b.originX - b.width * 0.15, b.originY - b.height * 0.2, b.width * 1.3, b.height * 1.4]);
 }
 

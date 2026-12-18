@@ -15,7 +15,7 @@ export const OUTCOME_KEY = "tooldrawer_run";
 export const OUTCOME_META = "tooldrawer/run-outcome";
 
 // One short line for the panel's privacy notes.
-export const OUTCOME_NOTICE = "When a run ends, this card can tell the chat whether it worked, roughly how long it took and whether you saved it. Never your text, files or results.";
+export const OUTCOME_NOTICE = "When a run ends, this card can tell the chat whether it worked, roughly how long it took and whether you saved it. Never your text, files or results. Turning off Card diagnostics stops this too.";
 
 const LABEL = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const CODES = new Set(ERROR_CODES);
@@ -114,7 +114,7 @@ function schedule() {
   timer = setTimeout(deliver, DELAY);
 }
 
-// Called by metrics.begin() when a run ends, whether or not reporting is on.
+// Called by metrics.begin() when a run ends. In a card, only while Card diagnostics is on.
 export function runEnded(tool, result, { ms, info, err } = {}) {
   try {
     const o = buildOutcome({ tool, result, ms, info, err, known });

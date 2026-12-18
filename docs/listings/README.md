@@ -100,10 +100,10 @@ GitHub issue on `cline/mcp-marketplace`, using its server submission form: the r
 
 ## awesome-mcp-servers
 
-Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contributing guide requires a public repository and a backlink to the server's page under `glama.ai/mcp/servers`, from the README or the website. That page is separate from the connector page above and did not exist on December 18, 2026, the day the repository went public.
+Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contributing guide requires a public repository and a backlink to the server's page under `glama.ai/mcp/servers`, from the README or the website. That page is separate from the connector page above. Glama indexed the repository on December 18, 2026, the day it went public: [glama.ai/mcp/servers/r3dbars/tooldrawer](https://glama.ai/mcp/servers/r3dbars/tooldrawer).
 
-1. Wait for Glama to index `r3dbars/tooldrawer`, or add it with **Add Server** while signed in as `r3dbars`. The repository root carries `glama.json` to claim it, in the mirror from the next release.
-2. Add the Glama badge for that page to the README, release and update the mirror.
+1. Done: the page exists, and the mirror's root carries `glama.json` so `r3dbars` can claim it after signing in to Glama.
+2. Done in the development repository: the README's Listings section carries the badge and a link to the page. Release and update the mirror so the public README shows it.
 3. Open the pull request and name the backlink in its description.
 
 ## Smithery

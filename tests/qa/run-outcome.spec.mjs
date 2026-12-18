@@ -113,3 +113,12 @@ test("@mcp @connectors @run-outcome a structured-only host gets a failed outcome
   expect(o.structuredContent.tooldrawer_run.err_code).toBeTruthy();
   expect(await shares(page)).toEqual([]);
 });
+
+test("@mcp @connectors @run-outcome Global Privacy Control or Do Not Track means no outcome", async ({ page, request }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "globalPrivacyControl", { value: true }));
+  const frame = await connect(page, request, { updateModelContext: { text: {}, structuredContent: {} }, downloadFile: {} });
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause", { timeout: 60000 });
+  await page.waitForTimeout(800);
+  expect(await outcomes(page)).toEqual([]);
+});

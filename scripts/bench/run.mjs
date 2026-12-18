@@ -70,7 +70,7 @@ async function measure(browser, row, voice) {
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
-    if (["delivery.js", "kitten.js", "model-files.json", "formats.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
+    if (["delivery.js", "kitten.js", "model-files.json", "formats.js", "face-tiles.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
     if (["browser", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures"].some(n => path === n + ".mjs")) {
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
     }
