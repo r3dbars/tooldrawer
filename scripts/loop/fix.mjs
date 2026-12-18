@@ -178,6 +178,7 @@ export function defaultDeps({ root = ROOT } = {}) {
         const r = spawnLogged("npm", ["ci", "--no-audit", "--no-fund"], { cwd: join(worktree, pkg), timeout: 15 * 60000, log });
         if (r.status !== 0) throw Error(`npm ci failed in ${pkg}`);
       }
+      return { modelCache: shareModelCache(worktree, modelCache({ root, git })) };
     },
     agent({ cwd, prompt, settings, model, maxTurns, maxBudgetUsd, timeout, log, agentCmd }) {
       if (agentCmd) {
@@ -208,6 +209,25 @@ export function defaultDeps({ root = ROOT } = {}) {
       return { status: r.status ?? 1, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim() };
     },
   };
+}
+
+// Model tests (Kokoro compact, Moonshine) read pinned files from dist/qa-models and skip when they
+// are missing, so in a fresh worktree a fix to a decoder would pass check:fast untested. The files
+// are named by their SHA-256 and only read, so both worktrees share one cache: TOOLDRAWER_MODEL_CACHE,
+// else the runner's checkout, else the main checkout (`npm run models -- --cache` fills it).
+export function modelCache({ root = ROOT, env = process.env, git } = {}) {
+  const main = () => { try { return join(dirname(resolve(root, git(root, "rev-parse", "--git-common-dir"))), "dist/qa-models"); } catch { return null; } };
+  for (const dir of [env.TOOLDRAWER_MODEL_CACHE, join(root, "dist/qa-models"), git && main()])
+    if (dir && existsSync(dir) && readdirSync(dir).length) return resolve(dir);
+  return null;
+}
+
+export function shareModelCache(worktree, cache) {
+  const link = join(worktree, "dist/qa-models");
+  if (!cache || existsSync(link)) return null;
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(cache, link, "dir");
+  return cache;
 }
 
 // Two package-lock.json texts install the same packages: equal apart from the root package's own version.
@@ -392,8 +412,10 @@ export function runFix(opts, deps = defaultDeps()) {
     mkdirSync(dirname(headDir), { recursive: true });
     deps.git(root, "worktree", "add", "-b", branch, headDir, summary.base);
     deps.git(root, "worktree", "add", "--detach", baseDir, summary.base);
-    deps.install(headDir, { log: logs("install") });
+    const shared = deps.install(headDir, { log: logs("install") });
     deps.install(baseDir, { log: logs("install") });
+    summary.model_cache = shared?.modelCache ? "shared" : "none";
+    if (shared?.modelCache) say("model cache shared: " + shared.modelCache);
     mkdirSync(join(headDir, "dist/loop"), { recursive: true });
     copyFileSync(briefPath, join(headDir, "dist/loop/brief.md"));
   } catch (e) { return broken("worktree", e.message); }

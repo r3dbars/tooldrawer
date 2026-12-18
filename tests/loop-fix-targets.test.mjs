@@ -2,13 +2,13 @@
 // noise rather than its regression budget, and measurement files a fix may not touch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, targetMoves, splitTarget, prBody, EXIT, DEFAULT_SCORES,
-  GATE_PATHS, MEASURE_PATHS, MIN_TARGET_GAIN, ALLOW_BASH } from "../scripts/loop/fix.mjs";
+  GATE_PATHS, MEASURE_PATHS, MIN_TARGET_GAIN, ALLOW_BASH, modelCache, shareModelCache } from "../scripts/loop/fix.mjs";
 import { readLedger } from "../scripts/loop/triage.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 
@@ -295,4 +295,27 @@ test("with --target the runner measures the base first and hands the agent its o
 test("every measurement path exists, so a rename cannot quietly open the gate", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   for (const p of MEASURE_PATHS) assert.ok(existsSync(join(root, p)), p);
+});
+
+test("worktrees share the content-addressed model cache, so model tests run instead of skipping", () => {
+  const ctx = setup();
+  const git2 = (cwd, ...args) => git(cwd, ...args);
+  // Nothing anywhere: no cache, and no link.
+  assert.equal(modelCache({ root: ctx.repo, env: {}, git: git2 }), null);
+  // The main checkout's cache is found from a linked worktree.
+  mkdirSync(join(ctx.repo, "dist/qa-models"), { recursive: true });
+  writeFileSync(join(ctx.repo, "dist/qa-models", "a".repeat(64) + ".bin"), "model");
+  const wt = join(ctx.dir, "wt");
+  git(ctx.repo, "worktree", "add", "-q", "--detach", wt, "HEAD");
+  assert.equal(modelCache({ root: wt, env: {}, git: git2 }), realpathSync(join(ctx.repo, "dist/qa-models")));
+  // TOOLDRAWER_MODEL_CACHE wins.
+  const other = join(ctx.dir, "cache");
+  mkdirSync(other);
+  writeFileSync(join(other, "b".repeat(64) + ".bin"), "model");
+  assert.equal(modelCache({ root: wt, env: { TOOLDRAWER_MODEL_CACHE: other }, git: git2 }), other);
+  // The link reads through, and an existing folder is left alone.
+  assert.equal(shareModelCache(wt, other), other);
+  assert.equal(readFileSync(join(wt, "dist/qa-models", "b".repeat(64) + ".bin"), "utf8"), "model");
+  assert.equal(shareModelCache(wt, other), null);
+  assert.equal(shareModelCache(join(ctx.dir, "nowhere"), null), null);
 });
