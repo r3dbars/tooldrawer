@@ -2,7 +2,7 @@ import { fixtures } from "./fixtures.mjs";
 import { errors, audioStats, maskScores, cleanupScores } from "./metrics.mjs";
 import { load, smooth3x } from "./models.mjs";
 import { wordTiming, tableScores, regionScores, binaryMask, boxMask, coverage, chrF, psnr, lineScores, speakerAccuracy,
-  pairScores, rankScores } from "./quality.mjs";
+  pairScores, rankScores, enclosedHoles } from "./quality.mjs";
 import { tableRows, receipt } from "/formats.js";
 import { traceThreshold } from "/photo-detail.js";
 import { turnAt, speakerLabel } from "/speaker-labels.js";
@@ -22,8 +22,9 @@ function toolScore(task, reference, out, input) {
       iou: regionScores(truth, mask, width, height).iou };
   }
   if (task === "cutout-hard") {
-    const scores = maskScores(reference, out);
-    return { ...scores, ...regionScores(binaryMask(reference), binaryMask(out), 512, 512, 2) };
+    const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out);
+    const holes = enclosedHoles(truth, cut, 512, 512);
+    return { ...scores, ...regionScores(truth, cut, 512, 512, 2), falseHoles: holes.falseHoles, falseHoleShare: holes.falseHoleShare };
   }
   if (task === "translate-subtitles")
     return { chrf: chrF(out, reference), cues: out.length, empty: out.filter(t => !t?.trim()).length };

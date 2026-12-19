@@ -159,6 +159,48 @@ export function regionScores(reference, actual, width, height, tolerance = 2) {
   };
 }
 
+// Holes a cutout punches through its subject. A hole is a connected clear region (4-neighbour)
+// of a 0/1 mask that touches no image edge, so it is enclosed by the subject. It is real when
+// the reference is clear there too (a mug handle, the gap between spokes) and false when at
+// least half of it is reference subject (an eye or a nose cut out). Holes smaller than
+// `minShare` of the reference subject's area are speckle and ignored. `filled` counts the
+// reference's own holes that the actual mask covers by at least half.
+export function enclosedHoles(reference, actual, width, height, minShare = 0.0005) {
+  if (reference.length !== width * height || actual.length !== reference.length) throw Error("Mask size mismatch");
+  let subject = 0;
+  for (let i = 0; i < reference.length; i++) if (reference[i]) subject++;
+  const min = Math.max(4, subject * minShare);
+  const holes = (mask, other) => {
+    const seen = new Uint8Array(mask.length), stack = new Int32Array(mask.length), found = [];
+    for (let start = 0; start < mask.length; start++) {
+      if (mask[start] || seen[start]) continue;
+      let top = 0, area = 0, covered = 0, edge = false;
+      stack[top++] = start;
+      seen[start] = 1;
+      while (top) {
+        const i = stack[--top], x = i % width, y = (i - x) / width;
+        area++;
+        if (other[i]) covered++;
+        if (x === 0 || y === 0 || x === width - 1 || y === height - 1) edge = true;
+        if (x > 0 && !mask[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; stack[top++] = i - 1; }
+        if (x < width - 1 && !mask[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; stack[top++] = i + 1; }
+        if (y > 0 && !mask[i - width] && !seen[i - width]) { seen[i - width] = 1; stack[top++] = i - width; }
+        if (y < height - 1 && !mask[i + width] && !seen[i + width]) { seen[i + width] = 1; stack[top++] = i + width; }
+      }
+      if (!edge && area >= min) found.push({ area, covered });
+    }
+    return found;
+  };
+  const cut = holes(actual, reference), own = holes(reference, actual);
+  const wrong = cut.filter(h => h.covered * 2 >= h.area);
+  return {
+    falseHoles: wrong.length,
+    falseHoleShare: subject ? wrong.reduce((a, h) => a + h.covered, 0) / subject : 0,
+    realHoles: cut.length - wrong.length,
+    filledHoles: own.filter(h => h.covered * 2 >= h.area).length,
+  };
+}
+
 // How many objects a mask covers. objects is a list of 0/1 masks, one per object; an object is
 // covered when at least `share` of its pixels are set in actual. For privacy masks a missed
 // face matters more than a loose edge.
