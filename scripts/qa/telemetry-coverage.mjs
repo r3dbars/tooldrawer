@@ -2,7 +2,7 @@
 // tests/qa/telemetry-coverage.spec.mjs runs each live tool's sample in Chrome and judges what the
 // page sent with judgeWeb. scripts/qa/telemetry-coverage-cli.mjs runs each CLI command and judges
 // its diagnostics row with judgeCli. Both write one matrix (tool x required item -> ok, missing,
-// invalid or exempt) and score records. See docs/telemetry.md#validation-and-limits.
+// invalid or exempt) and score records. See docs/telemetry-reference.md#validation-and-limits.
 //
 // Every verdict is a fixed label. Details name event/action labels and field names only, never
 // values a person could have typed.

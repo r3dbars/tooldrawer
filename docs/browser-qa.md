@@ -31,7 +31,7 @@ The browser config runs one worker, no retries, and fails on `test.only`. A pass
 
 ## Telemetry coverage
 
-Run `npm run qa:coverage` in a heavy-job slot to check that every live tool and every CLI command still sends its full basic event set. It runs each tool's own sample on the website, judges the captured reports with the real collector and writes `dist/telemetry-coverage/<port>/matrix.json` plus score records. Add `--tools voice,clip` or `--cli-tools speak` for a subset, and `QA_MODEL_CACHE=1` to reuse the pinned weights in `dist/qa-models`. The browser half is also `npm run qa -- --grep @coverage` (filter with `TD_COVERAGE_TOOLS=voice,clip`). A full run downloads every model the first time. See [Coverage run](telemetry.md#coverage-run-every-tool-sends-the-full-set) for the required items.
+Run `npm run qa:coverage` in a heavy-job slot to check that every live tool and every CLI command still sends its full basic event set. It runs each tool's own sample on the website, judges the captured reports with the real collector and writes `dist/telemetry-coverage/<port>/matrix.json` plus score records. Add `--tools voice,clip` or `--cli-tools speak` for a subset, and `QA_MODEL_CACHE=1` to reuse the pinned weights in `dist/qa-models`. The browser half is also `npm run qa -- --grep @coverage` (filter with `TD_COVERAGE_TOOLS=voice,clip`). A full run downloads every model the first time. See [Coverage run](telemetry-reference.md#coverage-run-every-tool-sends-the-full-set) for the required items.
 
 ## Embedded browser regressions
 
