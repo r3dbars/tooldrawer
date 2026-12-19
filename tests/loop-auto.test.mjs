@@ -465,16 +465,27 @@ appendScores([score({ check, tool: tool === "-" ? null : tool, metric, value, un
   writeFileSync(join(ctx.repo, "tests/discovery-bench.mjs"), `import { execFileSync } from "node:child_process";
 execFileSync(process.execPath, ["score.mjs", "discovery", "-", process.argv.includes("--holdout") ? "holdout_top1_rate" : "top1_rate"]);
 `);
+  // bench:models scores the tuning set from rate.txt, or with --guard the guard set from guard.txt.
+  writeFileSync(join(ctx.repo, "bench.mjs"), `import { execFileSync } from "node:child_process";
+const guard = process.argv.includes("--guard");
+execFileSync(process.execPath, ["score.mjs", (guard ? "guard." : "") + "bench.missing-receipts", "missing-receipts", "cell_f1.small",
+  guard ? "guard.txt" : "rate.txt"]);
+`);
+  writeFileSync(join(ctx.repo, "guard.txt"), "0.833\n");
   writeFileSync(join(ctx.repo, "package.json"), JSON.stringify({ name: "loop-e2e", private: true, type: "module", scripts: {
-    "check:fast": "true", "bench:models": "node score.mjs bench.missing-receipts missing-receipts cell_f1.small rate.txt" } }, null, 2) + "\n");
+    "check:fast": "true", "bench:models": "node bench.mjs" } }, null, 2) + "\n");
   git(ctx.repo, "add", ".");
   git(ctx.repo, "commit", "-qm", "scorers");
   git(ctx.repo, "push", "-q", "origin", "dev");
-  // The agent raises the receipts score from 0.6 to 0.7.
+  // The agent raises the receipts score from 0.6 to 0.7 and leaves the guard alone.
   const agent = join(ctx.dir, "fix-agent.sh");
   writeFileSync(agent, "#!/bin/sh\necho 0.7 > \"$LOOP_FIX_WORKTREE/rate.txt\"\n");
   chmodSync(agent, 0o755);
-  return { ...ctx, fixAgent: agent };
+  // This one also raises it, but in a way that lowers the held-out guard: an overfit.
+  const overfit = join(ctx.dir, "overfit-agent.sh");
+  writeFileSync(overfit, "#!/bin/sh\necho 0.7 > \"$LOOP_FIX_WORKTREE/rate.txt\"\necho 0.5 > \"$LOOP_FIX_WORKTREE/guard.txt\"\n");
+  chmodSync(overfit, 0o755);
+  return { ...ctx, fixAgent: agent, overfitAgent: overfit };
 }
 
 test("a fake-agent loop:auto pass runs loop:fix on a real target with --target and --repeat, and the ledger records the keep", () => {
@@ -492,6 +503,11 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
   assert.equal(fix.target.score, "bench.missing-receipts/cell_f1.small");
   assert.deepEqual(fix.target.rows.map(x => [x.base, x.head, x.n_base, x.n_head, x.improved]), [[0.6, 0.7, 2, 2, true]]);
   assert.equal(fix.gates.repro.command, null, "a target needs no repro");
+  // loop:auto passed the target through: its held-out guard ran on both sides after the agent and held.
+  assert.equal(fix.guard_target, KILL_TARGET);
+  assert.deepEqual(fix.guards.rows.map(x => [x.check, x.metric, x.base, x.head, x.verdict]),
+    [["guard.bench.missing-receipts", "cell_f1.small", 0.833, 0.833, "held"]]);
+  assert.deepEqual([summary.results[0].guards_held, summary.results[0].guards], [true, 1]);
   // The ledger, written through scripts/loop/ledger.mjs: a target entry, briefed by auto, with the kept run.
   const e = readLedger(ctx.ledger).get(id);
   assert.deepEqual([e.kind, e.source, e.target_id, e.status], ["target", "score", KILL_TARGET, "brief_written"]);
@@ -513,4 +529,19 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
   assert.deepEqual([m.health.last_auto.run, m.health.last_auto.status, m.health.last_auto.picks, m.health.last_auto.verdicts],
     [summary.run, "done", 1, { keep: 1 }]);
   assert.deepEqual(m.in_flight, []);
+});
+
+test("a fake-agent loop:auto pass reverts an overfit: the target rises but its held-out guard drops", () => {
+  const ctx = e2eRepo();
+  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.overfitAgent, "--no-pr", "--port", "9171", "--json"],
+    { env: ctx.env, encoding: "utf8", timeout: 240000 });
+  assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
+  const res = JSON.parse(r.stdout).results[0];
+  assert.deepEqual([res.verdict, res.step, res.guards_held], ["revert", "guards", false], JSON.stringify(res));
+  assert.match(res.reason, /^guard regressed: guard\.bench\.missing-receipts cell_f1\.small 0\.833 to 0\.5$/);
+  const [run] = listRuns({ home: ctx.home });
+  const fix = JSON.parse(readFileSync(join(run.dir, "summary.json"), "utf8"));
+  assert.deepEqual(fix.target.rows.map(x => [x.base, x.head, x.improved]), [[0.6, 0.7, true]], "the tuning score rose");
+  const e = readLedger(ctx.ledger).get("target." + KILL_TARGET);
+  assert.deepEqual([e.status, e.fix_run.verdict, e.fix_run.guards_held], ["reverted", "revert", false]);
 });

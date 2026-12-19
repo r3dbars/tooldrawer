@@ -17,6 +17,8 @@
 // 3. Briefs for score targets go to dist/loop/briefs/<id>.md and a ledger entry (source "score").
 // 4. `npm run loop:fix` for the top picks, each in its own worktree, slot and QA_PORT. loop:fix
 //    opens a pull request against dev only on KEEP. This loop never merges, releases or deploys.
+//    A target with held-out guards passes --guard <target>: loop:fix seals the guard paths from the
+//    agent, scores the guards on both sides after it stops and keeps the fix only when all held.
 // 5. fix-runs/auto-<run>/summary.json in the loop home: candidates, picks and each verdict.
 //
 // Exit codes: 0 done (every pick reached keep or revert, or nothing to do), 1 a pick was broken,
@@ -36,7 +38,7 @@ import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writ
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor } from "./triage.mjs";
 import { ledgerPath, readLedger, recordScoreTarget } from "./ledger.mjs";
-import { TARGETS, headroom } from "./targets.mjs";
+import { GUARD_FILES, TARGETS, guardsOf, headroom } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -51,9 +53,11 @@ const DONE_STATUSES = ["merged", "released", "verified", "verified_in_field"];
 const SHIPPING = { merged: "fix merged, waiting on a release", released: "fix released, waiting on scores to verify it" };
 // The measuring stick a score reads, named in its brief. loop:fix refuses every MEASURE_PATHS
 // entry (and scripts/loop/) on every run, so this only tells the fixer which ones matter here.
+// The guard generator is left out: the brief never points at a guard set (loop:fix seals it).
 export function protectFor(check) {
-  if (check === "discovery") return MEASURE_PATHS.filter(p => p.startsWith("tests/"));
-  if (check.startsWith("bench.") || check === "mcp-perf") return MEASURE_PATHS.filter(p => p.startsWith("scripts/bench/"));
+  const shown = MEASURE_PATHS.filter(p => !GUARD_FILES.includes(p));
+  if (check === "discovery") return shown.filter(p => p.startsWith("tests/"));
+  if (check.startsWith("bench.") || check === "mcp-perf") return shown.filter(p => p.startsWith("scripts/bench/"));
   if (check === "page-bytes") return ["scripts/loop/page-bytes.mjs"];
   return [];
 }
@@ -106,7 +110,7 @@ export const targetId = id => "target." + String(id).toLowerCase().replace(/[^a-
 // A command loop:fix can run as the repro: an npm script without shell operators (triage's COMMAND).
 const runnable = (...cmds) => cmds.find(c => COMMAND.test(c || "")) ?? null;
 
-function fromScore({ source, id, tool, kind, check, metric, better, goal, score, repro, heavy, minutes, scope, notes, threshold: fallback }, latest) {
+function fromScore({ source, id, tool, kind, check, metric, better, goal, score, repro, heavy, minutes, scope, notes, guard, threshold: fallback }, latest) {
   const record = latest.get(keyOf(check, tool, metric)) ?? null;
   const threshold = thresholdOf(record, fallback);
   const value = record?.value ?? null;
@@ -127,6 +131,9 @@ function fromScore({ source, id, tool, kind, check, metric, better, goal, score,
     // A target's evidence is its own score (loop:fix --target); a bench gate's command doubles as its repro.
     score, repro: source === "target" ? runnable(repro) : runnable(repro, score), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
     protect: protectFor(check), notes: notes ?? null,
+    // How many held-out guards gate a fix (scripts/loop/targets.mjs). Never their values or paths:
+    // the brief says only that they exist.
+    guards: source === "target" ? guardsOf({ guard, tool, better: dir }).length : 0,
   };
 }
 
@@ -280,6 +287,7 @@ export function renderTargetBrief(c) {
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
     "4. The repro command above passes on your change, and so does `npm run check:fast`.",
     "5. Improve the tool itself. Changing queries, fixtures, references, thresholds or budgets to move the number is not a fix.",
+    ...(c.guards ? [`6. Held out: ${c.guards === 1 ? "a guard check" : c.guards + " guard checks"} built from other cases and scored the same way, after you stop, must be no worse than on the base. You never see them. A change that only fits the cases above fails there.`] : []),
     "",
     "## Privacy rules",
     "",
@@ -352,6 +360,7 @@ export function fixArgs(c, o, port) {
   return [c.id, "--json", ...(c.repro ? ["--repro", c.repro] : []), "--port", String(port),
     ...(scoreCommand(c.score) ? ["--score", c.score] : []),
     ...(c.source !== "finding" && c.check && c.metric ? ["--target", `${c.check}/${c.metric}`, "--repeat", String(repeatFor(c))] : []),
+    ...(c.source === "target" && c.guards ? ["--guard", c.target] : []),
     ...(o.base ? ["--base", o.base] : []), ...(o.model ? ["--model", o.model] : []),
     ...(o.maxTurns ? ["--max-turns", String(o.maxTurns)] : []), ...(o.maxBudgetUsd ? ["--max-budget-usd", String(o.maxBudgetUsd)] : []),
     ...(o.timeoutMin ? ["--timeout-min", String(o.timeoutMin)] : []), ...(o.agentCmd ? ["--agent-cmd", o.agentCmd] : []),
@@ -376,7 +385,7 @@ export function reapAutoRuns({ home = loopHome(), now = new Date() } = {}) {
 }
 
 const stampOf = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").toLowerCase();
-const brief = c => ({ id: c.id, source: c.source, tool: c.tool, check: c.check, metric: c.metric, value: c.value,
+const brief = c => ({ id: c.id, source: c.source, tool: c.tool, check: c.check, metric: c.metric, value: c.value, guards: c.guards ?? 0,
   threshold: c.threshold, ...(c.goal != null && { goal: c.goal, headroom: c.headroom == null ? null : +c.headroom.toFixed(4) }),
   margin: c.margin == null ? null : +c.margin.toFixed(4), failing: c.failing, skip: c.skip ?? null });
 
@@ -398,7 +407,8 @@ function startFix(c, args, { home, runId, env, log, onSpawn }) {
         verdict: s?.verdict ?? (st && st.status !== "running" ? "interrupted" : json?.verdict ?? (st ? "interrupted" : "broken")),
         step: s?.step ?? st?.step ?? json?.step ?? null, reason: s?.reason ?? st?.reason ?? json?.reason ?? (st ? null : "loop:fix exited " + code + " before it registered a run"),
         ...(s?.pr && { pr: s.pr.number, pr_url: s.pr.url }), ...(s?.compare && { counts: s.compare.counts }),
-        ...(s?.gates?.agent?.cost_usd != null && { cost_usd: s.gates.agent.cost_usd }) });
+        ...(s?.gates?.agent?.cost_usd != null && { cost_usd: s.gates.agent.cost_usd }),
+        ...(s?.guards && { guards_held: s.guards.held, guards: s.guards.rows.length }) });
     });
   });
 }

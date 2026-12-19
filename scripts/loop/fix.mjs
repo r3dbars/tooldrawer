@@ -6,7 +6,12 @@
 //   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
 //     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
 //     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
-//     [--agent-cmd <executable>] [--min-gain 0.002] [--no-pr] [--no-slot] [--json]
+//     [--agent-cmd <executable>] [--min-gain 0.002] [--guard <target-id>] [--no-pr] [--no-slot] [--json]
+//
+// --guard names a hill-climb target (scripts/loop/targets.mjs) whose held-out guards gate the fix; a
+// score target's ledger entry names one by itself (target_id). Its guard paths are sealed from the
+// agent (no Read, no Edit), its protected paths join the gate paths, and its guard commands run on
+// both sides only after the agent stops. A fix is kept only when every guard held.
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
 // 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
@@ -31,6 +36,7 @@ import { acquireSlotSync } from "./slots.mjs";
 import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
+import { TARGETS, guardCommands, guardPaths, guardVerdicts, guardsOf, isGuardRecord, protectedPaths } from "./targets.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -52,10 +58,13 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
 // target's score reads in its brief, and every run refuses all of them.
 export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
+  "scripts/bench/guards.mjs",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
   "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
   "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
   "scripts/bench/mcp-perf-app.mjs", "scripts/bench/mcp-perf-serve.mjs", "scripts/bench/mcp-perf-voice.mjs"];
+// The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
+export const SEALED_ENV = "LOOP_FIX_SEALED";
 export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", ...MEASURE_PATHS];
 
@@ -81,14 +90,30 @@ export const DENY_BASH = [
   "npm run verify:connectors", "npm run qa:fleet", "node scripts/release.mjs", "security", "sudo", "rm -rf /", "open",
 ];
 
+// Distinctive names of sealed paths ("guards.mjs", "holdout-v3"), so a command that names one (such
+// as `git show <rev>:<path>`, which reads Git's objects rather than the file) is refused too.
+export const sealedTokens = paths => [...new Set(paths.map(p => p.replace(/\/$/, "").split("/").pop()).filter(Boolean))];
+// Commands that would score or print a sealed set: the full check, the discovery bench over every
+// set and a bench guard run. The runner runs the guards itself after the agent stops.
+export const SEALED_DENY_BASH = ["npm run check", "npm run bench:discovery"];
+
 // Path rules take //absolute/path. Edit rules cover Write too.
-export function fixerSettings(worktree, { root = ROOT } = {}) {
+// protect: more paths the fix may not edit (a guarded target's protectedPaths). sealed: paths the
+// agent may neither read nor edit (its guardPaths), in this worktree and in the runner's checkouts;
+// Claude Code also applies Read deny rules to the Bash sandbox, so `cat` and a test that opens one
+// fail too. With sealed paths, the loop home's other runs and score store are unreadable as well:
+// they hold guard logs and values from earlier runs.
+export function fixerSettings(worktree, { root = ROOT, protect = [], sealed = [], home = null, checkouts = [root] } = {}) {
   // "cmd" and "cmd *" match the command with or without arguments; a path prefix ("node tests/")
   // matches any file under it.
   const bash = list => list.flatMap(c => c.endsWith("/") ? [`Bash(${c}*)`] : [`Bash(${c})`, `Bash(${c} *)`]);
   // "//" + absolute path; "/**" for everything under a folder.
   const abs = (p, dir) => "/" + join(worktree, p) + (dir ? "/**" : "");
   const tree = "/" + worktree + "/**";
+  const gate = [...new Set([...GATE_PATHS, ...protect, ...sealed])];
+  const at = (dir, p) => "/" + join(dir, p.replace(/\/$/, "")) + (p.endsWith("/") ? "/**" : "");
+  const unreadable = sealed.length ? [...new Set([worktree, ...checkouts].flatMap(dir => sealed.map(p => at(dir, p))))] : [];
+  if (sealed.length && home) unreadable.push(at(home, "fix-runs/"), at(home, "scores/"));
   return {
     permissions: {
       defaultMode: "dontAsk",
@@ -96,8 +121,12 @@ export function fixerSettings(worktree, { root = ROOT } = {}) {
       disableBypassPermissionsMode: "disable",
       allow: [`Read(${tree})`, `Read(/${join(root, "node_modules")}/**)`, "Glob", "Grep", "TodoWrite", `Edit(${tree})`, ...bash(ALLOW_BASH)],
       deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
-        ...GATE_PATHS.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
+        ...gate.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`),
+        ...unreadable.map(p => `Read(${p})`),
+        ...(sealed.length ? [...bash(SEALED_DENY_BASH), "Bash(*--guard*)", ...sealedTokens(sealed).map(t => `Bash(*${t}*)`)] : [])],
     },
+    // check:fast in the agent's sandbox skips what reads a sealed path (scripts/check-fast.mjs).
+    ...(sealed.length && { env: { [SEALED_ENV]: sealed.join(",") } }),
     // OS-level backstop for every Bash command: writes stay in the worktree (and the temp folder), no
     // network except local servers the QA flows start, and no retrying outside the sandbox.
     sandbox: {
@@ -109,13 +138,17 @@ export function fixerSettings(worktree, { root = ROOT } = {}) {
   };
 }
 
-export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat = 1, measured = false }) {
+// guards: how many held-out guard checks gate the fix (never which values). sealed: their paths.
+// protect: more paths the fix may not edit.
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat = 1, measured = false, guards = 0, sealed = [], protect = [] }) {
+  const noEdit = [...new Set([...GATE_PATHS, ...protect, ...sealed])];
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
     "",
     "Rules:",
     "- Edit files only inside this worktree. Do not commit, push, open pull requests, release, deploy or use the network. The runner commits your work.",
-    `- Do not edit ${GATE_PATHS.join(", ")}: the gate refuses any fix that touches them.`,
+    `- Do not edit ${noEdit.join(", ")}: the gate refuses any fix that touches them.`,
+    ...(sealed.length ? [`- Do not read ${sealed.join(", ")}: they hold the held-out guard set, which you never see, and reads are denied. In your sandbox check:fast skips the tests and checks that read them; the runner runs them.`] : []),
     "- Follow AGENTS.md and the guides the brief lists. Use synthetic input, fictional names and example.com in tests.",
     "- Keep the change small and add or update a test that would have caught the problem.",
     "- If you change a file the CLI package shares (see scripts/sync-cli-shared.mjs), run `node scripts/sync-cli-shared.mjs` to copy it.",
@@ -128,6 +161,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
     `3. \`npm run score -- compare ${base.slice(0, 10)} <your commit>\` finds no regressed or missing score, after both sides run${repeat > 1 ? ` (${repeat} times each, compared by median)` : ""}: ${scores.map(s => "`" + s + "`").join(", ")}.`,
     repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
       : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
+    ...(guards ? [`5. ${guards === 1 ? "A held-out guard" : `${guards} held-out guards`} built from other cases, scored the same way after you stop, ${guards === 1 ? "is" : "are"} no worse than on the base. A change that only fits the cases you can see fails here: fix the tool for inputs like them in general.`] : []),
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
@@ -180,17 +214,18 @@ export function defaultDeps({ root = ROOT } = {}) {
       }
       return { modelCache: shareModelCache(worktree, modelCache({ root, git })) };
     },
-    agent({ cwd, prompt, settings, model, maxTurns, maxBudgetUsd, timeout, log, agentCmd }) {
+    // env: what the agent's commands inherit (the sealed paths, for check:fast).
+    agent({ cwd, prompt, settings, model, maxTurns, maxBudgetUsd, timeout, log, agentCmd, env = {} }) {
       if (agentCmd) {
         const promptFile = join(dirname(log), "prompt.md");
         writeFileSync(promptFile, prompt);
-        return spawnLogged(agentCmd, [], { cwd, timeout, log, env: { LOOP_FIX_PROMPT: promptFile, LOOP_FIX_SETTINGS: settings, LOOP_FIX_WORKTREE: cwd } });
+        return spawnLogged(agentCmd, [], { cwd, timeout, log, env: { ...env, LOOP_FIX_PROMPT: promptFile, LOOP_FIX_SETTINGS: settings, LOOP_FIX_WORKTREE: cwd } });
       }
       const args = ["-p", "--model", model, "--output-format", "json", "--max-turns", String(maxTurns),
         "--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settings,
         "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
         ...(maxBudgetUsd ? ["--max-budget-usd", String(maxBudgetUsd)] : [])];
-      const r = spawnLogged("claude", args, { cwd, timeout, log, input: prompt });
+      const r = spawnLogged("claude", args, { cwd, timeout, log, input: prompt, env });
       const out = agentResult(readFileSync(log, "utf8"));
       return { ...r, result: out, status: r.status === 0 && out && !out.is_error ? 0 : r.status || 1 };
     },
@@ -311,8 +346,9 @@ export function splitTarget(target) {
 const readRecords = file => readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
 
 // Copy what score commands wrote under a side's dist/ (score records, bench results and mcp-perf
-// reports) to dest. Returns the number of files copied.
-export function copyMeasurements(dist, dest) {
+// reports) to dest. Returns the number of files copied. Guard outputs (dist/guard-<port>/) are never
+// copied, and score files lose every guard record (isGuard), so dist/loop/base/ shows none.
+export function copyMeasurements(dist, dest, { isGuard = r => isGuardRecord(r) } = {}) {
   if (!existsSync(dist)) return 0;
   let n = 0;
   for (const name of readdirSync(dist)) {
@@ -320,7 +356,18 @@ export function copyMeasurements(dist, dest) {
     cpSync(join(dist, name), join(dest, name), { recursive: true });
     n += readdirSync(join(dist, name)).length;
   }
+  const scores = join(dest, "scores");
+  if (existsSync(scores)) for (const f of readdirSync(scores).filter(f => f.endsWith(".jsonl"))) withoutGuards(join(scores, f), join(scores, f), isGuard);
   return n;
+}
+
+// Write the score records of file that are not guard records to out. Returns how many it dropped.
+export function withoutGuards(file, out, isGuard = r => isGuardRecord(r)) {
+  const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  const kept = lines.filter(l => { try { return !isGuard(JSON.parse(l)); } catch { return true; } });
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, kept.map(l => l + "\n").join(""));
+  return lines.length - kept.length;
 }
 
 // ---- Brief parsing ----
@@ -344,7 +391,7 @@ export function runFix(opts, deps = defaultDeps()) {
   const { id, root = REPO, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
     model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
     slot = true, autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, minGain = MIN_TARGET_GAIN,
-    now = new Date(), log: say = () => {} } = opts;
+    targets = TARGETS, now = new Date(), log: say = () => {} } = opts;
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
   if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
@@ -362,6 +409,16 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!(minGain >= 0 && minGain < 1)) throw Error("--min-gain must be a fraction from 0 to 1, such as 0.002");
   const repro = reproRaw ? reproRaw.replaceAll("{port}", String(port)) : null;
   const scores = [...DEFAULT_SCORES, ...extraScores];
+  // The hill-climb target whose guards gate this fix: --guard, else the score target the ledger
+  // entry was briefed for. Read from the runner's own catalog, never the fix's.
+  const guardId = opts.guard ?? (entryOf.source === "score" ? entryOf.target_id : null);
+  const guardTarget = guardId ? targets.find(t => t.id === guardId) ?? null : null;
+  if (opts.guard && !guardTarget) throw Error(`--guard ${opts.guard} is not a hill-climb target in scripts/loop/targets.mjs`);
+  const guards = guardTarget ? guardsOf(guardTarget) : [];
+  const sealed = guards.length ? guardPaths(guardTarget) : [];
+  const protect = guardTarget ? protectedPaths(guardTarget) : [];
+  const gatePaths = [...new Set([...GATE_PATHS, ...protect])];
+  const isGuard = r => isGuardRecord(r, targets);
 
   const runId = `${branchSafe(id)}-${stampOf(now)}`;
   const runDir = join(home, "fix-runs", runId);
@@ -376,7 +433,8 @@ export function runFix(opts, deps = defaultDeps()) {
   let held = null;
   const logs = name => join(runDir, name + ".log");
   const summary = { id, run: runId, started: new Date().toISOString(), finished: null, verdict: null, step: null, reason: null, base: null,
-    head: null, branch: null, pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null };
+    head: null, branch: null, pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null,
+    ...(guardTarget && { guard_target: guardTarget.id }), guards: null };
 
   const finish = (verdict, step, reason) => {
     Object.assign(summary, { verdict, step, reason, finished: new Date().toISOString() });
@@ -389,7 +447,8 @@ export function runFix(opts, deps = defaultDeps()) {
     updateState(runDir, { status: "done", verdict, step, slot: null });
     // keep with a pull request moves the entry to fix_pr_open, revert to reverted (ledger.mjs).
     recordFixRun({ ledger, id, now, run: { run: runId, verdict, step, base: summary.base, head: summary.head, branch: summary.branch,
-      ...(verdict === "revert" && { reason }), ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }) } });
+      ...(verdict === "revert" && { reason }), ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }),
+      ...(summary.guards && { guards_held: summary.guards.held, guards: summary.guards.rows.map(guardRow) }) } });
     return { code: EXIT[verdict], ...summary };
   };
   const broken = (step, reason) => finish("broken", step, reason);
@@ -444,17 +503,19 @@ export function runFix(opts, deps = defaultDeps()) {
       const r = deps.sh(cmd, { cwd: baseDir, env, timeout, log: logs(`measure-base-${i}`) });
       if (r.status !== 0) say(`measuring the base: score command ${i + 1} exited ${r.status}${r.timedOut ? " (timed out)" : ""}`);
     }
-    measured = copyMeasurements(join(baseDir, "dist"), join(headDir, "dist/loop/base")) > 0;
+    measured = copyMeasurements(join(baseDir, "dist"), join(headDir, "dist/loop/base"), { isGuard }) > 0;
     say(measured ? "base measured for the agent: dist/loop/base" : "measuring the base wrote nothing for the agent");
   }
 
   // 3b. The agent
   stage("agent", held ? { slot: held.slot } : {});
   const settings = join(runDir, "settings.json");
-  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, repeat, measured });
+  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect, sealed, home, checkouts: [...new Set([root, ROOT])] }), null, 2) + "\n");
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, repeat, measured, guards: guards.length, sealed, protect });
+  if (guards.length) say(`${guards.length} held-out guard(s) of ${guardTarget.id}: sealed from the agent, scored after it stops`);
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
-  const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
+  const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd,
+    env: sealed.length ? { [SEALED_ENV]: sealed.join(",") } : {} });
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
     ...(a.result && { turns: a.result.num_turns, cost_usd: a.result.total_cost_usd, subtype: a.result.subtype }) };
   if (a.timedOut) return broken("agent", `agent timed out after ${timeoutMin} min`);
@@ -474,7 +535,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (summary.head === summary.base) return revert("change", "the agent changed nothing");
   const changed = deps.git(headDir, "diff", "--name-only", summary.base, summary.head).split("\n").filter(Boolean);
   summary.changed = changed.length;
-  const gate = changed.filter(f => GATE_PATHS.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
+  const gate = changed.filter(f => gatePaths.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
@@ -535,7 +596,14 @@ export function runFix(opts, deps = defaultDeps()) {
     if (!existsSync(files[side])) return broken("scores", `no scores were written for ${side} ${sha.slice(0, 10)}`);
     try { saveFromDist(sha, { dist: join(dir, "dist/scores"), store: join(home, "scores") }); } catch (e) { say("could not save scores to the store: " + e.message); }
   }
-  const c = deps.compare(files.base, files.head, { log: logs("compare") });
+  // Guard records never enter the comparison, even when a --score command wrote some: they are
+  // judged by guardVerdicts below, after everything else passed.
+  const compared = { ...files };
+  for (const side of ["base", "head"]) {
+    const out = join(runDir, "compare", side, files[side].split("/").pop());
+    if (withoutGuards(files[side], out, isGuard) > 0) compared[side] = out;
+  }
+  const c = deps.compare(compared.base, compared.head, { log: logs("compare") });
   if (c.status === 2 || !c.json) return broken("compare", "score compare could not read the scores");
   summary.compare = { verdict: c.json.verdict, counts: c.json.counts, rows: c.json.rows };
   say(`score compare: ${c.json.verdict} ${JSON.stringify(c.json.counts)}`);
@@ -557,6 +625,33 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!evidence.length) return revert("improvement", "nothing measurably improved: " + (target ? `the target ${target} did not move the better way beyond noise and ${+(minGain * 100).toFixed(3)}%`
     : "no score moved the better way beyond its budget (timings measured once a side do not count)") + (repro ? ", and the repro passed on the base too" : ""));
 
+  // 7b. Held-out guards, last: their commands run only now that the agent has stopped, on both
+  // sides, still inside the slot. Their outputs are deleted from both worktrees once read, so a
+  // kept worktree or a later fixer never finds them. Every guard must hold; one that wrote no value
+  // fails.
+  if (guards.length) {
+    stage("guards");
+    for (const [side, dir] of sides) {
+      for (const [i, cmd] of guardCommands([guardTarget]).entries()) {
+        const r = deps.sh(cmd, { cwd: dir, env, timeout, log: logs(`guard-${side}-${i}`) });
+        if (r.timedOut) return broken("guards", `guard command ${i + 1} timed out on ${side} after ${stepTimeoutMin} min`);
+        if (r.status !== 0) say(`guard command ${i + 1} exited ${r.status} on ${side} (its values still count)`);
+      }
+      removeGuardOutputs(dir);
+    }
+    for (const [, dir, sha] of sides) {
+      try { saveFromDist(sha, { dist: join(dir, "dist/scores"), store: join(home, "scores") }); } catch (e) { say("could not save guard scores to the store: " + e.message); }
+    }
+    const v = guardVerdicts(guardTarget, readRecords(files.base), readRecords(files.head));
+    summary.guards = { target: guardTarget.id, held: v.held, rows: v.rows.map(guardRow) };
+    say("guards: " + v.rows.map(r => `${r.check} ${r.metric} ${num(r.base)} -> ${num(r.head)} ${r.verdict}`).join("; "));
+    if (!v.held) {
+      const bad = v.rows.filter(r => r.verdict !== "held");
+      const what = bad.some(r => r.verdict === "regressed") ? "guard regressed" : "guard unmeasured";
+      return revert("guards", (what + ": " + bad.map(r => `${r.check} ${r.metric} ${num(r.base)} to ${num(r.head)}`).join(", ")).slice(0, 200));
+    }
+  }
+
   // 8. Keep: push and open a pull request for the owner. Never merge.
   if (held) { held.release(); held = null; }
   stage("push", { slot: null });
@@ -577,6 +672,19 @@ export function runFix(opts, deps = defaultDeps()) {
   return finish("keep", "done", "kept; pull request waits for the owner");
 }
 
+// A guard verdict row as the summary, ledger and pull request keep it: labels and numbers only.
+const guardRow = r => ({ check: r.check, tool: r.tool ?? null, metric: r.metric, base: r.base, head: r.head,
+  ...(r.delta !== undefined && { delta: r.delta }), tolerance: r.tolerance, verdict: r.verdict });
+
+// Delete what guard commands wrote besides score records (dist/guard-<port>/: per-case outputs).
+export function removeGuardOutputs(dir) {
+  const dist = join(dir, "dist");
+  if (!existsSync(dist)) return 0;
+  const gone = readdirSync(dist).filter(n => /^guard-/.test(n));
+  for (const n of gone) rmSync(join(dist, n), { recursive: true, force: true });
+  return gone.length;
+}
+
 // ---- Pull request text: labels, shas and numbers only ----
 
 export const prTitle = (id, entry) => entry?.source === "score"
@@ -592,6 +700,11 @@ export function scoresTable(rows, { limit = 60 } = {}) {
     ...(rest ? [`| … | ${rest} more ${rest === rows.filter(r => r.status === "unchanged").length ? "unchanged " : ""}rows | | | | | |`] : [])].join("\n");
 }
 
+export function guardsTable(rows) {
+  return ["| Verdict | Check | Tool | Metric | Base | Head | Tolerance |", "| --- | --- | --- | --- | --- | --- | --- |",
+    ...rows.map(r => `| ${r.verdict} | ${r.check} | ${r.tool ?? "-"} | ${r.metric} | ${num(r.base)} | ${num(r.head)} | ${num(r.tolerance)} |`)].join("\n");
+}
+
 export function prBody(s) {
   const c = s.compare;
   return [
@@ -605,12 +718,14 @@ export function prBody(s) {
     s.repro ? `| Repro \`${s.repro}\` | head ${s.gates.repro.head}, base ${s.gates.repro.base} |` : "| Repro | none: a score target |",
     `| \`npm run check:fast -- --base ${s.base.slice(0, 10)}\` | ${s.gates.check_fast}${s.gates.flaky ? ": " + s.gates.flaky.map(f => "`" + f + "`").join(", ") + " failed once, passed when rerun alone" : ""} |`,
     `| Score compare (${s.scores.map(x => "`" + x + "`").join(", ")} on both sides${s.repeat > 1 ? ", " + s.repeat + " times each" : ""}) | ${c.verdict} |`,
+    ...(s.guards ? [`| Held-out guards of \`${s.guards.target}\` (run after the agent stopped, never shown to it) | ${s.guards.held ? "held" : "failed"}: ${s.guards.rows.length} of ${s.guards.rows.length} |`] : []),
     `| Agent | ${s.gates.agent.turns ?? "?"} turns${s.gates.agent.cost_usd != null ? ", $" + num(s.gates.agent.cost_usd) : ""} |`,
     "",
     "## Scores",
     "",
     scoresTable(c.rows),
     "",
+    ...(s.guards ? ["## Held-out guards", "", guardsTable(s.guards.rows), ""] : []),
     ...(s.agent_summary ? ["## Agent summary", "", s.agent_summary.trim(), ""] : []),
     "## Brief",
     "",
@@ -649,6 +764,7 @@ export function parseArgs(argv) {
     else if (a === "--min-gain") o.minGain = Number(val(++i, a));
     else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(val(++i, a));
     else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
+    else if (a === "--guard") { o.guard = val(++i, a); if (!LABEL.test(o.guard)) throw Error("--guard takes a target id"); }
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else if (!o.id) o.id = a;
     else throw Error("Unexpected argument " + a);
@@ -661,6 +777,8 @@ export function parseArgs(argv) {
 function print(r) {
   console.log(`\nloop:fix ${r.id}: ${r.verdict.toUpperCase()} at ${r.step}${r.reason ? " (" + r.reason + ")" : ""}`);
   if (r.compare) console.log("Scores: " + Object.entries(r.compare.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", "));
+  if (r.target) console.log("Target: " + r.target.rows.map(x => `${x.key} ${num(x.base)} -> ${num(x.head)}${x.improved ? " improved" : ""}`).join("; "));
+  if (r.guards) console.log(`Guards (${r.guards.target}): ` + r.guards.rows.map(x => `${x.check} ${x.metric} ${num(x.base)} -> ${num(x.head)} ${x.verdict}`).join("; "));
   if (r.pr) console.log("Pull request (owner approves the merge): " + r.pr.url);
   if (r.worktree && existsSync(r.worktree)) console.log("Worktree kept for inspection: " + r.worktree);
   console.log("Logs: " + r.run_dir);
@@ -721,7 +839,7 @@ export function supervise(argv, { json = false, home = loopHome(), ledger = ledg
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--port N] [--no-pr] [--no-slot] [--json]");
+    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--guard <target-id>] [--port N] [--no-pr] [--no-slot] [--json]");
     process.exit(EXIT.broken);
   }
   if (process.env.LOOP_FIX_WORKER !== "1") process.exit(await supervise(process.argv.slice(2), { json: o.json }));
