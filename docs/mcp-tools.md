@@ -120,6 +120,7 @@ How it is sent:
 - Hosts without `updateModelContext` get nothing, and failures are silent. The website build never sends it. It follows the card's diagnostics switch: when Card diagnostics is off, or the browser sends Global Privacy Control or Do Not Track, no outcome is sent. The panel's **Device & privacy** section says so.
 - The tool's own result, text, file, file name, transcript and error message never appear. The tool id must be a registered tool, and every other value comes from the fixed lists above. [tests/run-outcome.test.mjs](../tests/run-outcome.test.mjs) runs the builder with canary strings in every input.
 - Simulated hosts in `tests/qa` keep outcome updates in `window.outcomes`, apart from `window.sent`, so a test that counts shares counts only what the person sent.
+- `npm run proof -- --only panel-outcome` runs [tests/qa/run-outcome.spec.mjs](../tests/qa/run-outcome.spec.mjs) and checks every payload the simulated host received, including Card diagnostics off ([proofs](proofs.md#panel-outcome-the-run-outcome-reaches-the-host-content-free)).
 
 Real hosts not yet checked: Claude (web, desktop, iPhone), ChatGPT (web, desktop, phone, and its `window.openai` path), Grok Bot and Codex. Check that the outcome reaches the model on the next turn and that it keeps an earlier share.
 
