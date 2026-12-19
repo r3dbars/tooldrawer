@@ -219,7 +219,7 @@ A `discovery_miss.<category>` finding has no QA flow. Its plan runs the discover
 
 Each source runs when its credential exists. When `telemetry:pull` exits 2 for a source (token not set or refused), the runner logs that step as `skipped` with the reason and goes on with the other sources. Skipped PostHog means no report step. If no source has a credential, the run exits 2. A source that fails for another reason is named in the step log and `next` and makes the run exit 2, but the other sources still brief. A fixed finding is only verified in a run where its own source ran.
 
-If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
+If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. Repro lists the QA flows, which needs `npm run build:ui` in a fresh checkout; without it the run stops and says so. When find is missing, nothing can be judged and the run stops.
 
 | Exit | Meaning |
 | --- | --- |
@@ -236,10 +236,10 @@ The runner writes local files only. It never opens issues, pushes, starts agents
 | `open` | runner | Regressed, below the severity bar |
 | `brief_written` | runner | Briefed. Not briefed again unless severity rises |
 | `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
-| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort no longer regressed |
+| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort is no longer reported as regressed, new or persistent |
 | `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
 
-If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
+If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code. A fixed finding still reported as `new` or `persistent` is not verified either: Sentry and Cloudflare report an issue that keeps firing at the same rate as `new`, never `regressed`. The runner keeps it waiting and says it is still reported.
 
 ### Run it by hand
 

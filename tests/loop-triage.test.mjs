@@ -496,3 +496,50 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   run(ctx, edgeSteps(), { releaseOf });
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });
+
+test("a fixed finding that is still reported as new or persistent is not verified, even after its release", () => {
+  for (const direction of ["new", "persistent"]) {
+    const ctx = setup();
+    run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+    markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
+    const released = () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" });
+    // Sentry reports an issue that keeps firing at the same rate as new, never regressed.
+    const firing = sentryFinding({ direction, severity: "low", baseline: null, lower: null, upper: null, current: 4, n: 4 });
+
+    // Not released yet: waiting, and the next step says it is still reported.
+    let r = run(ctx, edgeSteps({ findings: { sentry: [firing] } }));
+    assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "fixed_pending_release", direction);
+    assert.ok(r.next.some(n => n.includes(`sentry-issue-101 is still reported (${direction})`) && n.includes("abc1234")), direction);
+
+    // Released before the window: the issue is still there, so the fix is not verified.
+    r = run(ctx, edgeSteps({ findings: { sentry: [firing] } }), { releaseOf: released });
+    const e = readLedger(ctx.ledger).get("sentry-issue-101");
+    assert.equal(e.status, "fixed_pending_release", direction);
+    assert.equal(e.release, "live-2026-12-01");
+    assert.deepEqual(r.verified, [], direction);
+    assert.equal(r.code, EXIT.clean, direction);
+    assert.ok(r.next.some(n => /still reported .* after live-2026-12-01, so it is not verified/.test(n)), direction);
+
+    // Gone from the next window: now it verifies.
+    r = run(ctx, edgeSteps(), { releaseOf: released });
+    assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field", direction);
+  }
+  // An improved reading is not a sighting of the problem: the fix may verify.
+  const ctx = setup();
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+  markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding({ direction: "improved", severity: "low" })] } }),
+    { releaseOf: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) });
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
+});
+
+test("a repro step that cannot list the QA flows says to build the UI first", () => {
+  const ctx = setup();
+  const steps = fakeSteps({ available: { repro: () => true } });
+  steps.repro = () => ({ status: 1, stderr: "Playwright could not list the QA specs: Error: Cannot find module 'src/worker/html.generated.js' (run npm run build:ui first)" });
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.broken);
+  assert.equal(r.steps.find(s => s.step === "repro").state, "failed");
+  assert.deepEqual(r.next, ["repro.mjs failed. Run npm run build:ui, then rerun loop:triage."]);
+  assert.ok(!existsSync(ctx.ledger));
+});
