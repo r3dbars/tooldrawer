@@ -61,7 +61,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't add effects to video or audio, such as speed changes, transitions, music or stabilizing.",
     instead: [],
     test: (q) =>
-      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
+      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
       /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
       (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
         /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
@@ -165,7 +165,8 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
-      !boundaryHasInput.test(q),
+      !boundaryHasInput.test(q) ||
+      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q),
   },
   {
     id: "code",

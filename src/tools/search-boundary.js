@@ -22,7 +22,7 @@ const boundaryRules = [
     message: "ToolDrawer can't make Word files. It can copy editable text from a PDF or scan for you to paste into one.",
     instead: ["extract"],
     test: (q) =>
-      (/(?<!how )\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) ||
+      (/(?<!how |paste (?:it |them |this )?)\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) ||
         /\b(?:docx?|word doc\w*) (?:version|file|copy|format)\b/.test(q)) &&
       /\b(?:convert\w*|turn|change|export|save|make|transform|switch|pdfs?|scan\w*|images?|photos?|pictures?|files?|documents?|jpe?g|png|text|txt|screenshots?)\b/.test(q),
   },
@@ -79,7 +79,7 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents or text. It can translate Spanish subtitles into English.",
     instead: ["translate-subtitles"],
-    test: (q) => /\btranslat\w*\b/.test(q) && (!/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q) ||
+    test: (q) => /\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) && (!/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q) ||
       // Subtitles in any pair but Spanish to English.
       boundaryOtherLanguage.test(q) || /\benglish\b.*\b(?:in)?to spanish\b/.test(q)),
   },

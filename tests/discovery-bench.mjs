@@ -31,7 +31,7 @@ export const DISCOVERY_SETS = {
   "dev-5": { top1: 0.95, top3: 0.97, minPerTool: 5 },
   "dev-6": { top1: 0.95, top3: 0.97, minPerTool: 5 },
   // Plain requests written as different people, near duplicates of other sets dropped.
-  "dev-7": { top1: 0.95, top3: 0.97 },
+  "dev-7": { top1: 0.98, top3: 0.99 },
 };
 
 const NEGATIVES = "unsupported.json";
