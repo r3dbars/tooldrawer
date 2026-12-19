@@ -547,6 +547,7 @@ Where each one is sent:
 | --- | --- | --- |
 | Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
 | GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
+| Retry of a cold download the network dropped, in the shared engine | `td_model_load` `fallback` | same `backend`, `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_network` or `truncated`). The paired `td_error` has `fallback: true` and keeps `err_code`. |
 | Grab's lighter segmenter after a failed session | `td_model_load` `fallback` | `fallback: true`, `fallback_reason` (`out_of_memory` or `session_failed`) |
 | OCR's pinned language file to the library's source | `td_model_load` `fallback` | `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_*` or a bytes reason). The paired `td_error` keeps `err_code`. |
 | Kokoro compact file to the original | `td_model_load` `ready` | `compact` (unchanged, see above) |

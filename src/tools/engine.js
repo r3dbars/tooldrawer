@@ -1,6 +1,6 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason } from "../telemetry/vocab.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { cpuPolicyReason, gpuVendor, noteBackend, relayedAdapter, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
@@ -39,12 +39,21 @@ const STAGE_BY_CODE = [
   [/^(fetch_failed|offline|http_|cors_blocked|csp_blocked|blocked_by_client|redirect_blocked|connection_reset|dns_failed|tls_failed|truncated|module_load_failed)/, "model_fetch"],
 ];
 const safe = fn => { try { return fn(); } catch { return undefined; } };
+// Wording of a bug in our own code, which is a TypeError too.
+const CODE_BUG = /is not (a function|an object|defined|iterable|a constructor)|undefined|null\b|cannot (read|set)|can't find|evaluating|invalid|illegal/i;
 export const failureCode = err => safe(() => {
   const code = classifyError(err);
   // A frame's generic VoiceLoadError name says nothing about the network.
   if (code === "fetch_failed" && err?.name === "VoiceLoadError" && classifyError({ message: err.message }) === "unknown") return "unknown";
+  // The Fetch spec rejects every network failure with a TypeError. WebKit words
+  // it after the iPhone's network error ("cancelled", "Could not connect to the
+  // server."), which no message rule names. During a download, call it one.
+  if (code === "unknown" && err?.name === "TypeError" && err.stage === "model_fetch" && !CODE_BUG.test(String(err.message ?? "")))
+    return globalThis.navigator?.onLine === false ? "offline" : "fetch_failed";
   return code;
 }) || "unknown";
+// Cold downloads the network dropped. One retry of the same file can rescue them.
+const RETRY_DOWNLOAD = new Set(["fetch_failed", "connection_reset", "truncated"]);
 // Bucket adapter.info.vendor into GPU_VENDORS. Never the raw string.
 export { gpuVendor };
 let vendor;
@@ -179,6 +188,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // A frame or the compact voice may time itself; then "start" waits for its
   // first note, and a self-contained record replaces this timer entirely.
   let load = null, loadReady = false, started = false, phase = "model_fetch";
+  // Whether the last failed attempt failed before its model was ready.
+  let failedCold = false;
   // A worded error that stands in for a worker event, mapped to the event.
   const originals = new WeakMap();
   const runMs = () => ready ? inferenceMs : stallMs;
@@ -207,6 +218,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       : model === "kitten" ? modelLabels(null, null, "onnxruntime-web@1.22.0") : {};
   }) || {};
   const note = message => safe(() => relay(message));
+  // A cold download the network dropped gets one more try: the same file on the
+  // same backend, in a fresh worker. In the field (iPhone, December 2026) a
+  // second load in the same visit worked every time. Never while offline,
+  // never after the model loaded, and never in a page whose frame runs the
+  // engine (the frame retries on its own).
+  const retriesDownload = (error, attemptNo, cold) => safe(() => attemptNo === 1 && cold && !frame &&
+    error?.stage === "model_fetch" && RETRY_DOWNLOAD.has(failureCode(error)) && globalThis.navigator?.onLine !== false) || false;
   function report(stage, error, fields) {
     safe(() => relay
       ? note({ type: "td", kind: "error", stage, fields, err: {
@@ -330,6 +348,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     const code = failureCode(original);
     const stage = safe(() => stageFor(original, code)) || phase;
     safe(() => { if (stage && error && typeof error === "object") error.stage = stage; });
+    // A code only failureCode can tell (an unnamed network TypeError) rides on
+    // the error, so reports and the person's message agree with it.
+    safe(() => { if (code !== "unknown" && classifyError(original) === "unknown" && original.code === undefined) original.code = code; });
     safe(() => {
       if (code === "cancelled") {
         load?.mark("cancelled");
@@ -342,7 +363,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo,
         ...(ASSET_KINDS.includes(original?.asset) && { asset: original.asset }) };
       // A GPU failure that the CPU retry may still rescue.
-      if (retryable && gpu && retriesOnCpu(error)) report(stage, original, { ...fields, fallback: true });
+      if (retryable && (gpu && retriesOnCpu(original) || retriesDownload(original, attemptNo, !ready)))
+        report(stage, original, { ...fields, fallback: true });
       else if (load && !loadReady) failLoad(original, stage, fields);
       else report(stage, original, fields);
     });
@@ -370,6 +392,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         controller.abort();
         clear(timer);
         if (error) {
+          failedCold = !ready;
           noteFailure(error, input, gpu, attemptNo, retryable, forwarded);
           // A failed voice pack does not invalidate a healthy GPU session.
           if (!ready || !voice || !networkError(error)) reset(error.name === "AbortError");
@@ -641,12 +664,26 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       if (!frame && !relay) safe(() => setBackend(backendOf(useGPU, input), vendor, toolName));
       chosen(input);
       if (!ready) tell("loading");
+      const cold = !ready;
       try {
-        return await attempt(input, useGPU, onProgress, 1, useGPU);
+        return await attempt(input, useGPU, onProgress, 1, true);
       } catch (e) {
-        if (generation !== revision || !useGPU) throw e;
+        if (generation !== revision) throw e;
+        const original = originals.get(e) ?? e;
+        if (!useGPU || !retriesOnCpu(original)) {
+          if (!retriesDownload(original, 1, cold && failedCold)) throw e;
+          // The same file again, on the same backend.
+          const gpu = useGPU;
+          safe(() => {
+            if (!timing) return;
+            if (!load || loadReady) { load = timer(modelOf(input), backendOf(gpu, input), 2, labelsOf(input, gpu)); loadReady = false; }
+            load.mark("fallback", { backend: backendOf(gpu, input), attempt: 2, fallback: true, ...labelsOf(input, gpu),
+              fallback_reason: mirrorReason(failureCode(original)) });
+          });
+          tell("loading");
+          return attempt(input, gpu, onProgress, 2);
+        }
         // Retry once in a fresh CPU runtime. Never retry a cancelled job.
-        if (!retriesOnCpu(e)) throw e;
         useGPU = false;
         safe(() => {
           if (!frame && !relay) setBackend("wasm", vendor, toolName);
@@ -686,7 +723,7 @@ function networkError(err) {
 
 // Storage, network and stalls never retry on the CPU.
 function retriesOnCpu(e) {
-  return !(e.name === QUOTA || networkError(e) || /loading stalled/i.test(e.message));
+  return !(e.name === QUOTA || networkError(e) || RETRY_DOWNLOAD.has(failureCode(e)) || /loading stalled/i.test(e.message));
 }
 
 // Plain advice for the person, chosen from a fixed code. Only a fixed code is
