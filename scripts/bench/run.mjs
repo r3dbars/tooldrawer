@@ -38,19 +38,25 @@ const groups = {
 const OFFLINE = new Set(["clean-contacts"]);
 // --shipped measures only the adapter each tool ships (plus Moonshine when it grades voice), so
 // a hill-climb target (scripts/loop/targets.mjs) skips the candidates.
+// --guard scores each task's guard set (scripts/bench/guards.mjs) with the shipped adapter: check
+// guard.bench.<task>, results in dist/guard-<port>, never next to the tuning results a fixer reads.
 const argv = process.argv.slice(2);
-const shippedOnly = argv.includes("--shipped");
-const [flag, ...tasks] = argv.filter(a => a !== "--shipped");
-if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all")) {
-  console.log("npm run bench:models -- --run [--shipped] all | " + Object.keys(groups).join(" | "));
+const guard = argv.includes("--guard");
+const shippedOnly = guard || argv.includes("--shipped");
+const [flag, ...tasks] = argv.filter(a => a !== "--shipped" && a !== "--guard");
+const { GUARD_TASKS } = guard ? await import("./guards.mjs") : {};
+if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all")
+  || (guard && tasks.some(t => !GUARD_TASKS.includes(t)))) {
+  console.log("npm run bench:models -- --run [--shipped | --guard] all | " + Object.keys(groups).join(" | "));
   console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
   console.log("--shipped skips candidate adapters and runs only what each tool ships.");
+  console.log("--guard scores the guard set of a hill-climb target's task instead: " + (GUARD_TASKS ?? []).join(" | "));
   process.exit(flag && flag !== "--help" ? 1 : 0);
 }
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
-const dir = "dist/bench-" + port;
+const dir = (guard ? "dist/guard-" : "dist/bench-") + port;
 await mkdir(dir, { recursive: true });
 const run = promisify(execFile);
 const report = {
@@ -87,7 +93,7 @@ async function measure(browser, row, voice) {
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
     if (["delivery.js", "kitten.js", "model-files.json", "formats.js", "face-tiles.js", "photo-detail.js", "contact-match.js",
       "passage-search.js", "speaker-labels.js", "voice-mix.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
-    if (["browser", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures"].some(n => path === n + ".mjs")) {
+    if (["browser", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures", "guards"].some(n => path === n + ".mjs")) {
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
     }
     return route.abort();
@@ -107,10 +113,10 @@ async function measure(browser, row, voice) {
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
   }));
-  const hashes = await page.evaluate(async ([task, id]) => {
-    window.bench = await (await import("/browser.mjs")).prepare(task, id);
+  const hashes = await page.evaluate(async ([task, id, guard]) => {
+    window.bench = await (await import("/browser.mjs")).prepare(task, id, { guard });
     return window.bench.hashes;
-  }, [row.task, row.id]);
+  }, [row.task, row.id, guard]);
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
@@ -169,13 +175,13 @@ async function measure(browser, row, voice) {
 
 const voice = [];
 const scored = [];
-const selected = task => tasks.includes("all") || tasks.includes(task);
+const selected = task => (tasks.includes("all") && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
 for (const [task, ids] of Object.entries(groups)) {
   for (const id of ids) {
     const grading = id === "moonshine" && voice.length;
     if (!selected(task) && !grading) continue;
     if (shippedOnly && SHIPPED[task] !== id && !grading) continue;
-    const row = { task, id };
+    const row = { task, id, ...(guard && { guard: true }) };
     report.results.push(row);
     console.log("Running", id);
     const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio"] });

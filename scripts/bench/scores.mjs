@@ -1,6 +1,7 @@
 // Score records (scripts/loop/contracts.mjs) from one bench:models result row. The shipped
 // adapter writes check "bench.<task>" with the tool's thresholds; a candidate writes
-// "bench.<task>.<adapter>" without them, so the two never share a scoreKey.
+// "bench.<task>.<adapter>" without them, so the two never share a scoreKey. A guard run
+// (run.mjs --guard) writes "guard.bench.<task>": quality values only, no gates, no costs.
 import { score } from "../loop/contracts.mjs";
 import { TOOL_METRICS, SHIPPED, toolOf } from "./tool-metrics.mjs";
 
@@ -56,15 +57,16 @@ QUALITY["missing-receipts"] = QUALITY.spreadsheet;
 export function benchScores(row, { run_id, git, at } = {}) {
   const shipped = SHIPPED[row.task] === row.id;
   const tool = toolOf(row.task);
-  const check = "bench." + row.task + (shipped ? "" : "." + key(row.id));
-  const thresholds = (shipped && TOOL_METRICS[tool]?.thresholds?.[row.task]) || {};
+  if (row.guard && !shipped) throw Error("A guard run measures the shipped adapter only");
+  const check = (row.guard ? "guard." : "") + "bench." + row.task + (shipped ? "" : "." + key(row.id));
+  const thresholds = (shipped && !row.guard && TOOL_METRICS[tool]?.thresholds?.[row.task]) || {};
   const base = { check, tool, ...(run_id && { run_id }), ...(git && { git }), ...(at && { at }) };
   const values = row.error || !Array.isArray(row.scores) ? [] : (QUALITY[row.task]?.(row.scores) ?? []);
   const seen = new Set(values.map((v) => v.metric));
   // A gate whose metric is missing (a failed row or case) is recorded as not measured.
   for (const metric of Object.keys(thresholds))
     if (!seen.has(metric)) values.push({ metric, value: null, unit: "ratio", better: "none" });
-  const cost = row.error ? [] : [
+  const cost = row.error || row.guard ? [] : [
     { metric: "first_ms", value: row.firstMs ?? null, unit: "ms", better: "lower" },
     { metric: "repeat_ms", value: row.medianMs ?? null, unit: "ms", better: "lower" },
     { metric: "cold_bytes", value: row.coldBytes ?? null, unit: "bytes", better: "lower" },

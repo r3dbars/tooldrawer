@@ -265,10 +265,11 @@ export function snr(clean, output) {
   return 10 * Math.log10(signal / Math.max(residual, Number.EPSILON));
 }
 
-export function noisy(clean, db) {
+// White noise at db below the clean signal. A guard set (scripts/bench/guards.mjs) passes its own seed.
+export function noisy(clean, db, noiseSeed = 73) {
   const len = clean.length;
   const out = new clean.constructor(len);
-  let seed = 73, energy = 0, cleanEnergy = 0;
+  let seed = noiseSeed >>> 0, energy = 0, cleanEnergy = 0;
   for (let i = 0; i < len; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     out[i] = seed * INV_2_31 - 1;

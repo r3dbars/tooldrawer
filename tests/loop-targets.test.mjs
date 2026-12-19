@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
   formatRanking, measureTargets, withHeavySlot, targetProgress, main } from "../scripts/loop/targets.mjs";
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes } from "../scripts/loop/page-bytes.mjs";
-import { fromMcpPerf } from "../scripts/loop/collect.mjs";
+import { fromMcpPerf, DISCOVERY_PREFIX } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
 
@@ -46,8 +46,11 @@ test("catalog: every command, file and scope path exists", () => {
 });
 
 test("catalog: metric names match what the scorers write", () => {
-  // Discovery: per-tool rates from tests/discovery-bench.mjs.
-  for (const t of TARGETS.filter(t => t.check === "discovery")) assert.match(t.metric, /^(holdout_)?top[13]_rate$/, t.id);
+  // Discovery: per-tool rates from tests/discovery-bench.mjs, with the set's prefix.
+  const prefixes = Object.values(DISCOVERY_PREFIX);
+  for (const t of TARGETS.filter(t => t.check === "discovery")) {
+    assert.ok(prefixes.some(p => RegExp(`^${p}top[13]_rate$`).test(t.metric)), t.id);
+  }
   // Page bytes: the names pageScores writes.
   const pageMetrics = new Set(pageScores({ voice: { total: 3, html: 1, js: 1, css: 1, requests: 2 } }, { git }).map(r => r.metric));
   for (const t of TARGETS.filter(t => t.check === "page-bytes")) assert.ok(pageMetrics.has(t.metric), t.id);

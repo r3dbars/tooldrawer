@@ -171,15 +171,15 @@ function contactPairs() {
 
 // Find a Screenshot: OCR each screenshot as the app does, then the app's passage search for each
 // remembered phrase and, through the app's BGE Micro worker, each related-wording question.
-// Returns the screenshots each query found, best first.
+// Returns the screenshots each query found, best first. A guard set passes its own screens.
 async function screenshotSearch() {
   const read = await ocr(false), embed = appWorker("cluster");
-  return async images => {
+  return async (images, screens = SCREENSHOTS) => {
     const pages = [];
     for (const [index, image] of images.entries()) pages.push({ name: "shot-" + index, index, text: (await read(image)).trim() });
     const { passages, lower } = passagesOf(pages);
     const vectors = await embed(passages.map(p => p.text)), hits = [];
-    for (const [query, shot] of SCREENSHOTS.entries()) {
+    for (const [query, shot] of screens.entries()) {
       for (const [mode, phrase] of [["words", shot.words], ["related", shot.related]]) {
         const q = searchPhrase(phrase);
         const ranked = mode === "words" ? rankPassages(passages, lower, q)
