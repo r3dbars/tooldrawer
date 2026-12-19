@@ -8,11 +8,26 @@ import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 
-const REPO = "kreiners/htdemucs-fp16-web-onnx";
-const MODEL_URL =
-  "https://huggingface.co/kreiners/htdemucs-fp16-web-onnx/resolve/6e6f405b2f5801ded610f4d8d7818f7efb9a17f8/htdemucs_fp16.onnx";
-const MODEL_SHA256 = "a7c23067a532b30946d9f2a94b8a2c7e1c0f10d82dc1d9b05d3b5d3876c24077";
-const MODEL_BYTES = 91721923;
+// Desktop runs 4-stem HTDemucs v4; phones/low-RAM devices run 2-stem Open-Unmix
+// UMX-HQ (35.6 MB, ~586 MB peak RSS vs 3.83 GB) so iOS Safari never OOM-reloads.
+const DEMUCS_REPO = "kreiners/htdemucs-fp16-web-onnx";
+const DEMUCS_CFG = {
+  mode: "4stem",
+  url: "https://huggingface.co/kreiners/htdemucs-fp16-web-onnx/resolve/6e6f405b2f5801ded610f4d8d7818f7efb9a17f8/htdemucs_fp16.onnx",
+  sha256: "a7c23067a532b30946d9f2a94b8a2c7e1c0f10d82dc1d9b05d3b5d3876c24077",
+  bytes: 91721923,
+  mb: 92,
+  name: "HTDemucs v4",
+};
+const UMX_REPO = "MixDirective/open-unmix-umxhq-vocals-onnx";
+const UMX_CFG = {
+  mode: "2stem",
+  url: "https://huggingface.co/MixDirective/open-unmix-umxhq-vocals-onnx/resolve/e06097d3193a4c3168b5ddd2a479a680b1176c16/model.onnx",
+  sha256: "f27742bb52b24cb039614dc76d0764e279df3eb2a9d6daa82c6daee3369ec747",
+  bytes: 35623512,
+  mb: 36,
+  name: "Open-Unmix",
+};
 const ORT = "onnxruntime-web@1.23.2";
 const BACKEND = "wasm";
 const SAMPLE_RATE = 44100;
@@ -26,7 +41,21 @@ export const STEM_ORDER = [
   { id: "bass", label: "Bass" },
   { id: "other", label: "Other" },
 ];
+const MOBILE_STEM_ORDER = [
+  { id: "vocals", label: "Vocals" },
+  { id: "instrumental", label: "Instrumental" },
+];
 
+function useMobileModel() {
+  const ua = globalThis.navigator?.userAgent || "";
+  if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) return true;
+  if (globalThis.navigator?.maxTouchPoints > 1 && /Macintosh/i.test(ua)) return true;
+  const mem = globalThis.navigator?.deviceMemory;
+  if (typeof mem === "number" && mem <= 4) return true;
+  return false;
+}
+
+const activeConfig = () => (useMobileModel() ? UMX_CFG : DEMUCS_CFG);
 const stemName = (name) => String(name || "song").replace(/\.[^.]+$/, "") || "song";
 
 // Encode stereo Float32 channels into a standard 16-bit PCM WAV Blob.
@@ -73,8 +102,8 @@ export function mixStems(stems, activeIds) {
 }
 
 // Self-contained worker serialized via toString(): no imports or outer references.
-function demucsWorker() {
-  let session, loading, step, ran = false;
+function stemWorker() {
+  let session, sessionMode, loading, step, ran = false;
   const cdn = "https://cdn.jsdelivr.net/npm/";
   const FFT = 4096;
   const HOP = 1024;
@@ -84,7 +113,6 @@ function demucsWorker() {
   const OVERLAP = 0.25;
   const mark = (stage, extra) => self.postMessage({ load: stage, ...extra });
 
-  // Precompute radix-2 FFT tables and Hann window once inside the worker.
   const bits = 12;
   const bitRev = new Uint16Array(FFT);
   for (let i = 0; i < FFT; i++) {
@@ -148,10 +176,9 @@ function demucsWorker() {
     return out;
   }
 
-  function stft(sig) {
+  function stft(sig, scale = 1 / Math.sqrt(FFT)) {
     const nf = Math.floor((sig.length - FFT) / HOP) + 1;
     const nb = FFT / 2 + 1;
-    const sc = 1 / Math.sqrt(FFT);
     const real = new Float32Array(nf * nb);
     const imag = new Float32Array(nf * nb);
     const fr = new Float32Array(FFT);
@@ -163,17 +190,16 @@ function demucsWorker() {
       fftCore(fr, fi, wf, null, false);
       const off = f * nb;
       for (let k = 0; k < nb; k++) {
-        real[off + k] = fr[k] * sc;
-        imag[off + k] = fi[k] * sc;
+        real[off + k] = fr[k] * scale;
+        imag[off + k] = fi[k] * scale;
       }
     }
     return { real, imag, nf, nb };
   }
 
-  function istft(real, imag, nf, nb, len) {
+  function istft(real, imag, nf, nb, len, scale = Math.sqrt(FFT)) {
     const out = new Float32Array(len);
     const ws = new Float32Array(len);
-    const sc = Math.sqrt(FFT);
     const fr = new Float32Array(FFT);
     const fi = new Float32Array(FFT);
     const or = new Float32Array(FFT);
@@ -194,7 +220,7 @@ function demucsWorker() {
       const s = f * HOP;
       for (let i = 0; i < FFT && s + i < len; i++) {
         const w = hann[i];
-        out[s + i] += or[i] * w * sc;
+        out[s + i] += or[i] * w * scale;
         ws[s + i] += w * w;
       }
     }
@@ -256,7 +282,7 @@ function demucsWorker() {
   }
 
   async function ensure(cfg, cachedOnly) {
-    if (session) return session;
+    if (session && sessionMode === cfg.mode) return session;
     const bytes = await verified(cfg.url, cfg.sha256, cfg.bytes, cachedOnly);
     const base = cdn + "onnxruntime-web@1.23.2/dist/";
     const ort = await import(base + "ort.wasm.min.mjs");
@@ -265,173 +291,271 @@ function demucsWorker() {
     const s = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
     mark("session_created");
     session = { ort, s };
+    sessionMode = cfg.mode;
     return session;
+  }
+
+  // Mobile-friendly 2-stem separation via Open-Unmix UMX-HQ (Vocals + Instrumental).
+  async function runOpenUnmix(ort, s, left, right) {
+    const total = left.length;
+    const centerPad = FFT / 2;
+    const sl = stft(reflectPad(left, centerPad, centerPad), 1);
+    const sr = stft(reflectPad(right, centerPad, centerPad), 1);
+    const nf = sl.nf;
+    const nb = sl.nb; // 2049
+    const chunkFrames = 320;
+    const hopFrames = 260;
+    const numChunks = nf <= chunkFrames ? 1 : Math.ceil((nf - chunkFrames) / hopFrames) + 1;
+
+    const vMagL = new Float32Array(nf * nb);
+    const vMagR = new Float32Array(nf * nb);
+    const fWeight = new Float32Array(nf);
+
+    for (let ci = 0; ci < numChunks; ci++) {
+      const fStart = ci * hopFrames;
+      const fEnd = Math.min(fStart + chunkFrames, nf);
+      const cf = fEnd - fStart;
+      const mag = new Float32Array(2 * nb * cf);
+      for (let f = 0; f < cf; f++) {
+        const srcRow = (fStart + f) * nb;
+        for (let b = 0; b < nb; b++) {
+          const idx = srcRow + b;
+          mag[b * cf + f] = Math.hypot(sl.real[idx], sl.imag[idx]);
+          mag[nb * cf + b * cf + f] = Math.hypot(sr.real[idx], sr.imag[idx]);
+        }
+      }
+      const res = await s.run({ magnitude: new ort.Tensor("float32", mag, [1, 2, nb, cf]) });
+      const out = res[s.outputNames[0]].data;
+      const fade = Math.max(1, Math.floor((chunkFrames - hopFrames) * 0.5));
+      for (let f = 0; f < cf; f++) {
+        const w =
+          numChunks === 1
+            ? 1
+            : Math.min(
+                ci === 0 ? 1 : Math.min((f + 1) / fade, 1),
+                ci === numChunks - 1 ? 1 : Math.min((cf - f) / fade, 1),
+              );
+        const dstRow = (fStart + f) * nb;
+        fWeight[fStart + f] += w;
+        for (let b = 0; b < nb; b++) {
+          vMagL[dstRow + b] += out[b * cf + f] * w;
+          vMagR[dstRow + b] += out[nb * cf + b * cf + f] * w;
+        }
+      }
+      res[s.outputNames[0]]?.dispose?.();
+      self.postMessage({ progress: { current: ci + 1, total: numChunks } });
+    }
+
+    // Apply soft power mask to reconstruct Vocals and Instrumental cleanly.
+    const vrL = new Float32Array(nf * nb), viL = new Float32Array(nf * nb);
+    const vrR = new Float32Array(nf * nb), viR = new Float32Array(nf * nb);
+    const irL = new Float32Array(nf * nb), iiL = new Float32Array(nf * nb);
+    const irR = new Float32Array(nf * nb), iiR = new Float32Array(nf * nb);
+    for (let f = 0; f < nf; f++) {
+      const invW = fWeight[f] > 1e-8 ? 1 / fWeight[f] : 1;
+      const row = f * nb;
+      for (let b = 0; b < nb; b++) {
+        const i = row + b;
+        const mL = Math.hypot(sl.real[i], sl.imag[i]);
+        const estL = vMagL[i] * invW;
+        const rL = Math.max(0, mL - estL);
+        const maskL = mL > 1e-8 ? (estL * estL) / (estL * estL + rL * rL + 1e-10) : 0;
+        vrL[i] = sl.real[i] * maskL;
+        viL[i] = sl.imag[i] * maskL;
+        irL[i] = sl.real[i] * (1 - maskL);
+        iiL[i] = sl.imag[i] * (1 - maskL);
+
+        const mR = Math.hypot(sr.real[i], sr.imag[i]);
+        const estR = vMagR[i] * invW;
+        const rR = Math.max(0, mR - estR);
+        const maskR = mR > 1e-8 ? (estR * estR) / (estR * estR + rR * rR + 1e-10) : 0;
+        vrR[i] = sr.real[i] * maskR;
+        viR[i] = sr.imag[i] * maskR;
+        irR[i] = sr.real[i] * (1 - maskR);
+        iiR[i] = sr.imag[i] * (1 - maskR);
+      }
+    }
+
+    const paddedLen = (nf - 1) * HOP + FFT;
+    const vL = istft(vrL, viL, nf, nb, paddedLen, 1).slice(centerPad, centerPad + total);
+    const vR = istft(vrR, viR, nf, nb, paddedLen, 1).slice(centerPad, centerPad + total);
+    const iL = istft(irL, iiL, nf, nb, paddedLen, 1).slice(centerPad, centerPad + total);
+    const iR = istft(irR, iiR, nf, nb, paddedLen, 1).slice(centerPad, centerPad + total);
+    return {
+      stems: { vocals: { left: vL, right: vR }, instrumental: { left: iL, right: iR } },
+      transfers: [vL.buffer, vR.buffer, iL.buffer, iR.buffer],
+    };
+  }
+
+  // Desktop 4-stem separation via HTDemucs v4 (Drums, Bass, Other, Vocals).
+  async function runDemucs(ort, s, left, right) {
+    const total = left.length;
+    const stride = Math.floor(SEG * (1 - OVERLAP));
+    const numSegments = total <= SEG ? 1 : Math.ceil((total - SEG) / stride) + 1;
+    const outputs = [0, 1, 2, 3].map(() => ({
+      left: new Float32Array(total),
+      right: new Float32Array(total),
+    }));
+    const weights = new Float32Array(total);
+    const le = Math.ceil(SEG / HOP);
+    const pad = Math.floor(HOP / 2) * 3;
+    const padRight = pad + le * HOP - SEG;
+    const centerPad = FFT / 2;
+    const paddedFrames = FRAMES + 4;
+    const paddedBins = BINS + 1;
+    const istftLen = (paddedFrames - 1) * HOP + FFT;
+    const istftOff = centerPad + pad;
+    const pf = new Float32Array(paddedFrames * paddedBins);
+    const pi = new Float32Array(paddedFrames * paddedBins);
+
+    for (let segIdx = 0; segIdx < numSegments; segIdx++) {
+      const start = segIdx * stride;
+      const end = Math.min(start + SEG, total);
+      const segLen = end - start;
+      const segL = new Float32Array(SEG);
+      const segR = new Float32Array(SEG);
+      segL.set(left.subarray(start, end));
+      segR.set(right.subarray(start, end));
+
+      const sl = stft(reflectPad(reflectPad(segL, pad, padRight), centerPad, centerPad));
+      const sr = stft(reflectPad(reflectPad(segR, pad, padRight), centerPad, centerPad));
+      const mag = new Float32Array(4 * BINS * FRAMES);
+      const plane = BINS * FRAMES;
+      for (let f = 0; f < FRAMES; f++) {
+        const sf = f + 2;
+        for (let b = 0; b < BINS; b++) {
+          const si = sf * sl.nb + b;
+          const di = b * FRAMES + f;
+          mag[di] = sl.real[si];
+          mag[plane + di] = sl.imag[si];
+          mag[2 * plane + di] = sr.real[si];
+          mag[3 * plane + di] = sr.imag[si];
+        }
+      }
+      const wav = new Float32Array(2 * SEG);
+      wav.set(segL, 0);
+      wav.set(segR, SEG);
+
+      const feeds = {};
+      feeds[s.inputNames[0]] = new ort.Tensor("float32", wav, [1, 2, SEG]);
+      if (s.inputNames.length > 1) feeds[s.inputNames[1]] = new ort.Tensor("float32", mag, [1, 4, BINS, FRAMES]);
+      const res = await s.run(feeds);
+
+      let freqData = null;
+      let timeData = null;
+      for (const name of s.outputNames) {
+        const t = res[name];
+        if (t.dims.length === 5 && t.dims[2] === 4) freqData = toF32(t);
+        else if (t.dims.length === 4 && t.dims[2] === 2) timeData = toF32(t);
+        t?.dispose?.();
+      }
+      if (!timeData) throw Error("Unexpected model output.");
+
+      const win = new Float32Array(segLen);
+      if (numSegments === 1) {
+        win.fill(1);
+      } else {
+        const fade = Math.max(1, Math.floor(stride * 0.5));
+        for (let i = 0; i < segLen; i++) {
+          const fIn = segIdx === 0 ? 1 : Math.min(i / fade, 1);
+          const fOut = segIdx === numSegments - 1 ? 1 : Math.min((segLen - i) / fade, 1);
+          win[i] = Math.min(fIn, fOut);
+        }
+      }
+
+      for (let t = 0; t < 4; t++) {
+        let fl = null, fr = null;
+        if (freqData) {
+          const base = t * 4 * plane;
+          pf.fill(0);
+          pi.fill(0);
+          for (let f = 0; f < FRAMES; f++) {
+            const dstRow = (f + 2) * paddedBins;
+            for (let b = 0; b < BINS; b++) {
+              const di = b * FRAMES + f;
+              pf[dstRow + b] = freqData[base + di];
+              pi[dstRow + b] = freqData[base + plane + di];
+            }
+          }
+          fl = istft(pf, pi, paddedFrames, paddedBins, istftLen).subarray(istftOff, istftOff + segLen);
+
+          pf.fill(0);
+          pi.fill(0);
+          for (let f = 0; f < FRAMES; f++) {
+            const dstRow = (f + 2) * paddedBins;
+            for (let b = 0; b < BINS; b++) {
+              const di = b * FRAMES + f;
+              pf[dstRow + b] = freqData[base + 2 * plane + di];
+              pi[dstRow + b] = freqData[base + 3 * plane + di];
+            }
+          }
+          fr = istft(pf, pi, paddedFrames, paddedBins, istftLen).subarray(istftOff, istftOff + segLen);
+        }
+        const tBaseL = t * 2 * SEG;
+        const tBaseR = tBaseL + SEG;
+        const outL = outputs[t].left;
+        const outR = outputs[t].right;
+        for (let i = 0; i < segLen; i++) {
+          const w = win[i];
+          outL[start + i] += (timeData[tBaseL + i] + (fl ? fl[i] : 0)) * w;
+          outR[start + i] += (timeData[tBaseR + i] + (fr ? fr[i] : 0)) * w;
+        }
+      }
+      for (let i = 0; i < segLen; i++) weights[start + i] += win[i];
+      self.postMessage({ progress: { current: segIdx + 1, total: numSegments } });
+    }
+
+    for (let t = 0; t < 4; t++) {
+      const outL = outputs[t].left;
+      const outR = outputs[t].right;
+      for (let i = 0; i < total; i++) {
+        const w = weights[i];
+        if (w > 1e-8) {
+          outL[i] /= w;
+          outR[i] /= w;
+        }
+      }
+    }
+    const stems = {
+      drums: outputs[0],
+      bass: outputs[1],
+      other: outputs[2],
+      vocals: outputs[3],
+    };
+    return {
+      stems,
+      transfers: [
+        stems.drums.left.buffer, stems.drums.right.buffer,
+        stems.bass.left.buffer, stems.bass.right.buffer,
+        stems.other.left.buffer, stems.other.right.buffer,
+        stems.vocals.left.buffer, stems.vocals.right.buffer,
+      ],
+    };
   }
 
   self.onmessage = async ({ data }) => {
     try {
-      if (!session) {
+      if (!session || sessionMode !== data.cfg.mode) {
         loading ||= ensure(data.cfg, !!data.prepare).catch((e) => {
           loading = null;
           throw e;
         });
         await loading;
+        loading = null;
         mark("ready");
       }
       if (data.prepare) return self.postMessage({ ready: true });
       step = "model_infer";
       const { ort, s } = session;
-      const { left, right } = data;
-      const total = left.length;
-      const stride = Math.floor(SEG * (1 - OVERLAP));
-      const numSegments = total <= SEG ? 1 : Math.ceil((total - SEG) / stride) + 1;
-      const outputs = [0, 1, 2, 3].map(() => ({
-        left: new Float32Array(total),
-        right: new Float32Array(total),
-      }));
-      const weights = new Float32Array(total);
-      const le = Math.ceil(SEG / HOP);
-      const pad = Math.floor(HOP / 2) * 3;
-      const padRight = pad + le * HOP - SEG;
-      const centerPad = FFT / 2;
-      const paddedFrames = FRAMES + 4;
-      const paddedBins = BINS + 1;
-      const istftLen = (paddedFrames - 1) * HOP + FFT;
-      const istftOff = centerPad + pad;
-      const pf = new Float32Array(paddedFrames * paddedBins);
-      const pi = new Float32Array(paddedFrames * paddedBins);
-
-      for (let segIdx = 0; segIdx < numSegments; segIdx++) {
-        const start = segIdx * stride;
-        const end = Math.min(start + SEG, total);
-        const segLen = end - start;
-        const segL = new Float32Array(SEG);
-        const segR = new Float32Array(SEG);
-        segL.set(left.subarray(start, end));
-        segR.set(right.subarray(start, end));
-
-        const sl = stft(reflectPad(reflectPad(segL, pad, padRight), centerPad, centerPad));
-        const sr = stft(reflectPad(reflectPad(segR, pad, padRight), centerPad, centerPad));
-        const mag = new Float32Array(4 * BINS * FRAMES);
-        const plane = BINS * FRAMES;
-        for (let f = 0; f < FRAMES; f++) {
-          const sf = f + 2;
-          for (let b = 0; b < BINS; b++) {
-            const si = sf * sl.nb + b;
-            const di = b * FRAMES + f;
-            mag[di] = sl.real[si];
-            mag[plane + di] = sl.imag[si];
-            mag[2 * plane + di] = sr.real[si];
-            mag[3 * plane + di] = sr.imag[si];
-          }
-        }
-        const wav = new Float32Array(2 * SEG);
-        wav.set(segL, 0);
-        wav.set(segR, SEG);
-
-        const feeds = {};
-        feeds[s.inputNames[0]] = new ort.Tensor("float32", wav, [1, 2, SEG]);
-        if (s.inputNames.length > 1) feeds[s.inputNames[1]] = new ort.Tensor("float32", mag, [1, 4, BINS, FRAMES]);
-        const res = await s.run(feeds);
-
-        let freqData = null;
-        let timeData = null;
-        for (const name of s.outputNames) {
-          const t = res[name];
-          if (t.dims.length === 5 && t.dims[2] === 4) freqData = toF32(t);
-          else if (t.dims.length === 4 && t.dims[2] === 2) timeData = toF32(t);
-        }
-        if (!timeData) throw Error("Unexpected model output.");
-
-        // Triangular fade at overlapping boundaries; flat 1.0 when only one segment exists.
-        const win = new Float32Array(segLen);
-        if (numSegments === 1) {
-          win.fill(1);
-        } else {
-          const fade = Math.max(1, Math.floor(stride * 0.5));
-          for (let i = 0; i < segLen; i++) {
-            const fIn = segIdx === 0 ? 1 : Math.min(i / fade, 1);
-            const fOut = segIdx === numSegments - 1 ? 1 : Math.min((segLen - i) / fade, 1);
-            win[i] = Math.min(fIn, fOut);
-          }
-        }
-
-        // Order from HTDemucs: 0 drums, 1 bass, 2 other, 3 vocals.
-        for (let t = 0; t < 4; t++) {
-          let fl = null, fr = null;
-          if (freqData) {
-            const base = t * 4 * plane;
-            pf.fill(0);
-            pi.fill(0);
-            for (let f = 0; f < FRAMES; f++) {
-              const dstRow = (f + 2) * paddedBins;
-              for (let b = 0; b < BINS; b++) {
-                const di = b * FRAMES + f;
-                pf[dstRow + b] = freqData[base + di];
-                pi[dstRow + b] = freqData[base + plane + di];
-              }
-            }
-            fl = istft(pf, pi, paddedFrames, paddedBins, istftLen).subarray(istftOff, istftOff + segLen);
-
-            pf.fill(0);
-            pi.fill(0);
-            for (let f = 0; f < FRAMES; f++) {
-              const dstRow = (f + 2) * paddedBins;
-              for (let b = 0; b < BINS; b++) {
-                const di = b * FRAMES + f;
-                pf[dstRow + b] = freqData[base + 2 * plane + di];
-                pi[dstRow + b] = freqData[base + 3 * plane + di];
-              }
-            }
-            fr = istft(pf, pi, paddedFrames, paddedBins, istftLen).subarray(istftOff, istftOff + segLen);
-          }
-          const tBaseL = t * 2 * SEG;
-          const tBaseR = tBaseL + SEG;
-          const outL = outputs[t].left;
-          const outR = outputs[t].right;
-          for (let i = 0; i < segLen; i++) {
-            const w = win[i];
-            outL[start + i] += (timeData[tBaseL + i] + (fl ? fl[i] : 0)) * w;
-            outR[start + i] += (timeData[tBaseR + i] + (fr ? fr[i] : 0)) * w;
-          }
-        }
-        for (let i = 0; i < segLen; i++) weights[start + i] += win[i];
-        self.postMessage({ progress: { current: segIdx + 1, total: numSegments } });
-      }
-
-      for (let t = 0; t < 4; t++) {
-        const outL = outputs[t].left;
-        const outR = outputs[t].right;
-        for (let i = 0; i < total; i++) {
-          const w = weights[i];
-          if (w > 1e-8) {
-            outL[i] /= w;
-            outR[i] /= w;
-          }
-        }
-      }
-
+      const out =
+        data.cfg.mode === "2stem"
+          ? await runOpenUnmix(ort, s, data.left, data.right)
+          : await runDemucs(ort, s, data.left, data.right);
       if (!ran) {
         ran = true;
         mark("first_output");
       }
-      const stems = {
-        drums: outputs[0],
-        bass: outputs[1],
-        other: outputs[2],
-        vocals: outputs[3],
-      };
-      const transfers = [
-        stems.drums.left.buffer,
-        stems.drums.right.buffer,
-        stems.bass.left.buffer,
-        stems.bass.right.buffer,
-        stems.other.left.buffer,
-        stems.other.right.buffer,
-        stems.vocals.left.buffer,
-        stems.vocals.right.buffer,
-      ];
-      self.postMessage({ stems }, transfers);
+      self.postMessage({ stems: out.stems, mode: data.cfg.mode }, out.transfers);
     } catch (error) {
       if (!(data.prepare && error?.message === "Not cached")) {
         self.postMessage({
@@ -451,9 +575,9 @@ function demucsWorker() {
 
 const loads = new WeakMap();
 
-function watchLoad(worker) {
+function watchLoad(worker, mobile) {
   let timer, attempt = 0, last, ready = false;
-  const labels = modelLabels(REPO, "fp16", ORT);
+  const labels = mobile ? modelLabels(UMX_REPO, "fp32", ORT) : modelLabels(DEMUCS_REPO, "fp16", ORT);
   const state = {
     cancel() {
       if (!ready) timer?.mark("cancelled", { tool: "split-song" });
@@ -500,11 +624,11 @@ function watchLoad(worker) {
   return state;
 }
 
-function spawn() {
-  const url = URL.createObjectURL(new Blob(["(" + demucsWorker.toString() + ")()"], { type: "text/javascript" }));
+function spawn(mobile) {
+  const url = URL.createObjectURL(new Blob(["(" + stemWorker.toString() + ")()"], { type: "text/javascript" }));
   try {
     const worker = new Worker(url, { type: "module" });
-    watchLoad(worker);
+    watchLoad(worker, mobile);
     return worker;
   } catch (error) {
     reportOnce("worker", error, { tool: "split-song", model_id: "demucs", backend: BACKEND });
@@ -515,10 +639,8 @@ function spawn() {
 }
 
 export function prepareSplitSong() {
-  prepare("split-song", spawn, {
-    prepare: true,
-    cfg: { url: MODEL_URL, sha256: MODEL_SHA256, bytes: MODEL_BYTES },
-  });
+  const cfg = activeConfig();
+  prepare("split-song", () => spawn(cfg.mode === "2stem"), { prepare: true, cfg });
 }
 
 async function decodeStereo44k(file, signal) {
@@ -528,7 +650,7 @@ async function decodeStereo44k(file, signal) {
   let decoded;
   try {
     decoded = await new OfflineAudioContext(2, 1, SAMPLE_RATE).decodeAudioData(raw);
-  } catch (err) {
+  } catch {
     const adts = mp4AudioToAdts(copy);
     if (!adts) throw Object.assign(Error("Could not read this audio file. Try MP3, WAV or M4A."), { code: "decode_failed" });
     decoded = await new OfflineAudioContext(2, 1, SAMPLE_RATE).decodeAudioData(adts.buffer);
@@ -557,15 +679,15 @@ async function decodeStereo44k(file, signal) {
   return { left, right, duration: left.length / SAMPLE_RATE };
 }
 
-async function separateInWorker(ctx, left, right) {
+async function separateInWorker(ctx, left, right, cfg) {
   const { signal } = ctx;
   signal.throwIfAborted();
   let w = claim("split-song");
   let kept = false;
   try {
-    ctx.status("Preparing HTDemucs v4 on this device…");
+    ctx.status(`Preparing ${cfg.name} on this device…`);
     try {
-      w ||= spawn();
+      w ||= spawn(cfg.mode === "2stem");
     } catch {
       throw Error("Local processing is blocked here. Open this tool in your browser.");
     }
@@ -587,9 +709,14 @@ async function separateInWorker(ctx, left, right) {
       const onMessage = ({ data }) => {
         if (data?.load) {
           arm(data.load === "fetch_start" ? DOWNLOAD_WAIT_MS : WAIT_MS);
-          if (data.load === "fetch_start") ctx.status("Downloading HTDemucs v4 (92 MB)…");
+          if (data.load === "fetch_start") ctx.status(`Downloading ${cfg.name} (${cfg.mb} MB)…`);
           if (data.load === "verify_done") ctx.status("Starting stem model…");
-          if (data.load === "ready") ctx.status("Splitting vocals, drums, bass and other…", 0.05);
+          if (data.load === "ready") {
+            ctx.status(
+              cfg.mode === "2stem" ? "Separating vocals and instrumental…" : "Splitting vocals, drums, bass and other…",
+              0.05,
+            );
+          }
           return;
         }
         if (data?.progress) {
@@ -620,14 +747,7 @@ async function separateInWorker(ctx, left, right) {
       arm(WAIT_MS);
       const sendL = left.slice();
       const sendR = right.slice();
-      w.postMessage(
-        {
-          left: sendL,
-          right: sendR,
-          cfg: { url: MODEL_URL, sha256: MODEL_SHA256, bytes: MODEL_BYTES },
-        },
-        [sendL.buffer, sendR.buffer],
-      );
+      w.postMessage({ left: sendL, right: sendR, cfg }, [sendL.buffer, sendR.buffer]);
     });
     signal.throwIfAborted();
     keep("split-song", w);
@@ -651,17 +771,18 @@ function monoPreview(left, right) {
 export async function run(ctx, files) {
   const file = files[0];
   if (!file) throw Error("Choose a song or recording to split.");
+  const cfg = activeConfig();
+  const order = cfg.mode === "2stem" ? MOBILE_STEM_ORDER : STEM_ORDER;
   ctx.status("Decoding audio…");
   const { left, right, duration } = await decodeStereo44k(file, ctx.signal);
   ctx.signal.throwIfAborted();
 
-  const stems = await separateInWorker(ctx, left, right);
+  const stems = await separateInWorker(ctx, left, right, cfg);
   ctx.signal.throwIfAborted();
 
-  // Quality check: verify non-silent, NaN-free stems.
   let nonEmpty = 0;
   let badValues = 0;
-  for (const { id } of STEM_ORDER) {
+  for (const { id } of order) {
     const s = stems[id];
     let energy = 0;
     for (let i = 0; i < s.left.length; i += 64) {
@@ -673,129 +794,108 @@ export async function run(ctx, files) {
   }
   ctx.measure?.("split_song_results", nonEmpty, badValues);
 
-  // Synchronized 4-stem Web Audio mixer so toggling stems is instant & gapless.
-  const active = { vocals: true, drums: true, bass: true, other: true };
-  let audioCtx = null;
-  let audioBuffers = null;
-  let playingNodes = null;
-  let isPlaying = false;
-  let offsetSec = 0;
-  let startedAt = 0;
+  // Use a native <audio> element with cached mix Blob URLs so playback works
+  // reliably on iPhone Safari (even with the physical Silent switch on).
+  const active = Object.fromEntries(order.map((s) => [s.id, true]));
+  const mixCache = new Map();
+  const media = el("audio");
+  media.playsInline = true;
+  media.preload = "auto";
   let rafId = 0;
   let disposed = false;
 
-  function ensureAudio() {
-    if (!audioCtx) {
-      const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
-      audioCtx = new Ctor({ sampleRate: SAMPLE_RATE });
+  const activeIds = () => order.filter((s) => active[s.id]).map((s) => s.id);
+  const mixUrl = (ids) => {
+    const key = ids.join("+");
+    if (!key) return "";
+    let url = mixCache.get(key);
+    if (!url) {
+      const mixed = mixStems(stems, ids);
+      if (!mixed) return "";
+      url = ctx.url(encodeStereoWav(mixed.left, mixed.right, SAMPLE_RATE));
+      mixCache.set(key, url);
     }
-    if (!audioBuffers) {
-      audioBuffers = {};
-      for (const { id } of STEM_ORDER) {
-        const s = stems[id];
-        const b = audioCtx.createBuffer(2, s.left.length, SAMPLE_RATE);
-        b.getChannelData(0).set(s.left);
-        b.getChannelData(1).set(s.right);
-        audioBuffers[id] = b;
-      }
+    return url;
+  };
+
+  function updateClock() {
+    const t = Number.isFinite(media.currentTime) ? Math.min(duration, media.currentTime) : 0;
+    clockLabel.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
+    scrub.value = String(Math.round((t / Math.max(duration, 0.01)) * 1000));
+    if (!media.paused && !media.ended && !disposed) {
+      rafId = requestAnimationFrame(updateClock);
+    } else {
+      rafId = 0;
     }
   }
 
-  function currentTime() {
-    if (!isPlaying || !audioCtx) return offsetSec;
-    return Math.min(duration, offsetSec + Math.max(0, audioCtx.currentTime - startedAt));
+  function syncPlayLabel() {
+    const playing = !media.paused && !media.ended;
+    playBtn.textContent = playing ? "Pause" : "Play mix";
+    playBtn.setAttribute("aria-pressed", String(playing));
+    if (playing && !rafId) rafId = requestAnimationFrame(updateClock);
   }
 
-  function stopSources() {
+  media.addEventListener("play", syncPlayLabel);
+  media.addEventListener("pause", () => {
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    if (playingNodes) {
-      for (const { src, gain } of Object.values(playingNodes)) {
-        try {
-          src.onended = null;
-          src.stop();
-        } catch {}
-        try {
-          src.disconnect();
-          gain.disconnect();
-        } catch {}
-      }
-      playingNodes = null;
+    syncPlayLabel();
+  });
+  media.addEventListener("ended", () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
     }
-    isPlaying = false;
-    playBtn.textContent = "Play mix";
-    playBtn.setAttribute("aria-pressed", "false");
-  }
+    media.currentTime = 0;
+    clockLabel.textContent = `${formatTime(0)} / ${formatTime(duration)}`;
+    scrub.value = "0";
+    syncPlayLabel();
+  });
 
-  function updateClock() {
-    const t = currentTime();
-    clockLabel.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
-    scrub.value = String(Math.round((t / Math.max(duration, 0.01)) * 1000));
-    if (isPlaying && !disposed) {
-      if (t >= duration - 0.02) {
-        offsetSec = 0;
-        stopSources();
-        clockLabel.textContent = `${formatTime(0)} / ${formatTime(duration)}`;
-        scrub.value = "0";
-      } else {
-        rafId = requestAnimationFrame(updateClock);
-      }
-    }
-  }
-
-  async function startPlayback(atSec) {
-    ensureAudio();
-    if (audioCtx.state === "suspended") await audioCtx.resume();
-    stopSources();
-    offsetSec = Math.max(0, Math.min(duration - 0.02, atSec));
-    const nodes = {};
-    for (const { id } of STEM_ORDER) {
-      const src = audioCtx.createBufferSource();
-      src.buffer = audioBuffers[id];
-      const gain = audioCtx.createGain();
-      gain.gain.value = active[id] ? 1 : 0;
-      src.connect(gain);
-      gain.connect(audioCtx.destination);
-      nodes[id] = { src, gain };
-    }
-    const when = audioCtx.currentTime + 0.01;
-    startedAt = when;
-    for (const { src } of Object.values(nodes)) src.start(when, offsetSec);
-    playingNodes = nodes;
-    isPlaying = true;
-    playBtn.textContent = "Pause";
-    playBtn.setAttribute("aria-pressed", "true");
-    rafId = requestAnimationFrame(updateClock);
-  }
-
-  function applyGains() {
-    if (playingNodes && audioCtx) {
-      const now = audioCtx.currentTime;
-      for (const { id } of STEM_ORDER) {
-        playingNodes[id].gain.gain.setTargetAtTime(active[id] ? 1 : 0, now, 0.015);
-      }
-    }
-    const onCount = STEM_ORDER.filter((s) => active[s.id]).length;
-    saveMixBtn.disabled = onCount === 0;
-    for (const { id } of STEM_ORDER) {
+  function applyGains(preservePosition = true) {
+    const ids = activeIds();
+    const url = mixUrl(ids);
+    saveMixBtn.disabled = ids.length === 0;
+    playBtn.disabled = ids.length === 0;
+    for (const { id } of order) {
       const row = rowControls[id];
       row.toggle.textContent = active[id] ? "On" : "Muted";
       row.toggle.setAttribute("aria-pressed", String(active[id]));
       row.toggle.className = active[id] ? "studio-btn primary" : "studio-btn";
       row.box.style.opacity = active[id] ? "1" : "0.55";
     }
+    if (!url) {
+      media.pause();
+      return;
+    }
+    if (media.src === url) return;
+    const wasPlaying = !media.paused && !media.ended;
+    const at = preservePosition && Number.isFinite(media.currentTime) ? media.currentTime : 0;
+    media.src = url;
+    if (at > 0.02) {
+      const seek = () => {
+        try {
+          media.currentTime = Math.min(duration - 0.05, at);
+        } catch {}
+      };
+      if (media.readyState >= 1) seek();
+      else media.addEventListener("loadedmetadata", seek, { once: true });
+    }
+    if (wasPlaying) media.play().catch(() => {});
   }
 
   const playBtn = button(
     "Play mix",
     () => {
-      if (isPlaying) {
-        offsetSec = currentTime();
-        stopSources();
+      if (!media.paused && !media.ended) {
+        media.pause();
       } else {
-        startPlayback(offsetSec >= duration - 0.05 ? 0 : offsetSec);
+        if (!media.src) applyGains(false);
+        if (media.ended || media.currentTime >= duration - 0.05) media.currentTime = 0;
+        media.play().catch(() => {});
       }
     },
     true,
@@ -812,27 +912,25 @@ export async function run(ctx, files) {
   scrollSafe(scrub);
   scrub.oninput = () => {
     const next = (Number(scrub.value) / 1000) * duration;
-    offsetSec = next;
     clockLabel.textContent = `${formatTime(next)} / ${formatTime(duration)}`;
-    if (isPlaying) startPlayback(next);
+    try {
+      media.currentTime = Math.min(duration - 0.02, next);
+    } catch {}
   };
 
   const clockLabel = el("span", "note", `${formatTime(0)} / ${formatTime(duration)}`);
   clockLabel.style.fontVariantNumeric = "tabular-nums";
 
   const presetAll = button("All", () => {
-    for (const { id } of STEM_ORDER) active[id] = true;
+    for (const { id } of order) active[id] = true;
     applyGains();
   });
   const presetKaraoke = button("Karaoke", () => {
-    active.vocals = false;
-    active.drums = true;
-    active.bass = true;
-    active.other = true;
+    for (const { id } of order) active[id] = id !== "vocals";
     applyGains();
   });
   const presetVocals = button("Vocals only", () => {
-    for (const { id } of STEM_ORDER) active[id] = id === "vocals";
+    for (const { id } of order) active[id] = id === "vocals";
     applyGains();
   });
 
@@ -841,13 +939,13 @@ export async function run(ctx, files) {
     "Save WAV",
     () =>
       ctx.run(async (job) => {
-        const ids = STEM_ORDER.filter((s) => active[s.id]).map((s) => s.id);
+        const ids = order.filter((s) => active[s.id]).map((s) => s.id);
         const mixed = mixStems(stems, ids);
         if (!mixed) throw Error("Turn on at least one track before saving.");
         const tag =
-          ids.length === 4
+          ids.length === order.length
             ? "mix"
-            : ids.length === 3 && !active.vocals
+            : !active.vocals && ids.length === order.length - 1
               ? "karaoke"
               : ids.length === 1
                 ? ids[0]
@@ -864,7 +962,7 @@ export async function run(ctx, files) {
   mixerList.style.gap = "8px";
   const rowControls = {};
 
-  for (const { id, label } of STEM_ORDER) {
+  for (const { id, label } of order) {
     const box = el("div", "rail");
     box.style.alignItems = "center";
     box.style.gap = "8px";
@@ -873,7 +971,7 @@ export async function run(ctx, files) {
     box.style.border = "1px solid var(--border, rgba(128,128,128,0.25))";
 
     const title = el("strong", "", label);
-    title.style.minWidth = "58px";
+    title.style.minWidth = cfg.mode === "2stem" ? "92px" : "58px";
 
     const plot = el("div", "plot");
     plot.style.flex = "1";
@@ -889,8 +987,8 @@ export async function run(ctx, files) {
     toggle.setAttribute("aria-pressed", "true");
 
     const solo = button("Solo", () => {
-      const alreadySolo = STEM_ORDER.every((s) => active[s.id] === (s.id === id));
-      for (const s of STEM_ORDER) active[s.id] = alreadySolo ? true : s.id === id;
+      const alreadySolo = order.every((s) => active[s.id] === (s.id === id));
+      for (const s of order) active[s.id] = alreadySolo ? true : s.id === id;
       applyGains();
     });
     solo.setAttribute("aria-label", `Solo ${label}`);
@@ -911,18 +1009,26 @@ export async function run(ctx, files) {
 
   ctx.cleanup(() => {
     disposed = true;
-    stopSources();
-    audioCtx?.close().catch(() => {});
-    audioCtx = null;
-    audioBuffers = null;
+    if (rafId) cancelAnimationFrame(rafId);
+    media.pause();
+    media.removeAttribute("src");
+    media.load();
+    mixCache.clear();
   });
 
-  applyGains();
+  media.hidden = true;
+  applyGains(false);
   ctx.show(
+    media,
     line(playBtn, scrub, clockLabel),
     line(presetAll, presetKaraoke, presetVocals, saveMixBtn),
     mixerList,
-    el("span", "note", "Toggle any track while playing, then save the mix or a single stem as WAV."),
+    el(
+      "span",
+      "note",
+      cfg.mode === "2stem"
+        ? "Mobile mode splits Vocals and Instrumental locally. Open on desktop for 4-track Drums and Bass."
+        : "Toggle any track while playing, then save the mix or a single stem as WAV.",
+    ),
   );
-  ctx.status("Song split into 4 tracks. Tap Karaoke or Solo to listen, then Save WAV.");
 }

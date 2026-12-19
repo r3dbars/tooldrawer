@@ -22,6 +22,7 @@ export const SOURCE_REVS = Object.freeze({
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
   "KittenML/kitten-tts-nano-0.2": "kitten-tts-nano-0-2-9c81564",
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
+  "MixDirective/open-unmix-umxhq-vocals-onnx": "open-unmix-umxhq-vocals-onnx-e06097d",
   "Shaboomi/teed-onnx": "teed-onnx-21b6202",
   "TaylorAI/bge-micro-v2": "bge-micro-v2-3edf6d7",
   "Xenova/all-MiniLM-L6-v2": "all-minilm-l6-v2-751bff3",

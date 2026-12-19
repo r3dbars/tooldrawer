@@ -1,6 +1,5 @@
 // Samples use the same file-processing path as user selections.
 import { png } from "./local-vision.js";
-import { encodeWav } from "./encode-wav.js";
 import { assetBase } from "./asset-base.js";
 export { assetBase };
 const story =
@@ -39,48 +38,13 @@ async function renderDocument(content) {
 }
 // Keep the HTTP status on the error so a failed sample is classified (http_404, http_5xx).
 const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
-// Synthesize a 5.5s stereo groove (kick/snare/hat, bassline, chords and lead)
-// so Split Any Song runs in one segment and produces clearly audible stems.
-function sampleSongFile() {
-  const sr = 44100, secs = 5.5, n = Math.round(sr * secs);
-  const pcm = new Int16Array(n * 2);
-  let seed = 1337;
-  const noise = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return (seed / 0xffffffff) * 2 - 1;
-  };
-  const bassNotes = [73.42, 73.42, 87.31, 65.41]; // D2, D2, F2, C2
-  const chordRoots = [293.66, 293.66, 349.23, 261.63];
-  const leadNotes = [587.33, 659.25, 698.46, 587.33, 523.25, 587.33, 698.46, 783.99];
-  for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    const beat = t * 2; // 120 BPM
-    const step = beat % 1;
-    const bar = Math.floor(beat / 2) % 4;
-    const eighth = Math.floor(beat * 2) % leadNotes.length;
-    const kick = step < 0.14 ? Math.sin(2 * Math.PI * (125 - step * 620) * step) * Math.exp(-step * 26) * 0.42 : 0;
-    const snPhase = (beat + 0.5) % 1;
-    const snare = snPhase < 0.09 ? (noise() * 0.28 + Math.sin(2 * Math.PI * 195 * snPhase) * 0.16) * Math.exp(-snPhase * 34) : 0;
-    const hatPhase = (beat * 2) % 1;
-    const hat = hatPhase < 0.03 ? noise() * Math.exp(-hatPhase * 90) * 0.1 : 0;
-    const bf = bassNotes[bar];
-    const bass = (Math.sin(2 * Math.PI * bf * t) + 0.35 * Math.sin(4 * Math.PI * bf * t)) * Math.exp(-step * 2.2) * 0.24;
-    const root = chordRoots[bar];
-    const padL = (Math.sin(2 * Math.PI * root * t) + Math.sin(2 * Math.PI * root * 1.2 * t) + Math.sin(2 * Math.PI * root * 1.5 * t)) * 0.08;
-    const padR = (Math.sin(2 * Math.PI * (root * 1.003) * t) + Math.sin(2 * Math.PI * root * 1.2 * t) + Math.sin(2 * Math.PI * (root * 1.497) * t)) * 0.08;
-    const lf = leadNotes[eighth] + 6 * Math.sin(2 * Math.PI * 5.2 * t);
-    const lEnv = Math.sin(Math.min(1, ((beat * 2) % 1) / 0.15) * Math.PI * 0.5) * Math.exp(-((beat * 2) % 1) * 1.8);
-    const lead = (Math.sin(2 * Math.PI * lf * t) + 0.45 * Math.sin(4 * Math.PI * lf * t) + 0.2 * Math.sin(6 * Math.PI * lf * t)) * lEnv * 0.19;
-    const fadeOut = t > secs - 0.15 ? Math.max(0, (secs - t) / 0.15) : 1;
-    const l = Math.max(-0.98, Math.min(0.98, (kick + snare + hat + bass + padL + lead) * fadeOut));
-    const r = Math.max(-0.98, Math.min(0.98, (kick + snare * 0.95 + hat * 1.05 + bass + padR + lead) * fadeOut));
-    pcm[i * 2] = Math.round(l * 32767);
-    pcm[i * 2 + 1] = Math.round(r * 32767);
-  }
-  return new File([encodeWav([pcm], sr, 2)], "Sample-groove.wav", { type: "audio/wav" });
-}
 export async function examples(id, ctx) {
-  if (id === "split-song") return [sampleSongFile()];
+  if (id === "split-song") {
+    const res = await fetch(assetBase + "/examples/amazing-grace-jazz.mp3", { signal: ctx.signal });
+    if (!res.ok) throw unavailable(res);
+    const blob = await res.blob();
+    return [new File([blob], "Amazing-Grace-Jazz.mp3", { type: blob.type || "audio/mpeg" })];
+  }
   if (id === "depth-pop") {
     const res = await fetch(assetBase + "/examples/depth/dog.webp", { signal: ctx.signal });
     if (!res.ok) throw unavailable(res);
