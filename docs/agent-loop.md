@@ -286,6 +286,7 @@ Each real run (not `--demo`) appends one line to `runs.jsonl` in the loop home: 
 2. **Agent**: in a heavy-job slot (see [Heavy-job slots](#heavy-job-slots); `--no-slot` skips it), `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it. With `--target`, the base is measured first, in the same slot (see [Score targets](#score-targets)).
 3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself is a revert (`GATE_PATHS` in `scripts/loop/fix.mjs`): `scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/` and `.claude/`, plus what the gates run from the fix's own tree, `package.json` and `package-lock.json` (they define `check:fast` and the repro). So is a change to the measurement (`MEASURE_PATHS`): the discovery benchmark and every query set in its `DISCOVERY_SETS`, the bench references, fixtures, scoring and runners, and the mcp-perf runners. Score commands run each side's own copy of the bench, so a fix could otherwise move its own score. The model adapters (`scripts/bench/models.mjs`) stay editable. The guard generator `scripts/bench/guards.mjs` is in the list too. A run with a guarded target (`--guard`, below) also refuses that target's `protectedPaths()`. loop:auto's briefs name the entries a target's score reads.
 4. **Gates**, in order:
+   - With a hill-climb target whose tuning cases hold text or values, first: no line the fix added to app code holds one of them ([Memorization check](#memorization-check)). It runs from the runner's checkout, before anything is scored.
    - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. A score target (`--score` given) needs none. A repro that is also a score command is not run again: the first score run's exit on each side stands in for it. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
    - `npm run check:fast -- --base <base>` must pass on the fix. When its only failures are up to three unit test files, those files rerun once with `node --test`. A pass then counts, and the pull request names the files as flaky. Failed checks never rerun.
    - Both sides run the score commands from a clean `dist/scores`: the discovery benchmark (`--scores` and `--scores --holdout`) plus each `--score "<command>"`. Then `score-cli compare` from the runner's own checkout, so a fix cannot change its own budgets, must say keep: nothing regressed or missing.
@@ -296,13 +297,13 @@ Each real run (not `--demo`) appends one line to `runs.jsonl` in the loop home: 
 | Exit | Meaning | Worktree | Pull request |
 | --- | --- | --- | --- |
 | 0 | Keep | Removed once the pull request is open; the branch stays | Opened against `dev`, waiting for the owner |
-| 1 | Revert: a gate failed, nothing changed, nothing improved, a guard regressed or was unmeasured, or the gate files changed | Kept for inspection | None |
-| 2 | Broken: a step could not run (base, worktree, slot, agent error or timeout, scores, compare, push, `gh`) | Kept for inspection | None |
+| 1 | Revert: a gate failed, nothing changed, nothing improved, a guard regressed or was unmeasured, the fix memorized tuning fixtures, or the gate files changed | Kept for inspection | None |
+| 2 | Broken: a step could not run (base, worktree, slot, agent error or timeout, memorization check, scores, compare, push, `gh`) | Kept for inspection | None |
 | 3 | Interrupted: a signal, a crash, or the parent that started it died | Base removed at once; head marked `interrupted` and removed by the next start | None |
 
 **Stopping a run.** `loop:fix` runs the fix in a worker process with its own process group and watches it. SIGINT, SIGTERM or SIGHUP (a second one skips the 10 second grace), a crash, or the death of the parent that set `LOOP_FIX_PARENT` (loop:auto does) stops the whole group, agent and gate commands included. Then it frees the slot, removes the base worktree, records a `fix_run` with verdict `interrupted` and the step it reached, and marks the run's `state.json` `interrupted`. SIGKILL runs no handler, so every loop start reaps instead (below). Each run writes `fix-runs/<run>/state.json` (pid, host, worktrees, branch, slot, step) before it creates anything, so nothing it makes is ever unregistered.
 
-Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run`, up to 20 in `fix_runs`): verdict, step, base, head, branch, pull request number and the comparison counts, and for a guarded target `guards_held` and one `{check, tool, metric, base, head, delta, tolerance, verdict}` row per guard. Keep with a pull request moves the entry to `fix_pr_open`; revert moves it to `reverted` with the failed gate and, for a revert, its reason. Broken and interrupted leave the status alone; an interrupted run keeps its fixed reason (the signal, `parent process gone`, `loop:auto crashed`), a broken one none. All writes go through `scripts/loop/ledger.mjs`. `npm run loop:ledger -- sync` moves it on once the owner merges. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
+Each run records a `fix_run` on the finding's ledger entry (the last in `fix_run`, up to 20 in `fix_runs`): verdict, step, base, head, branch, pull request number and the comparison counts, for a guarded target `guards_held` and one `{check, tool, metric, base, head, delta, tolerance, verdict}` row per guard, and, when the memorization check ran, `memorize: {literals, hits, files}`. Keep with a pull request moves the entry to `fix_pr_open`; revert moves it to `reverted` with the failed gate and, for a revert, its reason. Broken and interrupted leave the status alone; an interrupted run keeps its fixed reason (the signal, `parent process gone`, `loop:auto crashed`), a broken one none. All writes go through `scripts/loop/ledger.mjs`. `npm run loop:ledger -- sync` moves it on once the owner merges. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
 
 ### Score targets
 
@@ -360,7 +361,7 @@ Proof, December 18, 2026, in a heavy-job slot, a temp loop home and `--no-pr`: `
 
 Without the guard, this fix would have been kept: a perfect tuning score from a rule that finds fewer duplicates in any other contact list.
 
-A guard catches a fix that fits the visible cases at the expense of others. A fix that only adds answers for the tuning cases and changes nothing else leaves every guard flat, and flat holds: it is kept if its tuning score improved. Read the diff of every kept pull request for tuning data written into the app.
+A guard catches a fix that fits the visible cases at the expense of others. A fix that only adds answers for the tuning cases and changes nothing else leaves every guard flat, and flat holds. The [memorization check](#memorization-check) refuses that fix instead, before anything is scored.
 
 ### The fixer's permissions
 
@@ -453,6 +454,37 @@ Tuning and guard values, measured December 18, 2026 at `74ff6030`, whose app cod
 Every guard has room to move both ways, so a fix that only fits the tuning cases shows as a guard that stays flat or drops. Caption has a second guard because its mean error counts only the words it matched: a fix that matched fewer words could lower it.
 
 `tests/loop-guards.test.mjs` checks that every quality target has a guard, that guard commands and paths exist and every guard path is protected, that each guard set is deterministic for its seed, and that it shares no seed, name, sentence, recording, screen, cue or query with the tuning set.
+
+#### Memorization check
+
+A guard cannot see a fix that only adds answers for the tuning cases, such as a lookup of the tuning contacts' duplicate pairs or the tuning receipts' totals: the guard's own cases are untouched, so it stays flat, and flat holds. So `loop:fix` also refuses a fix whose added lines in app code hold its target's tuning data (`scripts/loop/memorize.mjs`). It is a literal check and nothing more, so its verdict is easy to check by hand:
+
+- **Literals.** Built at run time from the runner's own copy of the tuning fixtures: `toolFixtures(task)` in `scripts/bench/tool-fixtures.mjs` (receipts, spreadsheet and contacts, drawn with a stand-in canvas), the screenshots' titles, lines and questions, the subtitle cues and references, the caption sentences and the hard-speech texts in `scripts/bench/references.mjs`, or every query of a discovery target's set. A literal is a whole value or sentence of three or more words, or two words and 12 or more characters (a merchant, a full name, an email, a date, a query, a cue), and the same with its spaces squashed out (`averyabbott`, as a lookup keyed by the duplicate rule's own normalizing would write it); a number with three or more significant digits that is not a year (`52.31`, `4821`; never `0.5`, `100`, `250.00` or `2026`); and, for contact names and towns only, a single word of five or more letters. Seeds are short numbers and never count. Blur Faces and Who Said What give none: their cases are pixel geometry and turn timing. Size, speed and reliability targets have no tuning cases, so the check does not run for them.
+- **Where.** Runs of consecutive lines the fix added, in every changed file except tests (`tests/`, `*.test.*`, `*.spec.*`), docs, Markdown and generated files (the word model is rebuilt from the training sets by a checked script). Tests may use tuning values: a test that reproduces a tuning case is good practice.
+- **Matching.** Case, accents, punctuation and spacing are ignored; a literal matches whole words. A literal the same file already held at the base is not new. A single word or number counts only when the base's app code (`src/`, `packages/tooldrawer/src/`) never uses it, so a common word cannot trip it.
+- **Verdict.** Any hit is a revert at step `memorize` with reason `memorized tuning fixture: <hits> literals in <files> app files`. The run's `summary.json` adds the scanned file count and the hits per file path; the ledger's `fix_run.memorize` keeps `{literals, hits, files}`. No literal is ever printed or recorded. A kept fix's pull request has a "Memorization check" gate row. The fixer's prompt says the check exists.
+- **By hand.** `node scripts/loop/memorize.mjs --target <id> --base <rev> --head <rev>` (or `--task <bench task>`, `--set <discovery set>`, `--all` for every target's literals together) prints the counts and exits 1 on a hit.
+- **What it does not catch.** Answers spelled as character codes, split into pieces or computed from the seed. Those still meet the guards, and a reviewer reading the diff.
+
+`tests/loop-memorize.test.mjs` runs `loop:fix` with a scripted agent, `tests/fixtures/loop/memorizing-agent.mjs`, that hard-codes the Clean Contacts tuning duplicate pairs as a lookup in `duplicate()` and changes nothing else: a revert at `memorize` before any score of the fix ran, and with the check replaced by a clean result the same fix is kept (tuning score up, guard flat). It also checks that common words, short numbers and short phrases never trip the check against every target's literals at once, that a test file holding tuning values is not read, and that the app code of the kept receipts fix is clean.
+
+Proof, December 18, 2026, in one heavy-job slot, temp loop homes, `--no-pr`, base `origin/loop/guard-wiring` (`14ea375e`), the same scripted agent (`tests/fixtures/loop/memorizing-agent.mjs`, 14 tuning pairs as a lookup, one file, 4 added lines) and the real Clean Contacts bench:
+
+| Runner | Command | Result |
+| --- | --- | --- |
+| Before this check (`14ea375e`) | `npm run loop:auto -- --max 1 --only contacts-messy-f1 --agent-cmd <agent> --no-pr --no-slot --port 9175 --base origin/loop/guard-wiring` | **KEEP** in 34 s: check:fast pass; compare 3 improved, 187 unchanged, 0 regressed; target `pair_f1.messy` 0.556 to 0.897 (noise 0), improved; guard `pair_f1.messy` 0.571 to 0.571, held |
+| With this check | `npm run loop:fix -- target.contacts-messy-f1 --score "npm run bench:models -- --run --shipped clean-contacts" --target bench.clean-contacts/pair_f1.messy --repeat 2 --guard contacts-messy-f1 --agent-cmd <agent> --no-pr --no-slot --port 9175 --base origin/loop/guard-wiring` (loop:auto's own arguments) | **REVERT at `memorize`** in 3 s: `memorized tuning fixture: 14 literals in 1 app file`; ledger `reverted`, `fix_run.memorize` `{literals: 208, hits: 14, files: 1}`; no fix score or guard ran |
+
+`node scripts/loop/memorize.mjs --target contacts-messy-f1 --base 14ea375e --head <the kept head>` on the first run's kept commit: 14 hits in `src/tools/contact-match.js`, exit 1.
+
+The kept `loop:auto` fixes so far, checked on their own commits (`--base <fix>^ --head <fix>`), with their target's literals and with every target's (2,373) together:
+
+| Pull request | Target | App files, added lines | Hits (own target, all targets) |
+| --- | --- | --- | --- |
+| #86 | `receipts-small-f1` | 2, 60 | 0, 0 |
+| #92 | `chat-panel-bytes` (no tuning cases) | 2, 18 | 0, 0 |
+
+#86's new test in `tests/drawers.test.mjs` holds 6 tuning receipt values (a tuning receipt's merchant, date and totals); tests are not read, and its rule in `formats.js` holds none.
 
 Noise found by measuring twice on one commit:
 
