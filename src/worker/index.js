@@ -163,8 +163,8 @@ function callFirst(text) {
 // the limit. WORKFLOW_LIMITS words the limit for a model; without one the guide's
 // limit stands in. A workflow without a lead falls back to its tagline.
 const WORKFLOW_LEADS = {
-  find_source: "Find passages that answer a question in PDFs, scans or text files, with page numbers, or the screenshot showing remembered words. For chat logs use fit_thread. For full text use extract.",
-  private_copy: "Replace names and contact details with the same alias in every file, and export masked text with a local restore key. Use it to share documents as plain text, not page images. To keep the layout with solid boxes use redact.",
+  find_source: "Find passages that answer a question in PDFs, scans or text files, with page numbers, or the screenshot with remembered words. For chat logs use fit_thread. For full text use extract.",
+  private_copy: "Replace names and contact details with the same alias in every file, and export masked text with a local restore key. Use it to share plain text, not page images. To keep the layout with solid boxes use redact.",
   clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context either side, plus the quote and its timestamp. Use it to cite speech, not to edit it. For a tight excerpt with no context use clip. To find applause or laughter use find_sound.",
   missing_receipts: "Match receipts against a card statement CSV and export a CSV of the charges that have no receipt. Use it before an expense report, not to total receipts. To read receipt totals into a CSV instead use spreadsheet.",
   blur_faces: "Blur every face in a set of photos, choose who stays visible, and save blurred PNG copies. Use it before sharing photos, not for text. To cover names, numbers or other text with solid boxes use redact. To paint out an object use erase.",
@@ -177,8 +177,8 @@ const WORKFLOW_LEADS = {
   clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into a clean CSV with a merge log. Use it for address books, not expense data. For unmatched card charges use missing_receipts instead.",
   feedback: "Group survey replies or customer feedback into themes, with counts and the original quotes behind each theme. Use it to report what customers said, not for a quick sort. For a quick topic sort without counts use cluster instead.",
   translate_subtitles: "Translate a Spanish SRT or WebVTT subtitle file into English and keep every cue's timing. Use it when subtitles exist, not to make them. To make new subtitles from speech use caption instead.",
-  edit_audio: "Cut words or filler out of a recording by crossing them out in its transcript, or mute them, and save a WAV. To keep one quote use clip. To reduce noise use clean_audio.",
-  fill_forms: "Fill same-named fields, such as name or address, across several fillable PDF forms from one set of answers and save completed PDFs. Use it for repeated paperwork, not scans. To copy a scan's text use extract. To cover details use redact.",
+  edit_audio: "Cut words or filler from a recording by crossing them out in its transcript, or mute them, and save a WAV. To keep one quote use clip. To reduce noise use clean_audio.",
+  fill_forms: "Fill same-named fields, such as name or address, across fillable PDF forms from one set of answers and save completed PDFs. Use it for repeated paperwork, not scans. To copy a scan's text use extract. To cover details use redact.",
   find_screenshot: "Find which of many screenshots shows words you remember and copy that text. Use it for many screenshots, not documents. For documents use find_source. To copy all the text from one screenshot use extract.",
   handwriting: "Read handwriting one line at a time into editable text you can check and copy. Use it for handwritten notes, not printed text. For printed text use extract. To make a scan searchable use searchable_pdf.",
   listening_queue: "Narrate chosen sections from several documents in order as WAV chapters. Use it for parts of several files, not one book. For one whole document in chapters use audiobook. For a short script in a chosen voice use read_aloud.",
@@ -186,7 +186,7 @@ const WORKFLOW_LEADS = {
 };
 // A panel step in place of "picks <inputs>", for a workflow that needs more than files.
 const WORKFLOW_STEPS = {
-  find_source: "picks images, PDF or text files and asks the question",
+  find_source: "picks PDF, image or text files and asks a question",
   fill_forms: "picks forms and enters answers once",
 };
 // When to pass mode, for a workflow call that serves two panels (CALL_MODES).
@@ -204,8 +204,8 @@ const WORKFLOW_LIMITS = {
   clean_contacts: "It needs a name or email column; a match may be two people.",
   feedback: "It takes 2 to 120 English replies.",
   translate_subtitles: "It takes up to 150 cues; review idioms after translating.",
-  edit_audio: "It needs English; word edges are estimated, so check by ear.",
-  fill_forms: "It fills standard text fields only, not signatures.",
+  edit_audio: "It needs English; word edges are estimated; check by ear.",
+  fill_forms: "It fills text fields only, not signatures.",
   find_screenshot: "Search reads English text, so colors and shapes alone will not match.",
   handwriting: "It needs clear English handwriting cropped to one horizontal line.",
   listening_queue: "Speech is English; short sections play sooner.",
@@ -244,11 +244,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove the background behind one photo's main subject, or lift out one tapped object, and save a transparent PNG. To paint out a distraction use erase. For a set of shop images use product_photos. " + textCall("Pass mode object for one of several things in a photo.", "picks a photo") + " Check fine edges; overlapping items can merge."
+    "Remove the background behind one photo's main subject, or lift out one tapped object, and save a transparent PNG. To paint out an object use erase. For shop photo sets use product_photos. " + textCall("Pass mode object for one of several things in a photo.", "picks a photo") + " Check fine edges; overlapping items can merge."
   ),
   drawerTool(
     "extract",
-    "Copy printed or handwritten text from an image or scan, and save TXT. For tables use spreadsheet. For searchable PDFs use searchable_pdf. For figures use charts. To search many files use find_source. " + textCall("Pass mode handwriting for handwritten notes.", "picks an image or PDF") + " Faint text or messy handwriting may be misread."
+    "Copy printed or handwritten text from an image or scan, and save TXT. For tables use spreadsheet. For searchable PDFs use searchable_pdf. For figures use charts. To search many files use find_source. " + textCall("Pass mode handwriting for handwritten notes.", "picks an image or PDF") + " Faint or messy writing may be misread."
   ),
   drawerTool(
     "spreadsheet",
@@ -265,7 +265,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "clip",
-    "Find a spoken quote in an English recording by its transcript and save it as audio, with or without context. To cut words from the whole file use edit_audio. For laughter use find_sound. For video takes use takes. " + textCall("Pass mode context to keep a few seconds either side.", "picks audio or video") + " The clip is audio only."
+    "Find a spoken quote in an English recording by its transcript and save it as audio, with or without context. To cut words from a file use edit_audio. For laughter use find_sound. For video takes use takes. " + textCall("Pass mode context to keep a few seconds either side.", "picks audio or video") + " The clip is audio only."
   ),
   drawerTool(
     "upscale",
@@ -281,11 +281,11 @@ const DRAWER_TOOLS = [
   drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG, even when the photo holds several things. Use it for one of many objects, not for the main subject. To remove the whole background use cutout. To delete an object and fill the gap use erase. " + panelCall("a photo") + " Overlapping items can merge into the selection."),
   drawerTool("whiteboard", "Straighten a whiteboard photo to its four corners, soften shadows, and save the cleaned image. Use it for board photos, not for paper pages. To copy the writing as text, even handwriting, use extract. " + panelCall("a photo of the whole board") + " Faint marks can wash out."),
   drawerTool("takes", "Find the good takes in a video, each marked by a held thumbs-up, trim them, and save their timings as TXT. Use it after recording several attempts, not for audio. To find a spoken quote use clip instead. " + panelCall("a video up to 2 minutes") + " Brief gestures can be missed."),
-  drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet, and save PNG or PDF. Use it for coloring pages, not for photo edits. For an animated face sticker use dumpling. To cut the subject out on a clear background use cutout. " + panelCall("a photo with a simple background") + " Large, distinct shapes work best."),
+  drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet, and save PNG or PDF. Use it for coloring pages, not for photo edits. For an animated face sticker use dumpling. To cut out the subject use cutout. " + panelCall("a photo with a simple background") + " Large, distinct shapes work best."),
   drawerTool("erase", "Remove a small distraction from a photo, such as a leash or stray object, by filling it from the surroundings, and save a new PNG. Use it for small spots, not big areas. To lift an object out or remove the whole background use cutout. To hide faces use blur_faces. " + panelCall("a photo") + " The fill is invented; check edges."),
   drawerTool("compare", "Show what changed between two versions of a document, or what two to four bids leave out, and save TXT. Use it for drafts or bids; for a wrong client name use client_check instead. " + textCall("Pass mode estimates, with no text, for bids. Pass the earlier version as text only if in chat.", "adds both versions or bids") + " Similar lines may pair wrongly.", "Optional earlier version already in chat. Not used with mode estimates. Omit for private work: the user pastes or chooses both versions in the panel."),
-  drawerTool("client_check", "Check a draft for leftover names of the wrong client before sending it. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
-  drawerTool("fit_thread", "Rank a long chat's messages by relevance to a question and keep those that fit a character budget, to give a new chat context. For documents use find_source. To group notes use cluster. " + textCall("Pass the conversation as text only if it is in chat.", "enters the question and budget") + " Budgets are 500, 1,500 or 4,000 characters.", "Optional conversation already in chat, one message per line with a speaker label, such as Sam: Can we move the call? Up to 300 lines and 60,000 characters. Omit for private work: the user pastes it or picks a file in the panel."),
+  drawerTool("client_check", "Check a draft for leftover names of the wrong client. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
+  drawerTool("fit_thread", "Rank a long chat's messages by relevance to a question and keep what fits a character budget, to brief a new chat. For documents use find_source. To group notes use cluster. " + textCall("Pass the conversation as text only if it is in chat.", "enters the question and budget") + " Budgets are 500, 1,500 or 4,000 characters.", "Optional conversation already in chat, one message per line with a speaker label, such as Sam: Can we move the call? Up to 300 lines and 60,000 characters. Omit for private work: the user pastes it or picks a file in the panel."),
   drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. Use it for a fun chat sticker, not for photo edits. For a coloring sheet use trace. To cut a subject out use cutout. " + panelCall("a photo or short video with one clear face") + " Poor light can hide expressions."),
 ];
 
@@ -467,10 +467,10 @@ const FOCUSED_SWAPS = {
     ["Copy printed or handwritten text from", "Copy printed text from"],
     ["To search many files use find_source.", "To search many files for an answer use find_source."],
     [". Pass mode handwriting for handwritten notes; otherwise call with {}.", ": call with {}."],
-    ["Faint text or messy handwriting may be misread.", "Faint text may be misread."],
+    ["Faint or messy writing may be misread.", "Faint text may be misread."],
   ],
   find_source: [
-    [", or the screenshot showing remembered words,", ","],
+    [", or the screenshot with remembered words.", "."],
     [". Pass mode screenshots to search screenshots; otherwise call with {}.", ": call with {}."],
   ],
   // With charts gone the judge read this call as only opening a panel; the
