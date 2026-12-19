@@ -58,8 +58,9 @@ function fixture() {
   write(join(h, "fix-runs/old-run-d/agent.log"), "{}\n");
   touch(join(h, "fix-runs/old-run-d/agent.log"), 600);
   touch(join(h, "fix-runs/old-run-d"), 600);
-  // A finished loop:auto pass.
-  write(join(h, "fix-runs/auto-20261218t0230z/summary.json"), { started_at: iso(500), finished_at: iso(400), picks: [{ id: "a" }, { id: "b" }],
+  // A finished loop:auto pass, as scripts/loop/auto.mjs writes it.
+  write(join(h, "fix-runs/auto-20261218t0230z/summary.json"), { run: "auto-20261218t0230z", pid: deadPid, host: "this-host", started: iso(500),
+    finished: iso(400), status: "done", code: 0, picks: [{ id: voice.id, source: "finding", brief: null }, { id: "discovery_miss.speech-3f2a", source: "finding", brief: null }],
     results: [{ id: voice.id, run: "run_failed_rate-voice-1a2b-a", verdict: "revert" }, { id: "discovery_miss.speech-3f2a", run: "discovery_miss-speech-3f2a-b", verdict: "keep", pr: 41 }] });
   // Slots: one free, one live owner, one stale (dead pid, an hour old).
   write(join(h, "locks/slot-2/owner"), `goal-6 bench pid ${process.pid}\n`);
@@ -299,4 +300,52 @@ test("schedule packet: exact, bounded task definitions that never merge or relea
   assert.match(md, /Nothing is scheduled yet/);
   assert.match(md, /local `schedule_task` on this Mac, not a cloud task/);
   for (const t of TASKS) assert.ok(md.includes(t.prompt));
+});
+
+test("reads ledger.mjs entries, loop:fix state files and loop:auto summaries by their real field names", () => {
+  const h = home();
+  const hist = (...steps) => steps.map(([status, min, ref, by]) => ({ status, at: iso(min), ref, by }));
+  ledgerLines(h, [
+    // A score target loop:auto briefed (scripts/loop/ledger.mjs recordScoreTarget), with a kept run.
+    { id: "target.receipts-small-f1", kind: "target", status: "brief_written", source: "score", target_id: "receipts-small-f1",
+      target: { check: "bench.missing-receipts", metric: "cell_f1.small", tool: "missing-receipts", better: "higher" }, metric: "cell_f1.small",
+      severity: "medium", first_seen: iso(300), last_seen: iso(300), updated: iso(200),
+      history: hist(["open", 300, "target:receipts-small-f1", "auto"], ["brief_written", 300, "brief:target.receipts-small-f1", "auto"]),
+      fix_run: { at: iso(200), run: "target-receipts-small-f1-a", verdict: "keep", step: "done" },
+      fix_runs: [{ at: iso(200), run: "target-receipts-small-f1-a", verdict: "keep", step: "done" }] },
+    // A merged field fix: merge_commit, not fix_commit, and a history with evidence.
+    { id: "voice.fail-1", kind: "finding", status: "merged", metric: "run_failed_rate", severity: "high", cohort: { tool: "voice" }, merge_commit: HEAD2,
+      first_seen: iso(2000), history: hist(["open", 2000, "window:a/b", "triage"], ["merged", 100, "merge:" + HEAD2, "sync"]) },
+    // An old line: fixed_pending_release migrates to merged.
+    { id: "legacy.one", status: "fixed_pending_release", metric: "m", severity: "low", cohort: {}, fix_commit: HEAD1, first_seen: iso(5000), marked: iso(4000) },
+  ]);
+  // loop:fix runs: one interrupted (state only), one live, one whose owner died mid-run.
+  write(join(h, "fix-runs/voice-fail-1-b/state.json"), { run: "voice-fail-1-b", id: "voice.fail-1", pid: deadPid, host: "this-host", status: "interrupted",
+    step: "agent", reason: "SIGTERM", interrupted_at: iso(50), auto_run: "auto-x" });
+  write(join(h, "fix-runs/target-receipts-small-f1-c/state.json"), { run: "target-receipts-small-f1-c", id: "target.receipts-small-f1", pid: process.pid,
+    host: "this-host", status: "running", step: "measure-base" });
+  write(join(h, "fix-runs/legacy-one-d/state.json"), { run: "legacy-one-d", id: "legacy.one", pid: deadPid, host: "this-host", status: "running", step: "scores" });
+  // A loop:auto pass that is still going, and one whose process died without finishing.
+  write(join(h, "fix-runs/auto-20261218t1100z/summary.json"), { run: "auto-20261218t1100z", pid: process.pid, host: "this-host", started: iso(10),
+    status: "running", picks: [{ id: "target.receipts-small-f1", source: "target" }], results: [] });
+  write(join(h, "fix-runs/auto-20261218t0900z/summary.json"), { run: "auto-20261218t0900z", pid: deadPid, host: "this-host", started: iso(180),
+    status: "running", picks: [], results: [] });
+  const m = collectStatus({ home: h, now: NOW, gh: noGh, git: noGit, alive, host: "this-host" });
+  const target = m.open.find(e => e.id === "target.receipts-small-f1");
+  assert.deepEqual([target.kind, target.source, target.target_id, target.check, target.tool, target.metric, target.waiting_on, target.fix_runs, target.last_fix.verdict],
+    ["target", "score", "receipts-small-f1", "bench.missing-receipts", "missing-receipts", "cell_f1.small", "fixer", 1, "keep"]);
+  // Merged fixes wait on a release, with the merge commit; the old status reads as merged.
+  assert.deepEqual(m.waiting.filter(w => w.kind === "release").map(w => [w.id, w.commit]), [["voice.fail-1", HEAD2], ["legacy.one", HEAD1]]);
+  assert.equal(m.open.find(e => e.id === "legacy.one").status, "merged");
+  // In flight: the live fixer and the live hill-climb pass.
+  assert.deepEqual(m.in_flight.map(f => [f.kind, f.run]), [["fixer", "target-receipts-small-f1-c"], ["auto", "auto-20261218t1100z"]]);
+  // History: the interrupted run, with its fixed reason; the ledger's keep without a summary still counts.
+  const interrupted = m.history.find(r => r.run === "voice-fail-1-b");
+  assert.deepEqual([interrupted.verdict, interrupted.step, interrupted.reason, interrupted.auto], ["interrupted", "agent", "SIGTERM", true]);
+  assert.ok(m.history.some(r => r.run === "target-receipts-small-f1-a" && r.verdict === "keep"));
+  // Health: the dead fixer and the dead pass are named; the newest pass is the running one.
+  assert.ok(m.health.issues.some(i => /legacy-one-d stopped without a verdict/.test(i)), m.health.issues.join("; "));
+  assert.ok(m.health.issues.some(i => /auto-20261218t0900z stopped without a verdict/.test(i)), m.health.issues.join("; "));
+  assert.deepEqual([m.health.last_auto.run, m.health.last_auto.status, m.health.last_auto.running], ["auto-20261218t1100z", "running", true]);
+  assert.match(renderText(m), /1 interrupted/);
 });

@@ -15,6 +15,7 @@ import { TARGETS } from "../scripts/loop/targets.mjs";
 
 const AUTO = fileURLToPath(new URL("../scripts/loop/auto.mjs", import.meta.url));
 const FIX = fileURLToPath(new URL("../scripts/loop/fix.mjs", import.meta.url));
+const STATUS = fileURLToPath(new URL("../scripts/loop/status.mjs", import.meta.url));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const DAY = 86400000;
 const NOW = new Date("2026-12-18T12:00:00Z");
@@ -500,4 +501,16 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
   // Nothing left behind but the kept head worktree; every slot is free.
   assert.deepEqual(slots(ctx), []);
   assert.deepEqual(readdirSync(locksDir(ctx.home)).filter(n => !n.startsWith(".")), []);
+  // loop:status reads the same home: the target waits on the fixer (no PR with --no-pr), the run is a loop:auto KEEP.
+  const st = spawnSync(process.execPath, [STATUS, "--json", "--home", ctx.home, "--no-gh"], { encoding: "utf8" });
+  assert.equal(st.status, 0, st.stderr);
+  const m = JSON.parse(st.stdout);
+  const open = m.open.find(o => o.id === id);
+  assert.deepEqual([open.kind, open.status, open.waiting_on, open.target_id, open.check, open.last_fix.verdict],
+    ["target", "brief_written", "fixer", KILL_TARGET, "bench.missing-receipts", "keep"]);
+  const keep = m.history.find(h => h.id === id);
+  assert.deepEqual([keep.verdict, keep.step, keep.auto, keep.base, keep.head], ["keep", "done", true, fix.base, fix.head]);
+  assert.deepEqual([m.health.last_auto.run, m.health.last_auto.status, m.health.last_auto.picks, m.health.last_auto.verdicts],
+    [summary.run, "done", 1, { keep: 1 }]);
+  assert.deepEqual(m.in_flight, []);
 });

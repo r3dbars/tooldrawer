@@ -7,7 +7,8 @@
 //   npm run loop:status -- --html [file]      # one self-contained HTML file (default <loop home>/status.html)
 //   options: --home <dir> (default $TOOLDRAWER_LOOP_HOME or ~/.local/share/tooldrawer-loop), --no-gh
 //
-// It reads only: the ledger, fix-runs/*/summary.json (loop:fix and loop:auto), the score store, the
+// It reads only: the ledger (through scripts/loop/ledger.mjs's migration), fix-runs/<run>/state.json and
+// summary.json (loop:fix), fix-runs/auto-*/summary.json (loop:auto), the score store, the
 // slot and run locks, runs.jsonl, schedule.json, `git worktree list` and, read-only,
 // `gh pr list --label needs-owner-approval`. It writes nothing but the HTML file. Everything it shows
 // is a label, a sha, a count, a time or a pull request link: never event rows or user content.
@@ -16,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
+import { LEGACY, STATUSES, migrate, waitingOn } from "./ledger.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const APPROVAL_LABEL = "needs-owner-approval";
@@ -24,9 +26,9 @@ export const STALE_MIN = 30; // a lock whose owner is gone this long is stale (R
 export const ACTIVE_MIN = 120; // a run with no summary and activity within this many minutes is running
 const MIN = 60000;
 
-// The shared lifecycle, in order. Unknown statuses are shown as they are, never dropped.
-export const LIFECYCLE = ["open", "brief_written", "reverted", "fix_pr_open", "merged", "fixed_pending_release", "released",
-  "verified_in_field", "verified", "wont_fix"];
+// The shared lifecycle (scripts/loop/ledger.mjs), plus the statuses older ledgers wrote. Unknown
+// statuses are shown as they are, never dropped.
+export const LIFECYCLE = [...STATUSES, ...Object.keys(LEGACY)];
 export const CLOSED = new Set(["verified_in_field", "verified", "wont_fix"]);
 const SEV_RANK = { high: 0, medium: 1, low: 2 };
 
@@ -52,8 +54,9 @@ function list(dir) { try { return readdirSync(dir); } catch { return []; } }
 
 // ---- Ledger ----
 
-// Last record per id wins for the entry; every fix run on any line is kept (the ledger is append-only
-// and each loop:fix line carries only its own run).
+// Last record per id wins for the entry; every fix run on any line is kept (older ledgers were
+// append-only, each loop:fix line carrying only its own run). A line ledger.mjs can migrate is read in
+// today's shape (kind, history, fix_runs, merge_commit); any other line is kept as it is.
 export function readLedger(file) {
   const entries = new Map(), runs = new Map();
   let bad = 0;
@@ -64,7 +67,7 @@ export function readLedger(file) {
     try { r = JSON.parse(line); } catch { bad++; continue; }
     const id = label(r?.id);
     if (!id) { bad++; continue; }
-    entries.set(id, r);
+    entries.set(id, migrate(r) ?? r);
     for (const run of [r.fix_run, ...(Array.isArray(r.fix_runs) ? r.fix_runs : [])]) {
       if (!run || typeof run !== "object") continue;
       const key = label(run.run) || `${id}@${run.at}`;
@@ -76,18 +79,24 @@ export function readLedger(file) {
 
 function entryView(id, e, now) {
   const status = label(e.status) || "unknown";
+  const kind = e.kind === "target" || e.kind === "finding" ? e.kind : e.target || e.check || e.source === "score" ? "target" : "finding";
+  const lastFix = Array.isArray(e.fix_runs) && e.fix_runs.length ? e.fix_runs.at(-1) : e.fix_run;
   const cohort = cohortOf(e.cohort);
   const history = (Array.isArray(e.history) ? e.history : []).map(h => ({ status: label(h?.status) || "unknown", at: time(h?.at),
     ref: label(String(h?.ref ?? "")) })).filter(h => h.at);
   const pr = finite(e.pr) ?? finite(e.fix_pr) ?? finite(e.pr_number) ?? finite(e.fix_run?.pr) ?? null;
   const first = time(e.first_seen) ?? history[0]?.at ?? null;
   return {
-    id, status, known_status: LIFECYCLE.includes(status), severity: label(e.severity), metric: label(e.metric),
-    source: label(e.source) || (e.target || e.check ? "score" : "field"), tool: label(e.tool) || cohort.tool || label(e.target?.tool) || null,
+    id, kind, status, known_status: LIFECYCLE.includes(status), waiting_on: LIFECYCLE.includes(status) ? waitingOn({ status, kind }) : null,
+    severity: label(e.severity), metric: label(e.metric) || label(e.target?.metric),
+    source: label(e.source) || (kind === "target" ? "score" : "field"), target_id: label(e.target_id),
+    tool: label(e.tool) || cohort.tool || label(e.target?.tool) || null,
     check: label(e.check) || label(e.target?.check), cohort, first_seen: first, last_seen: time(e.last_seen),
     age_days: first ? Math.max(0, Math.floor((now - Date.parse(first)) / 86400000)) : null,
     updated: history.at(-1)?.at ?? time(e.marked) ?? time(e.last_seen) ?? time(e.fix_run?.at),
-    pr, fix_commit: sha(e.fix_commit) || sha(e.merge_sha), release: label(e.release),
+    pr, fix_commit: sha(e.merge_commit) || sha(e.fix_commit) || sha(e.merge_sha), base_commit: sha(e.base_commit), release: label(e.release),
+    fix_runs: Array.isArray(e.fix_runs) ? e.fix_runs.length : e.fix_run ? 1 : 0,
+    last_fix: lastFix && typeof lastFix === "object" ? { verdict: label(lastFix.verdict), step: label(lastFix.step), at: time(lastFix.at) } : null,
   };
 }
 
@@ -104,26 +113,33 @@ function moved(rows, metric) {
   return [...own, ...rest].slice(0, 3).map(pick);
 }
 
-export function runView(s, { dir, ledgerRun, entry } = {}) {
+export function runView(s, { dir, ledgerRun, entry, auto } = {}) {
   const gates = s?.gates && typeof s.gates === "object" ? s.gates : {};
   const pr = s?.pr && typeof s.pr === "object" ? s.pr : null;
   const run = label(s?.run) || label(ledgerRun?.run) || label(dir);
   return {
     run, id: label(s?.id) || label(ledgerRun?.id), verdict: label(s?.verdict) || label(ledgerRun?.verdict) || "unknown",
     step: label(s?.step) || label(ledgerRun?.step), reason: plain(s?.reason ?? ledgerRun?.reason),
-    at: time(s?.at) ?? time(s?.finished_at) ?? time(ledgerRun?.at) ?? time(s?.started_at) ?? null,
+    at: time(s?.finished) ?? time(s?.at) ?? time(ledgerRun?.at) ?? time(s?.started) ?? null,
     base: sha(s?.base) || sha(ledgerRun?.base), head: sha(s?.head) || sha(ledgerRun?.head), branch: label(s?.branch) || label(ledgerRun?.branch),
-    pr: finite(pr?.number) ?? finite(s?.pr) ?? finite(ledgerRun?.pr), pr_url: prUrl(pr?.url),
-    counts: counts(s?.compare?.counts) || counts(ledgerRun?.counts), moved: moved(s?.compare?.rows, entry?.metric),
-    cost_usd: finite(gates.agent?.cost_usd), turns: finite(gates.agent?.turns),
-    tool: entry?.tool ?? null, metric: entry?.metric ?? null, auto: typeof dir === "string" && dir.startsWith("auto-"),
+    pr: finite(pr?.number) ?? finite(s?.pr) ?? finite(ledgerRun?.pr), pr_url: prUrl(pr?.url) ?? prUrl(s?.pr_url),
+    counts: counts(s?.compare?.counts) || counts(s?.counts) || counts(ledgerRun?.counts), moved: moved(s?.compare?.rows, entry?.metric),
+    cost_usd: finite(gates.agent?.cost_usd) ?? finite(s?.cost_usd), turns: finite(gates.agent?.turns),
+    tool: entry?.tool ?? null, metric: entry?.metric ?? null, auto: auto ?? (typeof dir === "string" && dir.startsWith("auto-")),
   };
 }
 
-// An auto summary's per-pick results, whatever the list is called.
-const autoItems = s => [s?.results, s?.picks, s?.runs, s?.fixes].find(Array.isArray) || [];
+// A loop:auto summary's per-pick results (scripts/loop/auto.mjs: results, else the picks).
+const autoItems = s => [s?.results, s?.picks].find(a => Array.isArray(a) && a.length) || [];
 
-export function readFixRuns(home, { now, ledgerRuns = new Map(), entries = new Map() } = {}) {
+// A run's owner process still runs: another host's pid cannot be checked, so it counts as live.
+function liveOwner(s, { alive, host }) {
+  const h = label(s?.host);
+  if (h && h !== host && h !== host.split(".")[0]) return true;
+  return !!finite(s?.pid) && alive(s.pid);
+}
+
+export function readFixRuns(home, { now, ledgerRuns = new Map(), entries = new Map(), alive = pidAlive, host = os.hostname() } = {}) {
   const base = join(home, "fix-runs");
   const done = [], active = [], stalled = [], autos = [];
   for (const dir of list(base).sort()) {
@@ -133,16 +149,31 @@ export function readFixRuns(home, { now, ledgerRuns = new Map(), entries = new M
     const last = list(path).map(f => mtime(join(path, f))).filter(Boolean).sort().at(-1) || mtime(path);
     const idle = last ? (now - Date.parse(last)) / MIN : Infinity;
     if (dir.startsWith("auto-")) {
-      const items = autoItems(summary).map(i => runView(i, { dir: i?.run, entry: entries.get(i?.id) }));
-      autos.push({ run: label(dir), at: time(summary?.finished_at) ?? time(summary?.at) ?? (summary ? last : null),
-        started: time(summary?.started_at) ?? time(summary?.started), done: !!summary && !summary.running,
-        running: !summary && idle < ACTIVE_MIN, picks: finite(summary?.picks?.length) ?? items.length,
+      // loop:auto writes summary.json from its start: status running, then done, interrupted or broken.
+      const status = label(summary?.status) || (summary ? "done" : null);
+      const owned = status === "running" && liveOwner(summary, { alive, host });
+      const items = (status === "running" ? [] : autoItems(summary)).filter(i => i?.verdict)
+        .map(i => runView(i, { dir: i?.run, entry: entries.get(i?.id), auto: true }));
+      autos.push({ run: label(dir), status, at: time(summary?.finished) ?? time(summary?.started) ?? (summary ? last : null), started: time(summary?.started),
+        done: !!summary && status !== "running", running: summary ? owned : idle < ACTIVE_MIN,
+        picks: Array.isArray(summary?.picks) ? summary.picks.length : items.length, reason: plain(summary?.reason, 60),
         verdicts: items.reduce((t, i) => ({ ...t, [i.verdict]: (t[i.verdict] || 0) + 1 }), {}), items, last_activity: last });
+      if (status === "running" && !owned) stalled.push({ run: label(dir), id: null, last_activity: last, idle_min: Number.isFinite(idle) ? Math.round(idle) : null, gone: true });
       continue;
     }
+    // loop:fix writes state.json before it creates anything (scripts/loop/runs.mjs) and summary.json at its verdict.
+    const state = readJson(join(path, "state.json"));
     if (summary) {
       const lr = ledgerRuns.get(summary.run);
-      done.push(runView(summary, { dir, ledgerRun: lr, entry: entries.get(label(summary.id) || lr?.id) }));
+      done.push(runView(summary, { dir, ledgerRun: lr, entry: entries.get(label(summary.id) || lr?.id), auto: !!state?.auto_run }));
+    } else if (state && ["interrupted", "reaped"].includes(state.status)) {
+      const lr = ledgerRuns.get(state.run);
+      done.push(runView({ run: state.run, id: state.id, verdict: "interrupted", step: state.step, reason: state.reason, base: state.base,
+        branch: state.branch, at: state.interrupted_at ?? last }, { dir, ledgerRun: lr, entry: entries.get(label(state.id)), auto: !!state.auto_run }));
+    } else if (state?.status === "running") {
+      const item = { run: label(state.run) || label(dir), id: label(state.id), step: label(state.step), last_activity: last,
+        idle_min: Number.isFinite(idle) ? Math.round(idle) : null };
+      if (liveOwner(state, { alive, host })) active.push(item); else stalled.push({ ...item, gone: true });
     } else {
       const id = [...entries.keys()].filter(k => dir.startsWith(k.replace(/[^a-z0-9_-]+/g, "-"))).sort((a, b) => b.length - a.length)[0] ?? null;
       const item = { run: label(dir), id, last_activity: last, idle_min: Number.isFinite(idle) ? Math.round(idle) : null };
@@ -279,7 +310,7 @@ export function collectStatus({ home, now = new Date(), gh = defaultGh, git = de
   const ledgerFile = join(home, "ledger.jsonl");
   const ledger = readLedger(ledgerFile);
   const entries = new Map([...ledger.entries].map(([id, e]) => [id, entryView(id, e, t)]));
-  const runs = readFixRuns(home, { now: t, ledgerRuns: ledger.runs, entries });
+  const runs = readFixRuns(home, { now: t, ledgerRuns: ledger.runs, entries, alive, host });
   const locks = readLocks(home, { now: t, alive, host });
   const worktrees = readWorktrees(home, { runs, git });
   const store = readScoreStore(home);
@@ -308,7 +339,7 @@ export function collectStatus({ home, now = new Date(), gh = defaultGh, git = de
       waiting.push({ kind: "review", what: "Review and merge, or close (from the ledger; GitHub not checked)", pr: r.pr, url: r.pr_url, id: r.id, branch: r.branch });
     }
   }
-  for (const e of entries.values()) if (["merged", "fixed_pending_release"].includes(e.status))
+  for (const e of entries.values()) if (e.status === "merged" || LEGACY[e.status] === "merged")
     waiting.push({ kind: "release", what: "Merged on dev; a release needs your OK", id: e.id, commit: e.fix_commit, since: e.updated });
   if (!schedule?.tasks?.length && scheduleTasks.length)
     waiting.push({ kind: "packet", what: `Approve the loop schedule: ${scheduleTasks.length} tasks prepared, none scheduled`,
@@ -339,13 +370,14 @@ export function collectStatus({ home, now = new Date(), gh = defaultGh, git = de
     ...locks.others.filter(s => s.stale).map(s => `${s.name} is stale: its owner has been gone ${s.age_min} min`),
     ...worktrees.orphans.map(w => `Orphan worktree ${w.name}: ${w.why}`),
     ...worktrees.prunable.map(w => `Worktree ${w.name} is registered but its folder is gone (git worktree prune)`),
-    ...runs.stalled.map(r => `Run ${r.run} has no summary and no activity for ${r.idle_min} min`),
+    ...runs.stalled.map(r => r.gone ? `Run ${r.run} stopped without a verdict: its process is gone (npm run loop:auto -- --reap cleans it)`
+      : `Run ${r.run} has no summary and no activity for ${r.idle_min} min`),
     ...(ledger.bad ? [`${ledger.bad} unreadable ledger lines`] : []),
     ...[...new Set(open.filter(e => !e.known_status).map(e => e.status))].map(s => `Unknown status "${s}" in the ledger`),
   ];
   const health = {
-    last_triage: lastTriage, last_auto: lastAuto && { run: lastAuto.run, at: lastAuto.at ?? lastAuto.last_activity, done: lastAuto.done,
-      running: lastAuto.running, picks: lastAuto.picks, verdicts: lastAuto.verdicts },
+    last_triage: lastTriage, last_auto: lastAuto && { run: lastAuto.run, status: lastAuto.status, at: lastAuto.at ?? lastAuto.last_activity,
+      done: lastAuto.done, running: lastAuto.running, picks: lastAuto.picks, verdicts: lastAuto.verdicts },
     slots: locks.slots, locks: locks.others, worktrees_kept: worktrees.kept, worktrees_checked: worktrees.git_checked,
     score_store: store, ledger: { present: ledger.present, entries: entries.size, closed: closed.length },
     schedule: schedule?.tasks?.length ? { tasks: schedule.tasks.map(label).filter(Boolean), at: time(schedule.at) } : null,
@@ -493,7 +525,7 @@ export function renderText(m) {
     ...m.waiting.map(w => `  - ${w.pr ? "#" + w.pr + " " : ""}${w.what}${w.id ? " [" + w.id + "]" : ""}${w.url ? " " + w.url : ""}`),
     "", `In flight: ${m.in_flight.length}`, ...m.in_flight.map(f => `  - ${f.what}${f.pr ? " #" + f.pr : ""}${f.id ? " [" + f.id + "]" : ""}`),
     `Open findings: ${m.open.length}`, ...m.open.slice(0, 10).map(e => `  - ${e.severity ?? "-"} ${e.id} (${e.status}${e.age_days != null ? ", " + e.age_days + " d" : ""})`),
-    `History: ${m.history.length} runs (${["keep", "revert", "broken"].map(v => m.history.filter(r => r.verdict === v).length + " " + v).join(", ")})`,
+    `History: ${m.history.length} runs (${["keep", "revert", "broken", "interrupted"].map(v => m.history.filter(r => r.verdict === v).length + " " + v).join(", ")})`,
     ...m.history.slice(0, 5).map(r => `  - ${r.verdict.toUpperCase()} ${r.id ?? r.run} ${short(r.base)}→${short(r.head)}${r.reason ? ": " + r.reason : ""}${r.pr ? " #" + r.pr : ""}`),
     "", `Last triage: ${h.last_triage?.at ? ago(h.last_triage.at, now) : "never"}. Last hill-climb: ${h.last_auto ? ago(h.last_auto.at, now) : "never"}. Slots taken: ${h.slots.filter(s => s.taken).length}/${h.slots.length}.`,
     ...(h.issues.length ? ["Health issues:", ...h.issues.map(i => "  ! " + i)] : ["No health issues."]),

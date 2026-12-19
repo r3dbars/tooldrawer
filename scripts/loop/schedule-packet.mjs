@@ -55,7 +55,7 @@ export const TASKS = [
       "",
       ...setup,
       "3. `npm run loop:triage` (exit 0: nothing new; 1: new briefs written; 2: a step broke). Note the exit code, the findings count and the new brief ids it prints.",
-      "4. If `loop:ledger` exists in package.json: `npm run loop:ledger -- sync`.",
+      "4. `npm run loop:ledger -- sync` (moves merged, released and verified fixes along; it only reads GitHub and Git).",
       `5. \`npm run loop:status -- --html ${STATUS_HTML}\`.`,
       "6. Reply in at most 12 lines: the triage exit code, findings and new briefs (ids only), the \"Waiting on you\" lines from loop:status, any health issues it lists, and the page path. If nothing waits on the owner, say so in one line.",
       ...rules(["- Never run `npm run loop:fix` or `npm run loop:auto`: fixing is the weekly task's job."]),

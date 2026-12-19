@@ -375,11 +375,11 @@ export function runFix(opts, deps = defaultDeps()) {
   const stage = (step, patch) => updateState(runDir, { step, ...patch });
   let held = null;
   const logs = name => join(runDir, name + ".log");
-  const summary = { id, run: runId, verdict: null, step: null, reason: null, base: null, head: null, branch: null,
-    pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null };
+  const summary = { id, run: runId, started: new Date().toISOString(), finished: null, verdict: null, step: null, reason: null, base: null,
+    head: null, branch: null, pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null };
 
   const finish = (verdict, step, reason) => {
-    Object.assign(summary, { verdict, step, reason });
+    Object.assign(summary, { verdict, step, reason, finished: new Date().toISOString() });
     if (held) { held.release(); held = null; }
     if (existsSync(baseDir)) { try { deps.git(root, "worktree", "remove", "--force", baseDir); } catch { /* left for inspection */ } }
     if (verdict === "keep" && summary.pr && existsSync(headDir)) {
