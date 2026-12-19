@@ -219,6 +219,27 @@ Clip, Bleep, Clip Proof and Edit Audio now prepare and keep the same Whisper wor
 
 The first result in a fresh profile did not change (1991–3132 ms base, 1760–2808 ms now), because nothing is cached to prepare from. Every output and the Clip WAV matched the base hash. One more pass on `fd4ace0`, with Transformers.js 4.3.2 and the word-timing fix, at load average 6–10: repeat medians 1214–1330 ms base and 814–849 ms now, with identical outputs. Closing the tool terminates the prepared worker and its runtime worker.
 
+## Background Remover second opinion
+
+Shipped on the branch that adds [`src/tools/cutout-holes.js`](../src/tools/cutout-holes.js). OR-MBG cuts false holes through some subjects, such as both eyes of a golden retriever in front of a dark bookcase and one eye of a grey cat. The holes are already in its 1024 × 1024 mask. After OR-MBG, the worker looks for clear regions (alpha under 128) that the subject fully encloses, from 0.05% to 2% of the subject and at least 16 px. Only then does it load IS-Net general-use (Apache-2.0, [pinned](../src/tools/model-files.json) as `IS-Net`) and fill each hole where IS-Net's mean alpha is at least half, taking the larger alpha per pixel and reaching up to 3 px into the hole's soft rim. A hole IS-Net also sees as clear stays clear. Any failure keeps OR-MBG's mask. Phones and tablets skip the second pass until a physical device has been tried. The CLI and local MCP run the same functions.
+
+Measured December 18, 2026 in Node (ONNX Runtime, same 1024 px input as the CLI) on the 22 held-out photos and 18 full-size photos (CC0, 824 px to 23 MP, 14 pets and 4 products). The photos, reference masks and scripts stay outside Git.
+
+| | OR-MBG alone | With the second opinion |
+| --- | --- | --- |
+| Held-out false holes (photos with any) | 37 (7) | 10 (5) |
+| Held-out real holes kept | 107 | 105 (a headphone-band gap and a bike-stand gap filled) |
+| Held-out IoU / boundary F vs reference | 0.7606 / 0.640 | 0.7641 / 0.644 |
+| Retriever eyes, grey cat eye | 2 holes, 1 hole | 0, 0 |
+| Enclosed holes left on the 18 full-size photos | 35 | 20, none through a pet (rug, bedding, floor and lamp-fringe gaps checked by eye) |
+| Photos that load IS-Net | none | 13 of 22 held-out, 12 of 18 full-size |
+
+- **What is left.** Bike frames, where IS-Net also sees the gap as clear, and white mug or teapot bodies that OR-MBG clears wholesale (16% and 52% of the subject), over the 2% cap. Without a cap, held-out IoU rises to 0.784 and false holes fall to 8 with real holes unchanged; that needs more photos before the cap moves.
+- **Trigger rate.** The held-out and pet sets lean hard (bikes, chairs, mugs, pets on rugs), so most of them trigger. Plain studio shots and pets on plain floors do not.
+- **Compact copy.** IS-Net's FP32 file is 178.6 MB (163.8 MB gzip). [`scripts/compress/tdk-rows.mjs`](../scripts/compress/tdk-rows.mjs) stores one 8-bit step per output row with rANS-coded indices: 38.6 MB, 7.0 bits per weight, weight SNR 35.2 dB. Paired against FP32 on all 40 photos, every one of 161 hole decisions is the same (largest gap in a hole's mean alpha 11 of 255), and the final cutout IoU change is 0 (95% interval −0.00001 to 0). IS-Net's own IoU against the reference ties (−0.0017, interval −0.0045 to +0.0011). A 7-bit copy (33.0 MB) also agreed, with less margin (gap 28); a 6-bit copy (27.4 MB) flipped 3 holes.
+- **Bench gate.** `cutout-hard` now runs the app's own cutout worker and has a `pet-dark` case: the flat cartoon dog drawn at 1024 px on a brown backdrop the colour of its eyes. OR-MBG alone cuts both eyes out there; `false_holes.pet-dark` is gated at 0. Drawn at 512 px and upscaled, the holes came and went with the resize kernel, so the case is drawn at the model's size.
+- **Memory.** ONNX Runtime's WASM build, one thread, the same build the site loads: OR-MBG then IS-Net in one heap peaked at 1.66 GB resident in Node, against 1.28 GB for OR-MBG alone. The native CLI build is heavier: a CLI run that loads IS-Net peaks at 5.5 GB with its memory arena off (6.1 GB with it), against 1.2 GB without the second pass.
+
 ## Audio Enhancer
 
 Measured December 18, 2026 on the shared M5 Max under heavy load, with the CLI (`tooldrawer clean-audio`, the same RNNoise build and mix as the website). Input: a 22-second synthetic voice memo (Kokoro `af_heart`) with one second of lead-in and tail, mixed with five noises at 0, 5, 10 and 20 dB SNR, and three synthetic rooms (RT60 0.4, 0.6 and 0.8 s at direct-to-reverberant ratios of +6, 0 and −6 dB). Words were checked with Parakeet TDT 0.6B v3 as an independent listener. Its WER on the clean memo is 0.155, mostly from spelling out the name. DeepFilterNet3 (default settings, CPU) ran on the same files for comparison.
