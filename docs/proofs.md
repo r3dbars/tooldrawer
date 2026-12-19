@@ -29,6 +29,7 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 | `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
 | `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 | `ios-download-retry` | nothing | An iPhone voice download that the network dropped is named `fetch_failed` and retried once on the same backend, never after the model loaded, offline or for a code bug |
+| `ios-retry-device` | `iphone`, `production`, `network` | The same retry on the paired physical iPhone in Safari: this checkout's site code runs in the released `/voice` page, the load the person's tap waits on is dropped with WebKit's own network error, and one tap still saves a WAV the local transcriber reads back. Setup: [device QA](device-qa.md#a-dropped-voice-download-on-a-physical-iphone) |
 
 ## Reports
 
@@ -133,3 +134,15 @@ The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` event
 | `typeerror-unknown` | a `TypeError` at `model_fetch` is no longer a network failure | replay, unit tests |
 | `retry-after-ready` | the retry also runs after the model loaded | unit tests |
 | `code-bug-retried` | a `TypeError` worded like a code bug is retried | replay, unit tests |
+
+### `ios-retry-device`: the retry on a physical iPhone
+
+`scripts/proof/proofs/ios-retry-device.mjs` runs the `ios-download-retry` fix on the paired iPhone in Safari, about 30 seconds plus the build. The phone cannot reach a local server, so the proof runs `npm run build:ui` in `ctx.root` and `scripts/qa-iphone-retry.mjs` loads that build into the released `https://tooldrawer.app/voice` page. Model files, workers and reports still resolve against tooldrawer.app. A mutation is therefore rebuilt and is what runs on the phone.
+
+- **The drop.** A few lines go in front of the inference worker's source. The first inference worker holds its model requests until the tap on Save WAV, then sends them to a port on the phone that refuses connections. WebKit rejects each one with its own `TypeError` ("Load failed" on iOS 27). Nothing in the engine is patched, and the error is not made up.
+- **Checks.** One tap saves the WAV and no failure is shown. Reports carry `error model_fetch` with `err_code fetch_failed`. Exactly two inference workers start, and the second fetches every dropped weight part again with HTTP 200. `model_load` reports `fallback` and `ready` at attempt 2. The backend is `wasm` on every attempt. The WAV is 16-bit mono 24 kHz, fits the script's length, is audible, and the local CLI transcribes it at WER ≤ 0.2. Infrastructure checks: a physical iPhone, an unchanged production release, audit-marked reports, the built `tools.js` running in the page, and the dropped requests rejected by WebKit.
+
+| Mutation | Breaks | Caught by |
+| --- | --- | --- |
+| `no-retry` | the engine never retries a dropped cold download, as released | one tap, no failure shown, one retry, attempt 2, every WAV check |
+| `fetch-failed-not-retried` | `fetch_failed`, WebKit's "Load failed", is not worth a retry | the same |
