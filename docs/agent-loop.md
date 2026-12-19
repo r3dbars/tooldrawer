@@ -143,7 +143,7 @@ A finding is one field cohort whose metric moved. `validateFinding()` checks it.
 
 Directions:
 
-- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled.
+- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled and number at least five now (`DISCOVERY_MIN_REGRESSED`). A smaller doubling, such as 1 to 3, is `persistent`: a clean audit control moves that much from the seed alone.
 - `improved`: the bound shows it got better. Never a next step and never fails the gate.
 - `new`: a problem crossed the evidence threshold and the baseline did not have it (no baseline export, or none of that problem before). Never fails the gate.
 - `persistent`: a problem crossed the evidence threshold, the baseline had it too, and there is no measurable move (or fewer than 30 runs in a window to test one). Never fails the gate.
@@ -155,7 +155,7 @@ Severity rule for rates, with `bound` the conservative end of the interval (the 
 - `medium`: bound of at least 1 point, or the rate at least doubled with the bound above zero.
 - `low`: any other bound above zero, and every rise that the regression screen found concentrated in one temporary group.
 
-The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator.
+The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator, so a discovery regression never fails a `medium` or `high` gate.
 
 The report's `next` lists data-health notes first (unconfirmed delivery, stale panels, no events, no linked starts), then one line per `regressed`, `new` or `persistent` finding in priority order.
 
@@ -183,7 +183,7 @@ npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/age
 
 Directions:
 
-- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled.
+- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled and number at least five now (`DISCOVERY_MIN_REGRESSED`). A smaller doubling, such as 1 to 3, is `persistent`: a clean audit control moves that much from the seed alone.
 - `improved`: the bound shows it got better. Never a next step and never fails the gate.
 - `new`: a problem crossed the evidence threshold and the baseline did not have it (no baseline export, or none of that problem before). Never fails the gate.
 - `persistent`: a problem crossed the evidence threshold, the baseline had it too, and there is no measurable move (or fewer than 30 runs in a window to test one). Never fails the gate.
@@ -195,7 +195,7 @@ Severity rule for rates, with `bound` the conservative end of the interval (the 
 - `medium`: bound of at least 1 point, or the rate at least doubled with the bound above zero.
 - `low`: any other bound above zero, and every rise that the regression screen found concentrated in one temporary group.
 
-The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator.
+The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator, so a discovery regression never fails a `medium` or `high` gate.
 
 The report's `next` lists data-health notes first (unconfirmed delivery, stale panels, no events, no linked starts), then one line per `regressed`, `new` or `persistent` finding in priority order.
 
@@ -214,16 +214,13 @@ A `discovery_miss.<category>` finding has no QA flow. Its plan runs the discover
 1. **Pull**: `npm run telemetry:pull -- agent-current` and `agent-baseline` into `dist/telemetry/`, plus `diagnostics-current` and `diagnostics-baseline` when the pull script offers them.
 2. **Find**: `npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json --findings-out dist/loop/findings.json`. Every finding must pass `validateFinding()`.
 3. **Edge sources**: `npm run telemetry:pull -- sentry-issues` and `cf-mcp`, then `npm run analytics:sentry` and `analytics:mcp-edge` with `--findings-out dist/loop/findings-<source>.json`. Their findings join `dist/loop/findings.json`, so the next steps treat them like PostHog's. A Sentry brief names the issue id and says to keep event text out of commits and PRs.
-4. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows. It lists flows with Playwright, so run `npm run build:ui` once in a fresh checkout.
+4. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows. It lists flows with Playwright, which imports the UI build, so in a checkout without `src/worker/html.generated.js` (a scheduled runner's fresh worktree) triage first runs `npm run build:ui` and logs it as the `build:ui` step. A failed build stops the run with exit 2 before anything is written to the ledger.
 5. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
-6. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+6. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting, status and history, so a finding is briefed once (see [Ledger](#ledger)). The judged window goes to `field-window.json` beside it.
 
 Each source runs when its credential exists. When `telemetry:pull` exits 2 for a source (token not set or refused), the runner logs that step as `skipped` with the reason and goes on with the other sources. Skipped PostHog means no report step. If no source has a credential, the run exits 2. A source that fails for another reason is named in the step log and `next` and makes the run exit 2, but the other sources still brief. A fixed finding is only verified in a run where its own source ran.
-3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
-4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
-5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting, status and history, so a finding is briefed once (see [Ledger](#ledger)). The judged window goes to `field-window.json` beside it.
 
-If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. Repro lists the QA flows, which needs `npm run build:ui` in a fresh checkout; without it the run stops and says so. When find is missing, nothing can be judged and the run stops.
+If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. Repro lists the QA flows, which needs the UI build; triage makes it first when it is missing, and says so if `npm run build:ui` fails. When find is missing, nothing can be judged and the run stops.
 
 | Exit | Meaning |
 | --- | --- |
@@ -251,16 +248,9 @@ Every field finding and every hill-climb score target has one ledger entry. It m
 
 Allowed moves are `TRANSITIONS` in `scripts/loop/ledger.mjs`; any other move is refused, and so is a move without a `ref`. A field finding ends `verified_in_field`, a target ends `verified`. If a fixed or verified finding regresses again in a window that ran the fix, triage reopens it (`brief_written` or `open`, with note `regressed again after <tag>`) and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
 
-Ledgers written before these statuses still read: `open`, `brief_written`, `verified_in_field` and `wont_fix` keep their meaning, and `fixed_pending_release` becomes `merged` (its `fix_commit` becomes `merge_commit`). Migrated entries get one `history` item with `ref` `legacy` or `legacy:<old status>`.
-| Status | Set by | Meaning |
-| --- | --- | --- |
-| `open` | runner | Regressed, below the severity bar |
-| `brief_written` | runner | Briefed. Not briefed again unless severity rises |
-| `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
-| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort is no longer reported as regressed, new or persistent |
-| `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
+A fixed finding still reported as `new` or `persistent` is not verified either, by triage or by sync: Sentry and Cloudflare report an issue that keeps firing at the same rate as `new`, never `regressed`. Triage keeps it waiting (a release that contains the fix is still recorded) and says it is still reported; sync reads the same fact from `field-window.json` (`still`).
 
-If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code. A fixed finding still reported as `new` or `persistent` is not verified either: Sentry and Cloudflare report an issue that keeps firing at the same rate as `new`, never `regressed`. The runner keeps it waiting and says it is still reported.
+Ledgers written before these statuses still read; see [Older shapes](#older-shapes-and-unreadable-lines).
 
 ### Run it by hand
 
@@ -496,12 +486,12 @@ npm run loop:ledger -- track <target-id> [--check discovery --metric top1_rate [
 
 - `fix_pr_open`: merged into `dev` moves to `merged` with the merge commit; closed without merging moves back to `brief_written`; merged into another branch stays, with a note.
 - `merged`: the earliest `live-*` tag that contains the merge commit moves it to `released`, with the tag, its time and its commit.
-- `released` finding: reads `field-window.json`, which every `loop:triage` run writes next to the ledger (`{window: {from, to}, regressed: [ids], sources: [posthog|sentry|cloudflare], findings, at}`). A window that began after the release, in which the finding's source ran and the finding was not among the regressed, moves it to `verified_in_field`.
+- `released` finding: reads `field-window.json`, which every field `loop:triage` run writes next to the ledger (`{v: 2, window: {from, to}, regressed: [ids], still: [ids], sources: [posthog|sentry|cloudflare], findings, at}`; `still` lists findings reported as `new` or `persistent`). A window that began after the release, in which the finding's source ran and the finding was neither regressed nor still reported, moves it to `verified_in_field`. A v1 window, written before `still`, cannot say whether a fix is still firing, so sync waits for the next triage run.
 - `released` target: scores at the release commit come first, then any later commit on `origin/dev` that contains it. The check and metric come from `scripts/loop/targets.mjs` (`TARGETS`) when it has the id, otherwise from the entry's `target`. Scores come from `dist/scores` (`--scores-dir`) and the score store. The pre-fix base is the entry's `base_commit` (`loop:fix` records it) or the merge commit's first parent.
 
 It exits 0, or 2 when a fact could not be read (it still applies what it could). Run it after merges and releases, or on the loop's schedule.
 
-`list --json` prints `{v, ledger, at, entries: [...]}`. The status page reads these entry fields:
+`list --json` prints `{v, ledger, at, entries: [...], unreadable: [...]}`. The status page reads these entry fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -515,6 +505,19 @@ It exits 0, or 2 when a fact could not be read (it still applies what it could).
 | `fix_runs`, `last_fix` | Number of `loop:fix` runs and the last one's `{verdict, step, at}` |
 
 `show <id> --json` prints the whole entry plus `waiting_on`. Entries hold labels, shas, tags, counts and times only; a note is a short fixed text the loop wrote, never an error message or user text.
+
+### Older shapes and unreadable lines
+
+A ledger never loses an entry because of its shape. Every read migrates the shapes earlier versions wrote:
+
+- no `v` (the first triage ledger) or no `kind`: `kind` is `target` when `source` is `score`, the id starts with `target.`, or it names a target, otherwise `finding`;
+- `fixed_pending_release` becomes `merged` (its `fix_commit` becomes `merge_commit`), in `status` and in `history`; `open`, `brief_written`, `verified_in_field` and `wont_fix` keep their meaning;
+- no `history`: one item with `ref` `legacy` or `legacy:<old status>` and `by` `migrate`, timed from the entry's own times;
+- `target` as a bare catalog id (what `loop:auto` wrote before targets were objects): it becomes `target_id`, and sync reads the check and metric from `TARGETS`. The next `loop:auto` pick writes the object back;
+- a single `fix_run` with no `fix_runs` list; `pr` written as `"12"` or `"#12"`.
+
+When an id repeats (older ledgers appended a line per change), the last readable line wins. A line no migration can read (not JSON, an id that is not a label, an unknown status, a newer `v`, or a field that fails validation) is kept byte for byte: every write puts it back after the entries, unchanged. `list` shows it as `unreadable` with its line number and reason (never the line itself), `list --json` adds `unreadable: [{line, id?, reason}]`, `show` and `set` on its id say it is kept but cannot be read, and `loop:status` lists each one under health. Fix such a line by hand, or leave it for the version that can read it. `list` and `show` only read the file: no lock, no temp file, no write.
+
 ## Status page
 
 `npm run loop:status` answers "what needs me, and is the loop healthy?" in under a minute. It reads the loop home and, read-only, GitHub, and writes nothing but the page.
@@ -536,7 +539,7 @@ The page is one HTML file: inline CSS, no scripts, no outside requests, light an
 | History | Every fixer run, newest first: verdict (`keep`, `revert`, `broken`, `interrupted` with its fixed reason), whether `loop:auto` started it, tool, metric, base → head commits, reason, up to three score moves (the entry's own metric first), comparison counts, agent cost, PR | `fix-runs/<run>/summary.json` (`started`, `finished`, verdict, gates, compare) and `state.json` for a run stopped before its verdict, `fix-runs/auto-*/summary.json` `results`, `fix_run`/`fix_runs` on ledger entries |
 | Loop health | Last triage run (`runs.jsonl`, else the newest ledger sighting), last `loop:auto` pass (its `status`, picks and verdicts), schedule, each heavy-job slot and its owner, other locks, worktrees kept for inspection, score store size, ledger size, whether GitHub was read | the loop home, `git worktree list --porcelain` |
 
-Health issues are listed first in red: a lock whose owner process on this host has been gone over 30 minutes, a worktree under the loop home with no finished run or left behind after a KEEP or as a base, a worktree git still registers whose folder is gone, a fixer run or `loop:auto` pass still marked `running` whose process is gone (`npm run loop:auto -- --reap` cleans it), a run folder with no state and no activity for 2 hours, unreadable ledger lines and unknown statuses.
+Health issues are listed first in red: a lock whose owner process on this host has been gone over 30 minutes, a worktree under the loop home with no finished run or left behind after a KEEP or as a base, a worktree git still registers whose folder is gone, a fixer run or `loop:auto` pass still marked `running` whose process is gone (`npm run loop:auto -- --reap` cleans it), a run folder with no state and no activity for 2 hours, each ledger line the ledger keeps but cannot read (line number, id and reason), and unknown statuses.
 
 - **Statuses** are read as strings. The page knows the shared lifecycle (`open`, `brief_written`, `reverted`, `fix_pr_open`, `merged`, `released`, `verified_in_field`, `verified`, `wont_fix`, and the older `fixed_pending_release`), shows anything else as-is and lists it under health.
 - **Without `gh`** (not installed, signed out or offline) the page says so and takes review items from KEEP runs in the ledger.
