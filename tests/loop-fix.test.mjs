@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runFix, defaultDeps, reproFromBrief, parseArgs, fixerSettings, fixerPrompt, agentResult, prBody, scoresTable, failedUnitTests, sameDependencies,
-  EXIT, APPROVAL_LABEL, DEFAULT_SCORES, GATE_PATHS } from "../scripts/loop/fix.mjs";
+  EXIT, APPROVAL_LABEL, DEFAULT_SCORES, GATE_PATHS, RUN_ENV, commandEnv } from "../scripts/loop/fix.mjs";
 import { readLedger, renderBrief, plansById } from "../scripts/loop/triage.mjs";
 import { plan as reproPlan, DISCOVERY_COMMAND } from "../scripts/loop/repro.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
@@ -325,4 +325,26 @@ test("the CLI prints usage and exits 2 on bad arguments", () => {
   const r = spawnSync(process.execPath, [script], { encoding: "utf8" });
   assert.equal(r.status, EXIT.broken);
   assert.match(r.stderr, /Usage: npm run loop:fix/);
+});
+
+// A gate's own tests start loop:fix and loop:auto. Had they inherited the run's worker variables, a
+// nested loop:fix would skip its supervisor and its signal tests would fail inside every real gate.
+test("commands a run starts do not inherit the run's own process variables", () => {
+  const leaked = { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x", KEEP_ME: "yes" };
+  const env = commandEnv({ QA_PORT: "9190" }, leaked);
+  for (const k of RUN_ENV) assert.equal(env[k], undefined, k);
+  assert.equal(env.KEEP_ME, "yes");
+  assert.equal(env.QA_PORT, "9190");
+  const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  const saved = Object.fromEntries(RUN_ENV.map(k => [k, process.env[k]]));
+  Object.assign(process.env, { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x" });
+  try {
+    const log = join(dir, "env.log");
+    assert.equal(defaultDeps().sh("env", { cwd: dir, env: { QA_PORT: "9190" }, log }).status, 0);
+    const seen = readFileSync(log, "utf8");
+    assert.match(seen, /^QA_PORT=9190$/m);
+    for (const k of RUN_ENV) assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });
