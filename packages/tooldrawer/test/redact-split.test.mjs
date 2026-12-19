@@ -39,6 +39,11 @@ describe("redact: split emails, word boxes", () => {
     assert.ok(!touches(boxes, 20, 75, 40), "a word a full space away stays visible");
   });
 
+  it("glues the first word of a line when the address stands alone on it", () => {
+    const line = ocrLine([["jordan", 20, 76], ["lee@example.com", 79, 226]], { y0: 30, y1: 48 });
+    assert.ok(covers(boxesFor([line]), 20, 226, 40));
+  });
+
   it("does not glue a word one ordinary space away (0.27 of the line height)", () => {
     const line = ocrLine([["Email", 20, 90], ["jordan", 99, 160], ["lee@example.com", 169, 330]], { y0: 30, y1: 63 });
     const boxes = boxesFor([line]);
