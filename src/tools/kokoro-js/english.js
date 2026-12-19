@@ -217,14 +217,10 @@ function replaceSpecialAscii(match) {
 }
 
 // Say written forms the way a reader would before digits become words:
-// ordinals, money, clock times, years, a.m. and p.m., Dr. before a name and
-// degrees. Without this, "3rd" became "threerd" and was spelled letter by
-// letter, "Dr." was read as "drive", "Mr." ended a sentence and "$5" lost its unit. Rules follow the
-// web runtime's normalizer. No lookbehind: older iOS WebKit rejects it.
-const SPOKEN_TEST_RE = /\d|[$£€°]|\b(?:Dr|Mrs?|Ms)\./;
-const YEAR_RE = /(^|[^\d,.$£€])(1[1-9]|20)(\d\d)(s?)(?!\d|\.\d)/g;
-const GROUPED_RE = /\d{1,3}(?:,\d{3})+(?!\d)/g;
-const MONEY_RE = /([$£€])\s?(\d+(?:\.\d+)?)(?:\s(hundred|thousand|million|billion|trillion)\b)?/gi;
+// ordinals, decades, clock times, a.m. and p.m., Dr. before a name and degrees. Without
+// this, "3rd" became "threerd" and was spelled letter by letter, "Dr." was read
+// as "drive" and "Mr." ended a sentence. No lookbehind: older iOS WebKit rejects it.
+const SPOKEN_TEST_RE = /\d|°|\b(?:Dr|Mrs?|Ms)\./;
 const TIME_RE = /\b(\d{1,2}):([0-5]\d)\b(?!:\d)/g;
 const MERIDIEM_RE = /(\d)\s?([ap])\.?m\b(\.?)(\s*)(?=(.?))/gi;
 const ORDINAL_RE = /\b(\d{1,9})(st|nd|rd|th)\b/gi;
@@ -232,33 +228,10 @@ const DIGIT_LETTER_RE = /(\d)([A-Za-z])/g;
 const LETTER_DIGIT_RE = /([A-Za-z])(\d)/g;
 const DEGREES_RE = /\s?°\s?([CF]\b)?/g;
 const TITLE_RE = /\b(Dr|Mrs?|Ms)\.(?=\s+[A-Z])/g;
+const DECADE_RE = /\b(1[1-9]\d0)s\b/g;
 const IRREGULAR_ORDINALS = { one: "first", two: "second", three: "third", five: "fifth", eight: "eighth", nine: "ninth", twelve: "twelfth" };
 // A verbatim phoneme span, for letters the dictionary reads as a word ("a").
 const IPA_START = "\u0002", IPA_END = "\u0003";
-
-function year(_, before, high, low, plural) {
-  const n = +low;
-  // "2005" stays "two thousand five"; "1905" is "nineteen oh five".
-  if (high === "20" && n < 10) return before + high + low + plural;
-  const tail = n === 0 ? "hundred" : n < 10 ? "oh " + digits[n] : number(n);
-  // "1990s" is "nineteen nineties".
-  return before + high + " " + (plural ? tail.replace(/y$/, "ie") + "s" : tail);
-}
-
-function money(_, sign, amount, scale) {
-  const unit = sign === "$" ? "dollar" : sign === "£" ? "pound" : "euro";
-  if (scale) return amount + " " + scale.toLowerCase() + " " + unit + "s";
-  const dot = amount.indexOf(".");
-  const whole = dot === -1 ? amount : amount.slice(0, dot);
-  const main = whole + " " + unit + (whole === "1" ? "" : "s");
-  if (dot === -1) return main;
-  const fraction = amount.slice(dot + 1);
-  if (fraction.length > 2) return amount + " " + unit + "s";
-  const cents = parseInt(fraction.padEnd(2, "0"), 10);
-  const coin = sign === "£" ? (cents === 1 ? "penny" : "pence") : cents === 1 ? "cent" : "cents";
-  if (!cents) return main;
-  return (+whole ? main + " and " : "") + cents + " " + coin;
-}
 
 function meridiem(_, digit, letter, dot, space, next) {
   // Keep the full stop when "p.m." also ends the sentence.
@@ -277,13 +250,12 @@ function ordinal(_, digits, suffix) {
 
 function spoken(s) {
   if (s.includes("°")) s = s.replace(DEGREES_RE, (_, unit) => " degrees" + (unit ? (unit === "C" ? " Celsius" : " Fahrenheit") : ""));
-  s = s.replace(TITLE_RE, (_, title) => (title === "Dr" ? "Doctor" : title));
-  s = s.replace(YEAR_RE, year)
-    .replace(GROUPED_RE, (m) => m.replaceAll(",", ""))
-    .replace(MONEY_RE, money)
+  s = s.replace(TITLE_RE, (_, title) => (title === "Dr" ? "Doctor" : title))
     .replace(MERIDIEM_RE, meridiem)
     .replace(TIME_RE, (_, h, m) => (+m === 0 ? h + " o'clock" : m[0] === "0" ? h + " oh " + m[1] : h + " " + m))
-    .replace(ORDINAL_RE, ordinal);
+    .replace(ORDINAL_RE, ordinal)
+    // "1990s" is "nineteen nineties".
+    .replace(DECADE_RE, (_, year) => expandInteger(year).replace(/y$/, "ie") + "s");
   return s.replace(DIGIT_LETTER_RE, "$1 $2").replace(LETTER_DIGIT_RE, "$1 $2");
 }
 
