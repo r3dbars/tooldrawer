@@ -43,6 +43,7 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // only a tool that does a related part of the job.
 const unsupported = {
   "convert a PDF to Word": ["word-file", ["extract"]],
+  "I have French subtitles for a short film and need them in German": ["translate", ["translate-subtitles"]],
   "pdf to word": ["word-file", ["extract"]],
   "convert pdf to docx": ["word-file", ["extract"]],
   "turn this scan into an editable Word document": ["word-file", ["extract"]],
@@ -101,6 +102,8 @@ const unsupportedFindTool = {
   "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
   "write an excel formula that adds up column b": ["spreadsheet-edit", []],
   "plan a three day trip to lisbon": ["question", []],
+  "password protect this spreadsheet": ["file-security", []],
+  "how do i get coffee stains out of a wool sweater": ["question", []],
 };
 
 test("every can't-do agent trial prompt gets an unsupported answer", () => {
@@ -215,7 +218,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8"]) {
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

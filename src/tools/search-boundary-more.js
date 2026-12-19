@@ -115,6 +115,12 @@ export const moreBoundaryRules = [
       !/\b(?:receipts?|scan\w*|photo\w*|pictures?|images?|pdfs?|printed|contacts?|duplicates?|dupes|address book)\b/.test(q),
   },
   {
+    id: "file-security",
+    message: "ToolDrawer can't add or remove passwords or encryption on files.",
+    instead: [],
+    test: (q) => /\b(?:password protect\w*|(?:add|put|set) (?:a )?password (?:on|to)|encrypt\w*|decrypt\w*|(?:remove|crack|bypass) (?:the |a )?password|unlock (?:\w+ ){0,2}(?:file|pdf|spreadsheet|workbook|zip|document|excel))\b/.test(q),
+  },
+  {
     id: "metadata",
     message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
     instead: [],
@@ -164,7 +170,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't answer general questions, explain topics or do math.",
     instead: [],
     test: (q) =>
-      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
+      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|how (?:do|can|should) i (?:clean|wash|boil|cook|repair|unclog|get (?:\w+ ){0,3}stains? out)|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q) ||
       /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q),
   },
