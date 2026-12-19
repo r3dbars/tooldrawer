@@ -11,7 +11,9 @@
 // --guard names a hill-climb target (scripts/loop/targets.mjs) whose held-out guards gate the fix; a
 // score target's ledger entry names one by itself (target_id). Its guard paths are sealed from the
 // agent (no Read, no Edit), its protected paths join the gate paths, and its guard commands run on
-// both sides only after the agent stops. A fix is kept only when every guard held.
+// both sides only after the agent stops. A fix is kept only when every guard held. A fix whose
+// added app-code lines hold literals of that target's tuning fixtures (scripts/loop/memorize.mjs)
+// is refused before anything is scored: reason "memorized tuning fixture", counts only.
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
 // 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
@@ -37,6 +39,7 @@ import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
 import { TARGETS, guardCommands, guardPaths, guardVerdicts, guardsOf, isGuardRecord, protectedPaths } from "./targets.mjs";
+import { fixtureSource, reasonOf as memorizedReason } from "./memorize.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -140,7 +143,9 @@ export function fixerSettings(worktree, { root = ROOT, protect = [], sealed = []
 
 // guards: how many held-out guard checks gate the fix (never which values). sealed: their paths.
 // protect: more paths the fix may not edit.
-export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat = 1, measured = false, guards = 0, sealed = [], protect = [] }) {
+// memorize: the run refuses a fix that writes the target's tuning values into app code.
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat = 1, measured = false, guards = 0, sealed = [], protect = [],
+  memorize = false }) {
   const noEdit = [...new Set([...GATE_PATHS, ...protect, ...sealed])];
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
@@ -162,6 +167,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
     repro ? "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change."
       : "4. Something measurably improved: a score moved the better way, beyond its budget and the noise between repeats.",
     ...(guards ? [`5. ${guards === 1 ? "A held-out guard" : `${guards} held-out guards`} built from other cases, scored the same way after you stop, ${guards === 1 ? "is" : "are"} no worse than on the base. A change that only fits the cases you can see fails here: fix the tool for inputs like them in general.`] : []),
+    ...(memorize ? [`${guards ? 6 : 5}. No line you add outside tests holds a value from the tuning cases: a name, an email, a merchant, a date, a total, a query or a sentence they contain. A lookup of the answers you can see is refused before anything is scored. Tests may use them.`] : []),
     "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
     "",
     "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
@@ -247,6 +253,16 @@ export function defaultDeps({ root = ROOT } = {}) {
       writeFileSync(log, (r.stdout || "") + (r.stderr || ""));
       let json = null;
       try { json = JSON.parse(r.stdout); } catch { /* bad input: status 2 */ }
+      return { status: r.status ?? 2, json };
+    },
+    // The memorization check runs from the runner's checkout too, with its own fixtures.
+    memorize: ({ repo, base, head, source, log }) => {
+      const what = source.task ? ["--task", source.task] : ["--set", source.set];
+      const r = spawnSync(process.execPath, [join(ROOT, "scripts/loop/memorize.mjs"), ...what, "--repo", repo, "--base", base, "--head", head, "--json"],
+        { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      writeFileSync(log, (r.stdout || "") + (r.stderr || ""));
+      let json = null;
+      try { json = JSON.parse(r.stdout); } catch { /* the check could not run: status 2 */ }
       return { status: r.status ?? 2, json };
     },
     gh: (cwd, ...args) => {
@@ -444,7 +460,7 @@ export function runFix(opts, deps = defaultDeps()) {
   const logs = name => join(runDir, name + ".log");
   const summary = { id, run: runId, started: new Date().toISOString(), finished: null, verdict: null, step: null, reason: null, base: null,
     head: null, branch: null, pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null,
-    ...(guardTarget && { guard_target: guardTarget.id }), guards: null };
+    ...(guardTarget && { guard_target: guardTarget.id }), guards: null, memorize: null };
 
   const finish = (verdict, step, reason) => {
     Object.assign(summary, { verdict, step, reason, finished: new Date().toISOString() });
@@ -458,7 +474,8 @@ export function runFix(opts, deps = defaultDeps()) {
     // keep with a pull request moves the entry to fix_pr_open, revert to reverted (ledger.mjs).
     recordFixRun({ ledger, id, now, run: { run: runId, verdict, step, base: summary.base, head: summary.head, branch: summary.branch,
       ...(verdict === "revert" && { reason }), ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }),
-      ...(summary.guards && { guards_held: summary.guards.held, guards: summary.guards.rows.map(guardRow) }) } });
+      ...(summary.guards && { guards_held: summary.guards.held, guards: summary.guards.rows.map(guardRow) }),
+      ...(summary.memorize && { memorize: { literals: summary.memorize.literals, hits: summary.memorize.hits, files: summary.memorize.files } }) } });
     return { code: EXIT[verdict], ...summary };
   };
   const broken = (step, reason) => finish("broken", step, reason);
@@ -521,7 +538,9 @@ export function runFix(opts, deps = defaultDeps()) {
   stage("agent", held ? { slot: held.slot } : {});
   const settings = join(runDir, "settings.json");
   writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect, sealed, home, checkouts: [...new Set([root, ROOT])] }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, repeat, measured, guards: guards.length, sealed, protect });
+  const source = fixtureSource(guardTarget);
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, repeat, measured, guards: guards.length, sealed, protect,
+    memorize: Boolean(source) });
   if (guards.length) say(`${guards.length} held-out guard(s) of ${guardTarget.id}: sealed from the agent, scored after it stops`);
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
   const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd,
@@ -548,6 +567,20 @@ export function runFix(opts, deps = defaultDeps()) {
   const gate = changed.filter(f => gatePaths.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
+
+  // 4b. Memorization: did the fix write its target's tuning cases into app code? Guards cannot see
+  // it (a lookup of the visible answers leaves them flat), so it is refused here, before any
+  // scoring. The check runs from the runner's checkout; the record keeps counts only.
+  if (source) {
+    stage("memorize");
+    const m = deps.memorize({ repo: root, base: summary.base, head: summary.head, source, log: logs("memorize") });
+    if (m.status === 2 || !m.json) return broken("memorize", "the memorization check could not run");
+    const j = m.json;
+    summary.memorize = { source: j.source, literals: j.literals, scanned: j.scanned, added_lines: j.added_lines, hits: j.hits, files: j.files,
+      by_file: j.by_file };
+    say(`memorization check: ${j.hits} of ${j.literals} tuning literals in ${j.scanned} app files`);
+    if (j.hits) return revert("memorize", memorizedReason(j));
+  }
 
   // 5. Repro: must pass on head; on base it is evidence. A score target has none. A repro that is
   // also a score command (a bench brief) is judged by that score run's exit, not run twice more.
@@ -729,6 +762,7 @@ export function prBody(s) {
     `| \`npm run check:fast -- --base ${s.base.slice(0, 10)}\` | ${s.gates.check_fast}${s.gates.flaky ? ": " + s.gates.flaky.map(f => "`" + f + "`").join(", ") + " failed once, passed when rerun alone" : ""} |`,
     `| Score compare (${s.scores.map(x => "`" + x + "`").join(", ")} on both sides${s.repeat > 1 ? ", " + s.repeat + " times each" : ""}) | ${c.verdict} |`,
     ...(s.guards ? [`| Held-out guards of \`${s.guards.target}\` (run after the agent stopped, never shown to it) | ${s.guards.held ? "held" : "failed"}: ${s.guards.rows.length} of ${s.guards.rows.length} |`] : []),
+    ...(s.memorize ? [`| Memorization check (${s.memorize.literals} tuning literals of \`${s.memorize.source}\`) | ${s.memorize.hits ? "failed" : "clean"}: ${s.memorize.hits} in ${s.memorize.scanned} app files |`] : []),
     `| Agent | ${s.gates.agent.turns ?? "?"} turns${s.gates.agent.cost_usd != null ? ", $" + num(s.gates.agent.cost_usd) : ""} |`,
     "",
     "## Scores",
@@ -788,6 +822,7 @@ function print(r) {
   console.log(`\nloop:fix ${r.id}: ${r.verdict.toUpperCase()} at ${r.step}${r.reason ? " (" + r.reason + ")" : ""}`);
   if (r.compare) console.log("Scores: " + Object.entries(r.compare.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", "));
   if (r.target) console.log("Target: " + r.target.rows.map(x => `${x.key} ${num(x.base)} -> ${num(x.head)}${x.improved ? " improved" : ""}`).join("; "));
+  if (r.memorize) console.log(`Memorization check (${r.memorize.source}): ${r.memorize.hits} of ${r.memorize.literals} tuning literals in ${r.memorize.scanned} app files`);
   if (r.guards) console.log(`Guards (${r.guards.target}): ` + r.guards.rows.map(x => `${x.check} ${x.metric} ${num(x.base)} -> ${num(x.head)} ${x.verdict}`).join("; "));
   if (r.pr) console.log("Pull request (owner approves the merge): " + r.pr.url);
   if (r.worktree && existsSync(r.worktree)) console.log("Worktree kept for inspection: " + r.worktree);
