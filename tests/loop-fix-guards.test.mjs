@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
-  GATE_PATHS, MEASURE_PATHS, SEALED_ENV } from "../scripts/loop/fix.mjs";
+  GATE_PATHS, MEASURE_PATHS, SEALED_ENV, childEnv } from "../scripts/loop/fix.mjs";
 import { fixArgs, renderTargetBrief, targetCandidates } from "../scripts/loop/auto.mjs";
 import { TARGETS, guardPaths, protectedPaths } from "../scripts/loop/targets.mjs";
 import { sealPlan, sealedFrom } from "../scripts/check-fast.mjs";
@@ -323,3 +323,18 @@ function depsGraph(imports) {
   for (const [from, tos] of edges) for (const to of tos) (reverse.get(to) ?? reverse.set(to, new Set()).get(to)).add(from);
   return { files: new Set(), edges, dirEdges: [], reverse };
 }
+
+test("gate commands never inherit the runner's own supervision variables", () => {
+  // A Clean Contacts fix reaches tests/loop-auto.test.mjs, whose crash tests start loop:fix: with
+  // LOOP_FIX_WORKER inherited, that loop:fix ran as a bare worker and the tests failed in the gate.
+  const env = childEnv({ QA_PORT: "9172" }, { PATH: "/bin", LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "7", LOOP_FIX_PARENT: "8",
+    LOOP_AUTO_RUN: "auto-x", TOOLDRAWER_LOOP_HOME: "/h" });
+  assert.deepEqual(env, { PATH: "/bin", TOOLDRAWER_LOOP_HOME: "/h", QA_PORT: "9172" });
+  const sh = defaultDeps().sh;
+  const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  const saved = process.env.LOOP_FIX_WORKER;
+  process.env.LOOP_FIX_WORKER = "1";
+  try { sh('echo "worker=${LOOP_FIX_WORKER:-none}"', { cwd: dir, env: {}, timeout: 10000, log: join(dir, "x.log") }); }
+  finally { if (saved === undefined) delete process.env.LOOP_FIX_WORKER; else process.env.LOOP_FIX_WORKER = saved; }
+  assert.equal(readFileSync(join(dir, "x.log"), "utf8").trim(), "worker=none");
+});

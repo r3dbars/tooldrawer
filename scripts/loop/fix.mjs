@@ -176,11 +176,21 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat =
 
 const tail = (s, n = 6) => String(s || "").trim().split("\n").slice(-n).join("\n").slice(-800);
 
+// The runner's own supervision variables. A gate command must not inherit them: a test that starts
+// loop:fix or loop:auto would otherwise run it as this run's worker (LOOP_FIX_WORKER) or tie it to
+// this run's parent and auto run.
+export const RUNNER_ENV = ["LOOP_FIX_WORKER", "LOOP_FIX_SUPERVISOR", "LOOP_FIX_PARENT", "LOOP_AUTO_RUN"];
+export function childEnv(env = {}, base = process.env) {
+  const out = { ...base };
+  for (const k of RUNNER_ENV) delete out[k];
+  return { ...out, ...env };
+}
+
 function spawnLogged(cmd, args, { cwd, env, timeout, log, input }) {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   try {
-    const r = spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, timeout, stdio: [input == null ? "ignore" : "pipe", fd, fd], input, killSignal: "SIGTERM" });
+    const r = spawnSync(cmd, args, { cwd, env: childEnv(env), timeout, stdio: [input == null ? "ignore" : "pipe", fd, fd], input, killSignal: "SIGTERM" });
     const timedOut = r.error?.code === "ETIMEDOUT" || (r.signal === "SIGTERM" && timeout && r.status === null);
     return { status: r.status ?? 1, timedOut, error: r.error?.message };
   } finally { closeSync(fd); }
