@@ -325,7 +325,7 @@ parentPort.on("message", async (jobs) => {
         : job.options;
       let code = (await minify(job.code, opts)).code;
       if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-      if (job.compact) code = compactChat(code);
+      if (job.compact) code = compactChat(code, job.compact);
       results.push({ id: job.id, code });
     }
     parentPort.postMessage({ ok: true, results });
@@ -738,9 +738,12 @@ async function runBuild() {
     const sdkRegex = sdkFields.source;
     const modOpts = { module: true, ecma: 2022, compress: { passes: 2 } };
     const topOpts = { ecma: 2022, toplevel: true, compress: { passes: 2 } };
+    // The chat resources travel as JSON strings in resources/read, where each
+    // `"` costs an escape. Prefer single-quoted strings in their inline script.
+    const chatOpts = { ...topOpts, format: { quote_style: 1 } };
 
     const secondaryJobs = [
-      { id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 },
+      { id: "dirChat", code: compactMarkup(dirChatRaw), options: chatOpts, sdkRegex, compact: { singleQuote: true }, weight: dirChatRaw.length * 1.4 },
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
       { id: "panel", code: compactMarkup(panelEntryRaw), options: modOpts, weight: panelEntryRaw.length },
       { id: "home", code: homeRaw, options: topOpts, keepSmaller: true, weight: homeRaw.length },
@@ -798,7 +801,7 @@ async function runBuild() {
           : job.options;
         let code = (await minify(job.code, opts)).code;
         if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-        if (job.compact) code = compactChat(code);
+        if (job.compact) code = compactChat(code, job.compact);
         outMap.set(job.id, code);
       }
     }
@@ -806,8 +809,8 @@ async function runBuild() {
     // Run critical-path UI_HTML minification + constant interning on the main thread
     // concurrently with all worker batches.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
-      ...topOpts, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true });
+      ...chatOpts, mangle: { properties: { regex: sdkFields } },
+    })).code, { minSavings: 1, dataKeys: true, singleQuote: true });
 
     await Promise.all(workerPromises);
 

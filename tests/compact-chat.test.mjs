@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { compactChat } from "../scripts/compact-chat.mjs";
+import { compactChat, jsLiteral } from "../scripts/compact-chat.mjs";
+
+test("single-quoted pool literals keep every value and avoid JSON escapes", () => {
+  const values = ['say "hi"', "it's", 'back\\slash "and" \'both\'', "</script><!--", "line\nbreak\u2028", "plain value"];
+  for (const value of values) {
+    const lit = jsLiteral(value, true);
+    assert.equal(runInNewContext(lit), value);
+    assert.equal(lit.split('"').length, value.split('"').length, `${lit} adds no double quote`);
+    assert.ok(!lit.includes('\\"'), `${lit} has no escaped double quote`);
+    assert.ok(!/<\/|<!--/.test(lit), `${lit} cannot close the inline script`);
+  }
+  const src = "JSON.stringify([" + values.map(v => JSON.stringify(v) + "," + JSON.stringify(v) + "," + JSON.stringify(v)).join(",") + "])";
+  const out = compactChat(src, { singleQuote: true });
+  assert.equal(runInNewContext(out), runInNewContext(src));
+  assert.ok(out.split('"').length < src.split('"').length / 4, "the pool uses single quotes");
+  assert.ok(JSON.stringify(out).length < JSON.stringify(compactChat(src)).length, "smaller as a JSON string");
+});
 
 test("embedded scripts share strings without changing attributes, scopes or standalone workers", () => {
   const source = `

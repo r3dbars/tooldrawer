@@ -10,8 +10,16 @@ const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
 const ID_ALPHA = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const WORD_CHAR = /[\w$]/;
 
+// A JS string literal for value. With singleQuote the literal avoids `"`,
+// which costs an escape when the document ships inside a JSON string.
+export function jsLiteral(value, singleQuote = false) {
+  const json = JSON.stringify(value).replace(/<(?=\/|!--)/g, "\\u003c");
+  if (!singleQuote) return json;
+  return "'" + json.slice(1, -1).replace(/\\.|'/g, m => (m === "'" ? "\\'" : m === '\\"' ? '"' : m)) + "'";
+}
+
 export function compactChat(source, options = {}) {
-  const { minSavings = 6 } = options;
+  const { minSavings = 6, singleQuote = false } = options;
   const sourceType = options === "module" ? "module" : "script";
   const ast = parse(source, { ecmaVersion: "latest", sourceType });
   const members = new Set();
@@ -98,7 +106,7 @@ export function compactChat(source, options = {}) {
   for (const [value, spans] of candidates) {
     const count = spans.length >> 1;
     if (count < 2) continue;
-    const literal = JSON.stringify(value).replace(/<(?=\/|!--)/g, "\\u003c");
+    const literal = jsLiteral(value, singleQuote);
     let rawSaved = 0;
     for (let i = 0; i < spans.length; i += 2) {
       const start = spans[i];
