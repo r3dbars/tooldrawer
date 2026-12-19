@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
+import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
   { id: "voice", mcpToolName: "read_aloud", path: "/voice" },
@@ -95,4 +95,15 @@ test("every QA spec file appears in the JSON listing and each command selects on
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
   const untested = TOOL_REGISTRY.map(t => t.id).filter(id => !listing.flows.some(f => f.tools.includes(id)));
   assert.deepEqual(untested, []);
+});
+
+test("a spec that cannot load names itself and the build step, not just the failed command", () => {
+  const missing = JSON.stringify({ suites: [], errors: [{ message:
+    "Error: Cannot find module '/repo/src/worker/html.generated.js' imported from /repo/tests/qa/example.spec.mjs\n    at stack" }] });
+  assert.throws(() => parseListReport(missing),
+    /^Error: Playwright could not list the QA specs: Error: Cannot find module .*html\.generated\.js.* \(run npm run build:ui first\)$/);
+  assert.throws(() => parseListReport(JSON.stringify({ suites: [], errors: [{ message: "SyntaxError: Unexpected token" }] })),
+    /could not list the QA specs: SyntaxError: Unexpected token$/);
+  assert.throws(() => parseListReport("Command failed"), /printed no JSON listing/);
+  assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
 });

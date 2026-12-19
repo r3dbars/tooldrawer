@@ -194,14 +194,27 @@ export function lastDurations(root = ROOT) {
 
 function listReport(args, env) {
   const cli = join(ROOT, "node_modules/@playwright/test/cli.js");
-  const out = execFileSync(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
-    cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
-  });
-  const report = JSON.parse(out);
+  let out;
+  try {
+    out = execFileSync(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
+      cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (e) {
+    // Playwright exits 1 when a spec cannot load, but still prints the JSON report that says why.
+    if (!e.stdout) throw e;
+    out = e.stdout;
+  }
+  return parseListReport(out);
+}
+
+// The --list JSON report, or an error that names the first spec that could not load.
+export function parseListReport(out) {
+  let report;
+  try { report = JSON.parse(out); } catch { throw Error("Playwright printed no JSON listing"); }
   if (report.errors?.length) {
     const first = String(report.errors[0].message || "").split("\n")[0];
-    throw Error("Playwright could not list the QA specs: " + first + (/generated/.test(first) ? " (run npm run build:ui first)" : ""));
+    throw Error("Playwright could not list the QA specs: " + first + (/\.generated\.js|dist\//.test(first) ? " (run npm run build:ui first)" : ""));
   }
   return report;
 }
