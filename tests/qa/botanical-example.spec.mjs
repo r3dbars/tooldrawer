@@ -293,7 +293,8 @@ test("@cutout holes inside the subject are double-checked by a second model and 
   const lines = await page.evaluate(() => window.statusLines);
   expect(lines.some(l => l.startsWith("Double-checking with a second model")), lines.join(" | ")).toBe(true);
   expect(requests.length, "IS-Net was downloaded").toBeGreaterThan(0);
-  expect(requests[0], "its compact copy first").toContain("797754f392520ff30249f47f2989445adc752595bead1000100413951078435f");
+  const weights = requests.filter(u => /797754f3|60920e99/.test(u));
+  expect(weights[0], "its compact copy first").toContain("797754f392520ff30249f47f2989445adc752595bead1000100413951078435f");
   const bytes = await download(page, save, /^cutout\.png$/);
   expect(png(bytes)).toEqual({ width: 1024, height: 1024 });
   const a = await eyes(page, bytes);
