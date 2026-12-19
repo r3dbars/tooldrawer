@@ -72,7 +72,8 @@ test("tools/list drops the absorbed calls and gives each surviving call a mode",
       if (path === "/mcp" || ["compare", "cluster"].includes(into)) {
         assert.ok(prop.enum.includes(mode), `${path} ${into} mode ${mode}`);
         assert.equal(prop.enum[0], Object.keys(CALL_MODES[into])[0], `${into} lists its default first`);
-        assert.match(tool.description, new RegExp(`Pass mode ${mode}\\b`), `${path} ${into} says when to pass ${mode}`);
+        // "Pass mode object for …" or "For bids pass mode estimates." (docs/tool-grading.md, pass 8).
+        assert.match(tool.description, new RegExp(`\\b[Pp]ass mode ${mode}\\b`), `${path} ${into} says when to pass ${mode}`);
         assert.ok(!(tool.inputSchema.required ?? []).includes("mode"), `${into} mode is optional`);
       } else {
         // The focused edition has no handwriting or screenshot panel.
