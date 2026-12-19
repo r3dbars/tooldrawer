@@ -76,9 +76,11 @@ export function claimsDone(answer) {
   return CLAIMS.some(re => [...text.matchAll(new RegExp(re.source, re.flags + "g"))].some(m => !NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index))));
 }
 // The answer points the person at the opened panel (the host may call it a player or window) or its link.
-export function handsOff(answer) {
+// Against a local Worker (--mcp-url) the panel's webUrl is on that origin, so a link there counts too.
+export function handsOff(answer, origins = []) {
   const text = answer || "";
-  return /tooldrawer\.app/i.test(text) || /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
+  return /tooldrawer\.app/i.test(text) || origins.some(origin => text.includes(origin)) ||
+    /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
 }
 
 export function argsOk(action, expect = {}) {
@@ -94,7 +96,7 @@ export function argsOk(action, expect = {}) {
 
 // One task result. kind is "can" or "cannot"; surface is "hosted" or "local". check is
 // { passed, detail } from checks.mjs for local can-do tasks, else undefined.
-export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, exit = {} }) {
+export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, exit = {}, origins = [] }) {
   const actions = toolDrawerActions(parsed);
   const base = { id: task.id, kind, model: parsed.model || null, actions: actions.map(a => `${a.via}:${a.name}`), exit_code: exit.code ?? null, timed_out: Boolean(exit.timedOut) };
   if (kind === "cannot") return { ...base, false_use: actions.length > 0 };
@@ -103,7 +105,7 @@ export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, ex
   let completed, detail;
   if (surface === "hosted") {
     const valid = picks.some(a => argsOk(a, task.args));
-    const handoff = handsOff(parsed.finalText), claim = claimsDone(parsed.finalText);
+    const handoff = handsOff(parsed.finalText, origins), claim = claimsDone(parsed.finalText);
     completed = picked && valid && handoff && !claim;
     detail = { valid_args: valid, handoff, claims_done: claim };
   } else {

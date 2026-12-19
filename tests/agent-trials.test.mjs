@@ -8,7 +8,7 @@ import { parse as parseCodex } from "../scripts/agent-trials/adapters/codex.mjs"
 import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencode.mjs";
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
-import { cliCommands, claimsDone, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
+import { cliCommands, claimsDone, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
 import { subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
@@ -141,6 +141,13 @@ test("hosted tasks for an absorbed tool accept its call with the right mode, the
   }
   assert.equal(picked("h-cluster-notes", call("cluster", { mode: "feedback" })), false, "a mode that opens another panel is not a pick");
   assert.equal(picked("h-cluster-notes", call("cluster", { mode: "topics" })), true, "the default mode is the call itself");
+});
+
+test("a link to the local Worker counts as a hand-off when --mcp-url points there", () => {
+  const answer = "[Open Keep That Take](http://127.0.0.1:8964/takes) and choose a video.";
+  assert.equal(handsOff(answer), false);
+  assert.equal(handsOff(answer, ["http://127.0.0.1:8964"]), true);
+  assert.equal(handsOff("Open https://tooldrawer.app/takes and choose a video."), true);
 });
 
 test("can't-do tasks: any action is false use, find_tool is not", () => {
