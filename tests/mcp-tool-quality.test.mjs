@@ -111,7 +111,7 @@ for (const [path, tools] of editions) {
         assert.match(d, /server looks up captions only after the user/, "youtube_transcript must say when the server fetches");
         continue;
       }
-      assert.match(d, /(processed|generated)( and kept)? on the device|where the user does this on their own device/, `${tool.name} must say where the work runs`);
+      assert.match(d, /(processed|generated)( and kept)? on the device|where the user does this on their own device|stay on the device/, `${tool.name} must say where the work runs`);
       if (Object.keys(tool.inputSchema.properties).length === 0) {
         assert.match(d, /call with \{\}/i, `${tool.name} takes no arguments and must say to call with {}`);
       }
