@@ -73,15 +73,15 @@ Remaining disagreements: the directory flagged `erase`, `bleep` and `clip_proof`
 
 ## Before and after
 
-Three rounds. The first ([#26](https://github.com/r3dbars/tooldrawer-dev/pull/26)) reworded every description against the rules; its judge numbers are single runs. The second ([#36](https://github.com/r3dbars/tooldrawer-dev/pull/36)) made the judge measurement robust and worked through what the judge still marked down. The third (this page's current numbers) rewrote the shared call sentence after an experiment, fixed the judge cache, and settles close calls on five runs. "≥ 4.5" counts tools at or above the bar.
+Three rounds. The first ([#26](https://github.com/r3dbars/tooldrawer-dev/pull/26)) reworded every description against the rules; its judge numbers are single runs. The second ([#36](https://github.com/r3dbars/tooldrawer-dev/pull/36)) made the judge measurement robust and worked through what the judge still marked down. The third ([#71](https://github.com/r3dbars/tooldrawer-dev/pull/71), this page's current numbers) rewrote the shared call sentence after an experiment, fixed the judge cache, settles close calls on five runs, and was judged again after the seven call merges ([#70](https://github.com/r3dbars/tooldrawer-dev/pull/70)) cut `/mcp` from 46 calls to 39 and `/mcp/claude` from 18 to 16. "≥ 4.5" counts tools at or above the bar.
 
 | Server | Before #26: rules mean / min, ≥ 4.5 | Before #26: judge mean / min, ≥ 4.5 | After #26: judge (1 run) | After #36: judge median of 3 | Now: rules mean / min, ≥ 4.5 | Now: judge median, mean / min, ≥ 4.5 | Overlapping pairs |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/mcp` (46) | 4.3 / 3.4, 17 | 4.1 / 3.5, 3 | 4.5 / 3.9, 39 | 4.6 / 4.0, 39 | 5.0 / 4.8, 46 | 4.6 / 4.6, 46 | 17 → 0 → 0 → 0 |
-| `/mcp/claude` (18) | 4.3 / 3.4, 8 | 4.0 / 3.5, 0 | 4.3 / 3.9, 11 | 4.5 / 4.2, 11 | 5.0 / 4.8, 18 | 4.6 / 4.2, 17 | 2 → 0 → 0 → 0 |
+| `/mcp` (46, now 39) | 4.3 / 3.4, 17 of 46 | 4.1 / 3.5, 3 of 46 | 4.5 / 3.9, 39 of 46 | 4.6 / 4.0, 39 of 46 | 5.0 / 4.8, 39 of 39 | 4.7 / 4.5, 39 of 39 | 17 → 0 → 0 → 0 |
+| `/mcp/claude` (18, now 16) | 4.3 / 3.4, 8 of 18 | 4.0 / 3.5, 0 of 18 | 4.3 / 3.9, 11 of 18 | 4.5 / 4.2, 11 of 18 | 5.0 / 4.8, 16 of 16 | 4.7 / 4.5, 16 of 16 | 2 → 0 → 0 → 0 |
 | local stdio (10) | 4.7 / 4.2, 8 | 4.8 / 4.5, 10 | 4.7 / 4.5, 10 | 4.7 / 4.5, 10 | 4.9 / 4.5, 10 | 4.7 / 4.6, 10 | 4 → 0 → 0 → 0 |
 
-After the seven merges ([calls with a mode](mcp-tools.md#calls-with-a-mode)) the rules grade is unchanged: `/mcp` lists 39 tools at mean 5.0, min 4.8, all 39 at or above 4.5, and has 29 near pairs to tell apart instead of 40; `/mcp/claude` lists 16 at mean 5.0, min 4.8, with 8 near pairs instead of 10. Every merged description stays within the length allowance. The judge has not yet scored the merged text.
+After the seven merges ([calls with a mode](mcp-tools.md#calls-with-a-mode)), `/mcp` has 29 near pairs to tell apart instead of 40, and `/mcp/claude` 9 instead of 10. Every description stays within the length allowance.
 
 The #26 judge numbers came from a prompt that never showed the judge a tool's input schema (see [The judge](#the-judge)), so they are not directly comparable. The #36 numbers on `/mcp/claude` were partly answers the judge gave with the `/mcp` sibling list (see [The judge](#the-judge)). The current numbers use the fixed prompt and cache.
 
@@ -98,6 +98,7 @@ Each pass judged every changed tool three times. Calls are fresh `claude -p` cal
 | 5 | Purpose sentences say the job happens in an interactive panel (an experiment on 5 tools first, 15 calls) | 39 / 46 | 11 / 18 | 161 |
 | 6 | Six call-sentence patterns tried on the six failing tools (below), then the winner on every tool; cache keyed by sibling list | 45 / 46 | 15 / 18 | 108 + 197 |
 | 7 | `open_tool` rewritten; on `/mcp/claude` only, a fallback sentence for `spreadsheet` and `transcribe_audio` (an experiment on 9 variants first, 27 calls) | 46 / 46 | 17 / 18 | 27 + 40 |
+| 8 | Judged again after the seven call merges, then the fixes below (an experiment on 3 `compare` variants first, 20 calls) | 35 → 39 / 39 | 12 → 16 / 16 | 249 |
 
 What worked: described output fields lifted completeness from 4 to 5 on most tools (most now score 5, 5, 4, 4, 4, 5, which is 4.55). Fixing the prompt lifted the tools with arguments: `fit_thread` and `audiobook` stopped getting parameters 3. Saying "in an interactive panel" in the purpose sentence moved `private_copy` from 4.0 to 4.6 and `speaker_turns` from 4.2 to 4.6.
 
@@ -116,81 +117,80 @@ The words that cost the point were "processes nothing itself" right after a purp
 
 `open_tool` was a separate case: the judge found "open a panel" abstract and the voice clause hard to read. Its `/mcp` text now names what it opens (one tool panel or the library), says nothing runs until the user acts, and says what reaches the server (4.8 on every run). On `/mcp/claude`, `spreadsheet` and `transcribe_audio` lose sibling sentences, and the judge read the shorter text as only opening a panel. A focused-only sentence, "If no panel shows, give the user the webUrl.", answers the gap the judge named most often (what happens when the host cannot show the panel) and moved both to 4.6 and 4.8.
 
-What is left: `extract` on `/mcp/claude` (4.2, purpose 4: "the 'opens a panel' nuance makes the exact action slightly indirect"). Its description is being rewritten by the merge of `handwriting` into `extract`, so it is judged again after that merge.
+Pass 8 judged the merged text. Eight tool-and-endpoint pairs fell under 4.5, most on purpose: `compare`, `cluster` and `find_source` on both endpoints, `attention` on `/mcp` and `extract` on `/mcp/claude`. A merged call's first sentence named both jobs ("Show what changed between two versions of a document, or what two to four bids leave out"), and the judge read that, beside a call that only opens a panel, as a muddled purpose. It also called the mode sentence ("Pass mode estimates, with no text, for bids.") cryptic. What fixed them:
+
+- **One job in the purpose sentence.** The first sentence names the default job; the mode sentence names the other: "Compare two versions of a document and show what changed, saved as TXT. … For two to four bids pass mode estimates." On `compare` this alone moved purpose from 4 to 5 on every run, 4.2 to 4.6 on `/mcp` and 4.3 to 4.6 on `/mcp/claude`. Keeping both jobs and adding only the fallback sentence scored 4.1 on both.
+- **"For <case> pass mode <value>."** reads better to the judge than "Pass mode <value>, with no text, for <case>." The schema's own `text` description already says it is not used with the mode.
+- **A when-not sentence** on `compare` ("not to proofread"), `cluster` ("not to summarize a chat") and `find_source` ("Use it to cite, not to summarize.").
+- **`cluster`'s line limit inside the panel step** ("The user pastes 2 to 120 lines there") instead of a trailing sentence: the judge had marked its order as scattered (concise 3).
+- **The fallback sentence**, "If no panel shows, give the user the webUrl.", on `attention`, `compare` and the focused `extract`. With one job in the purpose, it took `compare` from 4.6 to 4.8.
+
+Closest to the line now: `clip` on `/mcp` (4.5, settled on 5 runs: 4.2 4.5 4.2 4.5 4.5) and `extract` on `/mcp/claude` (4.5, settled on 5 runs: 4.3 4.3 4.5 4.5 4.5). `cutout`, `find_source` and `read_aloud` on `/mcp` are at 4.5 on 3 runs that all pass.
 
 #### /mcp, judge median of 3, or 5 when the runs straddle 4.5
 
 | Tool | Rules | Rules lowest | Judge median | Runs | Judge lowest |
 | --- | --- | --- | --- | --- | --- |
-| open_tool | 4.8 | behavior 4 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| private_copy | 4.8 | usage 4 | 4.8 | 4.6 4.8 4.8 | params 4 |
-| bleep | 4.9 | concise 4 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
-| clip_proof | 4.9 | concise 4 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| cluster | 4.9 | concise 4 | 4.6 | 4.6 4.8 4.5 | behavior 4 |
-| compare | 4.9 | concise 4 | 4.6 | 4.3 4.8 4.8 4.6 4.6 | behavior 4 |
-| cutout | 4.9 | concise 4 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
-| find_source | 4.9 | concise 4 | 4.8 | 4.8 4.8 4.6 | params 4 |
-| attention | 5.0 | complete 5 | 4.8 | 4.6 4.8 4.8 | params 4 |
+| open_tool | 4.8 | behavior 4 | 4.8 | 4.8 4.8 4.5 | params 4 |
+| private_copy | 4.8 | usage 4 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
+| attention | 5.0 | complete 5 | 4.6 | 4.8 4.8 4.4 4.6 4.6 | usage 4 |
 | audiobook | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| blur_faces | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.7 | behavior 4 |
-| caption | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| charts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| clean_audio | 5.0 | complete 5 | 4.6 | 4.5 4.6 4.6 | behavior 4 |
-| clean_contacts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| client_check | 5.0 | complete 5 | 4.6 | 4.6 4.5 4.6 | behavior 4 |
-| clip | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| compare_estimates | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | usage 4 |
-| dumpling | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
-| edit_audio | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| erase | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| extract | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| feedback | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
+| blur_faces | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| caption | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.5 | behavior 4 |
+| charts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
+| clean_audio | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.5 | behavior 4 |
+| clean_contacts | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| client_check | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| clip | 5.0 | complete 5 | 4.5 | 4.2 4.5 4.2 4.5 4.5 | behavior 4 |
+| cluster | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
+| compare | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| cutout | 5.0 | complete 5 | 4.5 | 4.5 4.5 4.7 | behavior 4 |
+| dumpling | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
+| edit_audio | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| erase | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| extract | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
 | fill_forms | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| find_screenshot | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| find_sound | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
-| find_tool | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.5 | behavior 4 |
+| find_sound | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| find_source | 5.0 | complete 5 | 4.5 | 4.5 4.8 4.5 | purpose 4 |
+| find_tool | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
 | fit_thread | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| grab | 5.0 | complete 5 | 4.7 | 4.6 4.7 4.8 | behavior 4 |
-| handwriting | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
-| listening_queue | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.5 | behavior 4 |
-| missing_receipts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
+| listening_queue | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| missing_receipts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
 | product_photos | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| read_aloud | 5.0 | complete 5 | 4.7 | 4.7 4.7 4.5 | behavior 4 |
-| redact | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
-| searchable_pdf | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| speaker_turns | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.2 4.6 4.6 | behavior 4 |
-| spreadsheet | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| support_ticket | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| takes | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
+| read_aloud | 5.0 | complete 5 | 4.5 | 4.5 4.5 4.7 | behavior 4 |
+| redact | 5.0 | complete 5 | 4.7 | 4.6 4.9 4.7 | behavior 4 |
+| searchable_pdf | 5.0 | complete 5 | 4.6 | 4.9 4.6 4.6 | behavior 4 |
+| speaker_turns | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.5 | behavior 4 |
+| spreadsheet | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
+| support_ticket | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| takes | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
 | trace | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| transcribe_audio | 5.0 | complete 5 | 4.8 | 4.8 4.6 4.8 | params 4 |
+| transcribe_audio | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
 | translate_subtitles | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
 | upscale | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| whiteboard | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| whiteboard | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.4 4.6 4.6 | behavior 4 |
 | youtube_transcript | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
 
 #### /mcp/claude, judge median of 3, or 5 when the runs straddle 4.5
 
 | Tool | Rules | Rules lowest | Judge median | Runs | Judge lowest |
 | --- | --- | --- | --- | --- | --- |
-| private_copy | 4.8 | usage 4 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| transcribe_audio | 4.8 | behavior 4 | 4.8 | 4.8 4.8 4.8 | params 4 |
-| cluster | 4.9 | concise 4 | 4.6 | 4.6 4.6 4.3 4.6 4.8 | behavior 4 |
-| compare | 4.9 | concise 4 | 4.6 | 4.6 4.3 4.3 4.6 4.6 | behavior 4 |
-| clean_contacts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| client_check | 5.0 | complete 5 | 4.7 | 4.8 4.5 4.7 | behavior 4 |
-| compare_estimates | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| extract | 5.0 | complete 5 | 4.2 | 4.5 4.2 4.2 4.3 4.2 | purpose 4 |
-| feedback | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
+| private_copy | 4.8 | usage 4 | 4.8 | 4.8 4.8 4.5 | params 4 |
+| transcribe_audio | 4.8 | behavior 4 | 4.8 | 4.8 4.5 4.8 | params 4 |
+| clean_contacts | 5.0 | complete 5 | 4.8 | 4.8 4.6 4.8 | params 4 |
+| client_check | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| cluster | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| compare | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| extract | 5.0 | complete 5 | 4.5 | 4.3 4.3 4.5 4.5 4.5 | purpose 4 |
 | fill_forms | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| find_source | 5.0 | complete 5 | 4.5 | 4.5 4.5 4.3 4.5 4.3 | purpose 4 |
-| find_tool | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.5 | behavior 4 |
-| fit_thread | 5.0 | complete 5 | 4.8 | 4.8 4.9 4.6 | params 4 |
+| find_source | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.3 4.8 4.5 | behavior 4 |
+| find_tool | 5.0 | complete 5 | 4.8 | 4.8 4.9 4.6 | params 4 |
+| fit_thread | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
 | missing_receipts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| open_tool | 5.0 | complete 5 | 4.6 | 4.6 4.7 4.6 | behavior 4 |
-| redact | 5.0 | complete 5 | 4.6 | 4.6 4.7 4.6 | behavior 4 |
-| spreadsheet | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
-| support_ticket | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
+| open_tool | 5.0 | complete 5 | 4.7 | 4.9 4.7 4.6 | params 4 |
+| redact | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.7 | behavior 4 |
+| spreadsheet | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.8 | behavior 4 |
+| support_ticket | 5.0 | complete 5 | 4.8 | 4.5 4.8 4.8 | params 4 |
 
 #### local stdio, judge median of 3, or 5 when the runs straddle 4.5
 
