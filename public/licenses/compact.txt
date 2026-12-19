@@ -20,7 +20,7 @@ from it, and falls back to the unchanged original if that fails.
   below applies to the changed copy.
 - IS-Net general-use (Apache-2.0), onnx/model.onnx
   from https://huggingface.co/BritishWerewolf/IS-Net/tree/9783722d9f964c0286a411e7e8e6fede947d5a53
-  (ONNX export by the rembg project of IS-Net, https://github.com/xuebinqin/DIS).
+  (an ONNX export of IS-Net, https://github.com/xuebinqin/DIS).
   Background Remover uses it as a second opinion on holes inside a subject.
   ToolDrawer changed the stored weights to 8-bit steps per output row in a
   compact lossy encoding.
