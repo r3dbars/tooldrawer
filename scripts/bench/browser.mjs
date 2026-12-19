@@ -53,16 +53,20 @@ function toolScore(task, reference, out, input) {
   return null;
 }
 
-export async function prepare(task, id) {
-  const cases = await fixtures(task);
+// guard: score the task's guard set instead of its tuning cases, with the same code. The guard
+// run skips the three timing repeats: only its quality values are recorded.
+export async function prepare(task, id, { guard = false } = {}) {
+  const cases = await fixtures(task, { guard });
   const hashes = [];
-  for (const { input } of cases) {
+  for (const { input, args } of cases) {
     const value = input instanceof HTMLCanvasElement ? input.toDataURL()
       : Array.isArray(input) ? JSON.stringify(input.map(v => v instanceof HTMLCanvasElement ? v.toDataURL() : v)) : input;
-    const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+    const bytes = typeof value === "string" ? new TextEncoder().encode(value + (args ? JSON.stringify(args) : "")) : value;
     hashes.push(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex());
   }
   let infer;
+  // A case may carry more inputs for the adapter (a guard set's own search phrases).
+  const run = c => infer(c.input, ...(c.args ?? []));
   const outputs = [];
   const clips = [];
   const timings = [];
@@ -86,7 +90,7 @@ export async function prepare(task, id) {
         infer = async images => { const out = []; for (const image of images) out.push(await one(image)); return out; };
       }
       const ready = performance.now();
-      outputs.push(await infer(cases[0].input));
+      outputs.push(await run(cases[0]));
       const done = performance.now();
       return { loadMs: ready - start, firstMs: done - start };
     },
@@ -99,16 +103,16 @@ export async function prepare(task, id) {
       return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
     },
     async repeat() {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < (guard ? 0 : 3); i++) {
         const start = performance.now();
-        const output = await infer(cases[0].input);
+        const output = await run(cases[0]);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
         // No face, speaker turn or suggested pair found is a scored miss, not a failed run.
         else if (!["blur-faces", "speaker-turns", "clean-contacts"].includes(task) && !(output.length ?? output.lines?.length)) throw Error("Empty repeat");
       }
-      for (const c of cases.slice(1)) outputs.push(await infer(c.input));
-      return { repeatMs: timings, medianMs: [...timings].sort((a, b) => a - b)[1] };
+      for (const c of cases.slice(1)) outputs.push(await run(c));
+      return { repeatMs: timings, medianMs: guard ? null : [...timings].sort((a, b) => a - b)[1] };
     },
     async score() {
       const scores = [];
