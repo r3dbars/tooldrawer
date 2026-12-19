@@ -361,7 +361,7 @@ tooldrawer image-info photo.jpg --json
 
 ### 8. Image Upscaler — `upscale` (0.6.0 or later)
 
-Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check the resulting PNG against the original. The default is 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to move between a plain resize and the model's result (default 100). The JSON result names the `model` used: `realesr-general-x4v3`, or `super-resolution-10` when the compact model cannot load (its default Detail is 50). The website gives the same pixels for the same file.
+Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check the resulting PNG against the original. The default is 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to move between a plain resize and the model's result (default 100). The JSON result names the `model` used: `realesr-general-x4v3`, or `super-resolution-10` when the compact model cannot load (its default detail is 50). The website always uses the default detail and full 3× size, and gives the same pixels for the same file.
 
 ```sh
 npx -y tooldrawer upscale photo.jpg -o enlarged.png --json

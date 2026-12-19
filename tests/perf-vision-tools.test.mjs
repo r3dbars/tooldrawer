@@ -79,6 +79,11 @@ class MockContext2D {
   stroke() {}
 }
 
+// Every input element under the nodes a panel showed.
+function shownInputs(nodes) {
+  return nodes.flatMap((n) => (n && typeof n === "object" ? [...(n.tagName === "INPUT" ? [n] : []), ...shownInputs(n.children || [])] : []));
+}
+
 class MockElement {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
@@ -488,25 +493,21 @@ test("photos.upscale matches reference pixel-for-pixel across opaque, translucen
         cleanup() {},
       };
       await photos.upscale(ctx, { size: 1000, _fakeBitmap: { width: sw, height: sh, close() {} } });
-      const detailInput = shown[2].children[0];
-      for (const val of [50, 0, 100, 33, 77]) {
-        detailInput.value = String(val);
-        detailInput.oninput();
-        const expected = new Uint8ClampedArray(N * 4);
-        const strength = val / 100;
-        for (let k = 0, i = 0; k < basePixels.length; k += 4, i++) {
-          const delta =
-            ((luma[i] - (0.299 * basePixels[k] + 0.587 * basePixels[k + 1] + 0.114 * basePixels[k + 2])) *
-              strength *
-              basePixels[k + 3]) /
-            255;
-          expected[k] = basePixels[k] + delta;
-          expected[k + 1] = basePixels[k + 1] + delta;
-          expected[k + 2] = basePixels[k + 2] + delta;
-          expected[k + 3] = basePixels[k + 3];
-        }
-        assert.deepEqual(photoCanvas._ctx._imageData.data, expected, `mismatch at detail=${val}`);
+      // No Detail slider or Export width: the small model's luminance at a fixed half strength.
+      assert.equal(shownInputs(shown).length, 0, "the result has no slider or number field");
+      const expected = new Uint8ClampedArray(N * 4);
+      for (let k = 0, i = 0; k < basePixels.length; k += 4, i++) {
+        const delta =
+          ((luma[i] - (0.299 * basePixels[k] + 0.587 * basePixels[k + 1] + 0.114 * basePixels[k + 2])) *
+            0.5 *
+            basePixels[k + 3]) /
+          255;
+        expected[k] = basePixels[k] + delta;
+        expected[k + 1] = basePixels[k + 1] + delta;
+        expected[k + 2] = basePixels[k + 2] + delta;
+        expected[k + 3] = basePixels[k + 3];
       }
+      assert.deepEqual(photoCanvas._ctx._imageData.data, expected, "mismatch at the fixed half strength");
     },
     (w) => queueMicrotask(() => w.onmessage({ data: { result: { pixels: luma, model: "quick", backend: "wasm" } } })),
   );
@@ -533,7 +534,7 @@ test("photos.upscale sends images over the CPU budget to the quick model", async
   }
 });
 
-test("photos.upscale moves from the plain enlargement to the compact model's colors and keeps alpha", async () => {
+test("photos.upscale shows the compact model's colors at full strength, keeps alpha and compares with the original", async () => {
   const rand = mulberry32(404);
   const sw = 13, sh = 11, W = sw * 3, H = sh * 3, N = W * H;
   const model = new Uint8ClampedArray(N * 3);
@@ -563,18 +564,21 @@ test("photos.upscale moves from the plain enlargement to the compact model's col
       let shown = null;
       const ctx = { signal: new AbortController().signal, status() {}, measure() {}, show(...els) { shown = els; }, run(fn) { return fn(ctx); }, cleanup() {} };
       await photos.upscale(ctx, { size: 1000, _fakeBitmap: { width: sw, height: sh, close() {} } });
-      const detailInput = shown[2].children[0];
-      assert.equal(String(detailInput.value), "100", "the compact model starts at full detail");
-      for (const val of [100, 0, 50, 37]) {
-        detailInput.value = String(val);
-        detailInput.oninput();
-        const expected = new Uint8ClampedArray(N * 4), s = val / 100;
-        for (let i = 0, k = 0; k < expected.length; i += 3, k += 4) {
-          for (let c = 0; c < 3; c++) expected[k + c] = basePixels[k + c] + (model[i + c] - basePixels[k + c]) * s;
-          expected[k + 3] = basePixels[k + 3];
-        }
-        assert.deepEqual(photoCanvas._ctx._imageData.data, expected, `mismatch at detail=${val}`);
+      // The compact model's colors at full strength, with the enlargement's alpha.
+      assert.equal(shownInputs(shown).length, 0, "the result has no slider or number field");
+      const expected = new Uint8ClampedArray(N * 4);
+      for (let i = 0, k = 0; k < expected.length; i += 3, k += 4) {
+        for (let c = 0; c < 3; c++) expected[k + c] = model[i + c];
+        expected[k + 3] = basePixels[k + 3];
       }
+      assert.deepEqual(photoCanvas._ctx._imageData.data, expected, "mismatch at full strength");
+      // Original shows the plain enlargement; Enhanced brings the result back.
+      const [original, enhanced] = shown[0].children;
+      original.onclick();
+      assert.deepEqual(photoCanvas._ctx._imageData.data, basePixels, "Original shows the plain enlargement");
+      assert.equal(original.attributes.get("aria-pressed"), "true");
+      enhanced.onclick();
+      assert.deepEqual(photoCanvas._ctx._imageData.data, expected, "Enhanced shows the result again");
     },
     (w) => queueMicrotask(() => w.onmessage({ data: { result: { pixels: model, model: "enhance", backend: "wasm" } } })),
   );

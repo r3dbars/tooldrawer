@@ -137,22 +137,20 @@ test("@mcp directory browser fallback filters deep links and switcher", async ({
   await expect(page.locator('[data-tool="voice"]')).toHaveCount(0);
 });
 
-test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {
+test("@workflow transparent cutout to an upscale preserves alpha", async ({ page }) => {
   test.setTimeout(200000);
   await page.goto("/cutout");
   const main = page.getByRole("main").filter({ visible: true });
   await main.getByText("Try a sample", { exact: true }).click();
   const next = main.getByRole("button", { name: /Resize to .* and upscale/ });
   await expect(next).toBeEnabled({ timeout: 120000 });
+  const [, cw, ch] = (await next.textContent()).match(/Resize to (\d+) × (\d+)/).map(Number);
   await next.click();
-  const width = main.getByRole("spinbutton", { name: /Export width/ });
-  await expect(width).toBeVisible({ timeout: 60000 });
-  await width.fill("0");
-  await expect(main.getByRole("button", { name: "Save PNG" })).toBeDisabled();
-  await width.fill("320");
-  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /resized\.png$/);
-  expect(data.readUInt32BE(16)).toBe(320);
-  expect(data.readUInt32BE(20)).toBeCloseTo(214, -1);
+  const saveButton = main.getByRole("button", { name: "Save PNG" });
+  await expect(saveButton).toBeVisible({ timeout: 60000 });
+  const data = await download(page, saveButton, /enlarged-3x\.png$/);
+  // Three times the resized cutout.
+  expect([data.readUInt32BE(16), data.readUInt32BE(20)]).toEqual([cw * 3, ch * 3]);
   const alpha = await page.evaluate(async base64 => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
     const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");

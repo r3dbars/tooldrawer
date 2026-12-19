@@ -100,8 +100,22 @@ const HF_PIN = /(?<![\w.-])([A-Za-z0-9][\w.-]*\/[\w.-]+)\/resolve\/([0-9a-f]{40}
 const HF_PAIR = /"([A-Za-z0-9][\w.-]*\/[\w.-]+)"\s*[:,]\s*"([0-9a-f]{40})"/g;
 const MP_PIN = /storage\.googleapis\.com\/mediapipe-models\/[\w-]+\/([\w-]+)\/[\w-]+\/\d+\/[\w.-]+"\s*,\s*"([0-9a-f]{64})"/g;
 
-export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
+// The manifest under root, or {} when there is none (test fixtures).
+function readManifest(root) {
+  try {
+    return JSON.parse(readFileSync(path.join(root, "src/tools/model-files.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root), manifest = readManifest(root)) {
   const pins = new Map();
+  // A source pin of a manifest file (same repo and revision) takes the
+  // manifest key's label: one file, one model_rev.
+  const sameFile = new Map();
+  for (const [key, entry] of Object.entries(manifest))
+    if (/^[0-9a-f]{40}$/.test(entry?.revision ?? "")) sameFile.set((entry.repo ?? "onnx-community/" + key) + "@" + entry.revision, revLabel(key, entry));
   const add = (key, label, where) => {
     const had = pins.get(key);
     if (had && had.label !== label) throw new Error(`${key} is pinned twice: ${had.where} and ${where}`);
@@ -110,7 +124,7 @@ export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
   for (const file of sourceFiles(path.join(root, "src"))) {
     const src = readFileSync(file, "utf8"), where = path.relative(root, file);
     for (const re of [HF_PIN, HF_PAIR])
-      for (const [, key, rev] of src.matchAll(re)) add(key, pinLabel(key, key.split("/")[1], rev), where);
+      for (const [, key, rev] of src.matchAll(re)) add(key, sameFile.get(key + "@" + rev) ?? pinLabel(key, key.split("/")[1], rev), where);
     for (const [, model, sha] of src.matchAll(MP_PIN)) add("mediapipe-models/" + model, pinLabel(model, model, sha), where);
   }
   for (const spec of runtimes) {

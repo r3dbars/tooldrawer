@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
 import { validEvent } from "../src/worker/observability.js";
-import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
+import { LABELS_OF as INFER_LABELS, TIMED, UPSCALE_QUICK_LABELS } from "../src/tools/inference.js";
 import { LABELS_OF as VISUAL_LABELS, FALLBACK_LABELS_OF, MODEL_OF as VISUAL_MODEL_OF } from "../src/tools/visual.js";
 import { sources } from "../src/tools/visual-model.js";
 import { WORKFLOW_LABELS, WORKFLOW_MODEL_IDS } from "../src/tools/workflow-models.js";
@@ -47,7 +47,7 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
   "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.speech / LABELS_OF.cutout" },
-  "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF per job type; Erase variant from the worker's `compact` note" },
+  "src/tools/compact-worker.js": { loaders: 2, labels: "inference.js LABELS_OF per job type, UPSCALE_QUICK_LABELS for upscale's quick model; Erase variant from the worker's `compact` note" },
   "src/tools/workflow-models.js": { loaders: 3, labels: "WORKFLOW_LABELS per type, through timeModel" },
   "src/tools/visual-model.js": { loaders: 5, labels: "visual.js LABELS_OF per tool, FALLBACK_LABELS_OF on a Grab fallback" },
   "src/tools/local-vision.js": { loaders: 1, labels: "modelLabels(\"tesseract\", \"q8\", tesseract.js)" },
@@ -178,7 +178,10 @@ test("every infer() job type has labels and a load timer", () => {
   const spec = [...compact.matchAll(/(?:"([\w-]+)"|(\w+)): \[\s*"[\w.-]+\/[\w.-]+",\s*"[0-9a-f]{40}"/g)].map(m => m[1] ?? m[2]);
   // private-copy runs the client-check model.
   assert.match(compact, /type === "private-copy" \? "client-check" : type/);
-  const types = [...spec, "private-copy", "speech", "cutout"];
+  // quick is upscale's fallback model, not a job type: UPSCALE_QUICK_LABELS.
+  assert.ok(spec.includes("quick"), "upscale's quick model");
+  assert.deepEqual(Object.keys(UPSCALE_QUICK_LABELS).sort(), [...KEYS].sort(), "quick labels");
+  const types = [...spec.filter(t => t !== "quick"), "private-copy", "speech", "cutout"];
   assert.ok(types.length >= 10, types.join());
   for (const type of types) {
     assert.deepEqual(Object.keys(INFER_LABELS[type] ?? {}).sort(), [...KEYS].sort(), `${type} labels`);
@@ -231,6 +234,7 @@ test("every label set passes the collector, and the coverage table prints", () =
   const INFER_IDS = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
     "client-check": "ner", "private-copy": "ner", upscale: "upscale", trace: "vision", erase: "vision" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
+  add("infer:upscale:quick", "upscale", UPSCALE_QUICK_LABELS);
   for (const [t, l] of Object.entries(WORKFLOW_LABELS)) add(`workflow:${t}`, WORKFLOW_MODEL_IDS[t], l);
   for (const [t, l] of Object.entries(VISUAL_LABELS)) add(`visual:${t}`, VISUAL_MODEL_OF[t], l);
   for (const [t, l] of Object.entries(FALLBACK_LABELS_OF)) add(`visual:${t}:fallback`, VISUAL_MODEL_OF[t], l);

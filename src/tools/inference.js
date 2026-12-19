@@ -36,6 +36,15 @@ export const LABELS_OF = {
   trace: modelLabels("Shaboomi/teed-onnx", "fp32", ORT),
   erase: modelLabels("migan", "fp32", ORT),
 };
+// Upscale's quick model: its fallback, and the model for large images on the CPU.
+export const UPSCALE_QUICK_LABELS = modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT);
+// The labels of the model a job loads: upscale's quick model when the page asks
+// for it, and its fp16 file on WebGPU.
+function jobLabels(type, input) {
+  if (type !== "upscale") return LABELS_OF[type];
+  if (input?.quick) return UPSCALE_QUICK_LABELS;
+  return input?.gpu ? { ...LABELS_OF.upscale, model_variant: "fp16" } : LABELS_OF.upscale;
+}
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
 // their caller (timeModel), and speech by its own tools. The review tools
 // (What Changed?, Wrong Client Check, Fit This Thread) and Private Copy load
@@ -371,8 +380,9 @@ function speechLoad(tool) {
 // job spawns its worker, or when a claimed idle worker still has to load. A
 // "Loading" status is the download, the worker's `loaded` note ends the load
 // and the result is the first inference. Warm jobs send nothing. Never throws.
-function loadClock(ctx, type, backend = "wasm") {
+function loadClock(ctx, type, input) {
   const tool = ctx?.tool?.id, on = TIMED.has(type) && !ctx?.modelTimed;
+  const backend = input?.gpu ? "webgpu" : "wasm", labels = jobLabels(type, input);
   let clock, state = "idle", fetching = false;
   const safe = (f) => { try { f(); } catch {} };
   const api = {
@@ -380,8 +390,7 @@ function loadClock(ctx, type, backend = "wasm") {
       safe(() => {
         if (!on || clock) return;
         setBackend(backend, undefined, tool);
-        clock = modelTimer(modelOf(type), { backend, ...LABELS_OF[type],
-          ...(type === "upscale" && backend === "webgpu" && { model_variant: "fp16" }) });
+        clock = modelTimer(modelOf(type), { backend, ...labels });
         clock.mark("start", { tool });
         state = "loading";
       });
@@ -447,7 +456,7 @@ export async function infer(ctx, type, input) {
   // its first "Loading" status starts the timeline then.
   let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
   const claimed = !!main;
-  const cold = type === "speech" ? null : loadClock(ctx, type, input?.gpu ? "webgpu" : "wasm");
+  const cold = type === "speech" ? null : loadClock(ctx, type, input);
   if (!main) cold?.start();
   main ??= spawn(type, models);
   const workers = [main];

@@ -15,8 +15,6 @@ export default [
   "photos.trace_ink",
   "photos.trace_save_pdf",
   "photos.trace_save_png",
-  "photos.upscale_detail",
-  "photos.upscale_export_width",
   "photos.upscale_save_png",
   "photos.upscale_show_enhanced",
   "photos.upscale_show_original",

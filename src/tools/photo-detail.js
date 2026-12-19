@@ -27,7 +27,7 @@ export function applyDetail(base, diff, strength, out) {
 
 // Upscale with the compact 4x model: it returns RGB at 3x, 3 bytes per pixel. Detail moves
 // from the smooth enlargement (strength 0) to the model's colors (1). Alpha stays the
-// enlargement's. The panel starts at full strength, which scored best on held-out photos,
+// enlargement's. The panel always uses full strength, which scored best on held-out photos,
 // screenshots and logos (docs/model-benchmarks.md).
 export const ENHANCE_DETAIL = 100;
 export function blendColors(base, rgb, strength, out) {

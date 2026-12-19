@@ -77,7 +77,7 @@ npx -y tooldrawer image-info photo.webp --json
 
 ### Image Upscaler
 
-Use a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The default PNG is three times as wide and tall. Set `--width` for a smaller export and `--detail` from 0 to 100 to adjust the enhancement (default 50). Transparency is preserved.
+Use a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The default PNG is three times as wide and tall. Set `--width` for a smaller export and `--detail` from 0 to 100 to adjust the enhancement (default 100, or 50 when the quick fallback model runs). The website uses the defaults. Transparency is preserved.
 
 ```sh
 tooldrawer upscale photo.jpg -o enlarged.png --json

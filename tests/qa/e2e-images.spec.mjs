@@ -469,15 +469,12 @@ const TOOLS = {
   },
   upscale: {
     mcp: "upscale",
-    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png",
-      "photos.upscale_show_enhanced", "photos.upscale_show_original", "photos.upscale_zoom"],
+    controls: ["photos.upscale_save_png", "photos.upscale_show_enhanced", "photos.upscale_show_original",
+      "photos.upscale_zoom"],
     models: [],
     files: (page) => Promise.all([picture(page, "toy", 160, 120)]),
     async run({ page, root, save }) {
-      await nudge(root.getByRole("slider"), ["ArrowRight", "ArrowRight"]);
-      const detail = root.getByRole("slider");
-      const box = await detail.boundingBox();
-      await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+      await expect(root.getByRole("slider")).toHaveCount(0);
       await btn(root, "Original").click();
       await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
       await btn(root, "Enhanced").click();
@@ -486,12 +483,7 @@ const TOOLS = {
       await btn(root, "Fit image").click();
       const full = await save(btn(root, "Save PNG"), /enlarged-3x\.png$/);
       expect(pngSize(full)).toEqual({ width: 480, height: 360 });
-      const width = root.getByRole("spinbutton");
-      await width.fill("240");
-      await width.blur();
-      await expect(root).toContainText("× 180 px");
-      const small = await save(btn(root, "Save PNG"), /resized\.png$/);
-      expect(pngSize(small)).toEqual({ width: 240, height: 180 });
+      await expect(root.getByRole("spinbutton")).toHaveCount(0);
       // The enhanced 3x output differs from a plain 3x resample of the input.
       const big = await pixels(page, full);
       expect(big.at(240, 180)[3]).toBe(255);

@@ -65,19 +65,16 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
   expect(await viewport.evaluate(e => getComputedStyle(e).backgroundImage)).toContain("conic-gradient");
   await panel.getByText("View at 100%").tap();
   expect(await viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
-  await panel.getByText("Original", { exact: true }).tap();
-  await expect(save).toBeDisabled();
   const preview = panel.locator("canvas");
   const edge = () => preview.evaluate(c => Array.from(c.getContext("2d").getImageData(312, 160, 18, 1).data));
-  const original = await edge();
-  await panel.getByText("Enhanced", { exact: true }).tap();
-  const detail = panel.getByRole("slider", { name: "Detail" });
-  await detail.press("Home");
-  expect(await edge()).toEqual(original);
-  await detail.press("End");
   const enhanced = await edge();
+  await panel.getByText("Original", { exact: true }).tap();
+  const original = await edge();
   expect(enhanced).not.toEqual(original);
-  const bytes = await download(page, save, /\.png$/);
+  // Save PNG stays ready while the original shows, and still saves the
+  // enhanced image.
+  await expect(save).toBeEnabled();
+  const bytes = await download(page, save, /enlarged-3x\.png$/);
   const result = await page.evaluate(async base64 => {
     const image = new Image();
     image.src = "data:image/png;base64," + base64;
@@ -127,6 +124,11 @@ test("@upscale @mobile sample improves fidelity to the original drawer artwork",
   await expect(panel.locator(".enlargement")).toBeFocused();
   // The opaque sample keeps the plain well.
   await expect(panel.locator(".enlargement")).not.toHaveClass(/\balpha\b/);
+  // One result, nothing to tune: compare, zoom and save only.
+  await expect(panel.getByRole("slider")).toHaveCount(0);
+  await expect(panel.getByRole("spinbutton")).toHaveCount(0);
+  for (const name of ["Original", "Enhanced", "View at 100%", "Save PNG"])
+    await expect(panel.getByRole("button", { name, exact: true })).toBeVisible();
   const canvas = panel.locator("canvas");
   await canvas.evaluate(async c => {
     const image = new Image();

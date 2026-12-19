@@ -66,7 +66,6 @@ test("@upscale @mobile website and CLI give the same enlarged pixels", async ({ 
   await cpuOnly(page);
   await page.goto("/upscale");
   const { panel, bytes } = await enlarge(page, png);
-  await expect(panel.getByRole("slider", { name: "Detail" })).toHaveValue("100");
   await expect(panel.locator(".enlargement")).toHaveAttribute("data-model", "enhance");
   await expect(panel.locator(".enlargement")).toHaveAttribute("data-backend", "wasm");
   const dir = await mkdtemp(path.join(os.tmpdir(), "td-upscale-"));
@@ -100,7 +99,7 @@ test("@upscale @mobile a large photo on the CPU takes the quick model and says s
   expect(bytes.readUInt32BE(16)).toBe(1200);
   await expect(panel.locator(".note", { hasText: "For a sharper result on this device, crop to about 223 × 223 px." })).toBeVisible();
   await expect(panel.locator(".enlargement")).toHaveAttribute("data-model", "quick");
-  await expect(panel.getByRole("slider", { name: "Detail" })).toHaveValue("50");
+  await expect(panel.getByRole("slider")).toHaveCount(0);
   expect(models.filter(u => COMPACT.test(u))).toEqual([]);
   expect(models.some(u => u.includes("super-resolution-10"))).toBe(true);
 });
@@ -113,7 +112,7 @@ test("@upscale @mobile @error a compact model that cannot load falls back to the
   const { panel, bytes } = await enlarge(page, png, "small.png");
   expect(bytes.readUInt32BE(16)).toBe(270);
   await expect(panel.locator(".note", { hasText: "The sharper model could not start here" })).toBeVisible();
-  await expect(panel.getByRole("slider", { name: "Detail" })).toHaveValue("50");
+  await expect(panel.getByRole("slider")).toHaveCount(0);
 });
 
 test.describe("desktop", () => {

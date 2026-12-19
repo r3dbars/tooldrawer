@@ -627,7 +627,6 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-    let baseDiff = null;
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
@@ -636,8 +635,10 @@ async function enlarge(ctx, file, step) {
     // Which model and backend made this result, for QA.
     viewport.setAttribute("data-model", result.model);
     viewport.setAttribute("data-backend", result.backend);
-    // The compact model is best at full strength; the small one at half.
-    const detail = range("Detail", 0, 100, enhanced ? ENHANCE_DETAIL : UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    // Fixed strength: the compact model is best at full strength, the small one
+    // at half (photo-detail.js, docs/model-benchmarks.md).
+    if (enhanced) blendColors(p, detailed, ENHANCE_DETAIL / 100, q);
+    else applyDetail(p, lumaDiff(p, detailed), UPSCALE_DETAIL / 100, q);
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -649,68 +650,34 @@ async function enlarge(ctx, file, step) {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
     });
-    const dimensions = el("label", "photo-range", "Export width");
-    const widthField = el("input");
-    widthField.type = "number";
-    widthField.min = 1;
-    widthField.max = widthField.value = photo.width;
-    widthField.required = true;
-    const heightLabel = el("span");
-    dimensions.append(widthField, heightLabel);
-    const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
+    // Save PNG always saves the enhanced 3x image, whichever view is showing.
     const saveButton = button("Save PNG", () => ctx.run(async job => {
       try {
-        const w = widthField.valueAsNumber;
-        let file;
-        if (w === photo.width) file = await png(photo);
-        else {
-          const resized = canvas(w, outputHeight());
-          const context = context2d(resized);
-          context.imageSmoothingQuality = "high";
-          context.drawImage(photo, 0, 0, w, resized.height);
-          file = await png(resized, true);
-        }
+        const out = canvas(photo.width, photo.height);
+        context2d(out).putImageData(adjusted, 0, 0);
+        const file = await png(out, true);
         job.signal.throwIfAborted();
-        await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+        await save(file, "enlarged-3x.png");
       } catch (err) {
         failed(job, "export", err);
         throw err;
       }
     }), true);
     tag(saveButton, "photos.upscale_save_png");
-    // One event per committed width, with full size or not as on.
-    widthField.addEventListener("change", () => {
-      if (widthField.validity.valid)
-        tap(ctx, "photos.upscale_export_width", { index: widthField.valueAsNumber, on: widthField.valueAsNumber === photo.width });
-    });
-    widthField.oninput = () => {
-      saveButton.disabled = widthField.disabled || !widthField.validity.valid;
-      heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
-    };
     function show(original) {
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
-      widthField.disabled = detail.field.disabled = original;
-      widthField.oninput();
       g.putImageData(original ? base : adjusted, 0, 0);
     }
-    function draw() {
-      const strength = Number(detail.field.value) / 100;
-      // The compact model's colors over the plain enlargement, or the small
-      // model's luminance only (photo-detail.js). Both keep transparency.
-      if (enhanced) blendColors(p, detailed, strength, q);
-      else applyDetail(p, baseDiff ??= lumaDiff(p, detailed), strength, q);
-      show(false);
-    }
-    draw();
-    ctx.show(line(before, after), viewport, detail.wrap,
+    show(false);
+    ctx.show(line(before, after), viewport,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size." + (enhanced ? "" : result.fallback
           ? " The sharper model could not start here, so the quick one was used."
           : " For a sharper result on this device, crop to about " + Math.floor(Math.sqrt(UPSCALE_CPU_PIXELS)) + " × " +
             Math.floor(Math.sqrt(UPSCALE_CPU_PIXELS)) + " px.")),
-      dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
+      line(zoom, saveButton));
+    ctx.cleanup(() => vision.release(photo));
   } finally {
     vision.release(source);
   }

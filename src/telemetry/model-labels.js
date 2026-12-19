@@ -42,6 +42,7 @@ export const SOURCE_REVS = Object.freeze({
   "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
   "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
   "stefanj0/PP-DocLayout-S-ONNX": "pp-doclayout-s-onnx-7e851b9",
+  "vlad-grig/realesr-general-x4v3-onnx": "realesr-general-x4v3-0e95d93",
 });
 
 // Pinned `package@version` -> `runtime` label.
