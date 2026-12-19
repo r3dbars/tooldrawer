@@ -295,6 +295,10 @@ test("audit findings are labelled, get their own ids and never touch the field l
   assert.doesNotMatch(brief, /In the field/);
   assert.equal(readLedger(ledger).get("audit-failed_rate-0123456789ab").status, "brief_written");
   assert.equal(existsSync(field), false);
+  // Nor the field window ledger sync verifies field findings against, nor the field's edge sources.
+  assert.equal(existsSync(join(dir, "home", "field-window.json")), false);
+  assert.deepEqual(r.steps.filter(s => /^(pull|find):(sentry|cloudflare|sentry-issues|cf-mcp)$/.test(s.step)), []);
+  assert.deepEqual(pulls, ["agent-current", "agent-baseline"]);
   assert.match(r.next.join("\n"), /--cohort audit --mark/);
 });
 
