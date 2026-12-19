@@ -38,6 +38,10 @@ test("contract: every quality target has a guard, and validation demands one", (
   assert.throws(() => validateTarget({ ...t, guard: { ...g, tolerance: -1 } }), /tolerance/);
   assert.throws(() => validateTarget({ ...t, guard: { ...g, paths: [] } }), /paths/);
   assert.throws(() => validateTarget({ ...t, guard: { ...g, extra: 1 } }), /unknown guard keys/);
+  assert.throws(() => validateTarget({ ...t, guard: { ...g, better: "none" } }), /better/);
+  // A guard may read the other direction: Caption's match rate guards its timing error.
+  const caption = TARGETS.find(x => x.id === "caption-word-timing");
+  assert.deepEqual(guardsOf(caption).map(x => [x.metric, x.better]), [["word_mean_ms.clean", "lower"], ["word_match.clean", "higher"]]);
   assert.doesNotThrow(() => validateTarget({ ...t, guard: g }));
 });
 
@@ -55,7 +59,7 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.match(g.score, /--guard /, t.id);
         assert.ok(G.GUARD_TASKS.includes(task), `${t.id}: no guard set for ${task}`);
         assert.equal(g.check, "guard." + t.check, t.id);
-        assert.equal(g.metric, t.metric, `${t.id}: the guard reads the metric of the same name`);
+        assert.equal(g.metric.split(".")[1] ?? null, t.metric.split(".")[1] ?? null, `${t.id}: the guard reads the same case`);
         assert.equal(g.tool, toolOf(task), t.id);
         // Its tuning command never scores the guard set, so the base a fixer reads holds no guard value.
         assert.doesNotMatch(t.score, /--guard/, t.id);
@@ -69,6 +73,8 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.ok(!SEALED_SETS.some(s => t.score.includes("--set " + s)), `${t.id}: never tunes on a sealed set`);
       }
     }
+    // The first guard reads the target's own metric on the guard set.
+    if (t.check.startsWith("bench.")) assert.equal(guardsOf(t)[0].metric, t.metric, t.id);
     // Discovery guards also hold the combined sealed rates, not only the tool's own.
     if (t.check === "discovery") assert.ok(guardsOf(t).some(g => g.tool === null), t.id);
   }

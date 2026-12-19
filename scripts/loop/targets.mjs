@@ -22,7 +22,7 @@
 //   scope    files a fixer should read first. Changing anything else needs a reason
 //   notes    where the headroom likely is, never the fix itself
 //   guard    required for quality targets: the held-out check(s) a fix must not make worse, one
-//            { check, metric, tool?, score, tolerance?, paths } or a list. The target's own cases
+//            { check, metric, tool?, better?, score, tolerance?, paths } or a list. The target's own cases
 //            are the tuning set a fixer may see; a guard is built from other seeds or sentence
 //            templates (scripts/bench/guards.mjs) or is a sealed query set, scored by the same code.
 //            score runs only after the fixer stops; paths are never shown to it and never editable
@@ -58,8 +58,8 @@ const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 // sealed query sets (docs/search-measurement.md): scored, never tuned on, never in the word model.
 export const GUARD_FILES = ["scripts/bench/guards.mjs"];
 export const SEALED_SETS = ["holdout-v3", "adversarial-v2"];
-const benchGuard = (task, metric, tolerance = 0) => ({ check: "guard.bench." + task, metric, tolerance,
-  score: `npm run bench:models -- --run --guard ${task}`, paths: GUARD_FILES });
+const benchGuard = (task, metric, { tolerance = 0, better } = {}) => ({ check: "guard.bench." + task, metric, tolerance,
+  ...(better && { better }), score: `npm run bench:models -- --run --guard ${task}`, paths: GUARD_FILES });
 const SEALED_SCORE = SEALED_SETS.map(discovery).join(" && ");
 const sealedGuards = tool => [
   ...SEALED_SETS.map(set => ({ check: "discovery", tool, metric: set.replace("-", "_") + "_top1_rate", score: SEALED_SCORE,
@@ -101,7 +101,8 @@ export const TARGETS = [
   {
     id: "caption-word-timing", tool: "caption", kind: "quality",
     check: "bench.caption", metric: "word_mean_ms.clean", better: "lower", goal: 100,
-    score: bench("caption"), guard: benchGuard("caption", "word_mean_ms.clean"), heavy: true, minutes: 4,
+    score: bench("caption"), guard: [benchGuard("caption", "word_mean_ms.clean"),
+      benchGuard("caption", "word_match.clean", { better: "higher" })], heavy: true, minutes: 4,
     scope: ["src/tools/inference.js"],
     notes: "Mean word start/end error against synthesized words with known times (also covers Clip, Bleep and Edit Audio). " +
       "The bench runs the app's alignTokenTimes and trimPauses on Whisper's word spans, which run edge to edge and absorb " +
@@ -233,12 +234,12 @@ export const TARGETS = [
 // ---------------------------------------------------------------- validation
 
 const KEYS = ["id", "tool", "kind", "check", "metric", "better", "goal", "score", "repro", "guard", "heavy", "minutes", "scope", "notes"];
-const GUARD_KEYS = ["check", "tool", "metric", "score", "tolerance", "paths"];
+const GUARD_KEYS = ["check", "tool", "metric", "better", "score", "tolerance", "paths"];
 
 // A target's guards as a list, each with its tool (the target's unless set) and direction.
 export function guardsOf(t) {
   if (t?.guard == null) return [];
-  return [t.guard].flat().map(g => ({ ...g, tool: g.tool === undefined ? t.tool : g.tool, better: t.better, tolerance: g.tolerance ?? 0 }));
+  return [t.guard].flat().map(g => ({ ...g, tool: g.tool === undefined ? t.tool : g.tool, better: g.better ?? t.better, tolerance: g.tolerance ?? 0 }));
 }
 
 function validateGuard(t, g, bad) {
@@ -251,6 +252,7 @@ function validateGuard(t, g, bad) {
   if (typeof g.score !== "string" || !g.score.trim()) bad("guard score must be a command");
   if (g.score === t.score) bad("the guard must be scored by its own command, run after the fixer stops");
   if (g.tolerance != null && !(Number.isFinite(g.tolerance) && g.tolerance >= 0)) bad("guard tolerance must be a number >= 0");
+  if (g.better != null && !["higher", "lower"].includes(g.better)) bad("guard better must be higher or lower");
   if (!Array.isArray(g.paths) || !g.paths.length || g.paths.some(p => typeof p !== "string" || !p)) bad("guard paths must list files");
 }
 
