@@ -1,0 +1,12 @@
+[
+  "clip.mov is 90s of me redoing a product intro ~6 times; I held a thumbs up after the keepers — auto find those, trim them out and give me a txt of start/end times",
+  "video selects from sustained thumbs up markers, export timecodes",
+  "detect thumbs-up hand gesture in short video to mark good takes, export trimmed segments + timecodes",
+  "Go through ./shoot/intro_07.mov and mark the attempts where I held my thumb up at the end. Let me adjust the in and out points.",
+  "./shoot/attempts_03.mp4 under 2 min, select the takes flagged w/ a held 👍, offline pls",
+  "Need a rough cut list for a 90 sec camera roll with multiple deliveries. My thumbs-up is the keeper signal.",
+  "find good takes by gesture marker in a selfie video recording of multiple retries, list timings as text",
+  "locate approved retakes by hand gesture 👍 held for a second, timings in a text file",
+  "i recorded a bunch of tries at a tiktok line and gave thumbs up on the ones i liked, need those cut out automatically, no upload",
+  "Pick out the good reads from this minute-long presenter video using the thumbs up I gave after each successful read, no cloud processing."
+]

@@ -27,6 +27,9 @@ export const DISCOVERY_SETS = {
   "adversarial-v2": { top1: 0.95, top3: 0.97, minPerTool: 5 },
   // Plain requests written between rounds two and three, scored once, then trained on.
   "dev-4": { top1: 0.98, top3: 0.99 },
+  // Plain (dev-5) and agent-style (dev-6) requests, scored once, then trained on.
+  "dev-5": { top1: 0.95, top3: 0.97, minPerTool: 5 },
+  "dev-6": { top1: 0.95, top3: 0.97, minPerTool: 5 },
 };
 
 const NEGATIVES = "unsupported.json";
