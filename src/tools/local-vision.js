@@ -643,8 +643,11 @@ export async function cutout(ctx, file) {
     ctx.signal.throwIfAborted();
   }
   const { width, height } = original;
-  const url = ctx.url(await png(original, true));
-  const blob = await infer(ctx, "cutout", url);
+  // Pass the PNG Blob directly into the worker instead of a blob: URL so
+  // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
+  const input = await png(original, true);
+  const url = ctx.url(input);
+  const blob = await infer(ctx, "cutout", input);
   ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
   const stage = el("div", "checker"),
     pic = el("img"),

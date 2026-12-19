@@ -1070,7 +1070,10 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await frame.locator("#v-reader").click();
   const editor = frame.locator("#v-editor");
   await editor.fill("A different bicycle.");
-  await editor.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("denied"); }; });
+  await editor.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw Error("denied"); };
+    document.execCommand = () => false;
+  });
   await frame.locator("#v-copyBtn").click();
   await expect(frame.locator("#v-err")).toContainText("selected text");
   expect(await editor.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd))).toBe("A different bicycle.");
