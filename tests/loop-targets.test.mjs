@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
   formatRanking, measureTargets, withHeavySlot, targetProgress, main } from "../scripts/loop/targets.mjs";
-import { pageAssets, staticImports, measurePage, pageScores, gzipBytes } from "../scripts/loop/page-bytes.mjs";
+import { pageAssets, staticImports, measurePage, pageScores, gzipBytes, assetsBinding, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 import { fromMcpPerf } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
 import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
@@ -217,4 +217,28 @@ test("CLI: bad arguments exit 2, a listing ranks every target", async () => {
   const { rows } = JSON.parse(printed);
   assert.equal(rows.length, TARGETS.length);
   assert.ok(rows.every(r => typeof r.status === "string"));
+});
+
+// The homepage links /in-chat/page.js, which the Worker serves through its ASSETS binding. With an
+// empty env every loop run of a page-bytes target failed on both sides ("an asset answered 404").
+test("page-bytes serves public/ the way the ASSETS binding does", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "page-bytes-assets-"));
+  mkdirSync(join(dir, "public", "in-chat"), { recursive: true });
+  writeFileSync(join(dir, "public", "in-chat", "page.js"), "export const x = 1;\n");
+  writeFileSync(join(dir, "secret.txt"), "outside public\n");
+  const assets = assetsBinding(join(dir, "public"));
+  const ok = await assets.fetch(new Request("https://tooldrawer.app/in-chat/page.js?v=1"));
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), "export const x = 1;\n");
+  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/in-chat/missing.js"))).status, 404);
+  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/%2e%2e/secret.txt"))).status, 404);
+  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/in-chat"))).status, 404, "a folder is not a file");
+});
+
+test("page-bytes measures the built homepage with its in-chat assets", { skip: !existsSync("src/worker/html.generated.js") && "no build: run npm run build:ui" }, async () => {
+  const m = await measurePage("/", await workerFetcher());
+  assert.ok(m.requests > 1, "the homepage loads assets");
+  assert.ok(m.js > 0 && m.total === m.html + m.js + m.css);
 });

@@ -12,7 +12,8 @@
 // Scores (docs/agent-loop.md): check "page-bytes", tool = the page's tool id (null for home),
 // metrics first_load_gzip_bytes, html_gzip_bytes, js_gzip_bytes, css_gzip_bytes (bytes, lower)
 // and requests (count, lower).
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -84,12 +85,29 @@ export function pageScores(measured, opts = {}) {
   return out;
 }
 
-export async function workerFetcher() {
-  if (!existsSync(ROOT + "src/worker/html.generated.js")) throw Error("Run `npm run build:ui` first.");
-  const worker = (await import(pathToFileURL(ROOT + "src/worker/index.js").href)).default;
+// The [assets] binding in wrangler.toml: files under public/, as Cloudflare serves them.
+export function assetsBinding(dir = ROOT + "public") {
+  const fileFor = url => {
+    const path = decodeURIComponent(new URL(url).pathname);
+    const file = join(dir, path);
+    return file.startsWith(dir + "/") && existsSync(file) && statSync(file).isFile() ? file : null;
+  };
+  return { fileFor, fetch: async request => {
+    const file = fileFor(typeof request === "string" ? request : request.url);
+    return file ? new Response(readFileSync(file), { status: 200 }) : new Response("Not found", { status: 404 });
+  } };
+}
+
+// The Worker with its ASSETS binding. A path the Worker does not route is a static file, as on
+// Cloudflare, where public/ is served before the Worker except for run_worker_first paths.
+export async function workerFetcher({ root = ROOT } = {}) {
+  if (!existsSync(root + "src/worker/html.generated.js")) throw Error("Run `npm run build:ui` first.");
+  const worker = (await import(pathToFileURL(root + "src/worker/index.js").href)).default;
   const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const ASSETS = assetsBinding(root + "public");
   return async url => {
-    const res = await worker.fetch(new Request(url), {}, ctx);
+    let res = await worker.fetch(new Request(url), { ASSETS }, ctx);
+    if (res.status === 404 && ASSETS.fileFor(url)) res = await ASSETS.fetch(new Request(url));
     return { status: res.status, body: await res.text() };
   };
 }
