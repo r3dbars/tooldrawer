@@ -4,7 +4,7 @@
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { MODEL_REVS, RUNTIME_LABELS } from "./model-labels.js";
+import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
 // Error constructor or DOMException names we expect. Anything else is "other".
 export const ERROR_NAMES = [
@@ -139,19 +139,24 @@ export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm"
 import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
 export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
 // Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
-// names a file pinned in src/tools/model-files.json and `runtime` an inference
-// library version pinned in src, both generated into model-labels.js.
-// `tooldrawer-js` is the in-repo JavaScript engine (Kokoro, Moonshine), whose
-// version is the app build. `model_variant` is the weight file the session
-// loaded: its dtype, or `compact` for a decoded compact download.
-export const MODEL_REV_LABELS = [...Object.values(MODEL_REVS), "other"];
+// names a file pinned in src/tools/model-files.json or pinned in source, and
+// `runtime` an inference library version pinned in src, all generated into
+// model-labels.js. `tooldrawer-js` is the in-repo JavaScript engine (Kokoro,
+// Moonshine), whose version is the app build. `model_variant` is the weight
+// file the session loaded: its dtype, `compact` for a decoded compact
+// download, `mixed` when one session loads files of two precisions (EdgeTAM:
+// FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
+// into the runtime package, so the package version is the only choice.
+const REVS = Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
+export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
-export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "other"];
-// The three labels for one load: a manifest key, a variant and a pinned
-// `package@version` (or `tooldrawer-js`). Unknown keys leave a label out.
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
+// The three labels for one load: a manifest key or a source pin key (see
+// SOURCE_REVS), a variant and a pinned `package@version` (or `tooldrawer-js`).
+// Unknown keys leave a label out.
 export function modelLabels(repo, model_variant, runtime) {
   const out = {};
-  if (MODEL_REVS[repo]) out.model_rev = MODEL_REVS[repo];
+  if (Object.hasOwn(REVS, repo)) out.model_rev = REVS[repo];
   if (MODEL_VARIANTS.includes(model_variant)) out.model_variant = model_variant;
   const lib = RUNTIME_LABELS[runtime] ?? (RUNTIMES.includes(runtime) ? runtime : undefined);
   if (lib) out.runtime = lib;

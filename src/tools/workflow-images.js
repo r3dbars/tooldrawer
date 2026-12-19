@@ -399,7 +399,8 @@ export async function images(ctx, files) {
     try {
       t(() => {
         setBackend("wasm", undefined, ctx.tool.id);
-        timer = modelTimer("detect", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
+        timer = modelTimer("detect", { backend: "wasm",
+          ...modelLabels("mediapipe-models/blaze_face_short_range", "fp16", "@mediapipe/tasks-vision@0.10.21") });
         timer.mark("start", { tool: ctx.tool.id });
         timer.mark("fetch_start", { tool: ctx.tool.id });
       });

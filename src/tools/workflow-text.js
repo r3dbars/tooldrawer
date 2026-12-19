@@ -39,7 +39,8 @@ async function privateCopy(ctx, pages) {
   ).catch((e) => {
     ctx.signal.throwIfAborted();
     // The person sees "Name detection unavailable"; keep the original reason.
-    reportError("model_infer", e, { tool: ctx.tool.id });
+    // A failed model load was already reported by its load timer.
+    if (!e?.[Symbol.for("td.reported")]) reportError("model_infer", e, { tool: ctx.tool.id });
     return null;
   });
   ctx.measure?.("private_copy_names", new Set(detected?.flat()).size, detected === null ? 1 : 0);

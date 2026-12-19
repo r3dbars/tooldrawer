@@ -105,7 +105,9 @@ function waitFor(video, event, signal, action, ctx) {
 }
 // Face Landmarker load, timed by stage: runtime and model fetch, then session.
 async function landmarker(ctx) {
-  const timer = modelTimer("vision", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
+  // MediaPipe's float16 Face Landmarker task file, byte for byte.
+  const timer = modelTimer("vision", { backend: "wasm",
+    ...modelLabels("litert-community/MediaPipe-FaceLandmarker", "fp16", "@mediapipe/tasks-vision@0.10.21") });
   timer.mark("start", { tool: ctx.tool?.id });
   let stage = "model_fetch";
   try {
