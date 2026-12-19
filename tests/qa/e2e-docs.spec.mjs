@@ -962,23 +962,29 @@ for (const surface of ["web", "panel"]) {
     const out = await u.save(u.btn("Save flattened PNG"));
     expect(out.name).toBe("redacted.png");
 
-    // Every pixel of both parts is under a mask: no white background shows
-    // between the letters. The export may be scaled from the input.
-    const light = await helper.evaluate(async ({ b64, parts, inputWidth }) => {
-      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
-      const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
-      c.drawImage(img, 0, 0);
-      const k = img.width / inputWidth;
-      const count = (rect) => {
-        const [x, y, w, h] = rect.map((v) => Math.round(v * k));
-        const d = c.getImageData(x, y, w, h).data;
-        let n = 0;
-        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 3 * 128) n++;
-        return n;
+    // Inside the inked area of both parts, every pixel is under a mask: no
+    // white background shows between the letters.
+    const light = await helper.evaluate(async ({ input, output, parts }) => {
+      const pixels = async (b64) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+        const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+        c.drawImage(img, 0, 0);
+        return { w: img.width, d: c.getImageData(0, 0, img.width, img.height).data };
       };
-      return { parts: parts.map(count), size: [img.width, img.height, k] };
-    }, { b64: out.bytes.toString("base64"), parts, inputWidth: png.readUInt32BE(16) });
-    expect(light.parts, "light pixels inside tobias. and wrenfield@example.org; export " + light.size).toEqual([0, 0]);
+      const before = await pixels(input), after = await pixels(output);
+      const dark = (p, x, y) => { const i = (y * p.w + x) * 4; return p.d[i] + p.d[i + 1] + p.d[i + 2] < 3 * 128; };
+      return parts.map(([x, y, w, h]) => {
+        // The ink's own bounds inside the span's box.
+        let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+        for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++)
+          if (dark(before, i, j)) { x0 = Math.min(x0, i); y0 = Math.min(y0, j); x1 = Math.max(x1, i); y1 = Math.max(y1, j); }
+        let n = 0;
+        for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) if (!dark(after, i, j)) n++;
+        return x1 < 0 ? -1 : n;
+      });
+    }, { input: png.toString("base64"), output: out.bytes.toString("base64"), parts });
+    expect(out.bytes.readUInt32BE(16), "the export keeps the scan's size").toBe(png.readUInt32BE(16));
+    expect(light, "light pixels inside the ink of tobias. and wrenfield@example.org").toEqual([0, 0]);
 
     // Read the export back with the site's own OCR: nothing of the address, the rest intact.
     const text = await ocrBack(helper, file("check.png", "image/png", out.bytes));
