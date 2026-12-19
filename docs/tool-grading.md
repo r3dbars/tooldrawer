@@ -81,6 +81,8 @@ Two rounds. The first ([#26](https://github.com/r3dbars/tooldrawer-dev/pull/26))
 | `/mcp/claude` (18) | 4.3 / 3.4, 8 | 4.0 / 3.5, 0 | 4.3 / 3.9, 11 | 5.0 / 4.8, 18 | 4.5 / 4.2, 11 | 2 → 0 → 0 |
 | local stdio (10) | 4.7 / 4.2, 8 | 4.8 / 4.5, 10 | 4.7 / 4.5, 10 | 4.9 / 4.5, 10 | 4.7 / 4.5, 10 | 4 → 0 → 0 |
 
+After the seven merges ([calls with a mode](mcp-tools.md#calls-with-a-mode)) the rules grade is unchanged: `/mcp` lists 39 tools at mean 5.0, min 4.8, all 39 at or above 4.5, and has 29 near pairs to tell apart instead of 40; `/mcp/claude` lists 16 at mean 5.0, min 4.8, with 8 near pairs instead of 10. Every merged description stays within the length allowance. The judge has not yet scored the merged text.
+
 The #26 judge numbers came from a prompt that never showed the judge a tool's input schema (see [The judge](#the-judge)), so they are not directly comparable. The current numbers use the fixed prompt.
 
 ### What moved the judge, pass by pass
@@ -201,4 +203,4 @@ The spec's template has a placeholder with braces inside it, `{inputSchema JSON 
 ## What the rules cannot see
 
 - Rules can be satisfied by wording that a reader would not find helpful. The judge is the check on that: run it after a large rewording.
-- Completeness of the tool set and tool count are not description problems. 46 calls on `/mcp` cost a point of coherence that no wording can win back. See the merge proposal in the PR that added this page.
+- Completeness of the tool set and tool count are not description problems. 46 calls on `/mcp` cost a point of coherence that no wording can win back. Seven merges cut it to 39 ([calls with a mode](mcp-tools.md#calls-with-a-mode)), still in the spec's 26 to 49 band, so the count score stays 2 until `/mcp` lists 25 calls or fewer. The focused edition went from 18 to 16, in the 16 to 25 band (3).

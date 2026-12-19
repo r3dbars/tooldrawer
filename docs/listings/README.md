@@ -59,7 +59,7 @@ No tool was removed or renamed.
 
 **High tool count.** Every tool keeps one direct call because hosts open a panel in one step, and a host that only sees `open_tool` must guess IDs. Clients that want fewer tools have two answers:
 
-- `https://tooldrawer.app/mcp/claude` is the focused edition: 16 document and transcription tools plus `find_tool` and `open_tool`, 18 calls in all.
+- `https://tooldrawer.app/mcp/claude` is the focused edition: 16 document and transcription tools through 14 calls plus `find_tool` and `open_tool`, 16 calls in all.
 - On `/mcp`, `find_tool` and `open_tool` reach every tool, so a client can expose just those two.
 
 Glama scores the listing again after its next crawl. Record the new grade here when it changes.

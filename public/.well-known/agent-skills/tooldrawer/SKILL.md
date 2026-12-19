@@ -73,27 +73,27 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Narrate a PDF or long text in chapters | `audiobook` | `audiobook` |
 | Find exact passages and related wording with page references. | `find-source` | `find_source` |
 | Swap names and contact details for consistent aliases in a text copy, and restore them in a reply | `private-copy` | `private_copy` |
-| Find a spoken promise and save the quote with surrounding audio. | `clip-proof` | `clip_proof` |
+| Find a spoken promise and save the quote with surrounding audio. | `clip-proof` | `clip` with `{"mode":"context"}` |
 | Match receipts to a card statement and flag unmatched charges. | `missing-receipts` | `missing_receipts` |
 | Blur faces in a set of photos and choose who stays visible | `blur-faces` | `blur_faces` |
 | Turn screenshots into ordered steps and an editable bug report. | `support-ticket` | `support_ticket` |
-| Check competing bids for missing work and exclusions. | `compare-estimates` | `compare_estimates` |
+| Check competing bids for missing work and exclusions. | `compare-estimates` | `compare` with `{"mode":"estimates"}` |
 | Review speaker turns and keep just one side of a conversation. | `speaker-turns` | `speaker_turns` |
 | Center products on matching white squares for a shop. | `product-photos` | `product_photos` |
 | Combine scans into a PDF with selectable words. | `searchable-pdf` | `searchable_pdf` |
-| Mute or bleep sensitive words in a recording. | `bleep` | `bleep` |
+| Mute or bleep sensitive words in a recording. | `bleep` | `edit_audio` with `{"mode":"mute"}` |
 | Merge duplicate contacts and choose which details to keep. | `clean-contacts` | `clean_contacts` |
-| Group survey responses and keep the original row numbers and quotes. | `feedback` | `feedback` |
+| Group survey responses and keep the original row numbers and quotes. | `feedback` | `cluster` with `{"mode":"feedback"}` |
 | Translate Spanish captions into English without changing cue times. | `translate-subtitles` | `translate_subtitles` |
 | Cross out words to cut false starts and fillers from audio. | `edit-audio` | `edit_audio` |
 | Reuse answers across fillable PDF forms. | `fill-forms` | `fill_forms` |
-| Search screenshots by visible words and related phrases. | `find-screenshot` | `find_screenshot` |
-| Read handwritten lines and correct the text beside the photo. | `handwriting` | `handwriting` |
+| Search screenshots by visible words and related phrases. | `find-screenshot` | `find_source` with `{"mode":"screenshots"}` |
+| Read handwritten lines and correct the text beside the photo. | `handwriting` | `extract` with `{"mode":"handwriting"}` |
 | Choose sections from several documents and hear them in order. | `listening-queue` | `listening_queue` |
 | Locate applause, laughter and other sounds on a timeline. | `find-sound` | `find_sound` |
 | Predict attention on my landing page | `attention` | `attention` |
 | Extract charts from a PDF report | `charts` | `charts` |
-| Tap to cut out one object in my photo | `grab` | `grab` |
+| Tap to cut out one object in my photo | `grab` | `cutout` with `{"mode":"object"}` |
 | Straighten my whiteboard photo | `whiteboard` | `whiteboard` |
 | Find thumbs up markers in my video | `takes` | `takes` |
 | Group a list of notes by topic | `cluster` | `cluster` |

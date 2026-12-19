@@ -58,47 +58,50 @@ async function getRoute(pathname) {
 
 // Independent release contract. MCP names, payload tabs and web paths can differ.
 const FILE_DRAWERS = [
-  { name: "find_source", tab: "find-source" },
+  { name: "find_source", tab: "find-source", fields: ["mode"] },
   { name: "private_copy", tab: "private-copy" },
-  { name: "clip_proof", tab: "clip-proof" },
   { name: "missing_receipts", tab: "missing-receipts" },
   { name: "blur_faces", tab: "blur-faces" },
   { name: "support_ticket", tab: "support-ticket" },
-  { name: "compare_estimates", tab: "compare-estimates" },
   { name: "speaker_turns", tab: "speaker-turns" },
   { name: "product_photos", tab: "product-photos" },
   { name: "searchable_pdf", tab: "searchable-pdf" },
-  { name: "bleep", tab: "bleep" },
   { name: "clean_contacts", tab: "clean-contacts" },
-  { name: "feedback", tab: "feedback" },
   { name: "translate_subtitles", tab: "translate-subtitles" },
-  { name: "edit_audio", tab: "edit-audio" },
+  { name: "edit_audio", tab: "edit-audio", fields: ["mode"] },
   { name: "fill_forms", tab: "fill-forms" },
-  { name: "find_screenshot", tab: "find-screenshot" },
-  { name: "handwriting", tab: "handwriting" },
   { name: "listening_queue", tab: "listening-queue" },
   { name: "find_sound", tab: "find-sound" },
   { name: "redact", tab: "redact", fields: ["text"] },
   { name: "clean_audio", tab: "clean-audio" },
-  { name: "cutout", tab: "cutout" },
-  { name: "extract", tab: "extract" },
+  { name: "cutout", tab: "cutout", fields: ["mode"] },
+  { name: "extract", tab: "extract", fields: ["mode"] },
   { name: "spreadsheet", tab: "spreadsheet" },
   { name: "caption", tab: "caption" },
   { name: "audiobook", tab: "audiobook", fields: ["text"] },
-  { name: "clip", tab: "clip" },
+  { name: "clip", tab: "clip", fields: ["mode"] },
   { name: "trace", tab: "trace" },
   { name: "erase", tab: "erase" },
-  { name: "compare", tab: "compare", fields: ["text"] },
+  { name: "compare", tab: "compare", fields: ["text", "mode"] },
   { name: "client_check", tab: "client-check", fields: ["text"] },
   { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
-  { name: "cluster", tab: "cluster", fields: ["text"] },
+  { name: "cluster", tab: "cluster", fields: ["text", "mode"] },
   { name: "attention", tab: "attention" },
   { name: "charts", tab: "charts" },
-  { name: "grab", tab: "grab" },
   { name: "whiteboard", tab: "whiteboard" },
   { name: "takes", tab: "takes" },
   { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
+];
+// Absorbed calls: unlisted, still callable, and opened by a listed call's mode (src/tools/call-modes.js).
+const ALIASES = [
+  { name: "clip_proof", tab: "clip-proof", call: "clip", mode: "context" },
+  { name: "grab", tab: "grab", call: "cutout", mode: "object" },
+  { name: "handwriting", tab: "handwriting", call: "extract", mode: "handwriting" },
+  { name: "compare_estimates", tab: "compare-estimates", call: "compare", mode: "estimates" },
+  { name: "feedback", tab: "feedback", call: "cluster", mode: "feedback" },
+  { name: "find_screenshot", tab: "find-screenshot", call: "find_source", mode: "screenshots" },
+  { name: "bleep", tab: "bleep", call: "edit_audio", mode: "mute" },
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
@@ -112,7 +115,7 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
-const TABS = DRAWERS.map(({ tab }) => tab);
+const TABS = [...DRAWERS, ...ALIASES].map(({ tab }) => tab);
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
@@ -565,6 +568,10 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
+for (const { name, tab, call, mode } of ALIASES) {
+  await launch(name, tab, {});
+  await launch(call, tab, { mode });
+}
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
@@ -680,6 +687,11 @@ for (const { name, tab } of DRAWERS) {
     `Missing launch instructions for ${name}`
   );
 }
+for (const { tab, call, mode } of ALIASES) {
+  const match = findAllPayload.readyNow.find(t => t.id === tab);
+  assert(match.mcpToolName === call && match.mcpArgs?.mode === mode, `find_tool must name ${call} with mode ${mode} for ${tab}`);
+  assert(match.howToOpen.includes(`Call ${call} with {"mode":"${mode}"}`), `Missing mode launch instructions for ${tab}`);
+}
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 
 // 11. Dynamic launch: open_tool
@@ -716,7 +728,7 @@ const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
   "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
   "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
-  "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
+  "support_ticket", "fill_forms", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

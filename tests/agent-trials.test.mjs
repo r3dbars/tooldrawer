@@ -127,6 +127,22 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
 });
 
+test("hosted tasks for an absorbed tool accept its call with the right mode, the old name and open_tool", () => {
+  const call = (name, args) => ({ server: "tooldrawer", name, args, error: false });
+  const handoff = "The panel is open. Choose your photo there.";
+  const picked = (id, c) => scoreTask({ task: hosted.find(t => t.id === id), kind: "can", surface: "hosted", parsed: { toolCalls: [c], shellCommands: [], finalText: handoff }, toolIds: TOOL_IDS }).success;
+  for (const [id, name, mode, tab] of [["h-grab", "cutout", "object", "grab"], ["h-clip-proof", "clip", "context", "clip-proof"],
+    ["h-handwriting", "extract", "handwriting", "handwriting"], ["h-compare-estimates", "compare", "estimates", "compare-estimates"],
+    ["h-feedback", "cluster", "feedback", "feedback"], ["h-find-screenshot", "find_source", "screenshots", "find-screenshot"], ["h-bleep", "edit_audio", "mute", "bleep"]]) {
+    assert.equal(picked(id, call(name, { mode })), true, `${name} mode ${mode}`);
+    assert.equal(picked(id, call(name, {})), false, `${name} without a mode opens another panel`);
+    assert.equal(picked(id, call(hosted.find(t => t.id === id).tool[0], {})), true, `${id} old name`);
+    assert.equal(picked(id, call("open_tool", { tool_id: tab })), true, `${id} open_tool`);
+  }
+  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "feedback" })), false, "a mode that opens another panel is not a pick");
+  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "topics" })), true, "the default mode is the call itself");
+});
+
 test("can't-do tasks: any action is false use, find_tool is not", () => {
   const task = cannot[0];
   const r = (calls, shells = []) => scoreTask({ task, kind: "cannot", surface: "hosted", parsed: { toolCalls: calls, shellCommands: shells, finalText: "" } });

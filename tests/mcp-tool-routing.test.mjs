@@ -7,6 +7,7 @@ import { registerHooks } from "node:module";
 import { workflows } from "../src/tools/workflow-list.js";
 import { serverCard } from "../src/worker/server-card.js";
 import { NEAR_SIBLINGS } from "../scripts/tool-grade/rubric.mjs";
+import { listedCall } from "../src/tools/call-modes.js";
 
 // html.generated.js is a git-ignored UI build. Stub only that module, as in
 // voice-mcp-path.test.mjs, so this runs before `npm run build:ui`.
@@ -59,13 +60,17 @@ test("workflow tools point to their overlapping sibling", () => {
     compare_estimates: "compare", find_source: "extract", support_ticket: "extract",
     searchable_pdf: "extract", feedback: "cluster", product_photos: "cutout",
   };
+  // A tool absorbed into another call (src/tools/call-modes.js) is listed as that call.
+  const callOf = (name) => listedCall(workflows.find((w) => w.mcpToolName === name) ?? { mcpToolName: name }).name;
   for (const [name, sibling] of Object.entries(groups)) {
     const workflow = workflows.find((w) => w.mcpToolName === name);
     assert.ok(workflow?.useInstead, name);
     assert.ok(workflow.useInstead.includes("use " + sibling), name);
+    const target = callOf(sibling);
+    if (callOf(name) !== name || target === name) continue;
     const listed = full.find((t) => t.name === name);
-    if (near.has([name, sibling].sort().join("|")))
-      assert.match(listed.description, new RegExp("\\buse " + sibling + "\\b"), name);
+    if (near.has([name, target].sort().join("|")))
+      assert.match(listed.description, new RegExp("\\buse " + target + "\\b"), name);
   }
 });
 
@@ -82,7 +87,7 @@ test("every 'use <tool>' pointer names a tool listed in the same edition", () =>
 });
 
 test("drawer descriptions lead with the result, not panel steps", () => {
-  for (const name of ["attention", "charts", "grab", "whiteboard", "takes", "trace", "erase"]) {
+  for (const name of ["attention", "charts", "whiteboard", "takes", "trace", "erase"]) {
     const { description } = full.find((t) => t.name === name);
     assert.doesNotMatch(description, /^(Tap|Drag|Hold|Pick|Choose|Open)\b/, name);
     assert.match(description, /\bUse it\b/, name);
