@@ -137,25 +137,26 @@ function drawerTool(name, description, textDescription) {
 // focused edition drops sentences that name a call it lacks.
 // tests/mcp-tool-quality.test.mjs and tests/tool-grade.test.mjs check these rules;
 // docs/tool-grading.md explains them.
-const CALL_OPENS = "it returns the panel's webUrl and processes nothing itself.";
-const AFTER_CALL = "it is processed and kept on the device until saved or sent.";
-// The call block (how to call and what the call does) is marked so callFirst can
-// put it right after the purpose sentence, and the purpose sentence says the job
-// happens in a panel. Without both, the judge marked tools down for a purpose that
-// did not match what the call does (docs/tool-grading.md).
+// The call block says what the call does (opens the panel where the person does
+// the job, on their device) and when work starts (only after they pick input).
+// callFirst puts it right after the purpose sentence. The purpose sentence stays
+// the job itself. An earlier wording ("in an interactive panel ... processes
+// nothing itself") read to the judge as a purpose the call does not carry out;
+// see docs/tool-grading.md for the measured comparison.
+const CALL_OPENS = "This call opens the panel where the user does this on their own device";
+const AFTER_CALL = "nothing runs before that, and the result stays on the device until saved or sent.";
 const MARK = "\u0001";
-const panelStep = (step) => `${MARK}Call with {}: ${CALL_OPENS} The user ${step} there; ${AFTER_CALL}${MARK}`;
+const panelStep = (step) => `${MARK}${CALL_OPENS}: call with {}. The user ${step} there; ${AFTER_CALL}${MARK}`;
 const panelCall = (inputs) => panelStep(`picks ${inputs}`);
 const textCall = (passText, panelStep) =>
-  `${MARK}${passText} Otherwise call with {}: ${CALL_OPENS} The user ${panelStep} there; ${AFTER_CALL}${MARK}`;
+  `${MARK}${CALL_OPENS}. ${passText.replace(/\.$/, ";")} otherwise call with {}. The user ${panelStep} there; ${AFTER_CALL}${MARK}`;
 function callFirst(text) {
   const start = text.indexOf(MARK);
   if (start < 0) return text;
   const end = text.indexOf(MARK, start + 1);
   const rest = (text.slice(0, start) + text.slice(end + 1)).replace(/ {2,}/g, " ").trim();
   const purposeEnd = rest.search(/\. (?=[A-Z])/) + 1;
-  const purpose = rest.slice(0, purposeEnd - 1) + ", in an interactive panel.";
-  return purpose + " " + text.slice(start + 1, end) + rest.slice(purposeEnd);
+  return rest.slice(0, purposeEnd) + " " + text.slice(start + 1, end) + rest.slice(purposeEnd);
 }
 
 // Workflow descriptions: this lead, the panel sentence built from the inputs, then
@@ -167,13 +168,13 @@ const WORKFLOW_LEADS = {
   clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context either side, plus the quote and its timestamp. Use it to cite speech, not to edit it. For a tight excerpt with no context use clip. To find applause or laughter use find_sound.",
   missing_receipts: "Match receipts against a card statement CSV and export a CSV of the charges that have no receipt. Use it before an expense report, not to total receipts. To read receipt totals into a CSV instead use spreadsheet.",
   blur_faces: "Blur every face in a set of photos, choose who stays visible, and save blurred PNG copies. Use it before sharing photos, not for text. To cover names, numbers or other text with solid boxes use redact. To paint out an object use erase.",
-  support_ticket: "Turn screenshots of a problem into a step-by-step bug report as text, with account details masked. Use it to file a ticket, not to edit images. To cover details on the images use redact. For aliases in documents use private_copy.",
+  support_ticket: "Turn screenshots of a problem into a step-by-step bug report, with account details masked. Use it to file a ticket, not to edit images. To cover details on images use redact. For aliases in documents use private_copy.",
   compare_estimates: "Line up two to four bids or quotes from different sources and see which items each one includes or leaves out. Use it before choosing an offer. For two versions of the same document use compare instead.",
   speaker_turns: "Label who spoke when in a short two-person recording and keep only one speaker's turns. Use it for interviews, not groups. For a plain transcript of everyone use transcribe_audio. To find and trim one quote use clip.",
   product_photos: "Batch product photos into matching 1200 × 1200 PNGs with each item centered on white for a shop. Use it for catalog sets, not for one portrait. For one photo or one object on a transparent background use cutout.",
   searchable_pdf: "Combine scanned pages or photos into one PDF with a hidden text layer, so its words can be searched and copied. Use it to keep the look, not to edit text. For editable text use extract. To find an answer use find_source. To hide details use redact.",
   bleep: "Mute or bleep chosen words in a recording, keep its length, and save the edited WAV. Use it to censor words, not to shorten audio. To delete words and shorten it use edit_audio. To reduce background noise use clean_audio.",
-  clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into a clean CSV with a merge log. Use it for address book exports, not for expense data. For unmatched card charges use missing_receipts instead.",
+  clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into a clean CSV with a merge log. Use it for address books, not expense data. For unmatched card charges use missing_receipts instead.",
   feedback: "Group survey replies or customer feedback into themes, with counts and the original quotes behind each theme. Use it to report what customers said, not for a quick sort. For a quick topic sort without counts use cluster instead.",
   translate_subtitles: "Translate a Spanish SRT or WebVTT subtitle file into English and keep every cue's timing. Use it when subtitles exist, not to make them. To make new subtitles from speech use caption instead.",
   edit_audio: "Cut words or filler out of a recording by crossing them out in its transcript, or mute them, and save a WAV. To keep one quote use clip. To reduce noise use clean_audio.",
@@ -195,7 +196,7 @@ const WORKFLOW_MODES = {
 };
 const WORKFLOW_LIMITS = {
   find_source: "Matches may lack context.",
-  private_copy: "Names can be missed; the key is lost on starting over.",
+  private_copy: "Names can be missed; starting over loses the key.",
   clip_proof: "It needs English speech; check the original first.",
   speaker_turns: "It handles two speakers in short English clips; labels can switch.",
   product_photos: "Use one product per photo; check glass and clear items.",
@@ -208,7 +209,7 @@ const WORKFLOW_LIMITS = {
   find_screenshot: "Search reads English text, so colors and shapes alone will not match.",
   handwriting: "It needs clear English handwriting cropped to one horizontal line.",
   listening_queue: "Speech is English; short sections play sooner.",
-  find_sound: "Labels are predictions, so check each clip by ear.",
+  find_sound: "Labels are predictions; check each clip by ear.",
   blur_faces: "Inspect every photo, since a face can be missed.",
   bleep: "Word edges are estimated and can miss speech, so review the full audio.",
   missing_receipts: "The CSV needs Date, Merchant and Amount headers.",
@@ -251,7 +252,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "spreadsheet",
-    "Turn receipts or a photographed table into editable rows and save a CSV, with one total per receipt page. Use it for totals and tables, not for prose. For plain text use extract. For charges with no receipt use missing_receipts. To save a table as an image use charts. " + panelCall("images or PDFs") + " Receipt mode reads totals only."
+    "Turn receipts or a table photo into editable rows and save a CSV, with one total per receipt page. Use it for totals and tables, not prose. For plain text use extract. For charges with no receipt use missing_receipts. To save a table as an image use charts. " + panelCall("images or PDFs") + " Receipt mode reads totals only."
   ),
   drawerTool(
     "caption",
@@ -360,7 +361,7 @@ const CALLABLE_TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Open one ToolDrawer tool as an interactive panel in chat, chosen by tool_id, or all tools with home, and return its webUrl. Use it to browse or for a private script with tool_id voice, not for a task with its own call. For a script already in chat use read_aloud. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server. An unknown ID returns suggestions.",
+      "Open one ToolDrawer tool panel by tool_id, such as voice or transcribe, or the library of every tool with home, and return its webUrl. Use it to browse, or with voice when the user will paste a private script; not for a task with its own call. For a script already in chat use read_aloud. To search by task use find_tool. Nothing runs until the user acts in the panel. Text passed here reaches the ToolDrawer server; files chosen in the panel stay on the device. An unknown ID returns suggestions.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -455,20 +456,26 @@ function forEdition(text, served) {
 }
 // forEdition can leave a focused description with no sibling to contrast. Each
 // swap replaces one sentence of the full text, on the focused edition only, with
-// wording that points to a call it does serve.
+// wording that points to a call it does serve, or adds what the judge found missing.
 // A mode whose panel the focused edition lacks is dropped from its text the same way.
 const FOCUSED_SWAPS = {
-  transcribe_audio: [["Use it for meeting notes, not subtitles.", "Use it for meeting notes and interviews. For text in an image use extract. To find a quote in written documents use find_source."]],
+  transcribe_audio: [
+    ["Use it for meeting notes, not subtitles.", "Use it for meeting notes and interviews. For text in an image use extract. To search documents use find_source."],
+    ["It needs one recording at a time.", "It takes one recording at a time. If no panel shows, give the user the webUrl."],
+  ],
   extract: [
     ["Copy printed or handwritten text from", "Copy printed text from"],
     ["To search many files use find_source.", "To search many files for an answer use find_source."],
-    ["Pass mode handwriting for handwritten notes. Otherwise call with {}:", "Call with {}:"],
+    [". Pass mode handwriting for handwritten notes; otherwise call with {}.", ": call with {}."],
     ["Faint text or messy handwriting may be misread.", "Faint text may be misread."],
   ],
   find_source: [
     [", or the screenshot showing remembered words,", ","],
-    ["Pass mode screenshots to search screenshots. Otherwise call with {}:", "Call with {}:"],
+    [". Pass mode screenshots to search screenshots; otherwise call with {}.", ": call with {}."],
   ],
+  // With charts gone the judge read this call as only opening a panel; the
+  // fallback sentence settled it (docs/tool-grading.md).
+  spreadsheet: [["Receipt mode reads totals only.", "Receipt mode reads totals only. If no panel shows, give the user the webUrl."]],
 };
 function focusedText(name, text) {
   for (const [from, to] of FOCUSED_SWAPS[name] ?? []) {
@@ -496,7 +503,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = { ...t.inputSchema, properties };
     }
     if (t.name === "open_tool") {
-      entry.description = "Open one ToolDrawer job, such as transcribe or extract, as an interactive panel in chat by its tool_id, or the full list with home, and return its webUrl. Use it when the user asks to browse ToolDrawer. For a job with its own call, such as transcribe_audio, call that instead. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server.";
+      entry.description = "Open a ToolDrawer tool panel in chat by tool_id, such as transcribe or extract, or the full tool library with home, and return its webUrl. Use it when the user asks to browse ToolDrawer, not for a job with its own call, such as transcribe_audio. To search by task use find_tool. Pass text only for the tools its text argument lists; it reaches the ToolDrawer server. Nothing runs until the user acts in the panel, and files chosen there stay on the device. An unknown ID returns suggestions.";
       entry.inputSchema = { ...t.inputSchema, properties: {
         tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or the ID of a document or transcription tool." },
         text: { type: "string", description: "Optional text pasted in chat, for " + directoryIds.filter(id => TEXT_CAPABLE_TOOL_IDS.has(id)).join(", ") + ". Omit for private work." },
