@@ -47,7 +47,7 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
   await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
   // Every fixture set; the same list as DISCOVERY_SET_NAMES in scripts/check-fast.mjs.
   await step("discovery", () => {
-    for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"])
+    for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4"])
       run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
   });
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));

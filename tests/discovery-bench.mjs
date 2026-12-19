@@ -25,6 +25,8 @@ export const DISCOVERY_SETS = {
   // The second sealed round. Exact duplicates of training phrases dropped, so 5 to 10 per tool.
   "holdout-v3": { top1: 0.96, top3: 0.98, minPerTool: 5 },
   "adversarial-v2": { top1: 0.95, top3: 0.97, minPerTool: 5 },
+  // Plain requests written between rounds two and three, scored once, then trained on.
+  "dev-4": { top1: 0.95, top3: 0.97 },
 };
 
 const NEGATIVES = "unsupported.json";
