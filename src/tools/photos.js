@@ -583,10 +583,10 @@ export async function upscale(ctx, file) {
     throw err;
   }
 }
-// Image Upscaler's CPU budget. The compact model takes about 1.2 s per 10,000
-// pixels on one desktop WASM thread (docs/model-benchmarks.md), and a recent
-// iPhone is about 1.6 times slower, so 50,000 pixels (the sample is 43,776)
-// stays under about 10 s. Larger images on the CPU use the quick model.
+// Image Upscaler's CPU budget. The compact model takes about 0.5 s per 10,000
+// pixels on one desktop WASM thread (docs/model-benchmarks.md), and a mid-range
+// Android phone is about 3.5 times slower, so 50,000 pixels (the sample is
+// 43,776) stays under about 10 s. Larger images on the CPU use the quick model.
 export const UPSCALE_CPU_PIXELS = 50000;
 
 async function enlarge(ctx, file, step) {

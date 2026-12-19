@@ -139,7 +139,7 @@ export const guides = {
       "In Enhanced, lower Detail if edges look harsh. Save PNG to keep the enlarged copy.",
     ],
     question: "Will this recover missing details?",
-    answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
+    answer: "No. The model sharpens edges and clears blur and JPEG blocks, but it guesses detail the small photo no longer holds. It can change small lettering. Check the original for fine print.",
     related: ["cutout"],
   },
   cluster: {

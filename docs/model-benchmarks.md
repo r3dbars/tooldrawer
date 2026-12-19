@@ -268,6 +268,23 @@ Held-out set: four CC0 photos (street sign, two market stalls, flower), a render
 
 The compact model wins where people see it: text and edges come back crisp and JPEG blocks disappear, which pixel PSNR barely rewards. The weak-denoise sibling (same network, same speed) keeps more natural photo texture and is the better photo model; it is not shipped because no upstream ONNX export of it exists to pin, so it needs a ToolDrawer-hosted file. Swin2SR lightweight was trained on clean bicubic shrinking, which this clean set happens to match; on JPEG input it falls behind. int8 rings around text and logo edges (screenshot LPIPS nearly doubles) and is rejected. fp16 matched fp32 per image: at most 2 levels and 0.034 mean difference at 4x, LPIPS equal within 0.0001.
 
+### Image Upscaler speed (December 2026)
+
+Desktop Mac (Apple M5 Max, Chrome 159, load average 7 to 10 from other jobs), onnxruntime-web 1.23.2, the app's own `enhanceTiles`, model already in memory. Medians of three runs unless shown as a range.
+
+| Path | 256 × 171 sample (43,776 px) | 224 × 224 (50,176 px) | 1,024 × 585 (0.6 MP limit) |
+| --- | ---: | ---: | ---: |
+| WebGPU, fp16 (shipped on desktops) | 0.02–0.07 s | | 0.37–0.50 s |
+| WebGPU, fp32 | 0.21–0.55 s | | 4.5–4.8 s |
+| WASM, 1 thread, fp32 (shipped on the CPU) | 2.1–2.3 s | 2.3–2.8 s | quick model instead |
+| WASM, 4 threads (cross-origin isolated page only) | 0.72 s | | |
+| ESPCN, WASM, 1 thread (fallback and quick model) | 0.30 s | | 2.2 s |
+| int8 on WASM (rejected for quality) | 2.65 s | | |
+
+In the app, from the tap to the result with the model cached: the sample took 0.22 s warm and 0.86 s in a new page on WebGPU, and 0.82 s warm and 0.91 s in a new page on the CPU path; 0.6 MP took 0.85 s on WebGPU. Cold, from a fresh profile including downloads, the sample took 1.8 s on WebGPU (7.45 MB transferred) and 2.5 s on the CPU path (6.86 MB). These came from one loopback test server on a fast connection.
+
+The CPU budget is 50,000 pixels. One desktop WASM thread runs about 0.5 s per 10,000 pixels. A mid-range Android phone's single core is roughly 3.5 times slower than this Mac, and a recent iPhone about 1.6 times (Geekbench 6 single-core estimates, not measured here), so 50,000 pixels should take about 9 s and 4 s. Larger images on the CPU use ESPCN. Physical-phone timing is still open; see the [device QA](device-qa.md) steps.
+
 ## Gzip delivery benchmark
 
 Run these commands from the repository root with Node 24, Chrome and Playwright WebKit installed. Allow roughly 1 GB of public downloads and 2 GB of local disk space for a fresh run. An existing model cache in `dist/qa-models` or `QA_MODEL_DIR` reduces the download. The study never uploads models or changes app delivery.
