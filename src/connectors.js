@@ -69,16 +69,36 @@ export const INVITES = {
 };
 export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
 
+// Server names and the commands that add them. Every client's full setup is in
+// src/client-setup.js, kept out of the browser bundle.
+export const REMOTE_NAME = "tooldrawer";
+export const LOCAL_NAME = "tooldrawer-local";
+export const LOCAL_PACKAGE = "tooldrawer";
+export const LOCAL_STDIO = Object.freeze({ command: "npx", args: Object.freeze(["-y", LOCAL_PACKAGE, "mcp"]) });
+export const LOCAL_MCP_COMMAND = [LOCAL_STDIO.command, ...LOCAL_STDIO.args].join(" ");
+
+
+// Terminal commands that add ToolDrawer to each agent CLI.
+export const CLIENT_COMMANDS = Object.freeze({
+  "claude-code": {
+    remote: "claude mcp add --transport http --scope user " + REMOTE_NAME + " " + HOSTED_MCP_URL,
+    local: "claude mcp add --scope user " + LOCAL_NAME + " -- " + LOCAL_MCP_COMMAND,
+  },
+  codex: { remote: "codex mcp add " + REMOTE_NAME + " --url " + HOSTED_MCP_URL, local: "codex mcp add " + LOCAL_NAME + " -- " + LOCAL_MCP_COMMAND },
+  gemini: { remote: "gemini mcp add -s user --transport http " + REMOTE_NAME + " " + HOSTED_MCP_URL, local: "gemini mcp add -s user " + LOCAL_NAME + " " + LOCAL_MCP_COMMAND },
+  openclaw: { local: "openclaw mcp add " + LOCAL_NAME + " --command npx" + LOCAL_STDIO.args.map(arg => " --arg " + arg).join("") + " --connect-timeout 60" },
+});
+const cliRow = (id, name, side) => ({ id, name, cmd: CLIENT_COMMANDS[id][side] });
 export const CLI_COMMANDS = [
-  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + HOSTED_MCP_URL },
-  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer --url " + HOSTED_MCP_URL },
-  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user --transport http tooldrawer " + HOSTED_MCP_URL },
+  cliRow("claude-code", "Claude Code", "remote"),
+  cliRow("codex", "Codex CLI", "remote"),
+  cliRow("gemini", "Gemini CLI", "remote"),
 ];
 
 export const LOCAL_CLI_COMMANDS = [
-  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp" },
-  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
-  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp" },
+  cliRow("claude-code", "Claude Code", "local"),
+  cliRow("codex", "Codex CLI", "local"),
+  cliRow("gemini", "Gemini CLI", "local"),
   { id: "cli", name: "Direct CLI", cmd: "npx -y tooldrawer <tool> --json" },
 ];
 
@@ -96,7 +116,7 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
 // Coding agents run the published package on the person's computer, so files never leave it.
 export const AGENT_COMMANDS = [
   ...LOCAL_CLI_COMMANDS.filter(c => c.id !== "cli"),
-  { id: "stdio", name: "Other agents", cmd: "npx -y tooldrawer mcp" },
+  { id: "stdio", name: "Other agents", cmd: LOCAL_MCP_COMMAND },
 ];
 export const INSTALL_PATH = "/install";
 

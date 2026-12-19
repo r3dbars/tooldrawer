@@ -24,7 +24,7 @@ Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and W
 https://tooldrawer.app/mcp
 ```
 
-**Or run nine tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
+**Or run ten tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
 
 ```sh
 npx -y tooldrawer speak "Deployment finished." -o done.wav   # one command
@@ -109,11 +109,11 @@ https://tooldrawer.app/mcp
 
 - [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
 - [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
-- **Cursor / VS Code:** Use the install buttons in [Quick start](#quick-start), or add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
-- **LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **Claude Code** uses `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`.
 - **Codex CLI** uses `codex mcp add tooldrawer --url https://tooldrawer.app/mcp`.
 - **Gemini CLI** uses `gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp`.
+- **Cursor and VS Code:** use the install buttons in [Quick start](#quick-start).
+- **Claude Desktop, Windsurf, Goose, LM Studio, Cline and Zed:** the exact file, entry or one-click link for each, for the hosted and local servers where the client supports them, is in [install links](docs/listings/install-links.md#links-by-client). Every entry there is checked against the client's own docs, and the Claude Code, Codex and Cursor entries were run on a test machine.
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 

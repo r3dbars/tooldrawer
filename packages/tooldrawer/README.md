@@ -151,19 +151,37 @@ openclaw mcp probe
 }
 ```
 
-### VS Code (`.vscode/mcp.json`)
+### VS Code (`~/.copilot/mcp-config.json` or `.mcp.json`)
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "tooldrawer-local": {
       "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "tooldrawer", "mcp"],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+### Claude Desktop (`claude_desktop_config.json`)
+
+Open Settings → Developer → Edit Config, add this and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "tooldrawer-local": {
       "command": "npx",
       "args": ["-y", "tooldrawer", "mcp"]
     }
   }
 }
 ```
+
+Windsurf, Goose, LM Studio, Cline and Zed are listed on the [install page](https://tooldrawer.app/install) and in the [install links guide](https://github.com/r3dbars/tooldrawer/blob/main/docs/listings/install-links.md#links-by-client).
 
 ---
 

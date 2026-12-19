@@ -7,7 +7,7 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="light dark">
 <title>Install ToolDrawer for your terminal or agent</title>
-<meta name="description" content="Copy one command to add ToolDrawer's ten local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
+<meta name="description" content="Copy one command to add ToolDrawer's ten local tools to Claude Code, Claude Desktop, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
 <link rel="canonical" href="https://tooldrawer.app/install">
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -45,6 +45,7 @@
     <p class="note">Run <code>npx -y tooldrawer --version</code> once to finish the first download before connecting your app.</p>
     <div class="tabs" role="tablist" aria-label="Agent or editor" hidden>
       <button type="button" role="tab" id="tab-claude-code" aria-controls="claude-code">Claude Code</button>
+      <button type="button" role="tab" id="tab-claude-desktop" aria-controls="claude-desktop">Claude Desktop</button>
       <button type="button" role="tab" id="tab-codex" aria-controls="codex">Codex</button>
       <button type="button" role="tab" id="tab-gemini" aria-controls="gemini">Gemini CLI</button>
       <button type="button" role="tab" id="tab-vscode" aria-controls="vscode">VS Code</button>
@@ -62,6 +63,20 @@
       <p class="tested">Tested with Claude Code 2.1.352 on December 18, 2026.</p>
     </section>
 
+    <section class="panel" id="claude-desktop" data-client="Claude Desktop" aria-labelledby="h-claude-desktop">
+      <h3 id="h-claude-desktop">Claude Desktop</h3>
+      <p>In Claude Desktop, open Settings, then Developer, then Edit Config. Add this to <code>claude_desktop_config.json</code> and restart Claude. Merge it into <code>mcpServers</code> if the file already has servers.</p>
+      <div class="code"><pre id="cmd-claude-desktop"><code>{
+  "mcpServers": {
+    "tooldrawer-local": {
+      "command": "npx",
+      "args": ["-y", "tooldrawer", "mcp"]
+    }
+  }
+}</code></pre></div>
+      <p class="check">Start a new chat and open the tools menu. <code>tooldrawer-local</code> lists ten tools.</p>
+      <p class="tested">Follows Claude Desktop’s local server guide as of December 18, 2026.</p>
+    </section>
     <section class="panel" id="codex" data-client="Codex" aria-labelledby="h-codex">
       <h3 id="h-codex">Codex CLI</h3>
       <p>Run this in your terminal. The Codex IDE extension reads the same settings.</p>
@@ -107,7 +122,7 @@
   }
 }</code></pre></div>
       <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and ten tools.</p>
-      <p class="tested">Matches the setup published with tooldrawer 0.6.0.</p>
+      <p class="tested">Tested with Cursor’s agent CLI 2026.09.02 on December 18, 2026.</p>
     </section>
 
     <section class="panel" id="windsurf" data-client="Windsurf" aria-labelledby="h-windsurf">

@@ -1,0 +1,198 @@
+// Every MCP client setup people can copy comes from CLIENT_SETUP in
+// src/client-setup.js. This test checks the catalog itself, decodes every
+// one-click link back to its config, and checks every install command, JSON
+// config and link in the READMEs, llms-install.md, docs and the /install page
+// against the catalog.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+
+const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
+const VERSION = JSON.parse(read("packages/tooldrawer/package.json")).version;
+const REQUIRED = ["claude-code", "claude-desktop", "cursor", "vscode", "windsurf", "goose", "lmstudio", "cline", "zed", "codex", "chatgpt"];
+const DOCS = ["README.md", "packages/tooldrawer/README.md", "llms-install.md", "docs/agent-cli.md", "docs/listings/install-links.md", "public/install.html"];
+const STDIO = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
+const sides = (client) => ["remote", "local"].filter((side) => client[side]).map((side) => [side, client[side]]);
+const decodeHtml = (text) => text.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const fromBase64 = (value) => JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+
+// A server entry is right when it reaches the right place: the hosted URL, or `npx -y tooldrawer mcp`.
+function assertServer(name, entry, where) {
+  if (name === REMOTE_NAME) {
+    assert.equal(entry.url ?? entry.uri ?? entry.serverUrl, HOSTED_MCP_URL, `${where}: ${name} points at the hosted URL`);
+    assert.equal(entry.command, undefined, `${where}: ${name} is remote`);
+  } else {
+    assert.equal(name, LOCAL_NAME, `${where}: server is named ${REMOTE_NAME} or ${LOCAL_NAME}, not ${name}`);
+    assert.equal(entry.command, STDIO.command, `${where}: ${name} command`);
+    assert.deepEqual(entry.args, STDIO.args, `${where}: ${name} args`);
+  }
+}
+
+// Every server entry the catalog publishes for a name, for matching config blocks in docs.
+const catalogEntries = new Map([[REMOTE_NAME, []], [LOCAL_NAME, []]]);
+for (const client of CLIENT_SETUP) {
+  for (const [, entry] of sides(client)) {
+    for (const servers of Object.values(entry.config ?? {})) {
+      for (const [name, server] of Object.entries(servers)) catalogEntries.get(name).push(JSON.stringify(server));
+    }
+  }
+}
+const catalogCommands = new Set(CLIENT_SETUP.flatMap((client) => sides(client).map(([, entry]) => entry.command).filter(Boolean)));
+const catalogLinks = new Set(CLIENT_SETUP.flatMap((client) => sides(client).flatMap(([, entry]) => Object.values(entry.links ?? {}))));
+
+test("the catalog covers every client, cites official docs and says how each entry was checked", () => {
+  const ids = CLIENT_SETUP.map((client) => client.id);
+  assert.deepEqual([...new Set(ids)], ids, "client ids are unique");
+  for (const id of REQUIRED) assert.ok(ids.includes(id), `CLIENT_SETUP has ${id}`);
+  assert.match(CLIENTS_CHECKED, /^\d{4}-\d{2}-\d{2}$/);
+  for (const client of CLIENT_SETUP) {
+    if (REQUIRED.includes(client.id)) assert.ok(client.docs.length > 0, `${client.id} cites official docs`);
+    for (const url of client.docs) assert.match(url, /^https:\/\//, `${client.id} docs URL`);
+    assert.ok(client.remote || client.local, `${client.id} offers a server`);
+    if (!client.remote || !client.local) assert.ok(client.unsupported, `${client.id} says why a server is not offered`);
+    for (const [side, entry] of sides(client)) {
+      assert.ok(["run", "docs", "earlier"].includes(entry.verified), `${client.id}.${side}.verified`);
+      assert.ok(entry.command || entry.config || entry.steps || entry.links || entry.yaml, `${client.id}.${side} gives something to copy`);
+    }
+  }
+  // The three clients whose CLIs ran here stay marked as run.
+  for (const id of ["claude-code", "cursor", "codex"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
+  assert.equal(clientSetup("chatgpt").local, null, "ChatGPT has no local servers");
+});
+
+test("every config, command and file snippet reaches the right server", () => {
+  for (const client of CLIENT_SETUP) {
+    for (const [side, entry] of sides(client)) {
+      const where = `${client.id}.${side}`;
+      const name = side === "remote" ? REMOTE_NAME : LOCAL_NAME;
+      if (entry.config) {
+        const [key, ...others] = Object.keys(entry.config);
+        assert.equal(others.length, 0, `${where}: one top-level key`);
+        assert.ok(["mcpServers", "servers", "context_servers"].includes(key), `${where}: top-level key ${key}`);
+        assert.deepEqual(Object.keys(entry.config[key]), [name], `${where}: server name`);
+        assertServer(name, entry.config[key][name], where);
+        assert.doesNotThrow(() => JSON.parse(JSON.stringify(entry.config)));
+      }
+      if (entry.command) {
+        assert.match(entry.command, new RegExp(`\\s${name}(\\s|$)`), `${where}: command names ${name}`);
+        if (side === "remote") assert.ok(entry.command.endsWith(" " + HOSTED_MCP_URL), `${where}: command ends with the hosted URL`);
+        else if (client.id !== "openclaw") assert.ok(entry.command.endsWith(" " + LOCAL_MCP_COMMAND), `${where}: command runs ${LOCAL_MCP_COMMAND}`);
+      }
+      if (entry.toml) {
+        assert.ok(entry.toml.startsWith(`[mcp_servers.${name}]\n`), `${where}: toml table`);
+        assert.ok(side === "remote" ? entry.toml.includes(`url = "${HOSTED_MCP_URL}"`) : entry.toml.includes(`args = ["-y", "tooldrawer", "mcp"]`), `${where}: toml body`);
+      }
+      if (entry.yaml) {
+        assert.ok(entry.yaml.startsWith(`extensions:\n  ${name}:\n`), `${where}: yaml key`);
+        assert.ok(side === "remote" ? entry.yaml.includes(`uri: ${HOSTED_MCP_URL}`) : entry.yaml.includes("cmd: npx\n    args: [-y, tooldrawer, mcp]"), `${where}: yaml body`);
+      }
+      if (entry.steps) assert.ok(entry.steps.length > 20, `${where}: steps`);
+    }
+  }
+  // OpenClaw passes each argument with --arg.
+  assert.ok(clientSetup("openclaw").local.command.includes("--command npx --arg -y --arg tooldrawer --arg mcp"));
+});
+
+test("every one-click link decodes to the same server config", () => {
+  let checked = 0;
+  for (const client of CLIENT_SETUP) {
+    for (const [side, entry] of sides(client)) {
+      const name = side === "remote" ? REMOTE_NAME : LOCAL_NAME;
+      for (const [kind, link] of Object.entries(entry.links ?? {})) {
+        const where = `${client.id}.${side}.links.${kind}`;
+        const url = new URL(link);
+        let decoded;
+        if (/^(https:\/\/cursor\.com\/install-mcp|cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install|lmstudio:\/\/add_mcp)/.test(link)) {
+          assert.equal(url.searchParams.get("name"), name, `${where} name`);
+          decoded = fromBase64(url.searchParams.get("config"));
+          assert.equal(encodeURIComponent(url.searchParams.get("config")), link.split("config=")[1], `${where}: config is URL-encoded`);
+        } else if (link.startsWith("https://vscode.dev/redirect?url=")) {
+          const inner = url.searchParams.get("url");
+          assert.match(inner, kind === "insiders" ? /^vscode-insiders:mcp\/install\?/ : /^vscode:mcp\/install\?/, where);
+          decoded = JSON.parse(decodeURIComponent(inner.split("install?")[1]));
+          assert.equal(decoded.name, name, `${where} name`);
+          delete decoded.name;
+          const file = entry.config.mcpServers[name];
+          assert.deepEqual(decoded, Object.fromEntries(Object.entries(file).filter(([key]) => key !== "tools")), `${where} matches the config file entry`);
+        } else if (link.startsWith("goose://extension?")) {
+          assert.equal(url.searchParams.get("id"), name, `${where} id`);
+          assert.equal(url.searchParams.get("timeout"), "300", `${where} timeout`);
+          decoded = side === "remote"
+            ? { url: url.searchParams.get("url"), type: url.searchParams.get("type") }
+            : { command: url.searchParams.get("cmd"), args: url.searchParams.getAll("arg") };
+          if (side === "remote") assert.equal(decoded.type, "streamable_http", where);
+          for (const [, value] of link.slice("goose://extension?".length).split("&").map((pair) => pair.split("="))) {
+            assert.doesNotMatch(value, /[ :/@,]/, `${where}: every value is URL-encoded`);
+          }
+        } else {
+          assert.fail(`${where}: unknown link type ${link}`);
+        }
+        assertServer(name, decoded, where);
+        if (entry.config && !link.startsWith("https://vscode.dev")) {
+          assert.deepEqual(decoded, Object.values(entry.config)[0][name], `${where} matches the config file entry`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 10, `checked ${checked} links`);
+  // The builders round-trip arbitrary configs too.
+  const sample = { url: "https://example.com/mcp" };
+  assert.deepEqual(fromBase64(new URL(INSTALL_LINKS.cursor("x", sample)).searchParams.get("config")), sample);
+});
+
+test("README, package README, llms-install.md, docs and /install match the catalog", () => {
+  for (const file of DOCS) {
+    const raw = read(file);
+    const text = file.endsWith(".html") ? decodeHtml(raw) : raw;
+
+    // Install commands.
+    for (const [line] of text.matchAll(/(?:claude|codex|gemini|openclaw|cline) mcp add [^\n`<]+/g)) {
+      assert.ok(catalogCommands.has(line.trim()), `${file}: \`${line.trim()}\` is not a command in src/client-setup.js`);
+    }
+
+    // JSON config blocks: any block that names a ToolDrawer server must match a catalog entry.
+    const blocks = file.endsWith(".html")
+      ? [...raw.matchAll(/<pre id="[\w-]+"><code>([\s\S]*?)<\/code><\/pre>/g)].map((m) => decodeHtml(m[1]))
+      : [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]);
+    for (const block of blocks) {
+      if (!/"tooldrawer(-local)?"/.test(block) || !block.trim().startsWith("{")) continue;
+      const json = JSON.parse(block);
+      const [key] = Object.keys(json);
+      assert.ok(["mcpServers", "servers", "context_servers"].includes(key), `${file}: JSON block top-level key ${key}`);
+      for (const [name, entry] of Object.entries(json[key])) {
+        assert.ok(catalogEntries.get(name)?.includes(JSON.stringify(entry)), `${file}: ${name} entry ${JSON.stringify(entry)} is not in src/client-setup.js`);
+      }
+    }
+
+    // One-click links.
+    for (const [link] of text.matchAll(/(?:https:\/\/cursor\.com\/install-mcp|cursor:\/\/anysphere\.cursor-deeplink|https:\/\/vscode\.dev\/redirect|lmstudio:\/\/add_mcp|goose:\/\/extension)[^\s)`"'<]*/g)) {
+      assert.ok(catalogLinks.has(link), `${file}: link ${link.slice(0, 80)}… is not in src/client-setup.js`);
+    }
+
+    // Hosted URL and package name.
+    for (const [url] of text.matchAll(/https:\/\/tooldrawer\.app\/mcp\S*/g)) {
+      assert.match(url, /^https:\/\/tooldrawer\.app\/mcp(?:\/server-card|\/claude)?(?:[`.,)\s"]|$)/, `${file}: hosted URL ${url}`);
+    }
+    assert.doesNotMatch(text, /npx (?:-y )?(?!tooldrawer\b)@?[\w./-]*tooldrawer/, `${file}: npx runs the tooldrawer package`);
+
+    // No stale versions: a pinned install or a stated release must be the current one.
+    assert.doesNotMatch(text, /tooldrawer@\d/, `${file}: no pinned tooldrawer@version`);
+    for (const [, version] of text.matchAll(/(?:tooldrawer|ToolDrawer|public at|The) (\d+\.\d+\.\d+)(?! or later)\b/g)) {
+      assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
+    }
+    // Local tool count.
+    const words = { 10: "ten" };
+    for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
+      assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
+    }
+  }
+});
+
+test("the generated client section of install-links.md is up to date", () => {
+  execFileSync(process.execPath, [new URL("../scripts/render-install-links.mjs", import.meta.url).pathname, "--check"], { stdio: "pipe" });
+});

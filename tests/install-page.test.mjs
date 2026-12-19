@@ -46,7 +46,7 @@ const PUBLISHED_TOOLS = [
   { mcpName: "convert_image", cliName: "convert-image" },
   { mcpName: "image_info", cliName: "image-info" },
 ];
-const CLIENTS = ["claude-code", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
+const CLIENTS = ["claude-code", "claude-desktop", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
 const STDIO = { command: "npx", args: ["-y", "tooldrawer", "mcp"] };
 const COMMANDS = {
   "cmd-claude-code": "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp",
@@ -114,7 +114,7 @@ test("every asset is local and exists", () => {
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
-test("all eight clients have a tab and a panel, in order", () => {
+test("all nine clients have a tab and a panel, in order", () => {
   const tabs = [...html.matchAll(/role="tab" id="tab-([\w-]+)" aria-controls="([\w-]+)"/g)];
   assert.deepEqual(tabs.map((m) => m[1]), CLIENTS);
   assert.deepEqual(tabs.map((m) => m[2]), CLIENTS);
@@ -138,7 +138,7 @@ test("editor config files register the same stdio server", () => {
   const vscode = JSON.parse(pre("cmd-vscode"));
   assert.deepEqual(Object.keys(vscode), ["mcpServers"]);
   assert.deepEqual(vscode.mcpServers["tooldrawer-local"], { type: "stdio", ...STDIO, tools: ["*"] });
-  for (const id of ["cmd-cursor", "cmd-windsurf"]) {
+  for (const id of ["cmd-cursor", "cmd-windsurf", "cmd-claude-desktop"]) {
     const config = JSON.parse(pre(id));
     assert.deepEqual(config, { mcpServers: { "tooldrawer-local": STDIO } }, id);
   }
