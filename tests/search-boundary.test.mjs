@@ -196,9 +196,8 @@ test("a one-word or browse request still lists tools", () => {
 });
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
-  // holdout-v3 and adversarial-v2 hold known false unsupported answers (see
-  // docs/search-measurement.md); the discovery bench scores them.
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2"]) {
+  // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;
