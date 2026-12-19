@@ -126,7 +126,7 @@ describe("redact: split emails, exported pixels", () => {
 
   for (const [fontKey, font] of Object.entries(FONTS)) {
     for (const size of [20, 28, 34, 44]) {
-      it(`${fontKey} ${size} px: no part of any address survives, plain text stays`, async () => {
+      it(`${fontKey} ${size} px: no part of any address survives, plain text stays`, async (t) => {
         const input = path.join(tmp, `${fontKey}-${size}.png`);
         const output = path.join(tmp, `${fontKey}-${size}-redacted.png`);
         await sharp(cardSvg(font, size, { other: "#111", address: "#111" })).png().toFile(input);
@@ -162,6 +162,7 @@ describe("redact: split emails, exported pixels", () => {
         assert.equal(exposed, 0, `${exposed} of ${inked} address ink pixels left unmasked; boxes ${JSON.stringify(result.boxes)}`);
         assert.equal(plainMasked, 0, "the plain sentence has no mask");
         assert.ok(otherMasked / otherInk < 0.03, `other words masked: ${otherMasked} of ${otherInk} ink pixels`);
+        t.diagnostic(`address ink ${inked} px, exposed ${exposed}; other ink masked ${otherMasked} of ${otherInk}`);
 
         // OCR of the export finds no fragment, and still reads the plain words.
         const after = (await extractText({ inputPath: output })).text.toLowerCase();
