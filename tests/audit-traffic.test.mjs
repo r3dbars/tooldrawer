@@ -142,10 +142,11 @@ test("production is refused without the owner flag, and other hosts always", () 
 // ---- Slots ----
 
 test("a slot is a directory with an owner file, a taken slot is skipped, and release frees only our own", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "slots-"));
+  // scripts/loop/slots.mjs keeps slots in <loop home>/locks.
+  const home = mkdtempSync(join(tmpdir(), "slots-")), dir = join(home, "locks");
   const { mkdirSync } = await import("node:fs");
-  mkdirSync(join(dir, "slot-1"));
-  const s = await takeSlot("test", { root: dir, timeoutMs: 10, pollMs: 1 });
+  mkdirSync(join(dir, "slot-1"), { recursive: true });
+  const s = await takeSlot("test", { home, timeoutMs: 10, pollMs: 1 });
   assert.equal(s.slot, 2);
   assert.equal(JSON.parse(readFileSync(join(dir, "slot-2", "owner"), "utf8")).owner, "test");
   s.release();
@@ -156,12 +157,12 @@ test("a slot is a directory with an owner file, a taken slot is skipped, and rel
   s.release();
   assert.ok(existsSync(join(dir, "slot-2")));
   // A slot whose owner file was replaced is not freed by its first owner either.
-  const t = await takeSlot("test", { root: dir, timeoutMs: 10, pollMs: 1 });
+  const t = await takeSlot("test", { home, timeoutMs: 10, pollMs: 1 });
   assert.equal(t.slot, 3);
   writeFileSync(join(dir, "slot-3", "owner"), "reaped and retaken\n");
   t.release();
   assert.ok(existsSync(join(dir, "slot-3")));
-  await assert.rejects(() => takeSlot("test", { root: dir, timeoutMs: 5, pollMs: 1 }), /No heavy-job slot/);
+  await assert.rejects(() => takeSlot("test", { home, timeoutMs: 5, pollMs: 1 }), /No heavy-job slot/);
 });
 
 // ---- The planted fault can never ship ----

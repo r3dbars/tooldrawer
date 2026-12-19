@@ -22,6 +22,8 @@ import { pathToFileURL } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { loopHome } from "./history.mjs";
+import { acquireSlot } from "./slots.mjs";
 
 export const PRODUCTION = "https://tooldrawer.app";
 // Hard caps. A request above one is refused, never clamped, so a typo cannot multiply load.
@@ -349,34 +351,16 @@ export function startSink(port, file) {
     ready: once(server, "listening"), close: () => new Promise(r => server.close(r)) };
 }
 
-const SLOT_ROOT = join(os.homedir(), ".local", "share", "tooldrawer-loop", "locks");
-
-// A heavy-job slot (mkdir is the lock), compatible with slots other threads take by hand.
-export async function takeSlot(owner, { root = SLOT_ROOT, timeoutMs = 60 * 60000, pollMs = 15000, log = () => {} } = {}) {
-  mkdirSync(root, { recursive: true });
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    for (const n of [1, 2, 3]) {
-      const dir = join(root, "slot-" + n);
-      try {
-        mkdirSync(dir);
-        const mine = JSON.stringify({ owner, pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n";
-        writeFileSync(join(dir, "owner"), mine);
-        let released = false;
-        // Once only, and only while the owner file is still ours: never free a slot another job took since.
-        const release = () => {
-          if (released) return;
-          released = true;
-          let current = null;
-          try { current = readFileSync(join(dir, "owner"), "utf8"); } catch { /* already gone */ }
-          if (current === mine) rmSync(dir, { recursive: true, force: true });
-        };
-        return { slot: n, release };
-      } catch (e) { if (e.code !== "EEXIST") throw e; }
-    }
-    if (Date.now() > deadline) throw Error("No heavy-job slot free");
-    log("All heavy-job slots are taken; waiting.");
-    await delay(pollMs);
+// A heavy-job slot from scripts/loop/slots.mjs, the shared protocol: a slot another thread took by
+// hand with mkdir counts as taken, and release frees the slot only while its owner file is still ours
+// (an exit hook after a reap never frees another job's slot). Slots live in <home>/locks, the loop
+// home being $TOOLDRAWER_LOOP_HOME or ~/.local/share/tooldrawer-loop.
+export async function takeSlot(owner, { home = loopHome(), timeoutMs = 60 * 60000, pollMs = 15000, log = () => {} } = {}) {
+  try {
+    return await acquireSlot({ owner, home, timeoutMs, pollMs, onWait: () => log("All heavy-job slots are taken; waiting.") });
+  } catch (e) {
+    if (e.code === "SLOT_TIMEOUT") throw Error("No heavy-job slot free");
+    throw e;
   }
 }
 
