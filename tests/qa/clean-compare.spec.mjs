@@ -13,17 +13,20 @@ import { wavFile } from "./helpers/audio.mjs";
 const RATE = 48000;
 const FRAME = 480;
 
-async function standInModel(page) {
+// voice: an optional expression of the call number that gives the voice
+// probability RNNoise returns for that input frame. Without it, none.
+async function standInModel(page, voice = "() => undefined") {
   await standInRnnoise(page, `export const Rnnoise = { load: async () => ({
       frameSize: ${FRAME},
       createDenoiseState() {
-        let held = new Float32Array(${FRAME}), delayed = held;
+        let held = new Float32Array(${FRAME}), delayed = held, call = 0;
         return {
           processFrame(frame) {
             const next = frame.map(v => v * 0.5);
             frame.set(delayed);
             delayed = held;
             held = next;
+            return (${voice})(call++);
           },
           destroy() {},
         };
@@ -280,6 +283,43 @@ test("@clean-audio a silent result warns before export and the warning clears on
   await get("Start over").click();
   await expect(warning).toBeHidden();
   await expect(get("Choose file")).toBeFocused();
+});
+
+test("@clean-audio under a voice the cleaned WAV keeps a tenth of the original, and pauses stay as cleaned", async ({ page }) => {
+  // RNNoise hears a voice in the first second of input frames only.
+  await standInModel(page, `call => call < ${RATE / FRAME} ? 0.9 : 0.1`);
+  await page.goto("/clean-audio");
+  const { studio, get } = studioOf(page);
+  const { samples, buffer } = recording(3, 21);
+  await studio.locator("input[type=file]").setInputFiles({ name: "voice.wav", mimeType: "audio/wav", buffer });
+  const cleaned = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  // The model's two-frame delay is undone, so input frame 2 is output frame 0: the voice
+  // covers output frames 0 to 97. Its first frame glides in from silence.
+  const voiced = i => i >= FRAME && i < (RATE / FRAME - 2) * FRAME;
+  const fadedOut = i => i >= 2 * RATE;
+  expect(worst(cleaned, Array.from(samples, s => exported(s, 0.6)), voiced), "half the input plus a tenth").toBeLessThanOrEqual(1);
+  expect(worst(cleaned, Array.from(samples, s => exported(s, 0.5)), fadedOut), "half the input only").toBeLessThanOrEqual(1);
+  // Every sample: each frame glides from the last frame's level to its own, and after the
+  // voice the level falls by a tenth per frame. A frame early or late fails here.
+  const level = k => k < 0 ? 0 : k < RATE / FRAME - 2 ? 1 : 0.9 ** (k - (RATE / FRAME - 3));
+  const gain = i => {
+    const k = Math.floor(i / FRAME), from = level(k - 1);
+    return 0.5 + 0.1 * (from + ((level(k) - from) * (i - k * FRAME + 1)) / FRAME);
+  };
+  expect(worst(cleaned, Array.from(samples, (s, i) => exported(s, gain(i)))), "every sample").toBeLessThanOrEqual(1);
+});
+
+test("@clean-audio @keyboard a sample started from the keyboard lands on Play, not the page", async ({ page }) => {
+  await standInModel(page);
+  await page.goto("/clean-audio");
+  const { studio, get } = studioOf(page);
+  await get("Try a sample").focus();
+  await page.keyboard.press("Enter");
+  await expect(get("Original")).toBeVisible();
+  // The sample key disappears with the intake, so the shell moves focus to the result's Play.
+  await expect(studio.getByRole("button", { name: "Play" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(get("Save clean WAV")).toBeFocused();
 });
 
 test("@clean-audio rapid comparisons change the audible mix without interrupting the clock", async ({ page }) => {

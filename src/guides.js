@@ -350,7 +350,7 @@ export const guides = {
   "clean-audio": {
     input: "One audio or video file",
     output: "48 kHz mono WAV",
-    limit: "Designed for speech. The export combines stereo channels.",
+    limit: "Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
     linkText: "Clean up audio",
     title: "Audio Enhancer | Remove Background Noise from Voice Recordings",
     description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
