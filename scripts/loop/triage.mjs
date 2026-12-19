@@ -28,6 +28,8 @@ import { CAPTURE_ROOT, capturePath } from "./audit-cohort.mjs";
 export { readLedger, ledgerPath, recordFixRun, recordScoreTarget, FIX_VERDICTS, STATUSES, LEDGER_VERSION } from "./ledger.mjs";
 export const EXIT = { clean: 0, new_findings: 1, broken: 2 };
 const SEV_RANK = { high: 3, medium: 2, low: 1 };
+// Directions that mean the problem is still there (improved and gone do not).
+export const STILL_SEEN = ["new", "persistent"];
 const DAY = 86400000;
 // telemetry:pull exits 2 when a credential is not set or refused.
 const NO_CREDENTIAL = 2;
@@ -460,7 +462,11 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     planNote = "Repro mapping step unavailable (scripts/loop/repro.mjs, item 16); the plan above is the finding's own repro hint.";
   } else if (findings.length) {
     const rr = steps.repro(findingsFile);
-    if (rr.status !== 0) { step("repro", "failed", tail(rr.stderr)); return broken("repro.mjs failed."); }
+    if (rr.status !== 0) {
+      step("repro", "failed", tail(rr.stderr));
+      // A fresh checkout cannot list the QA flows until the UI is built.
+      return broken("repro.mjs failed." + (/build:ui/.test(rr.stderr) ? " Run npm run build:ui, then rerun loop:triage." : ""));
+    }
     try { plans = plansById(JSON.parse(rr.stdout)); } catch { step("repro", "failed", "output is not JSON"); return broken("repro.mjs printed no JSON."); }
     step("repro", "ok", plans.size + " plans");
   } else step("repro", "ok", "nothing to reproduce");
@@ -529,16 +535,23 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   }
 
   const pending = [];
-  // Absence proves a fix only when the finding's source ran this time.
+  // Absence proves a fix only when the finding's source ran this time. A finding still reported as
+  // new or persistent is not absent: Sentry and Cloudflare report an issue that keeps firing at the
+  // same rate as new, never regressed, so it must not verify the fix.
   const ran = new Set([...(posthog ? ["posthog"] : []),
     ...EDGE_SOURCES.filter(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")).map(e => e.source)]);
+  const stillSeen = new Map(findings.filter(f => STILL_SEEN.includes(f.direction)).map(f => [f.id, f]));
   for (const prev of known.values()) {
     if (!shipping(prev) || seen.has(prev.id)) continue;
-    const rel = releases.get(prev.id), checked = ran.has(originOf(prev.source));
+    const rel = releases.get(prev.id), checked = ran.has(originOf(prev.source)), still = stillSeen.get(prev.id);
     if (!checked) {
       // The release is a Git fact; only the verdict needs the finding's source to have run.
       pending.push({ ...prev, unchecked: true });
       if (rel && !prev.release) update(prev.id, null, relPatch(prev.id), released(prev, prev.id));
+    } else if (still) {
+      // Still reported: the release can still be recorded, but the fix does not verify.
+      pending.push({ ...prev, release: rel?.tag ?? prev.release, still: still.direction, live: !!rel?.live });
+      update(prev.id, null, { ...relPatch(prev.id), last_seen: stamp }, released(prev, prev.id));
     } else if (rel?.live) {
       update(prev.id, null, { ...relPatch(prev.id), verified: stamp }, [...released(prev, prev.id), ["verified_in_field", windowRef]]);
     } else {
@@ -570,7 +583,10 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage --${audit ? " --cohort audit" : ""} --mark ${b.id} fixed --commit <sha>`);
-  for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
+  for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.`
+    : p.still && p.live ? `${p.id} is still reported (${p.still}) in a window after ${p.release}, so it is not verified. Check that the fix covers this cohort.`
+    : p.still ? `${p.id} is still reported (${p.still}). Waiting for ${p.release ? "a full field window after " + p.release : "a release that contains " + (p.fix_commit ?? p.merge_commit)} before it can verify.`
+    : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
     : `Waiting for a release that contains ${p.fix_commit ?? p.merge_commit} (${p.id}). Releases need the owner's OK.`);
   const below = regressed.filter(f => SEV_RANK[f.severity] < SEV_RANK[minSeverity]).length;

@@ -223,7 +223,7 @@ Each source runs when its credential exists. When `telemetry:pull` exits 2 for a
 4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
 5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting, status and history, so a finding is briefed once (see [Ledger](#ledger)). The judged window goes to `field-window.json` beside it.
 
-If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
+If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. Repro lists the QA flows, which needs `npm run build:ui` in a fresh checkout; without it the run stops and says so. When find is missing, nothing can be judged and the run stops.
 
 | Exit | Meaning |
 | --- | --- |
@@ -252,6 +252,15 @@ Every field finding and every hill-climb score target has one ledger entry. It m
 Allowed moves are `TRANSITIONS` in `scripts/loop/ledger.mjs`; any other move is refused, and so is a move without a `ref`. A field finding ends `verified_in_field`, a target ends `verified`. If a fixed or verified finding regresses again in a window that ran the fix, triage reopens it (`brief_written` or `open`, with note `regressed again after <tag>`) and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
 
 Ledgers written before these statuses still read: `open`, `brief_written`, `verified_in_field` and `wont_fix` keep their meaning, and `fixed_pending_release` becomes `merged` (its `fix_commit` becomes `merge_commit`). Migrated entries get one `history` item with `ref` `legacy` or `legacy:<old status>`.
+| Status | Set by | Meaning |
+| --- | --- | --- |
+| `open` | runner | Regressed, below the severity bar |
+| `brief_written` | runner | Briefed. Not briefed again unless severity rises |
+| `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
+| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort is no longer reported as regressed, new or persistent |
+| `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
+
+If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code. A fixed finding still reported as `new` or `persistent` is not verified either: Sentry and Cloudflare report an issue that keeps firing at the same rate as `new`, never `regressed`. The runner keeps it waiting and says it is still reported.
 
 ### Run it by hand
 
