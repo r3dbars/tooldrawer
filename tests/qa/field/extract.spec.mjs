@@ -20,6 +20,7 @@ test("@extract OCR edits survive denied clipboard access and replace the sample 
     navigator.clipboard.writeText = async () => {
       throw new DOMException("Clipboard denied", "NotAllowedError");
     };
+    document.execCommand = () => false;
   });
   await button("Copy").click();
   await expect(button("Select & copy")).toBeVisible();
