@@ -12,6 +12,7 @@
 | `dev-2`, `dev-3` | Half agent-style, half plain requests, plus unsupported ones. Each was scored once before tuning on it. | Training |
 | `holdout-v2`, `adversarial` | First sealed round, written December 2026. Scored once at `780f541b`. | Training since then |
 | `holdout-v3`, `adversarial-v2` | Second sealed round. Scored once at `358da25c`. | Training since then |
+| `dev-4`, `dev-5`, `dev-6` | Written between rounds two and three by `claude -p` and `codex exec`: plain (`dev-4`, `dev-5`) and agent-style (`dev-6`), plus unsupported requests. Each was scored once before tuning on it. | Training |
 
 Plain sets (`holdout*`) are requests from people, of varying length. Agent-style sets (`adversarial*`) are written the way agents call `find_tool`: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Their unsupported requests are near-miss file jobs (PDF to Word, compressing, voice cloning) and jobs outside the drawer (flights, code, math).
 
@@ -39,6 +40,16 @@ Each row is the first score of a set taken after the last change to the search, 
 The goal of 95% top-1 on agent-style requests is met on both sealed rounds. The goal of 98% top-1 on held-out plain requests is not: the best sealed score is 96.6%. Training sets now score 98% to 100% because the word model has seen them, so they only catch regressions.
 
 Two fresh training sets were also scored once before tuning on them: `dev-2` at 89.8% and `dev-3` at 88.9% with the hand-written vocabulary alone. The word model raised `dev-3` to 95.4% in a leave-one-set-out check. Tuning the vocabulary on one set raised the next fresh set's score very little, so the word model, not more rules, carried the gain.
+
+Three more fresh sets were scored once between rounds two and three, each at the commit before the changes it informed (top-1 on tool requests; unsupported separately):
+
+| Set | Scored at | Tools top-1 | Tools top-3 | Unsupported | At `origin/dev` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `dev-4` (plain) | `c8a45aa8` | 95.2% (419/440) | 96.6% | 31/37 | 94.8% |
+| `dev-5` (plain) | `5ec9f807` | 97.3% (428/440) | 97.7% | 34/39 | 95.2% |
+| `dev-6` (agent) | `5ec9f807` | 96.8% (426/440) | 98.0% | 53/60 | 94.1% |
+
+A leave-one-set-out check (the word model built without the set it scores) gave 98.9% before `dev-4`, while `dev-4` itself scored 95.2% fresh. The older sets share writers and phrasing, so leave-one-set-out flatters; only a fresh set from new writers is an honest number.
 
 Known misses on the second sealed round include requests that mention a side job the drawer lacks ("summarize the expected vs actual result", "for a collage"), which a narrow unsupported rule answers instead of the tool; one-object requests that go to Background Remover instead of Grab Anything; and unsupported requests close to a real tool ("trim the first 10 seconds off intro.mp4", "make an infographic chart").
 

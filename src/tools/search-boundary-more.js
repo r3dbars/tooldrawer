@@ -63,7 +63,9 @@ export const moreBoundaryRules = [
     test: (q) =>
       /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
       /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
-      /\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) && !/\b(?:dumpling|selfie|face)\b/.test(q),
+      (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
+        /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
+      !/\b(?:dumpling|selfie|face|expressions?|sticker)\b/.test(q),
   },
   {
     id: "make-audio",
@@ -104,6 +106,15 @@ export const moreBoundaryRules = [
       /\b(?:forward|back|backward|later|earlier|by \d|seconds?|ms|milliseconds?)\b/.test(q),
   },
   {
+    id: "spreadsheet-edit",
+    message: "ToolDrawer can't edit spreadsheets, merge workbooks or write formulas.",
+    instead: [],
+    test: (q) =>
+      (/\b(?:excel|sheets?) formulas?|formulas? (?:in|for) (?:excel|sheets|a spreadsheet)|vlookup|xlookup|pivot tables?|macros?\b/.test(q) ||
+        /\b(?:merge|join|combine|append|split) (?:\w+ ){0,3}(?:excel|workbooks?|spreadsheets?|sheets|xlsx|tabs)\b/.test(q)) &&
+      !/\b(?:receipts?|scan\w*|photo\w*|pictures?|images?|pdfs?|printed|contacts?|duplicates?|dupes|address book)\b/.test(q),
+  },
+  {
     id: "metadata",
     message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
     instead: [],
@@ -115,7 +126,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       boundaryVideo.test(q) &&
-      /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,5}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
+      /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,9}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
       /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
       !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|sentences?|fillers?|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
   },
@@ -153,7 +164,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't answer general questions, explain topics or do math.",
     instead: [],
     test: (q) =>
-      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how does|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:trip|weekend|day|itinerary|meal|vacation|party)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
+      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q),
   },
   {

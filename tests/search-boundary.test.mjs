@@ -96,7 +96,19 @@ const unsupportedFindTool = {
   "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
   "convert this floor plan scan into a dwg": ["file-format", []],
   "convert ./notes/a.m4a to mp3": ["media-format", []],
+  "trim my video so it only keeps the first 30 seconds": ["video-trim", []],
+  "make animated gif from video clip": ["media-edit", []],
+  "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
+  "write an excel formula that adds up column b": ["spreadsheet-edit", []],
+  "plan a three day trip to lisbon": ["question", []],
 };
+
+test("every can't-do agent trial prompt gets an unsupported answer", () => {
+  const tasks = JSON.parse(fs.readFileSync(new URL("./agent-trials/tasks-cannot.json", import.meta.url), "utf8"));
+  for (const { id, prompt } of Array.isArray(tasks) ? tasks : tasks.tasks) {
+    assert.deepEqual(mcp(prompt), [], `${id}: ${prompt}`);
+  }
+});
 
 // A side job no tool does ("and summarize", "for a collage") does not hide the main job.
 const sideJobs = {
