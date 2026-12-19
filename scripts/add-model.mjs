@@ -4,6 +4,8 @@
 //
 //   node scripts/add-model.mjs <repo> --revision <40-hex commit> --files <path,path,...>
 //        [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
+//   node scripts/add-model.mjs --npm <package@exact version> --files <path,...> --key <manifest key>
+//        (a runtime module the app loads from jsDelivr, mirrored the same way)
 //   node scripts/add-model.mjs --check
 //
 // --manifest <file> and --out <dir> point at other files (tests use them). A
@@ -29,6 +31,9 @@ const GZIP_OPTIONS = { level: 9 }; // as in scripts/pack-voice.mjs
 const WRANGLER_LIMIT = 300 * 1024 * 1024; // larger objects need a multipart upload
 const HEX64 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/;
+// An exact npm version (published versions never change), never a tag or range.
+const NPM_PIN = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+(-[\w.]+)?$/;
+const JSDELIVR = "https://cdn.jsdelivr.net/npm/";
 const BASE64_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
@@ -100,11 +105,11 @@ export function formatManifest(manifest) {
 }
 
 // Add or update one model. Existing keys and files keep their positions.
-export function mergeEntry(manifest, key, { revision, repo, files }, { update = false } = {}) {
+export function mergeEntry(manifest, key, { revision, repo, npm, files }, { update = false } = {}) {
   const old = manifest[key];
   if (old && !update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
   const merged = {};
-  if (old && old.revision === revision) Object.assign(merged, old.files);
+  if (old && (npm ? old.npm === npm : old.revision === revision)) Object.assign(merged, old.files);
   else if (old) {
     const left = Object.keys(old.files).filter(name => !(name in files));
     if (left.length) {
@@ -121,7 +126,7 @@ export function mergeEntry(manifest, key, { revision, repo, files }, { update = 
     }
     merged[name] = entry;
   }
-  const value = { revision, ...(repo === "onnx-community/" + key ? {} : { repo }), files: merged };
+  const value = npm ? { npm, files: merged } : { revision, ...(repo === "onnx-community/" + key ? {} : { repo }), files: merged };
   return old ? Object.fromEntries(Object.entries(manifest).map(([k, v]) => [k, k === key ? value : v])) : { ...manifest, [key]: value };
 }
 
@@ -145,10 +150,11 @@ export function checkManifest(manifest, { text, cliCopy } = {}) {
   };
   for (const [key, model] of Object.entries(manifest)) {
     if (!model || typeof model.files !== "object") { fail(key, "missing files"); continue; }
-    const known = ["revision", "repo", "base", "files"];
+    const known = ["revision", "repo", "base", "npm", "files"];
     for (const k of Object.keys(model)) if (!known.includes(k)) fail(key, `unknown field "${k}"`);
     if ("revision" in model && !COMMIT.test(model.revision)) fail(key, "revision must be a 40-character commit hash");
-    if (!("revision" in model) && !("base" in model)) fail(key, "needs a pinned revision");
+    if ("npm" in model && !NPM_PIN.test(model.npm)) fail(key, "npm must be package@exact.version");
+    if (["revision", "base", "npm"].filter(k => k in model).length !== 1) fail(key, "needs exactly one pin: revision, base or npm");
     if ("repo" in model && !/^[\w.-]+\/[\w.-]+$/.test(model.repo)) fail(key, "repo must look like owner/name");
     if (Object.keys(model.files).length === 0) fail(key, "has no files");
     for (const [name, file] of Object.entries(model.files)) {
@@ -173,7 +179,7 @@ export function checkManifest(manifest, { text, cliCopy } = {}) {
 
 function parseArgs(argv) {
   const opts = { files: [] };
-  const flags = { "--revision": "revision", "--files": "files", "--from": "from", "--key": "key", "--manifest": "manifest", "--out": "out" };
+  const flags = { "--revision": "revision", "--npm": "npm", "--files": "files", "--from": "from", "--key": "key", "--manifest": "manifest", "--out": "out" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--update") opts.update = true;
@@ -194,6 +200,8 @@ function parseArgs(argv) {
 const USAGE = `Usage:
   node scripts/add-model.mjs <owner/repo> --revision <40-hex commit> --files <path,path,...>
        [--from <local dir>] [--key <manifest key>] [--update] [--dry-run]
+  node scripts/add-model.mjs --npm <package@exact version> --files <path,...> --key <manifest key>
+       [--from <local dir>] [--update] [--dry-run]
   node scripts/add-model.mjs --check`;
 
 async function fetchFile(url, dest) {
@@ -227,10 +235,16 @@ async function runCheck(opts, log) {
 }
 
 async function runAdd(opts, log) {
-  if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.\n" + USAGE);
-  if (!opts.revision) throw new UsageError("--revision is required.\n" + USAGE);
-  if (!COMMIT.test(opts.revision)) {
-    throw new UsageError(`--revision must be a 40-character commit hash, not "${opts.revision}". Branch and tag names move; find the commit on the repo's "Files" page.`);
+  if (opts.npm) {
+    if (opts.repo || opts.revision) throw new UsageError("--npm replaces the repo and --revision.\n" + USAGE);
+    if (!NPM_PIN.test(opts.npm)) throw new UsageError(`--npm must name an exact version, like pkg@1.2.3, not "${opts.npm}". Tags and ranges move.`);
+    if (!opts.key) throw new UsageError("--npm needs --key <manifest key>.\n" + USAGE);
+  } else {
+    if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.\n" + USAGE);
+    if (!opts.revision) throw new UsageError("--revision is required.\n" + USAGE);
+    if (!COMMIT.test(opts.revision)) {
+      throw new UsageError(`--revision must be a 40-character commit hash, not "${opts.revision}". Branch and tag names move; find the commit on the repo's "Files" page.`);
+    }
   }
   if (!opts.files.length) throw new UsageError("--files is required.\n" + USAGE);
   for (const name of opts.files) {
@@ -252,7 +266,7 @@ async function runAdd(opts, log) {
       if (!existsSync(local)) throw new UsageError(`Missing local file ${local}`);
     } else {
       local = path.join(out, "files", name);
-      const url = `https://huggingface.co/${opts.repo}/resolve/${opts.revision}/${name}`;
+      const url = opts.npm ? JSDELIVR + opts.npm + "/" + name : `https://huggingface.co/${opts.repo}/resolve/${opts.revision}/${name}`;
       log.log(`Downloading ${url}`);
       await fetchFile(url, local);
     }
@@ -260,11 +274,13 @@ async function runAdd(opts, log) {
     const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved})` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
     log.log(`  ${name}: ${entry.bytes} bytes, ${entry.parts.length} part${entry.parts.length > 1 ? "s" : ""}, ${note}`);
     files[name] = entry;
-    uploads.push({ key: `v1/${entry.sha256}.bin`, file: local, bytes: entry.bytes });
-    if (entry.gzip) uploads.push({ key: `v1/${entry.sha256}.bin.gz`, file: gzipFile ?? "(not written in --dry-run)", bytes: entry.gzip, gzip: true });
+    const type = contentType(name);
+    uploads.push({ key: `v1/${entry.sha256}.bin`, file: local, bytes: entry.bytes, type });
+    if (entry.gzip) uploads.push({ key: `v1/${entry.sha256}.bin.gz`, file: gzipFile ?? "(not written in --dry-run)", bytes: entry.gzip, gzip: true, type });
   }
 
-  const next = mergeEntry(manifest, key, { revision: opts.revision, repo: opts.repo, files }, { update: opts.update });
+  const pin = opts.npm ? { npm: opts.npm, files } : { revision: opts.revision, repo: opts.repo, files };
+  const next = mergeEntry(manifest, key, pin, { update: opts.update });
   const problems = checkManifest(next);
   if (problems.length) throw new Error("The new entry fails the manifest check:\n  - " + problems.join("\n  - "));
   log.log("\n" + JSON.stringify({ [key]: next[key] }, null, 2));
@@ -292,13 +308,18 @@ async function runAdd(opts, log) {
   return 0;
 }
 
+// A JavaScript module keeps a script type on the mirror, so a page whose
+// policy refuses blob: modules can import the verified mirror URL directly.
+export const contentType = name => /\.m?js$/.test(name) ? "text/javascript" : "application/octet-stream";
+
 function printNextSteps(key, uploads, log) {
   const lines = ["", "Next steps", "", "1. Upload these content-addressed objects to the tooldrawer-models bucket. NEEDS JUSTIN'S OK - NOT RUN.", "   Upload before the manifest change reaches any user. Never overwrite an existing key.", ""];
   for (const u of uploads) {
     const cache = u.gzip ? IMMUTABLE + ", no-transform" : IMMUTABLE;
-    lines.push(`   ${u.key}`, `     file: ${u.file}`, `     bytes: ${u.bytes}`, `     Content-Type: application/octet-stream${u.gzip ? ", Content-Encoding: gzip" : ""}`, `     Cache-Control: ${cache}`);
+    const type = u.type ?? "application/octet-stream";
+    lines.push(`   ${u.key}`, `     file: ${u.file}`, `     bytes: ${u.bytes}`, `     Content-Type: ${type}${u.gzip ? ", Content-Encoding: gzip" : ""}`, `     Cache-Control: ${cache}`);
     if (u.bytes > WRANGLER_LIMIT) lines.push("     Over the Wrangler CLI limit: use a multipart upload with the same headers.");
-    else lines.push(`     npx wrangler r2 object put tooldrawer-models/${u.key} --remote --file "${u.file}" --content-type application/octet-stream${u.gzip ? " --content-encoding gzip" : ""} --cache-control "${cache}"`);
+    else lines.push(`     npx wrangler r2 object put tooldrawer-models/${u.key} --remote --file "${u.file}" --content-type ${type}${u.gzip ? " --content-encoding gzip" : ""} --cache-control "${cache}"`);
     lines.push("");
   }
   const family = key.toLowerCase();

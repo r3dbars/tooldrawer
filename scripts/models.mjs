@@ -48,6 +48,8 @@ async function verify() {
       assert.match(response.headers.get("cache-control") || "", /no-transform/);
     }
     assert.equal(response.headers.get("access-control-allow-origin"), "*", "Missing CORS " + name);
+    // A runtime module keeps a script type, so a page that refuses blob: modules can import it.
+    if (/\.m?js$/.test(name)) assert.match(response.headers.get("content-type") || "", /javascript/, "Missing script type " + key);
     assert.match(response.headers.get("cache-control") || "", /immutable/);
     if (quick) continue;
     const destination = "dist/qa-models/" + sha256 + ".bin";

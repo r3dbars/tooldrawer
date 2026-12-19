@@ -17,7 +17,7 @@ export function inventory() {
             ? "Kokoro Q8"
             : "Kokoro voices and config"
         : { "trocr-small-handwritten": "handwriting", "opus-mt-es-en": "translate-subtitles",
-            "pyannote-segmentation-3.0": "speaker-turns" }[id] ?? id;
+            "pyannote-segmentation-3.0": "speaker-turns", rnnoise: "RNNoise bundle" }[id] ?? id;
       const path = file.sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
       add(group, "https://models.tooldrawer.app/v1/" + path, file.sha256, name);
     }
@@ -79,7 +79,6 @@ export function inventory() {
         .match(/https:\/\/[^"]+?\.(?:tflite|task)"/)[0]
         .slice(0, -1),
     );
-  add("RNNoise bundle", source("sound").match(/https:\/\/[^"]+\/rnnoise\.js/)[0]);
   const runtime = source("kokoro-js/runtime");
   const path = runtime.match(/const LEXICON_PATH = "([^"]+)"/)[1];
   const digest = runtime.match(/integrity: "sha256-([^"]+)"/)[1];

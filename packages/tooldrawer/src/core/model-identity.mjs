@@ -37,6 +37,8 @@ const entryFor = (key) => manifest[key] ?? originModels[key];
 
 export function revLabel(key) {
   const entry = entryFor(key);
+  // A runtime module pinned by npm version (RNNoise) is named by its package, not here.
+  if (entry?.npm) return undefined;
   const hex = /^[0-9a-f]{7,}$/i.test(entry?.revision ?? "") ? entry.revision
     : Object.values(entry?.files ?? {}).map((f) => f?.sha256).find((h) => /^[0-9a-f]{64}$/i.test(h ?? ""));
   if (!hex) return undefined;

@@ -21,12 +21,15 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
   // Responses holding decoded compact bytes. Their header follows the bytes
   // into Cache Storage, so later readers can tell them from the original file.
   const decodedBodies = new WeakSet();
-  for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
+  for (const [model, { files: entries, revision, repo, base, npm }] of Object.entries(lock)) {
     if (base) continue; // Tesseract manages its own language files.
-    const root = "https://huggingface.co/" + (repo || "onnx-community/" + model) + "/resolve/";
+    // A runtime pinned to an npm version comes from jsDelivr at that version.
+    // Model files come from their Hugging Face revision.
+    const root = npm ? "https://cdn.jsdelivr.net/npm/" + npm + "/"
+      : "https://huggingface.co/" + (repo || "onnx-community/" + model) + "/resolve/";
     for (const [name, file] of Object.entries(entries)) {
-      const source = root + revision + "/" + name;
-      const key = root + "main/" + name;
+      const source = root + (npm ? "" : revision + "/") + name;
+      const key = npm ? source : root + "main/" + name;
       const object = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
       const compact = file.compact && {
         ...file.compact, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",

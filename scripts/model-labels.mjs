@@ -124,7 +124,10 @@ export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
 }
 
 export function render(manifest = JSON.parse(readFileSync(MANIFEST, "utf8")), runtimes = pinnedRuntimes(), pins = sourcePins(ROOT, runtimes)) {
-  const revs = Object.keys(manifest).sort().map(k => [k, revLabel(k, manifest[k])]);
+  // A runtime module pinned by npm version (RNNoise) is named by its package:
+  // RUNTIME_LABELS, and SOURCE_REVS for weights compiled into it. It gets no
+  // manifest label of its own.
+  const revs = Object.keys(manifest).filter(k => !manifest[k].npm).sort().map(k => [k, revLabel(k, manifest[k])]);
   const libs = runtimes.map(s => [s, runtimeLabel(s)]);
   const sources = Object.entries(pins);
   const seen = new Set();
