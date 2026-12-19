@@ -12,7 +12,6 @@ import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
@@ -531,6 +530,12 @@ export function createVoiceTool({
   const altRetry = alternate.querySelector(".retry");
   const deck = $(".deck"), transport = $(".transport");
   let device, chatDraft;
+  // The device-voice fallback only opens in a frame that cannot compile the
+  // model (`restricted`), never on the site page. Load it after first paint
+  // there, and start that load at mount so a failed voice has it ready.
+  let deviceModule;
+  const loadDeviceSpeech = () => deviceModule ??= import("./device-speech.js");
+  if (restricted) loadDeviceSpeech().catch(() => { deviceModule = null; });
   function grokPhone() {
     return grok() && (/iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone");
   }
@@ -558,28 +563,36 @@ export function createVoiceTool({
         alternate.prepend(alternate.querySelector(".browser"), listen);
         altRetry.textContent = "Try selected voice";
       }
-      device ??= deviceSpeech(alternate, {
-        article: phone,
-        track() {
-          const start = performance.now();
-          const finish = begin("voice", "script", {fallback:true, model:"device"});
-          const report = outcome("playback", "voice");
-          return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
-        },
-        draft: () => curText,
-        splitSentences, copyText,
-        chatDraft: () => chatDraft,
-        narrator: () => curVoice,
-        voiceLinkOpener,
-        browserLink,
-        retry() {
-          press("retry");
-          alternatePlayback(false);
-          playBtn.focus();
-          togglePlay();
-        },
+      if (device) device.reset();
+      else loadDeviceSpeech().then(({ deviceSpeech }) => {
+        // The person may have retried or left before the fallback loaded.
+        if (device || alternate.hidden) return;
+        device = deviceSpeech(alternate, {
+          article: phone,
+          track() {
+            const start = performance.now();
+            const finish = begin("voice", "script", {fallback:true, model:"device"});
+            const report = outcome("playback", "voice");
+            return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
+          },
+          draft: () => curText,
+          splitSentences, copyText,
+          chatDraft: () => chatDraft,
+          narrator: () => curVoice,
+          voiceLinkOpener,
+          browserLink,
+          retry() {
+            press("retry");
+            alternatePlayback(false);
+            playBtn.focus();
+            togglePlay();
+          },
+        });
+        device.reset();
+      }, error => {
+        deviceModule = null;
+        failed("load", error, { fallback: true });
       });
-      device.reset();
 
       onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
       if (!phone) altRetry.focus({ preventScroll: true });
@@ -2614,7 +2627,7 @@ export function createVoiceTool({
     onActivate() {
       if (!alternate.hidden) {
         onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
-        device.reset();
+        device?.reset();
         return;
       }
       if (!routeSettled && !isStandalone()) {
