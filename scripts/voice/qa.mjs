@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { requiredTitles } from "./titles.mjs";
 
 export function percentiles(values) {
   if (!values.length || !values.every(v=>Number.isFinite(v) && v>=0)) throw Error("Missing or invalid timing");
@@ -24,19 +25,7 @@ export function benchmarkSummary(pages, plays) {
   };
 }
 
-const essential = [
-  "ChatGPT reports a save timeout",
-  "ChatGPT consent, Worker", "ChatGPT late consent links",
-  "ChatGPT late consent leaves a prefill", "ChatGPT late consent leaves a result",
-  "ChatGPT reports blocked", "early stream records", "voice sample helpful feedback",
-];
-export function requiredTitles(mode) {
-  return mode==="bench" ? ["repeated navigation and click"] :
-    mode==="quick" ? essential : [...essential, "ChatGPT plays Nova", "all twelve voices", "autoplay denied once", "web choice gates reports",
-      "ChatGPT direct results", "ChatGPT routed results", "Redact and Voice keep typed content",
-      "full underrun while synthesizing", "take that finishes after opting in", "editing a local sample",
-      "Duo preserves edits", "CPU Voice WAV roundtrips"];
-}
+export { requiredTitles };
 export function verifySuite(data, mode) {
   const required = requiredTitles(mode);
   const flatten = s => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(flatten)];

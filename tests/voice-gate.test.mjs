@@ -159,3 +159,24 @@ test("the script runs as a CLI and stops on usage before touching Git", () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Expected 3 receipt paths, got 1\./);
 });
+
+test("the score collector never imports the Voice sweep script it is loaded from", async () => {
+  // scripts/voice/qa.mjs imports the collector while it runs. If the collector's static imports
+  // lead back to it, the sweep never settles and exits with code 13.
+  const { readFileSync } = await import("node:fs");
+  const { dirname, resolve } = await import("node:path");
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const seen = new Set();
+  const walk = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, spec] of readFileSync(file, "utf8").matchAll(/^\s*(?:import|export)\s[^;]*?from\s+"(\.{1,2}\/[^"]+)"/gm)) {
+      walk(resolve(dirname(file), spec));
+    }
+  };
+  walk(resolve(root, "scripts/loop/collect.mjs"));
+  walk(resolve(root, "scripts/loop/gate-scores.mjs"));
+  walk(resolve(root, "scripts/loop/contracts.mjs"));
+  assert.ok(seen.has(resolve(root, "scripts/voice/gate.mjs")), "walk reaches the gate");
+  assert.equal(seen.has(resolve(root, "scripts/voice/qa.mjs")), false);
+});
