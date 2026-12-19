@@ -1,7 +1,13 @@
 // Treat automatic masks as suggestions. The final document is rasterized.
-const email = /[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}/;
+// OCR and line wraps can split an address beside a dot, plus, underscore or
+// hyphen ("jordan. lee@", "riley.\nm.ortiz@"), so the part before @ may cross
+// one space or line break next to one of those, into a piece with a letter or
+// digit. A word ending a sentence right before an address ("Thanks. sam@") is
+// masked with it: one extra masked word beats a visible name. A phone may wrap
+// after "555-".
+const email = /(?:[.+-]*\w[\w.+-]*(?:(?<=[.+_-])\s|\s(?=[.+_-])))*[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}/;
 const otherPrivateText =
-  /(?:\+?\d[ \t.-]?|\+)?\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account|(?:ship|bill)[ \t]+to)\s*[:#]\s*[^\n]+/gi;
+  /(?:\+?\d[ \t.-]?|\+)?\(?\d{3}\)?(?:[.-]\s?|[ \t])?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account|(?:ship|bill)[ \t]+to)\s*[:#]\s*[^\n]+/gi;
 const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi");
 
 // Without @, skip retrying the email pattern at every suffix of long OCR tokens.
@@ -10,13 +16,21 @@ export const maskPattern = (text) => (text.includes("@") ? privateText : otherPr
 // The matches of maskPattern(text) as [start, end] pairs, with the email first
 // at equal starts as in privateText. Emails are found from each "@" instead of
 // trying every position, which rescans long OCR tokens.
-function privateSpans(text) {
-  const spans = [], local = /[\w.+-]/, domain = /\s?[\w.-]+\.[a-z]{2,}/iy;
+export function privateSpans(text) {
+  const spans = [], local = /[\w.+-]/, joiner = /[.+_-]/, domain = /\s?[\w.-]+\.[a-z]{2,}/iy;
   // The leftmost email match starting at or after `from`.
   const findEmail = (from) => {
     for (let at = from - 1; (at = text.indexOf("@", at + 1)) >= 0; ) {
       let end = /\s/.test(text[at - 1]) ? at - 1 : at, start = end;
       while (start > from && local.test(text[start - 1])) start--;
+      // Cross one space or line break that has a joiner on either side.
+      while (start < end && start - 2 >= from && /\s/.test(text[start - 1]) && local.test(text[start - 2]) &&
+        (joiner.test(text[start - 2]) || joiner.test(text[start]))) {
+        let piece = start - 1;
+        while (piece > from && local.test(text[piece - 1])) piece--;
+        if (!/\w/.test(text.slice(piece, start - 1))) break;
+        start = piece;
+      }
       domain.lastIndex = at + 1;
       if (start < end && domain.test(text)) return [start, domain.lastIndex];
     }

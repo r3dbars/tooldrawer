@@ -927,6 +927,67 @@ for (const [id, flow] of Object.entries(tools)) for (const surface of ["web", "p
   });
 }
 
+// ---------------------------------------------------------------- split addresses
+
+// OCR reads "marisol.quenby@" as "marisol. quenby@", and a line can wrap after
+// "tobias.". The text review and the exported scan hide every part of the
+// address; plain sentences with periods stay as they are.
+for (const surface of ["web", "panel"]) {
+  test(`@e2e @redact ${surface}: an address split by OCR or a line wrap is masked whole`, async ({ page, request }) => {
+    test.setTimeout(PROD ? 900_000 : 600_000);
+    const sink = await reportSink();
+    const helper = await scratch(page);
+    const u = surface === "web" ? await openWeb(page, sink, "redact") : await openCard(page, request, sink, "redact", "redact");
+
+    const paste = u.root.getByRole("textbox", { name: "Or paste text to redact…" });
+    await u.edit(paste, "Email: marisol. quenby@example.net\nPlease write to tobias.\nwrenfield@example.org today. Done. Next step.");
+    await u.btn("Review text").click();
+    await expect(u.root.getByRole("textbox", { name: "Review redacted text" }))
+      .toHaveValue("Email: [redacted]\nPlease write to [redacted] today. Done. Next step.");
+    await fresh(u);
+
+    // A scan whose address wraps after the dot. Note where its two parts are drawn.
+    const png = await textImage(helper, ["Invoice for the studio", "Please write to <span>tobias.</span>",
+      "<span>wrenfield@example.org</span> today", "Done. Next step is lunch."]);
+    const parts = await helper.evaluate(() => {
+      const s = document.querySelector("#s").getBoundingClientRect();
+      return [...document.querySelectorAll("#s span")].map((b) => {
+        const r = b.getBoundingClientRect();
+        return [r.left - s.left, r.top - s.top, r.width, r.height].map(Math.round);
+      });
+    });
+    expect(parts).toHaveLength(2);
+    await u.pick([file("zq-card.png", "image/png", png)]);
+    await u.idle();
+    const out = await u.save(u.btn("Save flattened PNG"));
+    expect(out.name).toBe("redacted.png");
+
+    // Every pixel of both parts is under a mask: no white background shows
+    // between the letters.
+    const light = await helper.evaluate(async ({ b64, parts }) => {
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+      c.drawImage(img, 0, 0);
+      const count = ([x, y, w, h]) => {
+        const d = c.getImageData(x, y, w, h).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 3 * 128) n++;
+        return n;
+      };
+      return { parts: parts.map(count) };
+    }, { b64: out.bytes.toString("base64"), parts });
+    expect(light.parts, "light pixels inside tobias. and wrenfield@example.org").toEqual([0, 0]);
+
+    // Read the export back with the site's own OCR: nothing of the address, the rest intact.
+    const text = await ocrBack(helper, file("check.png", "image/png", out.bytes));
+    expect(text).toMatch(/Invoice/);
+    expect(text).toMatch(/Next step/);
+    expect(text).not.toMatch(/tobias|wrenfield|example\.org/i);
+    noLeaks(sink);
+    await helper.close();
+  });
+}
+
 // ---------------------------------------------------------------- failures
 
 const FAILURES = {

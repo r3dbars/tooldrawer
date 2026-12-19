@@ -182,7 +182,9 @@ test("a long OCR token next to an email is masked in linear time", (t) => {
   // The previous pattern takes seconds here, so only the new path runs.
   const huge = "OCR_7X.-".repeat(65536) + " ana@example.org";
   const start = performance.now();
-  assert.equal(mask(huge), "OCR_7X.-".repeat(65536) + " [redacted]");
+  // The token ends in a hyphen, so it joins the address as an OCR split would.
+  assert.equal(mask(huge), "[redacted]");
+  assert.equal(mask(huge.replace(" ana", "Q ana")), "OCR_7X.-".repeat(65536) + "Q [redacted]");
   t.diagnostic(`mask, 512 KB token and an email: new ${(performance.now() - start).toFixed(1)} ms`);
 });
 

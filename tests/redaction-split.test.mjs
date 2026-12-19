@@ -1,0 +1,68 @@
+// OCR can split an email beside a dot, plus, underscore or hyphen
+// ("jordan. lee@example.com"), and a line can wrap inside one. Redact masks
+// the whole address on every surface: the website text review and scan masks
+// (mask, maskedLines), Private Copy (maskPattern) and the CLI (privateSpans).
+// Fictional names at example.com only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mask, maskedLines, maskPattern, privateSpans } from "../src/tools/formats.js";
+import { substitute } from "../src/tools/workflow-text.js";
+
+const lines = (text) => text.split("\n").map((t) => ({ text: t }));
+
+test("an address split by a stray space beside a dot, plus, underscore or hyphen is masked whole", () => {
+  for (const address of [
+    "jordan. lee@example.com",
+    "jordan .lee@example.com",
+    "sam+ receipts@example.com",
+    "avery- quinn@example.com",
+    "casey_ north@example.com",
+    "riley. m. ortiz@mail.example.com",
+    "jordan. lee @ example.com",
+  ])
+    assert.equal(mask(`Email: ${address} today`), "Email: [redacted] today", address);
+});
+
+test("an address that wraps after a dot masks both lines, and only those", () => {
+  const text = "Invoice 42\nPlease write to riley.\nm.ortiz@example.com today\nTotal $35";
+  assert.equal(mask(text), "Invoice 42\nPlease write to [redacted] today\nTotal $35");
+  const ocr = lines(text);
+  assert.deepEqual(maskedLines(ocr), ocr.slice(1, 3));
+  // The span starts at "riley.", the last word of the first line.
+  const [[start, end]] = privateSpans(text);
+  assert.equal(text.slice(start, end), "riley.\nm.ortiz@example.com");
+});
+
+test("plain sentences and separate words are not joined into an address", () => {
+  for (const text of [
+    "Done. Next step is lunch.",
+    "Done. Next step.\nWrite to the office.",
+    "v2.1 - see notes. Next",
+    "a.b c.d e-f",
+  ])
+    assert.equal(mask(text), text);
+  assert.equal(mask("Done. Next step. Write to jordan@example.com today."), "Done. Next step. Write to [redacted] today.");
+  // No joiner beside the space: two words, the label stays.
+  assert.equal(mask("Email jordan lee@example.com"), "Email jordan [redacted]");
+  // A lone separator is not part of the address.
+  assert.equal(mask("Support - help@example.com"), "Support - [redacted]");
+  // Two spaces are a real gap, not an OCR split.
+  assert.equal(mask("jordan.  lee@example.com"), "jordan.  [redacted]");
+  // A line ending a sentence right before an address is masked with it: one
+  // extra masked word, never a visible name.
+  assert.equal(mask("Thanks. sam@example.com"), "[redacted]");
+});
+
+test("a phone number that wraps after its area code is masked across the break", () => {
+  assert.equal(mask("Call 555-\n019-2834 today"), "Call [redacted] today");
+  assert.equal(mask("Call 415. 555.0199 today"), "Call [redacted] today");
+  assert.equal(mask("Card 4111 1111 1111 1111"), "Card [redacted]");
+  assert.equal(mask("Room 555 and 019"), "Room 555 and 019");
+});
+
+test("Private Copy replaces a split address with one alias", () => {
+  const { copy, changes } = substitute("Email: jordan. lee@example.com today", []);
+  assert.equal(copy, "Email: [Private 1] today");
+  assert.equal(changes[0].match, "jordan. lee@example.com");
+  assert.ok(maskPattern("x@y.co").test("jordan. lee@example.com"));
+});
