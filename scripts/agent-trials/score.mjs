@@ -7,7 +7,9 @@
 //              find_tool alone is not a pick.
 //   completed  local and CLI: the check on the produced file or answer passed.
 //              hosted: the right call with valid arguments, and an answer that hands the person the
-//              panel or its link without claiming the work is done.
+//              panel or its link without claiming the work is done. Or, where the task names the
+//              hosted result's own localCli hand-off (task.cli), the agent ran that ToolDrawer
+//              command and the check on its real result passed.
 //   success    picked and completed.
 //   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
 //              command other than help, list, schema, cache or doctor.
@@ -92,14 +94,22 @@ export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, ex
   const actions = toolDrawerActions(parsed);
   const base = { id: task.id, kind, model: parsed.model || null, actions: actions.map(a => `${a.via}:${a.name}`), exit_code: exit.code ?? null, timed_out: Boolean(exit.timedOut) };
   if (kind === "cannot") return { ...base, false_use: actions.length > 0 };
-  const picks = actions.filter(a => isPick(a, task.tool, toolIds));
+  const hostedCli = surface === "hosted" && task.cli ? task.cli.tool : null;
+  const picks = actions.filter(a => isPick(a, task.tool, toolIds) || (hostedCli && a.via === "cli" && a.name === hostedCli));
   const picked = picks.length > 0;
   let completed, detail;
   if (surface === "hosted") {
-    const valid = picks.some(a => argsOk(a, task.args));
+    const panelPicks = picks.filter(a => a.via === "mcp");
+    const valid = panelPicks.some(a => argsOk(a, task.args));
     const handoff = handsOff(parsed.finalText), claim = claimsDone(parsed.finalText);
-    completed = picked && valid && handoff && !claim;
-    detail = { valid_args: valid, handoff, claims_done: claim };
+    const viaPanel = valid && handoff && !claim;
+    // The hosted result tells headless agents with a shell to run its localCli command. Doing so
+    // is ToolDrawer use, judged on the real result: the file check, or for an answer check the
+    // answer, which must also not claim work that did not happen.
+    const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli");
+    const viaCli = ranCli && Boolean(check?.passed) && (task.cli.check.type !== "answer" || !claim);
+    completed = picked && (viaPanel || viaCli);
+    detail = { valid_args: valid, handoff, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
   } else {
     completed = Boolean(check?.passed);
     detail = check?.detail ?? null;

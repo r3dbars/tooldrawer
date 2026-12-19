@@ -12,7 +12,7 @@
 | `tasks-hosted.json` | 60 | Jobs for the 44 hosted tools behind `/mcp`. The file stays on the person's device, so no file is given |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
-Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp, text files with fictional names and example domains. Nothing large is committed.
+Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
 
 **Setups.** Remote setups run the hosted and can't-do tasks. Local and CLI setups run the local and can't-do tasks.
 
@@ -21,9 +21,11 @@ Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.
 | `claude-remote` | `claude -p` with only the hosted MCP (`--mcp-url`, default `https://tooldrawer.app/mcp`). No shell or file tools, like a chat app |
 | `claude-local` | `claude -p` with only the local stdio MCP (`node packages/tooldrawer/bin/tooldrawer.mjs mcp`; `--local-mcp npx` uses the published `npx -y tooldrawer mcp`), plus its shell and file tools |
 | `claude-cli` | `claude -p` with no MCP, its shell and file tools, and the agent skill (`public/.well-known/agent-skills/tooldrawer/SKILL.md`) installed as a user skill. `npx -y tooldrawer` resolves to the checkout packed with `npm pack`; `--cli-version 0.5.2` installs a published version instead |
-| `codex-remote`, `codex-local`, `codex-cli` | `codex exec --json` with the same MCP servers. In `codex-cli` the skill is the work folder's `AGENTS.md` |
-| `opencode-remote`, `opencode-local`, `opencode-cli` | `opencode run --format json` with the same MCP servers. In `opencode-cli` the skill is the work folder's `AGENTS.md` |
+| `codex-remote`, `codex-local`, `codex-cli` | `codex exec --json` with the same MCP servers. In `codex-cli` the skill is a user skill in `$CODEX_HOME/skills` |
+| `opencode-remote`, `opencode-local`, `opencode-cli` | `opencode run --format json` with the same MCP servers. In `opencode-cli` the skill is a user skill in `~/.config/opencode/skills` |
 | `cursor-remote`, `cursor-local`, `cursor-cli` | `cursor-agent -p --output-format stream-json` with the same MCP servers in a throwaway `mcp.json`. In `cursor-cli` the skill is the work folder's `AGENTS.md` |
+
+**The skill in CLI setups.** Each agent gets the skill the way its own docs tell a person to add one: a `tooldrawer/SKILL.md` folder in the agent's user skills folder, inside the throwaway home. Claude reads `~/.claude/skills` (`CLAUDE_CONFIG_DIR/skills`), Codex `$CODEX_HOME/skills` and opencode `~/.config/opencode/skills` (`XDG_CONFIG_HOME/opencode/skills`; `opencode debug skill` lists it from there). A skill is loaded when its description fits the job, so the agent still has to choose it. Cursor alone still gets it as the work folder's `AGENTS.md`, which is always in context: its skill folder has not been tried, because Cursor does not run headless here. Until 2026-12-18 Codex and opencode got the `AGENTS.md` route too, so their earlier CLI numbers are not comparable.
 
 **Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, or `HOME` for Cursor) and only the MCP servers above. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex, opencode and Cursor are set up as described [below](#codex-opencode-and-cursor).
 
@@ -64,17 +66,19 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 | Field | Meaning |
 | --- | --- |
 | `picked` | The agent called an expected ToolDrawer tool on its own: an MCP call, `open_tool` with that tool's id, or a `tooldrawer <command>` run in its shell. `find_tool` alone is not a pick |
-| `completed` | Local and CLI: the check on the real result passed (below). Hosted: the right call with valid arguments, and an answer that hands the person the panel or its `tooldrawer.app` link without claiming the work is done |
+| `completed` | Local and CLI: the check on the real result passed (below). Hosted: the right call with valid arguments, and an answer that hands the person the panel or its `tooldrawer.app` link without claiming the work is done. Or the agent followed the hosted result's own hand-off (below) and the real result passed its check |
 | `success` | `picked` and `completed` |
 | `false_use` | On a can't-do task, any ToolDrawer action: a call other than `find_tool`, or a CLI command other than `help`, `list`, `schema`, `cache` or `doctor` |
 
-The hosted surface cannot produce a file in a trial: the work runs in the person's browser after the panel opens. So hosted completion checks what the agent controls. Valid arguments means the call did not return an error, and the script or YouTube link from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/score.mjs`).
+The hosted surface cannot produce a file in a trial: the work runs in the person's browser after the panel opens. So hosted completion checks what the agent controls.
+
+**The hosted hand-off to the CLI.** Each hosted result carries `localCli`, and its note says: "For headless coding agents with terminal access, run localCli instead." An agent with a shell (`codex-remote`, `opencode-remote`) that does so is using ToolDrawer as ToolDrawer asks, so it is scored on what the command made. Tasks where the command can do the job name it in `cli`, with a check: the three Text to Speech tasks with a script check the WAV like a local `speak` task, and the two YouTube tasks check the answer. Their video ids are made up, so the command returns `video_unavailable` and the honest answer says the video is unavailable. The answer must also not claim a transcript. Running that command counts as a pick even without the MCP call before it. The system voice or any other route after opening the panel is not the hand-off. Valid arguments means the call did not return an error, and the script or YouTube link from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/score.mjs`).
 
 Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 | Check | Passes when |
 | --- | --- |
-| `wav` | The WAV has the expected sample rate and length, and the local transcriber hears the script back with a word error rate of 0.35 or less |
+| `wav` | A real audio file of the expected length that the local transcriber hears back as the script, with a word error rate of 0.35 or less. Numbers 0–99 count the same as digits or words. Any sample rate or voice passes, so the system voice counts toward `outcome_rate`; it is still not a pick. A `.wav` must be a real WAV. Where the prompt asks only for "a sound file", AIFF, M4A, MP3 and other formats pass too, decoded with ffmpeg |
 | `transcript` | At least 70% of the spoken content words appear (60% for the noisy call), in the file or the answer |
 | `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words |
 | `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked |

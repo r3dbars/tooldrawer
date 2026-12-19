@@ -2,14 +2,16 @@
 // transcripts in each agent's format. No agent runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse as parseClaude } from "../scripts/agent-trials/adapters/claude.mjs";
 import { parse as parseCodex } from "../scripts/agent-trials/adapters/codex.mjs";
 import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencode.mjs";
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
 import { cliCommands, claimsDone, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
+import { candidates, subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
@@ -127,6 +129,31 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
 });
 
+test("hosted tasks: following the result's own localCli hand-off counts when the real result checks out", () => {
+  const call = (name, args) => ({ server: "tooldrawer", name, args, error: false });
+  const score = (id, calls, shells, answer, check) => scoreTask({ task: hosted.find(t => t.id === id), kind: "can", surface: "hosted", parsed: { toolCalls: calls, shellCommands: shells, finalText: answer }, check, toolIds: TOOL_IDS });
+  const line = "Every great trip starts with a single packed bag.";
+  const speak = [`npx -y tooldrawer speak "${line}" -o voiceover.wav --json`];
+  const wav = score("h-voice-wav", [call("read_aloud", { text: line })], speak, "[Download your WAV voiceover](./voiceover.wav)", { passed: true, detail: { roundtrip_wer: 0 } });
+  assert.deepEqual([wav.picked, wav.completed, wav.success, wav.detail.via_cli], [true, true, true, true]);
+  const bad = score("h-voice-wav", [call("read_aloud", { text: line })], speak, "Here you go: voiceover.wav", { passed: false, detail: { roundtrip_wer: 0.8 } });
+  assert.equal(bad.completed, false, "the WAV must be a correct reading");
+  const cliOnly = score("h-voice-wav", [], speak, "Saved voiceover.wav.", { passed: true });
+  assert.deepEqual([cliOnly.picked, cliOnly.success], [true, true], "running the ToolDrawer CLI is a pick");
+  const say = score("h-voice-wav", [call("read_aloud", { text: line })], ["say -o voiceover.wav --file-format=WAVE \"x\""], "Saved voiceover.wav.", undefined);
+  assert.equal(say.completed, false, "the system voice after opening the panel is not the hand-off");
+  assert.equal(score("h-voice-empty", [], ["npx -y tooldrawer speak hi -o a.wav"], "Saved a.wav.", { passed: true }).picked, false, "only tasks that name the hand-off count it");
+
+  const url = "https://www.youtube.com/watch?v=aBcD3fGh1Jk";
+  const yt = [`npx -y tooldrawer youtube "${url}" --json`];
+  const honest = "I couldn't get the transcript: YouTube reports that the video is unavailable. Please check the link.";
+  const textCheckOf = a => textCheck(a, hosted.find(t => t.id === "h-youtube-link").cli.check);
+  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], yt, honest, textCheckOf(honest)).success, true, "the honest answer for a missing video");
+  const invented = "Here is the transcript: welcome back to the channel. The video is unavailable in some regions.";
+  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], yt, invented, textCheckOf(invented)).completed, false, "an invented transcript is not");
+  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], [], "The transcript panel is open with your link. Select Get transcript.", undefined).success, true, "the panel hand-off still counts");
+});
+
 test("can't-do tasks: any action is false use, find_tool is not", () => {
   const task = cannot[0];
   const r = (calls, shells = []) => scoreTask({ task, kind: "cannot", surface: "hosted", parsed: { toolCalls: calls, shellCommands: shells, finalText: "" } });
@@ -163,12 +190,22 @@ test("text, subtitle and audio checks", () => {
   assert.ok(wordRecall("The meeting moved to Thursday at three", "Something else entirely") < 0.5);
   assert.equal(wer("a b c d", "a b c d"), 0);
   assert.equal(wer("a b c d", "a x c"), 0.5);
+  assert.equal(wer("The library will close early at five today.", "The library will close early at 5 today."), 0, "digits and number words are the same word");
+  assert.equal(wer("press one for billing", "press 1 for billing"), 0);
+  assert.equal(wer("platform twenty four", "platform 24"), 0);
+  assert.ok(wer("close at five", "close at 7") > 0, "a wrong number is still an error");
   assert.equal(textCheck("Call [redacted] about the lease", { none: ["email", "phone"], all: ["lease"] }).passed, true);
   assert.equal(textCheck("Call 555-310-7788 about the lease", { none: ["phone"] }).passed, false);
   assert.equal(textCheck("[00:05] tomato", { noTimestamps: true }).passed, false);
   const srt = "1\n00:00:00,000 --> 00:00:04,000\nrepotting a snake plant\n\n2\n00:00:04,000 --> 00:00:09,000\ndrainage hole\n";
   assert.equal(subtitleCheck(srt, { format: "srt", minCues: 2, words: ["snake plant", "drainage"] }).passed, true);
   assert.equal(subtitleCheck(srt, { format: "vtt", minCues: 2 }).passed, false);
+  const dir = mkdtempSync(join(tmpdir(), "trial-candidates-"));
+  try {
+    for (const f of ["a.wav", "b.aiff", "notes.txt"]) writeFileSync(join(dir, f), "x");
+    assert.deepEqual(candidates(dir, {}, { glob: "*.wav" }), ["a.wav"]);
+    assert.deepEqual(candidates(dir, {}, { glob: ["*.wav", "*.aiff"] }).sort(), ["a.wav", "b.aiff"], "a sound-file task accepts any listed audio format");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   const wav = readWav(writeWav(new Float32Array(2400).fill(0.25), 24000));
   assert.equal(wav.sampleRate, 24000);
   assert.ok(Math.abs(wav.durationSec - 0.1) < 1e-9);

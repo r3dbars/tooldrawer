@@ -11,7 +11,7 @@ import { DEFAULT_SETUPS, ROOT, SETUPS, localMcpCommand, parseSetup } from "./age
 import { runProcess } from "./adapters/common.mjs";
 import { CLI, buildFixtures } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
-import { TARGETS, scoreRecords, scoreTask, summarize } from "./score.mjs";
+import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
 import { appendScores, gitState } from "../loop/contracts.mjs";
 
 const HELP = `Usage: npm run agents:trial -- [options]
@@ -153,8 +153,12 @@ async function runSetup(setupId, ctx) {
         r = { code: parsed.exitCode, timedOut: parsed.timedOut };
         if (/login/.test(parsed.error || "") && setup.agent === "codex") throw Error(parsed.error);
       }
-      const check = kind === "can" && setup.surface === "local"
-        ? await runCheck(task, { work: dirs.work, before, answer: parsed.finalText, fixtures: ctx.fixtures, cacheDir: ctx.cacheDir }).catch(e => ({ passed: false, detail: { reason: "check_error" } }))
+      // Local tasks check the result. Hosted tasks with a cli hand-off check what that command made,
+      // when the agent ran it (an agent with a shell can follow the hosted result's localCli).
+      const checkSpec = kind !== "can" ? null : setup.surface === "local" ? task.check
+        : task.cli && toolDrawerActions(parsed).some(a => a.via === "cli" && a.name === task.cli.tool) ? task.cli.check : null;
+      const check = checkSpec
+        ? await runCheck({ ...task, check: checkSpec }, { work: dirs.work, before, answer: parsed.finalText, fixtures: ctx.fixtures, cacheDir: ctx.cacheDir }).catch(e => ({ passed: false, detail: { reason: "check_error" } }))
         : undefined;
       const result = { ...scoreTask({ task, kind, surface: setup.surface, parsed, check, toolIds: ctx.toolIds, exit: r }), ms: Date.now() - t0 };
       if (check) result.check = check;
