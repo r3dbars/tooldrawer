@@ -148,7 +148,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
     // 565 KB since merging that with the audit fixes: 553,000 bytes, the sum of
     // both branches' growth over their base (495,088 to 508,587 and to 539,092).
-    assert.ok(Buffer.byteLength(html) < 565_000, `${name} exceeds 565 KB budget`);
+    // 570 KB since Image Upscaler's compact 4x model: its tiling, GPU choice and
+    // fallback add 4,730 bytes (562,543 to 567,273 on the same dev base).
+    assert.ok(Buffer.byteLength(html) < 570_000, `${name} exceeds 570 KB budget`);
     assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
     const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
     assert.ok(b64, `${name} missing compressed CSS payload`);
