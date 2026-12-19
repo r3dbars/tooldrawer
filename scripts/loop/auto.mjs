@@ -99,8 +99,9 @@ function fromScore({ source, id, tool, kind, check, metric, better, score, repro
   const value = record?.value ?? null;
   const margin = marginOf(value, threshold);
   const dir = better ?? record?.better ?? "higher";
-  // A ratio already at 1 (higher is better) or 0 (lower is better) has nowhere to climb.
-  const atBest = record?.unit === "ratio" && value != null && (dir === "higher" ? value >= 1 : dir === "lower" ? value <= 0 : false);
+  // A ratio already at 1 (higher is better), or a ratio or count already at 0 (lower is better), has nowhere to climb.
+  const atBest = value != null && ((record?.unit === "ratio" && dir === "higher" && value >= 1) ||
+    (["ratio", "count"].includes(record?.unit) && dir === "lower" && value <= 0));
   return {
     id: targetId(id), target: id, source, tool: tool ?? null, kind: kind ?? "quality", check, metric, better: dir,
     value, threshold, at_best: atBest, margin, failing: margin != null && margin < 0, n: record?.n ?? null, commit: record?.commit ?? null, measured_at: record?.at ?? null,

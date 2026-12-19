@@ -92,6 +92,9 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   const [best] = targetCandidates(latestOf([rec("discovery", null, "top1_rate", 1, { op: ">=", value: 0.9 })]), [T("t", "top1_rate")]);
   assert.equal(best.at_best, true);
   assert.equal(skipReason(best, base), "already at its best possible value");
+  const [zero] = targetCandidates(latestOf([rec("bench.cutout-hard", "cutout", "false_holes.pet-flat", 0, { op: "<=", value: 0 }, { unit: "count", better: "lower" })]),
+    [T("holes", "false_holes.pet-flat", { tool: "cutout", check: "bench.cutout-hard", better: "lower" })]);
+  assert.equal(zero.at_best, true);
   assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "fixed_pending_release" } }), "already fixed (fixed_pending_release)");
 });
 
