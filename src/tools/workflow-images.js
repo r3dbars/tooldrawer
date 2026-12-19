@@ -1,28 +1,23 @@
 import { modelBytes } from "./cached-model.js";
 import { el, button, line, save, select, scrollSafe } from "./controls.js";
-import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage } from "./workflow-kit.js";
+import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage, coded, ctl, markReported } from "./workflow-kit.js";
+import { unknownWorkflow } from "./workflow-list.js";
 import { infer } from "./inference.js";
-import { raster, png, scanFiles } from "./local-vision.js";
+import { raster, png, scanFiles, release } from "./local-vision.js";
 import { detectTiled, canvasMaker } from "./face-tiles.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep } from "./warm.js";
 
-// Telemetry: fixed image_tools.* labels, counts and positions only. Never a
-// file name, field name, answer or pixel. Calls never throw.
-const ctl = (ctx, id, data) => {
-  try {
-    control(id, { tool: ctx?.tool?.id, ...data });
-  } catch {}
-};
+// Telemetry (ctl): fixed image_tools.* labels, counts and positions only. Never
+// a file name, field name, answer or pixel.
 // A person-facing message stays the same; stage and code classify it.
-const fail = (message, stage, code) => markStage(Object.assign(Error(message), { code }), stage);
+const fail = (message, stage, code) => markStage(coded(message, code), stage);
 // Tag where a thrown error started, then rethrow it unchanged.
 const staged = (stage) => (e) => {
   throw markStage(e, stage);
 };
-const REPORTED = Symbol.for("td.reported");
 
 export async function formSample() {
   const { PDFDocument } = await pdfLib();
@@ -279,7 +274,7 @@ async function product(ctx, file) {
   g.fillStyle = "white";
   g.fillRect(0, 0, 1200, 1200);
   g.drawImage(pic, 600 - ((l + r) * scale) / 2, 600 - ((t + b) * scale) / 2, w * scale, h * scale);
-  pic.width = 0;
+  release(pic);
   return canvas;
 }
 function maskEditor(ctx, original, boxes, index) {
@@ -382,6 +377,7 @@ function maskEditor(ctx, original, boxes, index) {
 // The warm.js key under which an open Blur Faces drawer keeps its detector.
 export const DETECTOR = "detect:blur-faces";
 export async function images(ctx, files) {
+  if (!["handwriting", "blur-faces", "product-photos"].includes(ctx.tool.id)) throw unknownWorkflow(ctx.tool.id);
   if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true).catch(staged("input_decode")));
   const faces = ctx.tool.id === "blur-faces";
   const list = el("div", "wf-list"),
@@ -433,7 +429,7 @@ export async function images(ctx, files) {
     t(() => {
       if (ctx.signal.aborted) return timer.mark("cancelled", { tool: ctx.tool.id });
       timer.fail(e, step, { tool: ctx.tool.id });
-      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
+      markReported(e);
     });
   }
   try {

@@ -102,7 +102,8 @@ label:has(> #usage-choice:checked)::after {
   box-shadow: none;
 }
 #usage-choice:focus-visible {
-  outline: none;
+  outline: 2px solid var(--pv-fg);
+  outline-offset: 2px;
 }
 #usage-choice:disabled {
   opacity: 0.45;

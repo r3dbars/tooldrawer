@@ -1,5 +1,5 @@
-// Save every dashboard definition in scripts/*dashboard*.mjs, app-health.mjs and
-// voice-health.mjs to PostHog. Idempotent: dashboards and insights are matched by
+// Save every dashboard definition in scripts/*dashboard*.mjs, analytics/voice-dashboard.mjs,
+// app-health.mjs and analytics/voice-health.mjs to PostHog. Idempotent: dashboards and insights are matched by
 // name, updated in place and never duplicated. Nothing is deleted.
 //
 //   node scripts/posthog-publish.mjs            list the plan offline, no network
@@ -20,8 +20,8 @@ import * as usage from "./telemetry-dashboard.mjs";
 import * as mcp from "./mcp-dashboard.mjs";
 import * as outcomes from "./outcomes-dashboard.mjs";
 import * as people from "./people-dashboard.mjs";
-import { voiceDashboard } from "./voice-dashboard.mjs";
-import { health as voiceHealth } from "./voice-health.mjs";
+import { voiceDashboard } from "./analytics/voice-dashboard.mjs";
+import { health as voiceHealth } from "./analytics/voice-health.mjs";
 import { health, diagnostics, ttfv } from "./app-health.mjs";
 
 export const PROJECT = "817129";

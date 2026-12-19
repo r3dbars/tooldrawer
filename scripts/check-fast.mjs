@@ -21,7 +21,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
-import { appendScores, score } from "./loop/contracts.mjs";
+import { score } from "./loop/contracts.mjs";
+import { writeGateScores } from "./loop/gate-scores.mjs";
 
 const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,6 +46,8 @@ export const GENERATED = {
 };
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
+// Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
+export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"];
 
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).
@@ -56,8 +59,10 @@ export const CHECKS = [
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
-  { id: "discovery", run: [["node", "tests/discovery-bench.mjs", "--check"], ["node", "tests/discovery-bench.mjs", "--check", "--holdout"]],
-    roots: ["tests/discovery-bench.mjs"], paths: ["tests/queries/", "tests/holdout/"] },
+  { id: "discovery", run: DISCOVERY_SET_NAMES.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]),
+    roots: ["tests/discovery-bench.mjs"], paths: DISCOVERY_SET_NAMES.map(set => `tests/${set}/`) },
+  { id: "search-model", run: [["node", "scripts/build-search-model.mjs", "--check"]],
+    roots: ["scripts/build-search-model.mjs"], paths: [...DISCOVERY_SET_NAMES.map(set => `tests/${set}/`), "src/tools/search-terms.js"] },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
   { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },
@@ -491,7 +496,7 @@ async function main() {
   const counted = steps.filter(s => !s.summary);
   const failed = counted.filter(s => !s.ok).map(s => s.name);
   let scoreFile = null;
-  if (opts.scores) scoreFile = appendScores(runScores(steps, duration));
+  if (opts.scores) scoreFile = writeGateScores("check-fast", runScores(steps, duration)).files[0] ?? null;
   if (opts.json) console.log(JSON.stringify({ ...summary, steps, failed, duration_ms: duration, scores: scoreFile }, null, 2));
   else {
     console.log(`\ncheck:fast ${failed.length ? "FAILED" : "passed"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +

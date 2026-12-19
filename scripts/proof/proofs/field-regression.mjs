@@ -9,8 +9,11 @@
 // Stages:
 //   1. find, repro, brief, remember: one tool on one browser fails far more often; it is briefed
 //      at high severity and no healthy cohort is.
-//   2. remembered: the same data again writes no second brief.
-//   3. fixed and verified: --mark fixed, then a healthy window after a live-* tag containing the fix.
+//      A second, moderate rise (voice on Safari) is a medium finding and is not briefed.
+//   2. remembered: the same data again writes no second brief. With --min-severity medium the
+//      medium rises are briefed; when voice on the web then turns high, it is briefed again as escalated.
+//   3. fixed and verified: --mark fixed; a healthy window that started before the live-* release
+//      leaves it pending; a healthy window after the release verifies it.
 //   4. reopened: a later window after that release regresses again; a new brief says the fix did not hold.
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -23,8 +26,10 @@ const T0 = Date.parse("2026-03-02T00:00:00Z");
 const at = days => new Date(T0 + days * DAY).toISOString().replace(/\.\d+Z$/, "Z");
 const RELEASE = "0a1b2c3";
 
-// The planted cohort: transcribe on Firefox. Everything else stays healthy.
+// The planted cohort: transcribe on Firefox. A moderate rise on voice on Safari sits below the
+// high bar. Everything else stays healthy.
 const PLANTED = { tool: "transcribe", browser: "firefox" };
+const MODERATE = { tool: "voice", browser: "safari" };
 const TOOLS = ["transcribe", "voice"];
 const BROWSERS = ["chrome", "firefox", "safari"];
 const RUNS = 60, GROUPS = 12;
@@ -53,7 +58,9 @@ function window(tag, fromDay, failed) {
 }
 
 const healthy = () => 1;
-const regressed = (tool, browser) => tool === PLANTED.tool && browser === PLANTED.browser ? 30 : 1;
+const is = (c, tool, browser) => tool === c.tool && browser === c.browser;
+const regressed = (tool, browser) => is(PLANTED, tool, browser) ? 30 : is(MODERATE, tool, browser) ? 13 : 1;
+const escalating = (tool, browser) => is(PLANTED, tool, browser) || is(MODERATE, tool, browser) ? 30 : 1;
 
 function writeExports(dir, current, baseline) {
   mkdirSync(dir, { recursive: true });
@@ -84,7 +91,7 @@ function scratchRepo(dir) {
 
 export const proof = {
   id: "field-regression",
-  title: "Planted field regression goes through triage: briefed once, fixed, verified, reopened",
+  title: "Planted field regression goes through triage: briefed once, escalated, fixed, verified, reopened",
   needs: [],
   mutations: [
     { id: "no-reopen", describe: "The triage runner never reopens a fixed finding",
@@ -99,6 +106,14 @@ export const proof = {
       patch: [{ file: "scripts/loop/triage.mjs", find: "    byId.set(r.id, r);\n", replace: "    if (r.status !== \"brief_written\") byId.set(r.id, r);\n" }] },
     { id: "release-ignored", describe: "The runner never finds the release that contains a fix",
       patch: [{ file: "scripts/loop/triage.mjs", find: `["tag", "--contains", commit, "--list", "live-*",`, replace: `["tag", "--contains", commit, "--list", "never-*",` }] },
+    { id: "verify-before-release", describe: "The runner verifies a fix on a window that started before the release",
+      patch: [{ file: "scripts/loop/triage.mjs", find: "live: Date.parse(rel.at) <= windowFrom", replace: "live: true" }] },
+    { id: "high-bound-loose", describe: "The high-severity bound is four times too loose, so a 9-point rise is only medium",
+      patch: [{ file: "scripts/analytics/findings.mjs", find: "export const HIGH_BOUND = 0.05;", replace: "export const HIGH_BOUND = 0.2;" }] },
+    { id: "brief-every-severity", describe: "The runner briefs findings below --min-severity",
+      patch: [{ file: "scripts/loop/triage.mjs", find: "const due = SEV_RANK[f.severity] >= SEV_RANK[minSeverity];", replace: "const due = true;" }] },
+    { id: "no-escalation", describe: "A briefed finding that gets worse is never briefed again",
+      patch: [{ file: "scripts/loop/triage.mjs", find: "const escalated = status === \"brief_written\" && SEV_RANK[f.severity] > SEV_RANK[prev.severity];", replace: "const escalated = false;" }] },
   ],
 
   async run(ctx) {
@@ -132,9 +147,12 @@ export const proof = {
       }
       return { byId, all };
     };
-    const matchesPlanted = c => Object.keys(PLANTED).every(k => c?.[k] === PLANTED[k]) && Object.keys(c).length === Object.keys(PLANTED).length;
-    // A cohort the planted rise can legitimately reach: every label it names is the planted one, or the web surface.
-    const related = c => Object.entries(c || {}).every(([k, v]) => PLANTED[k] === v || k === "surface" && v === "web");
+    const matches = P => c => Object.keys(P).every(k => c?.[k] === P[k]) && Object.keys(c).length === Object.keys(P).length;
+    const matchesPlanted = matches(PLANTED);
+    // A cohort a planted rise can legitimately reach: every label it names is the planted one, or the web surface.
+    const relatedTo = P => c => Object.entries(c || {}).every(([k, v]) => P[k] === v || k === "surface" && v === "web");
+    const related = c => relatedTo(PLANTED)(c) || relatedTo(MODERATE)(c);
+    const label = c => Object.entries(c || {}).filter(([k]) => k !== "surface").map(([k, v]) => k + "=" + v).join(" ") || "all";
 
     // The repro mapper lists QA flows through Playwright, which needs the built UI. A fresh
     // checkout (and every mutation's scratch worktree) has none, so build it first.
@@ -178,12 +196,34 @@ export const proof = {
     const byId1 = new Map(s1.findings.map(f => [f.id, f]));
     const strayBriefs = s1.briefs.filter(b => !related(byId1.get(b)?.cohort ?? { unknown: b }));
     add("stage 1: no healthy cohort briefed", strayBriefs.length === 0, 0, strayBriefs.join(", ") || 0);
+    // The data are fixed, so the briefs are too: the planted cohort and its two parents (transcribe on
+    // the web, Firefox), each with a bound of 9 points or more, and nothing below the high bar.
+    const briefed = s1.briefs.map(b => label(byId1.get(b)?.cohort)).sort();
+    add("stage 1: briefs exactly the planted cohort and its two parents, all high",
+      briefed.join("; ") === "browser=firefox; tool=transcribe; tool=transcribe browser=firefox" && s1.briefs.every(b => byId1.get(b)?.severity === "high"),
+      "browser=firefox; tool=transcribe; tool=transcribe browser=firefox", briefed.join("; ") || "none");
+    const moderate = s1.findings.find(f => matches(MODERATE)(f.cohort) && f.direction === "regressed");
+    add("stage 1: the moderate rise is a medium finding and is not briefed", moderate?.severity === "medium" && !s1.briefs.includes(moderate.id),
+      "medium, no brief", moderate ? moderate.severity + (s1.briefs.includes(moderate.id) ? ", briefed" : ", no brief") : "no finding");
 
     // ---- Stage 2: the same data again is remembered ----
     const s2 = triage("2-remembered", ex1);
     add("stage 2: triage exits 0 on the same data", s2.code === 0, 0, s2.code);
     add("stage 2: no second brief", s2.briefs.length === 0 && (s2.json?.briefs?.length ?? -1) === 0, 0, s2.briefs.length);
     add("stage 2: ledger still brief_written", ledger().byId.get(id)?.status === "brief_written", "brief_written", ledger().byId.get(id)?.status);
+    // Asked for medium findings too, the moderate rise and its voice-on-the-web parent are briefed.
+    // When voice fails as often as transcribe, the parent turns high and is briefed again as escalated.
+    const voiceWeb = s1.findings.find(f => matches({ tool: "voice", surface: "web" })(f.cohort) && f.direction === "regressed");
+    const s2b = triage("2b-medium", ex1, ["--min-severity", "medium"]);
+    const why = (r, f) => (r.json?.briefs || []).filter(b => b.id === f?.id).map(b => b.why).join(", ") || "none";
+    add("stage 2: --min-severity medium briefs the two medium rises", s2b.code === 1 && voiceWeb?.severity === "medium" && why(s2b, moderate) === "new" && why(s2b, voiceWeb) === "new",
+      "exit 1, voice on Safari new, voice on the web (medium) new", `${s2b.code}, voice on Safari ${why(s2b, moderate)}, voice on the web (${voiceWeb?.severity ?? "no finding"}) ${why(s2b, voiceWeb)}`);
+    const ex2c = writeExports(join(work, "exports-2c"), window("2c", 7, escalating), window("0", 0, healthy));
+    const s2c = triage("2c-escalated", ex2c);
+    const worse = s2c.findings.find(f => f.id === voiceWeb?.id && f.direction === "regressed");
+    add("stage 2: a briefed medium rise that turns high is briefed again as escalated", worse?.severity === "high" && why(s2c, worse) === "escalated",
+      "voice on the web: high, escalated", (worse?.severity ?? "no finding") + ", " + why(s2c, worse));
+    add("stage 2: the planted finding is not briefed again", !s2b.briefs.includes(id) && !s2c.briefs.includes(id), "no brief", [s2b, s2c].map(r => r.briefs.includes(id) ? "briefed" : "no brief").join(", "));
 
     // ---- Stage 3: fixed, released, verified in the field ----
     const mark = spawnSync(process.execPath, ["scripts/loop/triage.mjs", "--mark", id, "fixed", "--commit", repo.fix],
@@ -191,6 +231,12 @@ export const proof = {
     const l3a = ledger().byId.get(id);
     add("stage 3: --mark fixed records fixed_pending_release", mark.status === 0 && l3a?.status === "fixed_pending_release" && l3a?.fix_commit === repo.fix,
       "exit 0, fixed_pending_release", mark.status + ", " + (l3a?.status ?? "no entry"));
+    // A healthy window from day 10 to 16 started before the day-16 release: some of it ran the old code.
+    const ex3a = writeExports(join(work, "exports-3a"), window("2", 10, healthy), window("0", 0, healthy));
+    const s3a = triage("3a-before-release", ex3a);
+    const l3b = ledger().byId.get(id);
+    add("stage 3: a window that started before the release does not verify the fix", s3a.code === 0 && l3b?.status === "fixed_pending_release" && l3b?.release === "live-proof-1",
+      "exit 0, fixed_pending_release, release live-proof-1", s3a.code + ", " + (l3b?.status ?? "no entry") + ", release " + (l3b?.release ?? "none"));
     // A healthy window from day 20, after the day-16 release.
     const ex3 = writeExports(join(work, "exports-3"), window("3", 20, healthy), window("0", 0, healthy));
     const s3 = triage("3-verified", ex3);

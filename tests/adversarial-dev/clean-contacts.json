@@ -1,0 +1,12 @@
+[
+  "dedup contact list csv",
+  "user exported ./crm/contacts_export.csv and it has the same people listed two or three times with slightly different spellings; they want one cleaned file",
+  "combine repeated people in my address list",
+  "merge duplicate contacts locally, no upload, free",
+  "find duplicate entries in my mailing list, merge them, and keep a record of what got combined",
+  "remove dupliate contacts from a spreadsheet",
+  "fuzzy match and merge duplicate records in a contact list, keep merge log",
+  "my phone list has Jon Smyth and John Smith with the same email, clean that up",
+  "user has ./newsletter/subscribers.csv with an email column and needs duplicates consolidated before the next send",
+  "contact list cleanup merge dupes"
+]

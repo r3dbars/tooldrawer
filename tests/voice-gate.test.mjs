@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { benchmarkSummary } from "../scripts/voice-qa.mjs";
-import { gate, main, requiredPasses, checkLatency } from "../scripts/voice-gate.mjs";
+import { benchmarkSummary } from "../scripts/voice/qa.mjs";
+import { gate, main, requiredPasses, checkLatency } from "../scripts/voice/gate.mjs";
 
 // Offline only: Git state, file reads and the clock are injected. No receipts on disk.
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -50,10 +50,10 @@ test("one fresh quick, sweep and bench receipt for the clean HEAD passes", () =>
   assert.ok(check(files().reverse()).ok, "order of paths does not matter");
 });
 
-test("required counts come from voice-qa.mjs, so a receipt under an older list fails", () => {
+test("required counts come from scripts/voice/qa.mjs, so a receipt under an older list fails", () => {
   const [quick, sweep, bench] = ["quick", "sweep", "bench"].map(requiredPasses);
   assert.ok(bench >= 1 && quick >= 1 && sweep > quick);
-  fails(check(files({ sweep: { required: sweep - 1 } })), /sweep\): covers \d+ required passes; voice-qa\.mjs now requires \d+\. Rerun: npm run qa:voice$/);
+  fails(check(files({ sweep: { required: sweep - 1 } })), /sweep\): covers \d+ required passes; scripts\/voice\/qa\.mjs now requires \d+\. Rerun: npm run qa:voice$/);
   fails(check(files({ quick: { passed: quick - 1 } })), /quick\): records passed=\d+; needs a whole number of at least \d+/);
   fails(check(files({ bench: { passed: "1" } })), /bench\): records passed="1"; needs a whole number of at least 1/);
   assert.throws(() => requiredPasses("full"), /Unknown Voice QA mode/);
@@ -143,7 +143,7 @@ test("CLI reports every problem with its file, exits 1 on failure and 2 on usage
     [...paths, "--max-age-hours", "-1"], [...paths, "--max-age-hours=soon"], [...paths, "--force"]]) {
     const r = cli(argv, { git: untouched });
     assert.equal(r.code, 2, argv.join(" "));
-    assert.match(r.err, /Usage: node scripts\/voice-gate\.mjs/);
+    assert.match(r.err, /Usage: node scripts\/voice\/gate\.mjs/);
   }
   assert.equal(cli([...paths, "--max-age-hours=48"]).code, 0);
   assert.equal(cli(["--help"], { git: untouched }).code, 0);
@@ -154,7 +154,7 @@ test("CLI reports every problem with its file, exits 1 on failure and 2 on usage
 });
 
 test("the script runs as a CLI and stops on usage before touching Git", () => {
-  const script = fileURLToPath(new URL("../scripts/voice-gate.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("../scripts/voice/gate.mjs", import.meta.url));
   const r = spawnSync(process.execPath, [script, "only-one.json"], { encoding: "utf8", env: { ...process.env, PATH: "" } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Expected 3 receipt paths, got 1\./);

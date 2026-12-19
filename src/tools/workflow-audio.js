@@ -1,6 +1,8 @@
 import { modelBytes } from "./cached-model.js";
+import { verifiedImport } from "./verified-import.js";
 import { button, editor, el, followWords, line, playFile, save, select } from "./controls.js";
-import { field, note, report } from "./workflow-kit.js";
+import { field, note, report, coded, ctl, editSession, markReported as reported } from "./workflow-kit.js";
+import { unknownWorkflow } from "./workflow-list.js";
 import { timestamp, phrases } from "./formats.js";
 import { mono, wav } from "./sound.js";
 import { audioStrip } from "./transport.js";
@@ -13,34 +15,6 @@ import { turnAt, speakerLabel } from "./speaker-labels.js";
 const rate = 16000;
 // MODEL_IDS has no sound classifier label yet; modelTimer records "other" until it does.
 const SOUND_MODEL = "yamnet";
-// Marks an error already reported at a specific stage so the drawer skips it.
-const REPORTED = Symbol.for("td.reported");
-function reported(err) {
-  try {
-    if (err && typeof err === "object") err[REPORTED] = true;
-  } catch {}
-  return err;
-}
-// Telemetry: fixed control labels, counts, lengths and positions only, never text. Never throws.
-function ctl(ctx, id, data) {
-  try {
-    control(id, { tool: ctx.tool.id, ...data });
-  } catch {}
-}
-// One event per editing session: change fires once after a person edits a
-// field and leaves it. Programmatic value changes fire nothing.
-export function editSession(input, onEdit) {
-  let before = input.value;
-  input.addEventListener("focus", () => (before = input.value));
-  input.addEventListener("change", () => {
-    try {
-      onEdit(editShape(before, input.value));
-    } catch {}
-    before = input.value;
-  });
-}
-// A fixed reason for a readable validation message, so its error event is not "unknown".
-const coded = (message, code) => Object.assign(Error(message), { code });
 // Count timed items that fall outside the recording or run backwards.
 function badRanges(items, seconds, ordered = true) {
   let issues = 0, last = 0;
@@ -143,12 +117,15 @@ export async function subtitlesWorkflow(ctx, file) {
 export function editPCM(pcm, words, mode) {
   const copy = pcm.slice();
   const ranges = [];
+  // A cut fades 64 samples on each side. Join cuts closer than both fades,
+  // so no sample between them is faded twice.
+  const join = mode === "cut" ? 128 : 0;
   for (const word of words) {
     const pad = mode === "cut" ? 0 : 1280;
     const start = Math.max(0, Math.floor(word.start * rate) - pad);
     const end = Math.min(copy.length, Math.ceil(word.end * rate) + pad);
     if (end <= start) continue;
-    if (ranges.length && ranges.at(-1)[1] >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
+    if (ranges.length && ranges.at(-1)[1] + join >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
     else ranges.push([start, end]);
   }
   let from = 0,
@@ -377,7 +354,8 @@ async function sounds(ctx, pcm) {
   try {
     timer.mark("start", { tool });
     timer.mark("fetch_start");
-    const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
+    const { AudioClassifier, FilesetResolver } = await verifiedImport(cdn + "audio_bundle.mjs",
+      "ea4cc2b0f41e915901e1a904eb99d79b3e238c19b3f9fb43e94e7f1586260f1c");
     const fileset = await FilesetResolver.forAudioTasks(cdn + "wasm");
     const modelAssetBuffer = await modelBytes(
       "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
@@ -402,6 +380,8 @@ async function sounds(ctx, pcm) {
   let unlabeled = 0;
   try {
     for (let i = 0; i < pcm.length; i += rate) {
+      // Cancel stops listening here, so no clips are built from a partial pass.
+      ctx.signal.throwIfAborted();
       ctx.status("Listening for sounds…", i / pcm.length);
       const frame = new Float32Array(rate);
       frame.set(pcm.subarray(i, i + rate));
@@ -602,7 +582,10 @@ async function speakers(ctx, pcm, words) {
   );
   refresh();
 }
+const AUDIO_WORKFLOWS = new Set(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound"]);
 export async function audioWorkflow(ctx, file) {
+  // Refuse an id this file has no flow for before decoding the recording.
+  if (!AUDIO_WORKFLOWS.has(ctx.tool.id)) throw unknownWorkflow(ctx.tool.id);
   const pcm = await mono(file, rate),
     id = ctx.tool.id;
   if (!pcm.length || pcm.length > rate * (id === "speaker-turns" ? 120 : 600))

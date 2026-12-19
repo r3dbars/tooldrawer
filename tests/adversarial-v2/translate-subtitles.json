@@ -1,0 +1,10 @@
+[
+  "user has ./videos/entrevista_es.srt and needs an English version that keeps every timestamp the same",
+  "change the words in my Spanish captions file into English without messing up when they show",
+  "translate Spanish VTT subtitles offline, keep timings, no upload",
+  "convert Spanish subtitles to English, preserve cue timing, and give me an SRT I can load in my player",
+  "localize ES subtitle track to EN while retaining all cue in/out points",
+  "video editor needs an English sub track from a Spanish .srt without retiming",
+  "private on-device translation of a Spanish closed captions file",
+  "es to en webvtt keep timing"
+]

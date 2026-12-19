@@ -1,0 +1,12 @@
+[
+  "unmatched card charges receipts",
+  "user has ./statements/visa_nov.csv and a folder of receipt photos in ./receipts/ and needs to know which transactions have no receipt attached",
+  "which purchases on my credit card bill don't have proof of payment saved",
+  "reconcile receipts against card statement offline without uploading bank data",
+  "match receipts to statement csv, export the unreceipted charges, and flag duplicates if possible",
+  "find card charges missing reciepts",
+  "expense report substantiation: identify undocumented transactions for the auditor",
+  "user's bookkeeper wants a list of corporate card swipes from Q3 that nobody turned in paperwork for; files are ./q3_card.csv and ./scans/*.pdf",
+  "private local tool to cross-check expense receipts with card transactions",
+  "statment vs receipts gap list"
+]

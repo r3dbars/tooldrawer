@@ -1,10 +1,10 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
 import { FALLBACK_REASONS } from "../telemetry/vocab.js";
+import { markReported } from "./workflow-kit.js";
 import { modelLabels } from "../telemetry/vocab.js";
 
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
-const REPORTED = Symbol.for("td.reported");
 // Every workflow model runs Q8 weights on Transformers (workflowModels, and
 // inference() for the cutout). Pinned manifest entries name their revision.
 const WORKFLOW_FILES = { handwriting: "trocr-small-handwritten", cutout: "ormbg-ONNX" };
@@ -62,7 +62,7 @@ export async function timeModel(ctx, type, work) {
       // last file had finished and the session was starting.
       const named = /^model_(fetch|session|infer)$/.test(e?.stage) && e.stage;
       timer.fail(e, named || (ready ? "model_infer" : fetching && fraction >= 0.99 ? "model_session" : "model_fetch"), { tool });
-      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
+      markReported(e);
     });
     throw e;
   } finally {

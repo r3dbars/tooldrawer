@@ -66,5 +66,5 @@ export const siteName = '<span class="atelier-name" aria-hidden="true"><svg view
 export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=6"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=6">';
 import { tagline } from "./tagline.js";
 export { tagline };
-export const shareImage = "/art/minimal/share.png?v=5";
+export const shareImage = "/art/minimal/share.jpg?v=6";
 export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, audio and spreadsheet tools.";

@@ -4,6 +4,7 @@ import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 
 const MAX_ORIGINS = 16;
@@ -20,7 +21,7 @@ const instructions = "Use `find_tool` with a generic task description. For priva
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // Published npm can trail the repository. Name the release a command needs.
-const CLI_SINCE = { upscale: "0.6.0" };
+const CLI_SINCE = { upscale: "0.6.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
 const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
@@ -179,6 +180,13 @@ function getAgentIndexEntry(site) {
     toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
   }
 
+  let taskLines = "";
+  for (let i = 0; i < SEARCH_PAGES.length; i++) {
+    const page = SEARCH_PAGES[i];
+    if (i > 0) taskLines += "\n";
+    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description}`;
+  }
+
   const text = `${agentIndexHead(site)}${linkSection(site)}
 
 ${LOCAL_CLI_SECTION}
@@ -186,6 +194,12 @@ ${LOCAL_CLI_SECTION}
 ## Tools
 
 ${toolLines}
+
+## Free tools by task
+
+These pages open the same tools in the browser, with notes on privacy and limits.
+
+${taskLines}
 
 ## Reference
 

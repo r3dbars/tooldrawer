@@ -24,6 +24,10 @@ export const GATES = [
   { name: "QA_TEXT_FILE", value: "listing-only.txt", show: "{text_file}" },
 ];
 
+// Specs the default config ignores (its testIgnore) because they run under their own config,
+// such as the opt-in tool latency pass. They are not listed as flows.
+export const OWN_CONFIG = { "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs" };
+
 // The harness itself: Chrome only, emulated viewports, a loopback Worker.
 export const HARNESS = {
   browser: "chrome",
@@ -81,6 +85,17 @@ export function command(flow, { port = PORT, all = false } = {}) {
   return [...env, "QA_PORT=" + port, "npm", "run", "qa", "--", target, ...grep].map(sh).join(" ");
 }
 
+// Registry tool ids a flow covers: from its tags (tool ids or MCP names) and its spec file name.
+// Score records also pass the describe titles above the test: one that is exactly a tool id counts.
+export function toolsFor(tags, label, tools, titles = []) {
+  const stem = label.split(":").pop();
+  const found = new Set();
+  for (const t of tags) if (tools.has(t)) found.add(tools.get(t));
+  for (const t of titles) if (tools.has(t)) found.add(tools.get(t));
+  if (tools.has(stem)) found.add(tools.get(stem));
+  return found;
+}
+
 // Derive one flow per test from a Playwright `--list --reporter=json` report.
 //   tools      registry tool ids found in tags, MCP names or the spec file name
 //   surfaces   telemetry surfaces: web, panel, mcp (@mcp flows call tools/call on the local server)
@@ -96,10 +111,7 @@ export function flowsFromReport(report, { tools = new Map(), env = {}, durations
   for (const { spec, titles } of entries) {
     const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))].sort();
     const label = flowLabel(spec.file);
-    const stem = label.split(":").pop();
-    const toolSet = new Set();
-    for (const t of tags) if (tools.has(t)) toolSet.add(tools.get(t));
-    if (tools.has(stem)) toolSet.add(tools.get(stem));
+    const toolSet = toolsFor(tags, label, tools);
     const panel = tags.some(t => PANEL_TAGS.has(t));
     const surfaces = new Set();
     if (panel) surfaces.add("panel");

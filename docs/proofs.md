@@ -8,6 +8,7 @@ npm run proof -- --list              # proofs, what each needs, and its mutation
 npm run proof -- --only field-regression,panel-outcome
 npm run proof -- --mutate            # also break each feature and expect its proof to fail
 npm run proof -- --mutate-only --only hill-climb
+npm run proof -- --host m1mac --only field-regression   # on a fleet computer, report kept here
 ```
 
 | Exit | Meaning |
@@ -16,7 +17,9 @@ npm run proof -- --mutate-only --only hill-climb
 | 1 | A proof failed, or a mutation went unnoticed |
 | 2 | Bad arguments or a broken proof file |
 
-A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass.
+A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass. A run with `--only` or `--skip` lists the proofs it left out at the top of its report.
+
+Each run happens in its own process group, so `--timeout-min` (default 60) stops a proof even when it blocks, along with anything it started, and frees its heavy-job slot. Stopping the runner with Ctrl-C does the same. A proof's own console output goes to stderr, never into the report on stdout.
 
 ## Proofs
 
@@ -24,6 +27,7 @@ A proof that cannot run, such as the phone proof with no phone attached, fails. 
 | --- | --- | --- |
 | `iphone-six` | `iphone`, `production`, `network` | The six homepage tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG or TXT, and has one in-page mutation per tool. Setup: [device QA](device-qa.md#six-homepage-tools-on-a-physical-iphone) |
 | `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
+| `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 
 ## Reports
 
@@ -33,15 +37,39 @@ Each run writes `dist/proof/<UTC stamp>/report.json` and `report.md`, plus each 
 
 A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in [`scripts/proof/contract.mjs`](../scripts/proof/contract.mjs): an id, a title, what it needs (`slot`, `network`, `production`, `iphone`, `keychain`), its mutations and `run(ctx)`.
 
-- `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing.
+- `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing. `pass` must be the boolean `true`: `check("exit 0", r.status, ...)` fails, and the check's name says why.
+- Throw when the proof's own setup fails (a build, a spawn, no phone) instead of returning a failing check, so a broken setup is never mistaken for a broken feature. Mark a check about the environment rather than the feature (a physical phone, the release did not change mid-run) with `infra: true`: it still fails the proof, but never counts as catching a mutation.
 - `ctx.root` is the checkout to exercise. Run the feature's own scripts from `ctx.root` as subprocesses, never by importing them from the proof, so a mutation in a scratch worktree is what actually runs.
-- A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
-- A mutation counts as caught only when the proof ran and a check failed. An error while applying the mutation does not count.
+- A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. It may not patch `scripts/proof/`, the proof tests or a path outside the repo, and a patch that leaves a `.js`, `.mjs`, `.cjs` or `.json` file unparsable is rejected. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
+- A mutation counts as caught only when it makes a check fail that passes without it. Patch mutations are compared with a control run of the same proof in a scratch worktree without the patch, which also shows when the scratch worktree lacks something the proof needs (an ignored or generated file). Other mutations are compared with the clean run; with `--mutate-only`, that is a stored clean run of the same proof at the same commit from the last day, or a fresh one. Each mutation's report row lists the checks it failed and the ones that only it failed.
+
+| Mutation outcome | Meaning |
+| --- | --- |
+| caught | A check failed that passes without the mutation |
+| NOT CAUGHT | Every check still passed |
+| NOT CAUGHT (infrastructure) | The proof threw or timed out, the run without the mutation could not finish, or the only failing checks are `infra` checks or also fail without the mutation |
+| NOT CAUGHT (invalid mutation) | The patch did not apply, or left a file that does not parse |
 - Proofs that need `slot` take one of the three shared heavy-job slots before running.
+
+## Run on another computer
+
+`--host <alias>[,<alias>]` runs the chosen proofs on [QA fleet](qa-fleet.md) computers over SSH and keeps their reports on this Mac. It takes `--only`, `--skip`, `--mutate`, `--mutate-only` and `--timeout-min`. The code is [`scripts/proof/remote.mjs`](../scripts/proof/remote.mjs).
+
+```sh
+npm run proof -- --host m1mac --only field-regression
+npm run proof -- --host m1mac,omarchy --mutate-only --only field-regression
+npm run proof -- --host local --only field-regression   # the same steps in a fresh folder here
+```
+
+- **What goes.** Every Git-listed file as it is in the working tree, one archive for all hosts, checked by SHA-256 on arrival. Environment files are refused. Add a new proof file to Git before running it remotely.
+- **What the host does.** It unpacks into `~/.cache/tooldrawer-qa/proof-<id>/repo` and commits the files to a throwaway Git repo there, so patch mutations get scratch worktrees as they do here. It links `node_modules` from `~/.cache/tooldrawer-qa/proof-modules/<lock digest>`, running `npm ci --ignore-scripts` once per `package-lock.json`. Then it runs `npm run proof` with its loop home, temp folder and heavy-job slots beside the checkout. A passing run folder is removed; a failed one stays for diagnosis. It needs Node, npm, Bun, Git and tar, and changes nothing outside `~/.cache/tooldrawer-qa` except npm's download cache.
+- **What comes back.** The host's `report.json`, saved as `dist/proof/<stamp>-<label>/` and `$TOOLDRAWER_LOOP_HOME/proofs/<stamp>-<label>.json`. `host` is the alias up to its first dot, lowercased, such as `m1mac`; aliases with a user part are refused. `commit` and `dirty` are this checkout's, `source_sha256` digests the file names and contents sent, and `machine` is the host's OS, CPU architecture, Node version and core count. A run on this Mac has `host: "local"`.
+- **What stays here.** Proofs that need `iphone` or `keychain` refuse to run with `--host`, and a run on a fleet host refuses them too (exit 2).
+- **When a host is unreachable.** The command exits 1 and names the reason, such as `SSH denied by tailnet policy` or `SSH connection refused (port 22)`. No report is stored, because no proof ran. The host's full output is in `dist/proof/hosts-<id>/<label>.log`.
 
 ## The proof page
 
-`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history and whether each mutation was caught. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. The page holds what the reports hold: labels, numbers and local paths.
+`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history, whether each mutation was caught, and the computer each run happened on, with the newest result per host. Reports without a `host` field ran on this Mac. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. A run older than `--max-age-days` (default 7) shows as stale and does not count toward the headline. The page holds what the reports hold: labels, numbers and local paths.
 
 ## Proofs
 
@@ -49,10 +77,10 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 
 `scripts/proof/proofs/field-regression.mjs` plants a regression in synthetic telemetry and runs the real triage loop on it, from scratch, every run. It needs nothing outside the checkout and takes about 10 seconds.
 
-- **Plant.** Two windows of web runs in the `{columns, results}` shape `telemetry:pull` writes, with a meta file. Two tools on three browsers, 60 runs each from 12 temporary groups. Transcribe on Firefox fails 30 of 60 times; every other cohort fails once. Labels, counts and timings only, at fixed dates.
-- **Find, repro, brief, remember.** `node scripts/loop/triage.mjs --exports <dir> --out <dir> --release-repo <repo>` runs from `ctx.root` with `TOOLDRAWER_LOOP_HOME` set to a folder under the proof's output, so the real ledger is never touched. The real `analytics:report`, `scripts/loop/repro.mjs`, brief writer and ledger run. It builds the UI first when the checkout has none, because the repro mapper lists QA flows through Playwright. Checks: exit 1, the transcribe × Firefox finding is `regressed`, `high`, on `failed_rate` with a bound of at least 5 points, its brief names the cohort, carries the mapper's coverage line and the `npm run score -- compare` bar, the ledger says `brief_written`, and no healthy cohort regressed or was briefed (only the planted cohort and its parents, transcribe on the web and Firefox overall).
-- **Remembered.** The same exports again: exit 0, no brief.
-- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated after the fix and before the next window. A healthy window then moves the finding to `verified_in_field` with that release.
+- **Plant.** Two windows of web runs in the `{columns, results}` shape `telemetry:pull` writes, with a meta file. Two tools on three browsers, 60 runs each from 12 temporary groups. Transcribe on Firefox fails 30 of 60 times, voice on Safari 13 of 60 (a medium rise); every other cohort fails once. Labels, counts and timings only, at fixed dates.
+- **Find, repro, brief, remember.** `node scripts/loop/triage.mjs --exports <dir> --out <dir> --release-repo <repo>` runs from `ctx.root` with `TOOLDRAWER_LOOP_HOME` set to a folder under the proof's output, so the real ledger is never touched. The real `analytics:report`, `scripts/loop/repro.mjs`, brief writer and ledger run. It builds the UI first when the checkout has none, because the repro mapper lists QA flows through Playwright. Checks: exit 1, the transcribe × Firefox finding is `regressed`, `high`, on `failed_rate` with a bound of at least 5 points, its brief names the cohort, carries the mapper's coverage line and the `npm run score -- compare` bar, the ledger says `brief_written`, and no healthy cohort regressed or was briefed. The briefs are exactly the planted cohort and its parents (transcribe on the web, Firefox overall), all high; the medium voice-on-Safari rise is found but not briefed.
+- **Remembered and escalated.** The same exports again: exit 0, no brief. With `--min-severity medium` the two medium rises (voice on Safari, voice on the web) are briefed as new. When voice then fails as often as transcribe, voice on the web turns high and is briefed again as `escalated`.
+- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated day 16. A healthy window from day 10 to 16 started before the release: the finding stays `fixed_pending_release`. A healthy window from day 20 then moves it to `verified_in_field` with that release.
 - **Reopened.** A later window where the cohort fails again: exit 1, the ledger shows `brief_written` with `reopened`, and the new brief says the fix shipped in `live-proof-1` but the cohort still regressed.
 
 | Mutation | Breaks | Caught by |
@@ -62,3 +90,32 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 | `screen-sign` | the regression screen skips rises instead of falls | stage 1 |
 | `ledger-forgets-briefs` | the ledger drops `brief_written` entries, so a finding is briefed twice | stages 2 to 4 |
 | `release-ignored` | the runner never finds the release tag that contains the fix | stages 3 and 4 |
+| `verify-before-release` | a window that started before the release verifies the fix | stage 3 |
+| `high-bound-loose` | `HIGH_BOUND` is 0.2, so a 9-point rise is only medium | stage 1 |
+| `brief-every-severity` | findings below `--min-severity` are briefed | stage 1 |
+| `no-escalation` | a briefed finding that turns high is never briefed again | stage 2 |
+
+### `live-detection`: detection on real production data
+
+`scripts/proof/proofs/live-detection.mjs` runs the find step on what production holds today. It plants nothing and writes nothing outside its output folder. It needs the three Keychain items `telemetry:pull` reads (`posthog-personal-api-key`, `sentry-auth-token`, `cloudflare-api-token`) or their environment variables, and fails, naming what is missing, without them. It takes about 15 seconds.
+
+- **Pull.** `scripts/telemetry-pull.mjs` from `ctx.root` for `agent-current` and `agent-baseline` in pages of 100 rows, so paging really runs, then `sentry-issues` and `cf-mcp`. Each meta file says complete and matches its file's row count. Each export holds rows unless production has no events of that kind in its window at all. The PostHog windows are back to back and do not overlap, and the newest current row is within 36 hours of the window end. The edge windows end at the pull.
+- **Cross-check.** The proof counts the same things itself, with its own test-traffic rule: MCP tool calls, runs started and runs finished per window through HogQL; Sentry error events per window through the events API; MCP requests per window through Analytics Engine. PostHog and Sentry must match exactly, allowing only up to 1% (at least 2) more on the direct side for late-arriving events. Cloudflare's windows roll with the clock, so it allows 2% (at least 10) either way.
+- **Test traffic.** Production holds local-build, audit-marked and QA-window rows in the same windows. The exports hold none of them, `analytics:report` accepts every exported row and skips none, and no finding's cohort names a local or audit release.
+- **Find and triage.** `node scripts/loop/triage.mjs --json --exports <dir> --out <dir>` with `TOOLDRAWER_LOOP_HOME` seeded with a copy of the real ledger. It exits 0 or 1, never 2, and runs find on all three sources plus repro. Every finding passes the proof's own field check, written without `validateFinding`. Each edge reader, run on its own, reports no invalid findings and the same count that triage kept. `ctx.root`'s `validateFinding` accepts a real finding and rejects nine corrupted copies of it. Every entry of the real ledger keeps its status unless this run's data moved it, and the real ledger gains no line from the run.
+- **Evidence.** Rows, pages and windows per source, each cross-check's two numbers, test-traffic counts in production and in the exports, and findings by source, direction and severity. Labels and numbers only.
+
+While the PostHog baseline week predates telemetry, the proof records that production has no events there. Until then, PostHog findings can only be `new`, never `regressed`.
+
+| Mutation | Breaks | Caught by |
+| --- | --- | --- |
+| `pull-first-page` | the PostHog pull stops after its first page | the pull's own count, so its meta says incomplete |
+| `pull-silent-cap` | the same, and the pull no longer compares its rows with the window count | the direct HogQL cross-check alone: the first 100 rows are still fresh |
+| `export-drops-tool-calls` | the export query leaves out MCP tool calls in its count and its rows alike, so the pull looks whole | the direct HogQL cross-check |
+| `pull-keeps-test-traffic` | the shared filter no longer drops local builds and audit marks | test rows in the export, the cross-check and the report's skipped count |
+| `edge-keeps-audit` | the MCP edge query keeps audit probes | the Analytics Engine cross-check |
+| `validator-loose` | `validateFinding` accepts an unknown cohort dimension | the corrupted-copy check |
+| `finder-drops-window` | the edge finders build findings without a window | each reader's invalid count |
+| `finder-drops-source` | the edge finders build findings without a source | the independent field check and the per-source count |
+
+The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` events in the window. The proof says so in its notes.

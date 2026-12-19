@@ -5,7 +5,8 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { websiteApps } from "../src/website.js";
 import { pageData } from "../src/guides.js";
 import { injectAppRouteMeta } from "../src/worker/pages.js";
-import { STANDALONE_HTML, UI_HTML, DIRECTORY_HTML } from "../src/worker/html.generated.js";
+import * as generated from "../src/worker/html.generated.js";
+import { withBuildFiles } from "./build-output.mjs";
 import worker from "../src/worker/index.js";
 import {
   CHUNK_RELOAD_KEY,
@@ -20,6 +21,7 @@ import {
   renderChunkRecovery,
 } from "../src/ui/chunk-recovery.js";
 
+const { STANDALONE_HTML, UI_HTML, DIRECTORY_HTML } = withBuildFiles(generated);
 const ORIGIN = "https://tooldrawer.app";
 const LIVE_TOOLS = TOOLS_CATALOG.filter((t) => t.status === "live");
 

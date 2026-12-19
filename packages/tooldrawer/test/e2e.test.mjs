@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { upscale } from "../src/tools/upscale.mjs";
+import { enlargeBase, upscale } from "../src/tools/upscale.mjs";
 import { youtubeTranscript } from "../src/tools/youtube.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -456,7 +456,14 @@ describe("tooldrawer end-to-end verification", () => {
     const plain = await upscale({ inputPath, outputPath: path.join(tmpDir, "plain.png"), detail: 0, offline: true });
     const edge = image => sharp(image).extract({ left: 312, top: 160, width: 18, height: 1 }).raw().toBuffer();
     assert.notDeepEqual(await edge(plain.path), await edge(png), "detail must affect edge pixels");
-    const resized = await upscale({ inputPath, width: 300, offline: true });
+    // Detail 0 is the centered base itself, so the saved file must match it.
+    const { data: rgb, info: input } = await sharp(inputPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (let k = 0; k < rgb.length; k += 4) if (!rgb[k + 3]) rgb.fill(0, k, k + 3);
+    const centered = await enlargeBase({ rgb, width: input.width, height: input.height });
+    assert.ok((await sharp(plain.path).raw().toBuffer()).equals(centered), "Detail 0 must save the centered base");
+    // The default path already holds the first result, so replacing it needs overwrite.
+    await assert.rejects(upscale({ inputPath, width: 300, offline: true }), /already exists/);
+    const resized = await upscale({ inputPath, width: 300, offline: true, overwrite: true });
     const exported = await sharp(resized.path).metadata();
     assert.deepEqual([exported.width, exported.height], [300, 277]);
   });
@@ -666,7 +673,7 @@ describe("tooldrawer end-to-end verification", () => {
   });
 
   it("6. youtube: fetches captions via mocked watch/player/timedtext endpoints and writes SRT", async () => {
-    const videoId = "dQw4w9WgXcQ";
+    const videoId = "abcDE123_-4";
     const apiKey = "MOCK_INNERTUBE_KEY_9876";
     const calls = [];
 

@@ -243,6 +243,32 @@ function strokesCase(name, seed, { strokes, length, background }) {
   return { name, input: bg.canvas.toDataURL(), reference };
 }
 
+// Cutout, holes: a flat cartoon dog with dark eyes and nose on a plain backdrop, like a
+// sticker or clip art. The eyes and nose belong to the subject, so a cutout that opens them
+// counts false holes (enclosedHoles in quality.mjs). The reference is the silhouette.
+function petCase(name) {
+  const size = 512, c = canvas(size, size), m = canvas(size, size);
+  const oval = (g, x, y, rx, ry, color, angle = 0) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+    g.fill();
+  };
+  c.fillStyle = "#e9edf0";
+  c.fillRect(0, 0, size, size);
+  for (const g of [c, m]) {
+    const fill = g === m ? "#000" : null;
+    oval(g, 256, 330, 120, 130, fill || "#d9a35c");
+    oval(g, 256, 200, 105, 95, fill || "#e0ad68");
+    oval(g, 166, 215, 34, 70, fill || "#b07a3c", 0.26);
+    oval(g, 346, 215, 34, 70, fill || "#b07a3c", -0.26);
+  }
+  oval(c, 218, 190, 14, 14, "#16100c");
+  oval(c, 294, 190, 14, 14, "#16100c");
+  oval(c, 256, 238, 22, 15, "#120d0a");
+  return { name, input: c.canvas.toDataURL(), reference: alphaOf(m) };
+}
+
 // Image Upscaler: draw at three times the input size, then average each 3 by 3 block. The
 // drawing is the reference; the panel enlarges the small copy.
 function upscaleCase(name, seed, opts) {
@@ -427,6 +453,7 @@ export async function toolFixtures(task) {
   if (task === "cutout-hard") return [
     strokesCase("hair", 31, { strokes: 160, length: 70, background: "plain" }),
     strokesCase("hair-busy", 33, { strokes: 220, length: 90, background: "busy" }),
+    petCase("pet-flat"),
   ];
   if (task === "upscale") return [
     upscaleCase("text", 71, { shapes: 2, lines: 6 }),

@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
+import { read } from "./helpers.mjs";
 
-const read = (path) => readFile(new URL("../" + path, import.meta.url), "utf8");
-const [app, header, sfx, controls] = await Promise.all(
-  ["src/ui/app.js", "src/ui/components/header.js", "src/ui/sfx.js", "src/tools/controls.js"].map(read));
+const [header, sfx, controls] = ["src/ui/components/header.js", "src/ui/sfx.js", "src/tools/controls.js"].map(read);
+// The shell is split across app.js, boot.js and drawer.js; check them as one source.
+const app = ["src/ui/app.js", "src/ui/boot.js", "src/ui/drawer.js"].map(read).join("\n");
 const since = (n, event) => diagnosticLog().slice(n).filter(e => e.event === event);
 
 // A tiny page: enough for save(), browserLink() and setupSound() to run in Node.

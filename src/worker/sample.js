@@ -13,7 +13,11 @@ export async function sample(request, env) {
       : "public, max-age=604800, stale-while-revalidate=2592000"
   );
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range"));
-  if (request.method === "HEAD" || !range || !(range[1] || range[2])) return new Response(asset.body, { headers });
+  // A malformed range, including first-pos after last-pos (RFC 9110 14.1.1),
+  // is ignored and the whole file is served.
+  if (request.method === "HEAD" || !range || !(range[1] || range[2]) ||
+      (range[1] && range[2] && Number(range[1]) > Number(range[2])))
+    return new Response(asset.body, { headers });
   const data = await asset.arrayBuffer(),
     size = data.byteLength;
   const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));

@@ -1,0 +1,12 @@
+[
+  "screenshots into repro steps",
+  "user has ./bug/step1.png, step2.png and step3.png showing a checkout error and wants written repro steps to send to the app's help desk",
+  "write up what went wrong in the app from my screen captures for the help people",
+  "turn screenshots into an issue writeup locally, without uploading my account info",
+  "make a step-by-step problem report from these screenshots, mask my account number, and keep it as plain text",
+  "create bug reprot from screenshots",
+  "draft a QA ticket with steps to reproduce, expected vs actual, from screen grabs",
+  "explain to customer service what happened, using the pictures of my screen as the steps",
+  "user captured the login failure in ./captures/err_*.jpg and needs a text defect report for the vendor with their email hidden",
+  "repro steps from screencaps private"
+]

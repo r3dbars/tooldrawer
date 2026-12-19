@@ -1,5 +1,11 @@
 import { test, expect, download, fits } from "./fixture.mjs";
 
+// The web /youtube panel and the full /mcp edition still ship YouTube
+// Transcript; the Claude directory edition does not (src/edition.js,
+// tests/directory-edition.test.mjs). Every caption lookup here is
+// route-mocked: /api/youtube/* replies come from page.route and thumbnails
+// are aborted, so these flows never reach YouTube. The video id is synthetic.
+
 const id = "abcDE123_-4";
 const endpoint = "**/api/youtube/" + id;
 const cues = [{ ms: 1250, text: "Hello <b>world</b>." }, { ms: 65500, text: "A bright lemon." }];
@@ -95,7 +101,25 @@ test("@youtube blocked lookup offers local timestamped import, full export and s
   await fits(page);
 });
 
-test("@youtube @mobile pasted timestamps become searchable locally without a lookup", async ({ page }) => {
+test("@youtube pasted transcript names the limit it passed, apart from an empty paste", async ({ page }) => {
+  await page.goto("/transcribe#youtube=" + id);
+  await page.locator("#yt-import summary").click();
+  const paste = page.locator("#yt-paste"), issue = page.locator("#yt-issue");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("Paste the transcript text first.");
+  await paste.fill("0:00\n0:05");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("No transcript words found. Paste the words, with or without timestamps.");
+  await paste.evaluate(el => { el.value = "Line.\n".repeat(15000); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript reaches the 15,000-line limit. Paste a shorter part.");
+  await paste.evaluate(el => { el.value = "x".repeat(500001); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript is over 500,000 characters. Paste a shorter part.");
+  await expect(page.locator("#tx-result")).toBeHidden();
+});
+
+test("@youtube @mobile pasted timestamps become searchable locally without a lookup",async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: undefined });
   });

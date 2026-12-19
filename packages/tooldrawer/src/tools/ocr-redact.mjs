@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, join } from "node:path";
 import { promisify } from "node:util";
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream } from "pdf-lib";
 import sharp from "sharp";
 import tesseract from "tesseract.js";
 import { ensureTesseractLangDir } from "../core/assets.mjs";
 import { inputError, unsupportedError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { mask, maskedLines, maskPattern } from "../shared/formats.js";
 
 const execFileAsync = promisify(execFile);
@@ -959,11 +959,15 @@ export async function extractText({
   inputPath,
   outputPath,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
   signal?.throwIfAborted();
   const absInput = await ensureReadableFile(inputPath);
+  if (typeof outputPath === "string" && outputPath.trim()) {
+    await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
+  }
   const ext = extname(absInput).toLowerCase();
 
   let text = "";
@@ -1033,7 +1037,10 @@ export async function extractText({
   let resolvedOut = null;
   if (typeof outputPath === "string" && outputPath.trim()) {
     const outContent = text.endsWith("\n") ? text : `${text}\n`;
-    resolvedOut = await atomicWriteFile(resolve(outputPath), Buffer.from(outContent, "utf8"));
+    resolvedOut = await writeOutputFile(outputPath, Buffer.from(outContent, "utf8"), {
+      overwrite,
+      inputPaths: [absInput],
+    });
   }
 
   const lineCount = lines.length;
@@ -1060,6 +1067,7 @@ export async function redact({
   color = "#000000",
   pad = 4,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -1091,7 +1099,7 @@ export async function redact({
     const outBuf = Buffer.from(redactedText, "utf8");
     let resolvedOut = null;
     if (typeof outputPath === "string" && outputPath.trim()) {
-      resolvedOut = await atomicWriteFile(resolve(outputPath), outBuf);
+      resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite });
     }
     return {
       tool: "redact",
@@ -1107,6 +1115,9 @@ export async function redact({
   }
 
   const absInput = await ensureReadableFile(inputPath);
+  if (typeof outputPath === "string" && outputPath.trim()) {
+    await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
+  }
   const ext = extname(absInput).toLowerCase();
 
   if (TEXT_EXTENSIONS.has(ext)) {
@@ -1115,7 +1126,7 @@ export async function redact({
     const outBuf = Buffer.from(redactedText, "utf8");
     let resolvedOut = null;
     if (typeof outputPath === "string" && outputPath.trim()) {
-      resolvedOut = await atomicWriteFile(resolve(outputPath), outBuf);
+      resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput] });
     }
     return {
       tool: "redact",
@@ -1199,7 +1210,7 @@ export async function redact({
       );
 
       const outBuf = isPdfOut ? await encodeFlattenedPdf(pagePngs) : pagePngs[0];
-      const savedPath = await atomicWriteFile(outPath, outBuf);
+      const savedPath = await writeOutputFile(outPath, outBuf, { overwrite, inputPaths: [absInput] });
 
       return {
         tool: "redact",
@@ -1242,7 +1253,7 @@ export async function redact({
   const outPath = resolveOutputPath(absInput, outputPath, "png", "-redacted");
   const isPdfOut = outPath.toLowerCase().endsWith(".pdf");
   const outBuf = isPdfOut ? await encodeFlattenedPdf([redactedPng]) : redactedPng;
-  const savedPath = await atomicWriteFile(outPath, outBuf);
+  const savedPath = await writeOutputFile(outPath, outBuf, { overwrite, inputPaths: [absInput] });
 
   return {
     tool: "redact",

@@ -1,0 +1,12 @@
+[
+  "generate srt for mp4",
+  "user has ./vlog_day3.mp4 and needs an .srt subtitle file synced to the speech",
+  "put words on the bottom of my video when people talk",
+  "auto subtitles offline for a private video",
+  "make subtitles for a video, fix a few lines, and export a burned-in version plus a vtt",
+  "add subtitels to video",
+  "closed captions for accessibility on a training video",
+  "need a sidecar WebVTT caption file for an html5 video",
+  "timed captions for a short social clip with english speech",
+  "open captions hardcoded into my tutorial recording"
+]

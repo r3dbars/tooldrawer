@@ -2,7 +2,7 @@ import ort from "onnxruntime-node";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { heicError } from "./image.mjs";
 
 const MODEL_KEY = "ormbg-ONNX";
@@ -178,6 +178,7 @@ export async function cutout({
   trim = false,
   square,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -187,6 +188,10 @@ export async function cutout({
   const squareSize = parseSquare(square);
   const shouldTrim = Boolean(trim);
   const absInput = await ensureReadableFile(inputPath);
+  const targetPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "png", "-cutout"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
   signal?.throwIfAborted();
 
   emitProgress(onProgress, {
@@ -427,8 +432,7 @@ export async function cutout({
 
   signal?.throwIfAborted();
 
-  const targetPath = resolveOutputPath(absInput, outputPath, "png", "-cutout");
-  const outPath = await atomicWriteFile(targetPath, pngBuf);
+  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput] });
 
   emitProgress(onProgress, {
     stage: "done",

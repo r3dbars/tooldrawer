@@ -1,0 +1,12 @@
+[
+  "find applause in recording",
+  "user has ./standup_set_live.mp3 and wants every spot where the audience laughs saved as separate WAV clips",
+  "locate the clapping bits in this event audio and pull them out",
+  "detect laughter in audio locally, private",
+  "find where music plays in ./town_hall_2026.mp4, export those clips, and list the timestamps",
+  "find laughter and aplause in audio",
+  "sound event detection on a field recording to pull out the non-dialogue cues for a highlight reel",
+  "pull the moments the crowd cheers from ./graduation_ceremony.m4a as their own clips",
+  "spot the dog barking and doorbell sounds in this home recording, on-device",
+  "find backgound music segments in podcast"
+]

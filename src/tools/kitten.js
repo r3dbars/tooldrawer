@@ -43,7 +43,8 @@ export function kittenRuntime(persist = false, report) {
     const began = now();
     marks?.("fetch_start");
     if (persist) {
-      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch {}
+      // A refused open is not remembered. The next load may try again.
+      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch { cachePromise = null; }
       const hit = await cache?.match(url).catch(noop);
       if (hit) {
         const data = await hit.arrayBuffer();

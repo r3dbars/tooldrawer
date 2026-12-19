@@ -1,5 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
+import { SEARCH_PATHS } from "../../../src/search-paths.js";
 
 async function crawlFile(request, path, type) {
   const response = await request.get(path, { maxRedirects: 0 });
@@ -24,7 +25,7 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   expect(xml).toMatch(/<urlset\b[^>]*>[\s\S]*<\/urlset>/);
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
   const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
-  const paths = ["/", "/tools", ...live.map(tool => tool.path), "/docs", "/install", "/privacy", "/terms"];
+  const paths = ["/", "/tools", ...live.map(tool => tool.path), ...Object.keys(SEARCH_PATHS), "/docs", "/install", "/privacy", "/terms"];
   expect(new Set(urls).size).toBe(paths.length);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
 

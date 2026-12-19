@@ -1,0 +1,10 @@
+[
+  "user exported ./contacts_export.csv with many repeated people under slightly different spellings and wants one clean list",
+  "my address book has the same person listed three times, combine them",
+  "merge duplicat contacts in csv spreadsheet",
+  "fuzzy-match and merge duplicate records in a contact list export, keep a merge log",
+  "My address book export has the same people listed three times with slightly different spellings; combine them into one list.",
+  "Clean up our club's member list so each person only appears once.",
+  "dedupe my customer email list",
+  "I combined contact spreadsheets from two old phones and now need to merge the repeats and pick which phone numbers to keep."
+]

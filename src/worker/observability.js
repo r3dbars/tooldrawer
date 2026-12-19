@@ -1486,8 +1486,10 @@ function keep(ctx, job) {
 // get at most one per route, name, code and status per minute per isolate,
 // carrying how many repeats were folded in, and at most 20 a minute per
 // isolate. MCP calls are already recorded per call in Analytics Engine and
-// PostHog, so an MCP failure goes to Sentry only.
-export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown") {
+// PostHog, so an MCP failure goes to Sentry only. Pass recorded = false for an
+// MCP failure outside that per-call record (before or around the call), so it
+// is counted here too.
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true) {
   if (!env || env.PROBE === "smoke") return;
   try {
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
@@ -1496,7 +1498,8 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
     const err_name = returned ? "none" : errorName(err);
     const err_code = returned ? classifyError({ status: s }) : classifyError(err);
     const usage = env.MCP_USAGE;
-    if (r !== "mcp" && env.MCP_METRICS === "on" && usage) {
+    const counted = r !== "mcp" || !recorded;
+    if (counted && env.MCP_METRICS === "on" && usage) {
       const rel = env.RELEASE_SHA || "local";
       usage.writeDataPoint({
         indexes: ["server"],
@@ -1507,7 +1510,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
     }
     const now = Date.now();
     const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
-    if (r !== "mcp" && serverPostHogOn(env)) {
+    if (counted && serverPostHogOn(env)) {
       const repeats = throttle(serverPostHogThrottle, key, now);
       if (repeats >= 0) {
         keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {

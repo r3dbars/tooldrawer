@@ -1,6 +1,7 @@
 import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
+import { VERSION } from "../src/version.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 import { currentQaRun } from "../scripts/loop/qa-run.mjs";
@@ -414,7 +415,7 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
 assert(init.serverInfo?.title === "ToolDrawer", `serverInfo.title expected ToolDrawer, got ${init.serverInfo?.title}`);
-assert(init.serverInfo?.version === "0.6.0", `serverInfo.version expected 0.6.0, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.version === VERSION, `serverInfo.version expected ${VERSION}, got ${init.serverInfo?.version}`);
 assert(init.serverInfo?.websiteUrl === "https://tooldrawer.app", `serverInfo.websiteUrl mismatch: ${init.serverInfo?.websiteUrl}`);
 assert(Array.isArray(init.serverInfo?.icons) && init.serverInfo.icons.length >= 4, "serverInfo.icons must advertise light and dark icons");
 assert(init.serverInfo.icons.some((i) => i.theme === "light" && i.mimeType === "image/png"), "serverInfo.icons missing light PNG");
@@ -520,8 +521,9 @@ assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read m
 const currentHtml = current.text || "";
 assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
-// 540 KB since the compact Kokoro decoder (see tests/perf-build-bundle.test.mjs).
-assert(Buffer.byteLength(currentHtml) < 540_000, "Embedded UI must stay under 540000 bytes");
+// 540 KB since the compact Kokoro decoder, 565 KB since merging it with the audit
+// fixes (see tests/perf-build-bundle.test.mjs).
+assert(Buffer.byteLength(currentHtml) < 565_000, "Embedded UI must stay under 565000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"

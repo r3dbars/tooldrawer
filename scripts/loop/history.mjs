@@ -7,11 +7,13 @@
 //   npm run score:history -- baseline [--baseline <sha|tag>] [--json]
 //   npm run score:history -- trend <check> <metric> [--tool x] [--host h] [--last N] [--json]
 //   npm run score:history -- list [--json]
+//   npm run score:history -- save-merge [<ref>] [--quiet]   after a merge into dev (dev:merge, the hook)
+//   npm run score:history -- install-hook                  post-merge hook that runs save-merge on dev
 //
 // Every function takes its git runner and directories as options so tests need no real repo.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { SCORES_DIR, validateScore } from "./contracts.mjs";
@@ -96,6 +98,54 @@ export function saveFromDist(commit, { dist = SCORES_DIR, store = storeDir() } =
     : existsSync(dist) ? readdirSync(dist).filter(f => /^[0-9a-f]{7,40}\.jsonl$/.test(f)).map(f => join(dist, f)) : [];
   const records = files.flatMap(readFile);
   return { found: records.length, ...saveScores(records, { store }) };
+}
+
+// Tree ids for commits (full or short), via one `git cat-file --batch-check`. Unknown commits are left out.
+export function treesOf(commits, { cwd = process.cwd() } = {}) {
+  const out = new Map();
+  if (!commits.length) return out;
+  const text = execFileSync("git", ["cat-file", "--batch-check=%(objectname) %(objecttype)"], { cwd, encoding: "utf8",
+    input: commits.map(c => c + "^{tree}").join("\n") + "\n", stdio: ["pipe", "pipe", "ignore"] });
+  text.split("\n").filter(Boolean).forEach((line, i) => { const [id, type] = line.split(" "); if (type === "tree") out.set(commits[i], id); });
+  return out;
+}
+
+const storedNames = dir => existsSync(dir) ? readdirSync(dir).filter(f => /^[0-9a-f]{7,40}\.jsonl$/.test(f)).map(f => f.slice(0, -6)) : [];
+
+// After a merge into dev: save the merged commit's scores to the store. When none were measured
+// at that commit, reuse the clean records of a stored commit with the identical tree (a rebased
+// branch head merged by fast-forward, squash or merge commit), with the commit field set to the
+// merge. Returns ok false when neither exists: run `npm run check` at the merge.
+export function saveMerged(commit, { trees = treesOf, dist = SCORES_DIR, store = storeDir() } = {}) {
+  const own = saveFromDist(commit, { dist, store });
+  const clean = loadScores(commit, { dist, store }).filter(r => !r.dirty);
+  if (clean.length) return { commit, ok: true, source: "measured", records: clean.length, added: own.added, from: [] };
+  const tree = trees([commit]).get(commit);
+  const names = [...new Set([...storedNames(dist), ...storedNames(store)])].filter(c => !c.startsWith(commit) && !commit.startsWith(c));
+  const map = tree ? trees(names) : new Map();
+  const from = names.filter(c => map.get(c) === tree);
+  const records = from.flatMap(c => loadScores(c, { dist, store })).filter(r => !r.dirty).map(r => ({ ...r, commit }));
+  if (!records.length) return { commit, ok: false, source: null, records: 0, added: 0, from };
+  const saved = saveScores(records, { store });
+  return { commit, ok: true, source: "same-tree", records: records.length, added: saved.added, from };
+}
+
+export const HOOK = `#!/bin/sh
+# Installed by npm run score:history -- install-hook (docs/agent-loop.md). After a merge or pull into
+# dev, save the merged commit's scores to the durable store. Never fails the merge.
+[ "$(git branch --show-current)" = "dev" ] || exit 0
+[ -f scripts/loop/history.mjs ] || exit 0
+node scripts/loop/history.mjs save-merge HEAD --quiet || true
+`;
+
+// Write the post-merge hook. Refuses to replace a different hook already there.
+export function installHook({ git = gitRunner() } = {}) {
+  const file = resolve(git("rev-parse", "--git-path", "hooks/post-merge"));
+  if (existsSync(file) && readFileSync(file, "utf8") !== HOOK) throw Error(`${file} already holds another hook. Add this line to it instead:\nnode scripts/loop/history.mjs save-merge HEAD --quiet || true`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, HOOK);
+  chmodSync(file, 0o755);
+  return file;
 }
 
 // The commit to compare against: --baseline when given, else the newest release tag reachable from
@@ -186,7 +236,7 @@ function parseArgs(argv) {
   const args = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--json" || a === "--all") args[a.slice(2)] = true;
+    if (a === "--json" || a === "--all" || a === "--quiet") args[a.slice(2)] = true;
     else if (["--baseline", "--tool", "--host", "--last", "--dist"].includes(a)) {
       if (argv[i + 1] == null) throw Error(a + " needs a value.");
       args[a.slice(2)] = argv[++i];
@@ -201,9 +251,11 @@ const USAGE = `Usage: npm run score:history -- <command>
   baseline [--baseline <sha|tag>] show the baseline commit and its stored scores; exits 1 when none
   trend <check> <metric> [--tool x] [--host h] [--last N]
   list                            stored commits
+  save-merge [<ref>] [--quiet]    save a merged commit's scores (default HEAD); reuses a same-tree commit's
+  install-hook                    add a post-merge hook that runs save-merge on dev
 Add --json for machine output. Store: $TOOLDRAWER_LOOP_HOME/scores, default ~/.local/share/tooldrawer-loop/scores.`;
 
-export function main(argv = process.argv.slice(2), { git = gitRunner(), env = process.env, out = console.log, err = console.error } = {}) {
+export function main(argv = process.argv.slice(2), { git = gitRunner(), env = process.env, out = console.log, err = console.error, trees } = {}) {
   let args;
   try { args = parseArgs(argv); } catch (e) { err(e.message + "\n" + USAGE); return 2; }
   const [cmd, ...rest] = args._;
@@ -232,6 +284,21 @@ export function main(argv = process.argv.slice(2), { git = gitRunner(), env = pr
       if (!Number.isInteger(last) || last < 1) throw Error("--last needs a positive whole number.");
       const t = trend({ check: rest[0], metric: rest[1], tool: args.tool, host: args.host, last, git, dist, store });
       print(t, formatTrend(t));
+      return 0;
+    }
+    if (cmd === "save-merge") {
+      const commit = git("rev-parse", "--verify", "--quiet", (rest[0] || "HEAD") + "^{commit}");
+      if (!commit) throw Error(`Unknown commit ${rest[0]}.`);
+      const r = saveMerged(commit, { dist, store, ...(trees && { trees }) });
+      const text = r.ok
+        ? `Saved scores for ${commit.slice(0, 7)} (${r.source === "measured" ? "measured there" : "same tree as " + r.from.map(c => c.slice(0, 7)).join(", ")}): ${r.added} new, ${r.records} total.`
+        : `No scores for ${commit.slice(0, 7)} or any stored commit with the same tree. Run npm run check at it (in a heavy-job slot); it saves them.`;
+      if (!args.quiet || !r.ok) print({ store, ...r }, text);
+      return r.ok ? 0 : 1;
+    }
+    if (cmd === "install-hook") {
+      const file = installHook({ git });
+      print({ file }, `Installed ${file}. It runs on merges and pulls into dev in every worktree of this repository.`);
       return 0;
     }
     if (cmd === "list") {

@@ -28,15 +28,18 @@
     "qa:fleet": "node scripts/fleet/run.mjs",
     "proof": "node scripts/proof/run.mjs",
     "proof:page": "node scripts/proof/page.mjs",
-    "qa:voice:loop": "node scripts/voice-loop.mjs",
-    "qa:voice:gate": "node scripts/voice-gate.mjs",
-    "qa:voice": "node scripts/voice-qa.mjs",
+    "qa:voice:loop": "node scripts/voice/loop.mjs",
+    "qa:voice:gate": "node scripts/voice/gate.mjs",
+    "qa:voice": "node scripts/voice/qa.mjs",
+    "qa:voice:live": "node scripts/voice/live.mjs",
+    "qa:voice:probe": "node scripts/voice/probe.mjs",
     "qa:report": "playwright show-report dist/qa/html",
     "package:plugin": "node scripts/package-plugin.mjs",
     "package:claude-review": "node scripts/package-claude-review.mjs",
     "bench:models": "node scripts/bench/run.mjs",
     "score:collect": "node scripts/loop/collect.mjs",
     "score": "node scripts/loop/score-cli.mjs",
+    "agents:isolation": "node scripts/agent-trials/isolation.mjs",
     "agents:trial": "node scripts/agent-trials/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "loop:triage": "node scripts/loop/triage.mjs",
@@ -47,17 +50,20 @@
     "report:channels": "node scripts/analytics/channels.mjs",
     "report:agents": "node scripts/analytics/agents.mjs",
     "score:history": "node scripts/loop/history.mjs",
+    "score:seed": "node scripts/loop/seed-scores.mjs",
+    "dev:merge": "node scripts/loop/dev-merge.mjs",
     "telemetry:pull": "node scripts/telemetry-pull.mjs",
     "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^2.0.4"
+    "@modelcontextprotocol/ext-apps": "2.0.4"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "1.66.0",
     "acorn": "8.19.2",
     "hash-wasm": "4.12.0",
-    "terser": "5.51.4"
+    "terser": "5.51.4",
+    "wrangler": "4.175.0"
   }
 }

@@ -124,7 +124,7 @@ export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "ot
 // Which Kokoro file served the model (`compact`): the compact file (`used`),
 // browser storage (`cached`), or why the original downloaded. `guard` comes
 // only from older builds.
-export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory"];
+export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"];
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.

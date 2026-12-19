@@ -1,5 +1,6 @@
 import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
+import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
@@ -114,7 +115,7 @@ async function demoPanel(url, worker, example) {
     return result;
   }
   const offer = await rpc("tools/call", { name, arguments: args });
-  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || build.UI_HTML;
+  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || JSON.parse(build.UI_HTML_JSON);
   const panelHtml = withDemoSettings(baseHtml);
   const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
   if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);
@@ -174,6 +175,7 @@ export async function compareApps(url, worker) {
       "x-robots-tag": "noindex",
       "cross-origin-embedder-policy": "require-corp",
       "cross-origin-opener-policy": "same-origin",
+      ...SITE_HTML_SECURITY_HEADERS,
     },
   });
 }

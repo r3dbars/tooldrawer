@@ -1,0 +1,12 @@
+[
+  "diarize two speaker audio",
+  "user has ./calls/interview_guest.m4a with an interviewer and one guest and wants only the guest's parts, labeled with times",
+  "separate the two people talking in my recording and keep just what my mom said",
+  "label who's talking in a 2-person phone call recording, on device, private",
+  "split host and guest turns from a single-track interview, keep guest only",
+  "who's talking when in this recording",
+  "I recorded an interview with my grandmother and only want to keep her answers, not my questions.",
+  "Separate the two voices in this podcast clip and label each person's parts.",
+  "keep just the caller's side of this phone recording",
+  "My study partner and I recorded a practice debate; mark which parts are mine so I can review only what I said."
+]

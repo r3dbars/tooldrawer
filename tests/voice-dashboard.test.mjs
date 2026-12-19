@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { QA_WINDOWS, outsideQa, qaWindow, voiceDashboard } from "../scripts/voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa, qaWindow, voiceDashboard } from "../scripts/analytics/voice-dashboard.mjs";
 import { eventSchema } from "../src/worker/observability.js";
 import { ADOPTION_SQL, NOT_DEBUG_SQL } from "../scripts/posthog-scope.mjs";
 
-const script = fileURLToPath(new URL("../scripts/voice-dashboard.mjs", import.meta.url));
+const script = fileURLToPath(new URL("../scripts/analytics/voice-dashboard.mjs", import.meta.url));
 const cli = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 const trends = (d) => d.insights.filter((i) => i.query.kind === "TrendsQuery");
 const sql = (d) => d.insights.find((i) => i.query.kind === "DataVisualizationNode").query.source.query;
@@ -149,7 +149,7 @@ test("the command prints the same payload offline and rejects other arguments", 
     const r = cli(...args);
     assert.equal(r.status, 1, args.join(" "));
     assert.equal(r.stdout, "");
-    assert.match(r.stderr, /Usage: node scripts\/voice-dashboard\.mjs/);
+    assert.match(r.stderr, /Usage: node scripts\/analytics\/voice-dashboard\.mjs/);
   }
   assert.doesNotMatch(readFileSync(script, "utf8"), /fetch\(|process\.env|node:(?:https?|net|fs|child_process)/);
 });

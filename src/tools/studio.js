@@ -81,7 +81,7 @@ warm.cutout = "cutout";
 for (const id of "caption clip bleep clip-proof edit-audio".split(" ")) warm[id] = "speech";
 
 export function mountDrawer(tool, options) {
-  const { container, onStatusHtml } = options;
+  const { container, onStatus } = options;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
@@ -191,8 +191,8 @@ export function mountDrawer(tool, options) {
     }
     info.hidden = !busy && !notice.textContent;
     activity.hidden = info.hidden && retry.hidden;
-    // Plain text only: the shell writes this as HTML.
-    onStatusHtml(busy ? "Working on this device" : privacyLine(tool));
+    // Plain text: the shell builds the status line with textContent.
+    onStatus(busy ? "Working on this device" : privacyLine(tool));
   };
   function warn(...message) {
     notice.replaceChildren(...message);
@@ -252,6 +252,7 @@ export function mountDrawer(tool, options) {
       start = urls.length;
     // A run that streamed speech reports its gaps (Audiobook chapters).
     const heard = () => ctx.continuity?.() || {};
+    let done = false;
     signal.onabort = () => {
       finish("cancelled", heard());
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
@@ -304,8 +305,7 @@ export function mountDrawer(tool, options) {
       retry.onclick = null;
       notice.textContent = "";
       finish("step_complete", {warm:ctx.warm, ...heard()});
-      if (clean && !container.hidden && document.activeElement === document.body)
-        body.querySelector(".round")?.focus({preventScroll:true});
+      done = true;
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
@@ -342,6 +342,10 @@ export function mountDrawer(tool, options) {
       if (job === local) {
         job = null;
         view();
+        // The pressed start button is gone and the result is no longer inert.
+        // Put keyboard focus on the result a tool marks, not the page body.
+        if (done && !container.hidden && document.activeElement === document.body)
+          body.querySelector(clean ? ".round" : "[data-focus-result]")?.focus({preventScroll:true});
       }
     }
   }

@@ -149,7 +149,8 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
   assert.equal(first.attempt, 2);
   assert.equal(first.online, true);
   assert.equal(first.filename, undefined);
-  assert.doesNotMatch(first.err_msg, /secret|someone/);
+  assert.equal(first.err_msg, undefined, "a browser message without a fixed code stays on the device");
+  assert.doesNotMatch(JSON.stringify(sent), /secret|someone/);
   assert.equal(first.host_app, "browser");
   assert.equal(typeof first.os_major, "number");
 
@@ -307,6 +308,37 @@ test("window errors reach reportError and keep the three-per-view cap", async t 
   assert.equal(errors[0].err_name, "RangeError");
 });
 
+// Production showed this shape on Firefox for iPhone, which injects scripts into every page:
+// script errors with no thrown value (err_name other, err_code unknown) in visits that worked.
+test("muted script errors from other origins are not reported and leave the cap for ours", async t => {
+  const clock = { now: 0 };
+  const { m, window, events } = await page(t, { consent: true, clock });
+  const muted = { message: "Script error.", filename: "", lineno: 0, colno: 0, error: null };
+  for (const shape of [muted, { ...muted, filename: "user-script:4" }, { ...muted, filename: "https://injected.example/a.js" }]) {
+    for (let i = 0; i < 2; i++) {
+      clock.now += 3000;
+      window.dispatchEvent(Object.assign(new Event("error"), shape));
+    }
+  }
+  assert.equal(events().filter(e => e.event === "issue" || e.event === "error").length, 0, "nothing from a muted error");
+  // Ours still count: a thrown value, even a string, or no value from the page's own file.
+  const ours = [
+    { error: new RangeError("Maximum call stack size exceeded") },
+    { error: "plain text", filename: "" },
+    { error: null, filename: "https://tooldrawer.app/tools.js", message: "x" },
+  ];
+  for (const shape of ours) {
+    clock.now += 3000;
+    window.dispatchEvent(Object.assign(new Event("error"), shape));
+  }
+  const sent = events();
+  assert.equal(sent.filter(e => e.event === "issue").length, 3, "the three-per-view cap went to our errors");
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.err_name), ["RangeError", "other", "other"]);
+  assert.equal(m.mutedScriptError({ error: null, filename: "https://a.example/x.js" }, "https://b.example"), true);
+  assert.equal(m.mutedScriptError({ error: null, filename: "https://b.example/x.js" }, "https://b.example"), false);
+  assert.equal(m.mutedScriptError({ error: new Error("x"), filename: "" }, "https://b.example"), false);
+});
+
 test("the diagnostics view formats entries as plain text", () => {
   assert.equal(formatEntry({ t: 1500, event: "error", action: "ui", fields: { err_code: "unknown" }, sent: false }),
     "    1.5s local error ui err_code=unknown");
@@ -357,7 +389,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   const long = "Fetch failed while loading the local model in a worker after several tries ".repeat(3);
   for (let i = 0; i < 8; i++) {
     clock.now += 2001;
-    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503 }), { model_id: "kokoro", backend: "webgpu",
+    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503, code: "fetch_failed" }), { model_id: "kokoro", backend: "webgpu",
       attempt: 2, fallback: true, asset: "weights", transfer: "stream", format: "audio", bytes_mb: 92, ms: 1000 });
   }
   const sent = events();
@@ -399,11 +431,21 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
 
   const { m, events } = await page(t, { consent: true });
   m.reportError("host", new Error("Download refused for Avery budget plan"));
-  m.reportError("export", new Error("Encoder stopped"));
+  m.reportError("export", Object.assign(new Error("Encoder stopped"), { code: "encode_failed" }));
+  m.reportError("input_read", new DOMException("Cannot open Avery budget.pdf", "NotReadableError"));
+  m.reportError("worker", { name: "ErrorEvent", message: "Uncaught Error: Avery", code: "not_a_code" });
+  m.reportError("model_session", { name: "ErrorEvent", message: "Uncaught Error: Avery notes", code: "worker_crashed" });
   const sent = events().filter(e => e.event === "error");
   const host = sent.find(e => e.action === "host"), exp = sent.find(e => e.action === "export");
-  assert.ok(host && exp);
+  const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
+  assert.ok(host && exp && read && worker);
   assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
-  assert.equal(exp.err_msg, "Encoder stopped");
+  assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
+  assert.equal(read.err_msg, undefined, "a browser message is never sent");
+  assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
+  const crash = sent.find(e => e.action === "model_session");
+  assert.ok(crash);
+  assert.equal(crash.err_code, "worker_crashed");
+  assert.equal(crash.err_msg, undefined, "a worker ErrorEvent message is never sent, even with a fixed code");
   assert.doesNotMatch(JSON.stringify(sent), /Avery/);
 });

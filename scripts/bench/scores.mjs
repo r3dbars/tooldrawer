@@ -29,7 +29,7 @@ const QUALITY = {
     { metric: "alpha_mae", value: avg(s, (x) => x.alphaMAE), unit: "ratio", better: "lower", n: s.length },
   ],
   "cutout-hard": (s) => [...each(s, "iou", "iou", "ratio", "higher"), ...each(s, "alpha_mae", "alphaMAE", "ratio", "lower"),
-    ...each(s, "boundary_f", "boundaryF", "ratio", "higher")],
+    ...each(s, "boundary_f", "boundaryF", "ratio", "higher"), ...each(s, "false_holes", "falseHoles", "count", "lower")],
   cleanup: (s) => each(s, "aligned_gain_db", "alignedGainDb", "db", "higher"),
   caption: (s) => [...each(s, "word_match", "matchRate", "ratio", "higher"), ...each(s, "word_mean_ms", "meanMs", "ms", "lower"),
     ...each(s, "word_p95_ms", "p95Ms", "ms", "lower"), ...each(s, "word_start_p95_ms", "startP95Ms", "ms", "lower"),

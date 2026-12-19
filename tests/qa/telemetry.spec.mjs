@@ -23,7 +23,7 @@ test("@telemetry web choice gates reports and WAV export stays audible", async (
   expect(events).toEqual([]);
   await choice.check();
   await page.goto("/voice?test=" + canary);
-  await page.evaluate((message) => window.dispatchEvent(new ErrorEvent("error", { message })), canary);
+  await page.evaluate((message) => window.dispatchEvent(new ErrorEvent("error", { message, error: new Error(message) })), canary);
   await page.locator("#v-playBtn").click();
   await expect
     .poll(() => events.some((e) => e.event === "playback" && e.action === "started"), { timeout: 120000 })

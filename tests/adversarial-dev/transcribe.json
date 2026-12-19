@@ -1,0 +1,12 @@
+[
+  "mp3 audio to transcript",
+  "user has ~/recordings/team_sync_0412.m4a and wants written meeting notes of what was said, with timestamps",
+  "write down what people said in my voice memo",
+  "transcribe a confidential interview locally, can't upload the audio",
+  "turn lecture recording into text and find when the professor mentioned the exam",
+  "transcibe dictation from the microphone",
+  "need a paper-edit transcript of raw interview audio",
+  "verbatim text of a deposition audio file for the case notes",
+  "speech recognition on a .wav, plain txt output",
+  "convert spoken notes from my walk into readable paragraphs"
+]

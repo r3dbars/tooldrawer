@@ -7,7 +7,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- npm 0.6.0 provides ten tools and declares Node 20.10 or newer in `engines`, the real minimum (0.5.0 declared 20.9).
+- The npm package provides ten tools and declares Node 20.10 or newer in `engines`, the real minimum (0.5.0 declared 20.9). The current version is the one in `packages/tooldrawer/package.json` and `server.json` ([versions and publishing](agent-cli.md#versions-and-publishing)). Check npm with `npm view tooldrawer version engines`.
 - The public source is [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer), a mirror of the released commit. Development stays in the private `r3dbars/tooldrawer-dev`.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
@@ -17,7 +17,7 @@ Use the same name and links everywhere. Fit each field to its limit. Run `node -
 
 **Name** · ToolDrawer
 
-**Registry description** (92 of 100 characters, matches `server.json`) · Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device.
+**Registry description** (93 of 100 characters, matches `server.json`) · On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs.
 
 **One-liner for the full server** (166 characters) · Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. Works in Claude, ChatGPT, your browser and the terminal. No account.
 
@@ -159,4 +159,4 @@ The label reaches reports only after a release that includes it, and turning on 
 
 ## After each listing goes live
 
-Install it from a fresh, signed-out or unrelated account. Run the discovery prompt and one sample from [directory submission](connector-submission.md#manual-acceptance). Record the public URL, the tested release and the date in the status table.
+Install it from a fresh, signed-out or unrelated account. Run the discovery prompt and one sample from [directory submission](connector-submission.md#manual-acceptance). Record the public URL, the tested release and the date in the State column of the [directory table](#additional-directories). Add a row for a listing that is not in it yet, such as the Claude or ChatGPT directory.

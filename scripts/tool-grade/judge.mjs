@@ -37,8 +37,11 @@ export async function loadPrompts() {
   return { toolSystem, toolUser, serverSystem, serverUser };
 }
 
+// Bump when the message sent to the judge changes, so older answers stop counting.
+// 2: the input schema is filled in (version 1 left its placeholder unfilled).
+const MESSAGE_VERSION = 2;
 const definitionHash = (tool) => createHash("sha256").update(JSON.stringify({
-  name: tool.name, title: tool.title ?? null, description: tool.description ?? null,
+  message: MESSAGE_VERSION, name: tool.name, title: tool.title ?? null, description: tool.description ?? null,
   inputSchema: tool.inputSchema ?? null, outputSchema: tool.outputSchema ?? null, annotations: tool.annotations ?? null,
 })).digest("hex").slice(0, 16);
 
@@ -59,8 +62,14 @@ function toolMessage(template, tool, siblings) {
     hasNestedObjects: String(props.some((p) => p?.type === "object")),
     'sibling tool names, one per line | "None"': siblings.length ? siblings.join("\n") : "None",
   };
-  return template.replace(/\{([^{}]+)\}/g, (all, key) => (key in fill ? fill[key] : all));
+  // Fill each placeholder by its exact text: some contain braces, such as {inputSchema JSON | "{}"}.
+  let out = template;
+  for (const [key, value] of Object.entries(fill)) out = out.split(`{${key}}`).join(value);
+  const left = out.match(/\{(?:name|description|paramCount|[a-zA-Z]+ JSON \|[^\n]*)\}/);
+  if (left) throw new Error(`judge prompt still has a placeholder: ${left[0]}`);
+  return out;
 }
+export { toolMessage };
 
 function runClaude(system, message, model) {
   return new Promise((resolve, reject) => {
@@ -99,41 +108,71 @@ async function pool(items, size, fn) {
   return out;
 }
 
-// Grade every tool of one server. Returns per-tool judge results and a count of fresh calls.
-export async function judgeServer(tools, { model = "sonnet", concurrency = 4, prompts, log = () => {} } = {}) {
-  prompts ??= await loadPrompts();
+// One judge run of one tool. Run 1 keeps the original cache name, so earlier
+// answers still count; runs 2 and up add -r<n>.
+async function judgeOnce(tool, run, { dir, model, prompts, names, offline }) {
+  const file = path.join(dir, `${tool.name}-${definitionHash(tool)}${run > 1 ? `-r${run}` : ""}.json`);
+  try {
+    return { result: JSON.parse(await readFile(file, "utf8")), calls: 0 };
+  } catch { /* not cached */ }
+  if (offline) return { result: null, calls: 0 };
+  const message = toolMessage(prompts.toolUser, tool, names.filter((n) => n !== tool.name));
+  let json;
+  let calls = 0;
+  for (let attempt = 0; attempt < 2 && !validTool(json); attempt++) {
+    calls++;
+    json = await runClaude(prompts.toolSystem, message, model).catch((err) => ({ error: err.message }));
+  }
+  if (!validTool(json)) throw new Error(`judge failed for ${tool.name}: ${JSON.stringify(json).slice(0, 300)}`);
+  const scores = Object.fromEntries(DIMENSIONS.map(([key]) => [key, json.scores[key].score]));
+  const result = {
+    name: tool.name, scores, tdqs: tdqs(scores), tier: tier(tdqs(scores)),
+    annotation_contradiction: json.annotation_contradiction === true,
+    justifications: Object.fromEntries(DIMENSIONS.map(([key]) => [key, json.scores[key].justification])),
+    summary: json.summary,
+  };
+  await writeFile(file, JSON.stringify(result, null, 2));
+  return { result, calls };
+}
+
+// The judge moves an unchanged tool by up to 0.3 between runs, so a tool's
+// score is the median of `runs` independent runs. The median run's dimension
+// scores and reasons are kept, and `spread` is the highest run minus the lowest.
+export function medianRun(runs) {
+  const sorted = [...runs].sort((a, b) => a.tdqs - b.tdqs);
+  const mid = sorted[(sorted.length - 1) >> 1];
+  return {
+    ...mid,
+    runs: runs.map((r) => r.tdqs),
+    spread: Math.round((sorted.at(-1).tdqs - sorted[0].tdqs) * 10) / 10,
+    annotation_contradiction: runs.filter((r) => r.annotation_contradiction).length * 2 > runs.length,
+  };
+}
+
+// Grade every tool of one server. Returns per-tool median results and a count of
+// fresh calls. With offline, only cached runs count and tools without any are left out.
+export async function judgeServer(tools, { model = "sonnet", concurrency = 4, runs = 3, offline = false, prompts, log = () => {} } = {}) {
+  if (!offline) prompts ??= await loadPrompts();
   const dir = path.join(CACHE, "judge", model);
   await mkdir(dir, { recursive: true });
   let calls = 0;
   const names = tools.map((t) => t.name);
-  const results = await pool(tools, concurrency, async (tool) => {
-    const file = path.join(dir, `${tool.name}-${definitionHash(tool)}.json`);
-    try {
-      return JSON.parse(await readFile(file, "utf8"));
-    } catch { /* not cached */ }
-    const message = toolMessage(prompts.toolUser, tool, names.filter((n) => n !== tool.name));
-    let json;
-    for (let attempt = 0; attempt < 2 && !validTool(json); attempt++) {
-      calls++;
-      json = await runClaude(prompts.toolSystem, message, model).catch((err) => ({ error: err.message }));
-    }
-    if (!validTool(json)) throw new Error(`judge failed for ${tool.name}: ${JSON.stringify(json).slice(0, 300)}`);
-    const scores = Object.fromEntries(DIMENSIONS.map(([key]) => [key, json.scores[key].score]));
-    const result = {
-      name: tool.name, scores, tdqs: tdqs(scores), tier: tier(tdqs(scores)),
-      annotation_contradiction: json.annotation_contradiction === true,
-      justifications: Object.fromEntries(DIMENSIONS.map(([key]) => [key, json.scores[key].justification])),
-      summary: json.summary,
-    };
-    await writeFile(file, JSON.stringify(result, null, 2));
-    log(`judged ${tool.name}: ${result.tdqs}`);
+  const jobs = tools.flatMap((tool) => Array.from({ length: runs }, (_, i) => [tool, i + 1]));
+  const done = await pool(jobs, concurrency, async ([tool, run]) => {
+    const { result, calls: n } = await judgeOnce(tool, run, { dir, model, prompts, names, offline });
+    calls += n;
+    if (n) log(`judged ${tool.name} run ${run}: ${result.tdqs}`);
     return result;
   });
+  const results = tools.map((tool, t) => {
+    const have = done.slice(t * runs, (t + 1) * runs).filter(Boolean);
+    return have.length ? medianRun(have) : null;
+  }).filter(Boolean);
   return { results, calls };
 }
 
 // One coherence call for the whole server, with the spec's invocation-cost annotations.
-export async function judgeCoherence(serverName, tools, { model = "sonnet", prompts } = {}) {
+export async function judgeCoherence(serverName, tools, { model = "sonnet", prompts, offline = false } = {}) {
   prompts ??= await loadPrompts();
   const lines = tools.map((t) => {
     const required = (t.inputSchema?.required ?? []).length;
@@ -149,6 +188,7 @@ export async function judgeCoherence(serverName, tools, { model = "sonnet", prom
   try {
     return { ...JSON.parse(await readFile(file, "utf8")), calls: 0 };
   } catch { /* not cached */ }
+  if (offline) return null;
   const json = await runClaude(prompts.serverSystem, message, model);
   const keys = ["disambiguation", "naming_consistency", "tool_count_appropriateness", "completeness"];
   if (!keys.every((k) => Number.isInteger(json?.scores?.[k]?.score))) throw new Error("coherence judge returned no scores");

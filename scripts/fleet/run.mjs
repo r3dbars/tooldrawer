@@ -16,6 +16,8 @@ import {
 import { resolve } from "node:path";
 import { plan, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
+import { fromFleetSummary } from "../loop/collect.mjs";
+import { writeGateScores } from "../loop/gate-scores.mjs";
 
 const args = process.argv.slice(2);
 const { targets, ...options } = plan(args.filter(arg => arg !== "--dry-run"));
@@ -185,3 +187,10 @@ const results = await Promise.all(
 );
 writeFileSync(base + "/summary.json", json({ job, archiveSha256: sha, results }));
 if (results.some((r) => r.status !== "passed")) process.exitCode = 1;
+// Score records (docs/agent-loop.md): one set per host, blocked hosts included.
+try {
+  writeGateScores("fleet", fromFleetSummary({ job, results }), { log: console.log });
+} catch (error) {
+  console.error("Fleet scores not written: " + error.message);
+  process.exitCode = 1;
+}

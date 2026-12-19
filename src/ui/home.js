@@ -194,6 +194,8 @@ import { classifyIntent } from "../tools/intent-category.js";
     if (first) { try { first.focus({ preventScroll: true }); } catch { first.focus(); } }
   }
   function closeModal() {
+    // A second close or a reopen must not leave an older timer to hide the sheet.
+    clearTimeout(closeTimer);
     if (!modal || modal.hidden) return;
     modal.classList.remove("is-open");
     modal.inert = true;

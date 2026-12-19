@@ -6,7 +6,7 @@ import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
   RUN_MARK_STAGES } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
@@ -611,7 +611,12 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) });
+    // Only a message we threw ourselves, marked with a fixed code, may leave the
+    // device. Browser, library and host messages can carry a filename or text.
+    // A worker ErrorEvent keeps the browser's message even when the caller adds
+    // a fixed code, so it never counts.
+    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
+    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && authored && err_msg && stage !== "host" ? { err_msg } : {}) });
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
@@ -916,6 +921,7 @@ export function startMetrics(page, embedded = false) {
   } catch {}
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, e => {
+      if (event === "error" && mutedScriptError(e)) return;
       const stage = event === "error" ? "script" : "promise";
       if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
@@ -928,6 +934,17 @@ export function startMetrics(page, embedded = false) {
   freshVisit = false;
   recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
+}
+
+// A script error with no thrown value from outside the page's own origin. Browsers hand on
+// errors from scripts of another origin this way (muted: no value, stack or file), and so do
+// scripts a browser injects into every page, as Firefox on iPhone does. Our own scripts are
+// inline or load with CORS, so their errors keep the thrown value, even `throw "text"`. A muted
+// error says nothing we can act on, and it would count a working visit as a failure and use up
+// the view's three error reports. No import.meta here: chat cards inline this in a classic script.
+export function mutedScriptError(e, pageOrigin = globalThis.location?.origin) {
+  if (e?.error != null) return false;
+  try { return new URL(e.filename).origin !== pageOrigin; } catch { return true; }
 }
 
 // A collapsed, local-only log viewer. Loaded only when someone opens it.

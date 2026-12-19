@@ -104,7 +104,7 @@ async function toolCall(collector, name, args = {}) {
 // page addressed. Returns the events and the per-batch collector verdicts.
 async function reports(page, collector) {
   const events = [], batches = [], seen = new Set();
-  let pending = 0;
+  let pending = 0, received = 0;
   // The public site's CDN adds its own page-performance beacon. Keep QA visits out of it.
   if (PROD) await page.context().route(/\/cdn-cgi\/rum/, route => {
     intercepted.add(route.request());
@@ -116,6 +116,7 @@ async function reports(page, collector) {
     if (req.method() !== "POST") return route.fulfill({ status: 204, headers: cors });
     intercepted.add(req);
     pending++;
+    received++;
     expect(req.headers().cookie).toBeUndefined();
     expect(req.headers().referer).toBeUndefined();
     const card = new URL(req.url()).pathname === "/api/panel-events";
@@ -145,7 +146,16 @@ async function reports(page, collector) {
   });
   // Every event ID ever sent, and a wait for batches still being forwarded.
   const idle = () => expect.poll(() => pending, { timeout: 120_000 }).toBe(0);
-  return { events, batches, seen, idle };
+  // No new batch for `ms`, longer than the page's 450 ms batching delay, and
+  // none still being forwarded. A negative check waits here too.
+  const quiet = async (ms = 1000) => {
+    let count = -1, since = 0;
+    await expect.poll(() => {
+      if (received !== count) [count, since] = [received, Date.now()];
+      return Date.now() - since >= ms && pending === 0;
+    }, { message: "reports still arriving", timeout: 120_000, intervals: [100] }).toBe(true);
+  };
+  return { events, batches, seen, idle, quiet };
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,7 +1100,7 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await t.click("Start over");
       const failure = await spec.fail(t);
       await settle(collected, ev => ev.some(e => e.event === "error" && e.tool === id), "panel failure");
-      await page.waitForTimeout(700);
+      await collected.quiet();
       const basic = collected.events.splice(0);
       const mine = checkCommon(basic, { id, surface: "panel", basic: true });
       checkTtfv(mine, spec.inputKind);
@@ -1118,13 +1128,11 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await app.getByText("Card diagnostics · on", { exact: true }).click();
       await app.getByRole("button", { name: "Turn off diagnostics" }).click();
       await expect(app.getByText("Diagnostics off", { exact: true })).toBeVisible();
-      await page.waitForTimeout(700);
-      await collected.idle();
+      await collected.quiet();
       const before = new Set(collected.seen);
       await t.click("Start over");
       await spec.main(t);
-      await page.waitForTimeout(1500);
-      await collected.idle();
+      await collected.quiet();
       expect([...collected.seen].filter(id => !before.has(id)), "reports after the off switch").toEqual([]);
     });
 
@@ -1142,7 +1150,7 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await spec.full(t);
       const want = [...spec.controls, ...(spec.panelControls ?? [])];
       await controlsSeen(collected, want);
-      await page.waitForTimeout(700);
+      await collected.quiet();
       const detailed = collected.events.splice(0);
       const mine = checkCommon(detailed, { id, surface: "panel", basic: false });
       if (spec.controls.includes("studio.cancel"))
@@ -1169,8 +1177,7 @@ test("@e2e @telemetry whiteboard: an unreadable picture sends one error with a f
   await TOOLS.whiteboard.fail(harness(page, page, "whiteboard", "web"));
   await settle(collected, ev => ev.some(e => e.event === "run_finished" && e.tool === "whiteboard" && e.action === "failed"), "failed run");
   // A second report followed the first within milliseconds; give it time to arrive.
-  await page.waitForTimeout(1500);
-  await collected.idle();
+  await collected.quiet();
   const errors = collected.events.filter(e => e.event === "error");
   expect(errors, JSON.stringify(errors)).toHaveLength(1);
   expect(errors[0]).toMatchObject({ action: "input_decode", err_code: "decode_failed", err_name: "EncodingError", tool: "whiteboard", basic: true });
@@ -1200,7 +1207,7 @@ for (const [label, init] of [
       await page.goto("/privacy");
       await expect(page.locator("#basic-choice")).not.toBeChecked();
     }
-    await page.waitForTimeout(1000);
+    await collected.quiet();
     expect(collected.events).toEqual([]);
     if (label === "the off switch") return;
     // A card decides once: a privacy signal keeps card diagnostics off.
@@ -1208,7 +1215,7 @@ for (const [label, init] of [
     await deliver(page, await toolCall(collector, "clean_contacts"));
     await expect(app.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
     await TOOLS["clean-contacts"].main(harness(page, app, "clean-contacts", "panel"));
-    await page.waitForTimeout(1000);
+    await collected.quiet();
     expect(collected.events).toEqual([]);
   });
 }

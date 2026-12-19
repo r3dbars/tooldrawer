@@ -655,6 +655,8 @@ async function main() {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
       // Only the upscaler has no mirror. Allow its pinned fetch and CDN redirect
       // for that process alone. All other downloads still require the mirror.
+      // The CLI follows redirects itself (redirect: "manual"), so the CDN hop
+      // shows up as a fetch of its own.
       const origins = JSON.parse(await readFile(path.join(dirs.project, "node_modules/tooldrawer/src/core/origin-models.json"), "utf8"));
       const model = origins["super-resolution-10"];
       const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`;
@@ -665,7 +667,6 @@ async function main() {
         const host = hostOf(e.target);
         if (allowedHosts.has(host)) return false;
         if (!upstream.has(e.pid)) return true;
-        if (e.kind === "fetch") return e.target !== url;
         return host !== "huggingface.co" && !host.endsWith(".cdn.hf.co");
       }).map(e => hostOf(e.target));
       if (unexpected.length) throw new Error(`Unexpected hosts: ${unexpected.join(", ")}. Allowed: ${[...allowedHosts].join(", ")}.`);
@@ -890,6 +891,16 @@ async function finish() {
   const reportPath = path.resolve(options.report ?? defaultReport);
   await mkdir(path.dirname(reportPath), { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
+  // Score records (docs/agent-loop.md) for the checkout this ran in, pass or fail.
+  try {
+    const { fromLocalPackage } = await import("./loop/collect.mjs");
+    const { gitState } = await import("./loop/contracts.mjs");
+    const { writeGateScores } = await import("./loop/gate-scores.mjs");
+    writeGateScores("local-package", fromLocalPackage(report, { git: gitState(REPO_ROOT) }), { log });
+  } catch (error) {
+    log(`Scores not written: ${error.message}`);
+    failed = true;
+  }
   const summary = markdownSummary();
   log(`\n${summary}`);
   log(`Report: ${reportPath}`);

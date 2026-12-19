@@ -3,23 +3,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
+import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
-
-const DEFAULT_VERSION = (() => {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.6.0";
-  } catch {
-    return "0.6.0";
-  }
-})();
 
 // Process-wide queue so concurrent heavy ONNX/WASM/OCR calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
@@ -180,7 +171,7 @@ function wrapHandler(fn) {
 }
 
 // Annotations describe the whole tool, not one call. A tool that can write a file is not
-// read-only, and since it replaces any file already at its output path it is destructive.
+// read-only, and since it can replace a file already at its output path (overwrite: true) it is destructive.
 // Repeating a call with the same arguments rewrites the same file, so writers are idempotent
 // unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
 // mirror and do not make a tool open-world; reaching public sites such as YouTube does.
@@ -280,6 +271,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional output WAV file path. Defaults to a unique file in TD_SPEECH_DIR or ~/Downloads/ToolDrawer."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         compact: z
           .boolean()
           .optional()
@@ -337,6 +332,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           voice,
           speed,
           outputPath: targetPath,
+          overwrite: Boolean(explicitOut && args.overwrite),
           compact,
           offline: args.offline,
           signal,
@@ -386,7 +382,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it for voice memos, meetings, interviews or subtitles from a local recording. " +
         "Not for YouTube links (use youtube_transcript), speaker labels or non-English audio. To reduce background noise first use clean_audio. " +
         "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
-        "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing any file.",
+        "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -398,7 +394,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional path for the transcript in the chosen format, e.g. memo.srt. Replaces any file there. Omit to only return the transcript."),
+          .describe("Optional path for the transcript in the chosen format, e.g. memo.srt. Refuses an existing file unless overwrite is true. Omit to only return the transcript."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -422,6 +422,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await transcribe({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           format: args.format,
           chunkSec: args.chunkSec,
           offline: args.offline,
@@ -442,7 +443,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
         "Not for erasing objects inside the picture or for other edits (use convert_image to resize or change format). Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The first call downloads a ~30 MB model once; the image is never uploaded. " +
-        "Writes <name>-cutout.png beside the input, or outputPath, replacing any file there, and returns path, width, height, background, transparentRatio, bytes and sha256.",
+        "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, background, transparentRatio, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -454,7 +455,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional destination PNG path, e.g. product-cutout.png. Default: <name>-cutout.png beside the input. Replaces any file there."),
+          .describe("Optional destination PNG path, e.g. product-cutout.png. Default: <name>-cutout.png beside the input. Refuses an existing file unless overwrite is true."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         background: z
           .string()
           .trim()
@@ -485,6 +490,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await cutout({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           background: args.background,
           trim: args.trim,
           square: args.square,
@@ -506,7 +512,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it for podcasts, voice memos or narration recorded in a noisy room. " +
         "Not for music, separating speakers or transcription (use transcribe). Pass shortenPauses to trim long silences. " +
         "Downloads nothing and makes no network requests. WAV works directly; other formats need ffmpeg on PATH. " +
-        "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing any file there, and returns path, durationSec, originalDurationSec, pauseCuts, removedSec, inputRmsDb, outputRmsDb, bytes and sha256.",
+        "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, durationSec, originalDurationSec, pauseCuts, removedSec, inputRmsDb, outputRmsDb, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -518,7 +524,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional destination WAV path, e.g. memo-clean.wav. Default: <name>-clean.wav beside the input. Replaces any file there."),
+          .describe("Optional destination WAV path, e.g. memo-clean.wav. Default: <name>-clean.wav beside the input. Refuses an existing file unless overwrite is true."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         shortenPauses: z
           .boolean()
           .optional()
@@ -544,6 +554,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await cleanAudio({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           shortenPauses: args.shortenPauses,
           keepPauseMs: args.keepPauseMs,
           minPauseMs: args.minPauseMs,
@@ -564,10 +575,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
         "Not for large photos, format conversion or shrinking images (use convert_image), or removing backgrounds (use cutout). Pass width only for a size below 3x. " +
         "The first call downloads a small (~1 MB) model once, then runs offline; the image is never uploaded. " +
-        "Writes <name>-upscaled.png beside the input, or outputPath, replacing any file there, and returns path, width, height, detail, bytes and sha256.",
+        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, detail, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).describe("Path to a local still image (PNG, JPEG, WebP, TIFF, HEIF, GIF), up to 1,024 px per side."),
-        outputPath: z.string().trim().min(1).optional().describe("Optional destination PNG path, e.g. logo-upscaled.png. Default: <name>-upscaled.png beside the input. Replaces any file there."),
+        outputPath: z.string().trim().min(1).optional().describe("Optional destination PNG path, e.g. logo-upscaled.png. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
+        overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
         detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
         offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
@@ -590,7 +602,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it to summarize, quote or subtitle a YouTube video. Pass one of url, paste or pasteFile; paste and pasteFile are parsed offline and win over url. " +
         "Not for local audio or video files (use transcribe) or videos without captions. " +
         "With url it requests the public caption track from youtube.com; nothing else is sent. " +
-        "Returns text, timed cues, cueCount, SRT and WebVTT strings and, for a url, videoId, title and language; when outputPath is given it also writes the chosen format there, replacing any file.",
+        "Returns text, timed cues, cueCount, SRT and WebVTT strings and, for a url, videoId, title and language; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
         url: z
           .string()
@@ -614,7 +626,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional path for the transcript in the chosen format, e.g. talk.vtt. Replaces any file there. Omit to only return the transcript."),
+          .describe("Optional path for the transcript in the chosen format, e.g. talk.vtt. Refuses an existing file unless overwrite is true. Omit to only return the transcript."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -636,6 +652,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         paste: args.paste,
         pasteFile: args.pasteFile,
         outputPath: args.outputPath,
+        overwrite: args.overwrite,
         format: args.format,
         timestamps: args.timestamps,
         signal,
@@ -654,7 +671,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it to copy text out of screenshots, scans, receipts or image-only PDFs. " +
         "Not for handwriting, non-English text or hiding private details (use redact). " +
         "PDFs need Poppler's pdftoppm on PATH. The first call downloads ~3 MB of English language data once; files are never uploaded. " +
-        "Returns text, lines with boxes, lineCount, wordCount and pageCount; when outputPath is given it also writes the plain text there, replacing any file.",
+        "Returns text, lines with boxes, lineCount, wordCount and pageCount; when outputPath is given it also writes the plain text there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -666,7 +683,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional path for a plain-text copy of the extracted text, e.g. scan.txt. Replaces any file there."),
+          .describe("Optional path for a plain-text copy of the extracted text, e.g. scan.txt. Refuses an existing file unless overwrite is true."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         offline: z
           .boolean()
           .optional()
@@ -680,6 +701,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await extractText({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           offline: args.offline,
           signal,
         });
@@ -698,7 +720,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it before sharing a screenshot, scan, document or log. Pass exactly one of text or inputPath. " +
         "Not for copying text out (use ocr), removing photo metadata (use convert_image) or blurring faces. " +
         "Images and PDFs are flattened with solid boxes so masked text cannot be recovered; PDFs need Poppler's pdftoppm. Runs locally; images and PDFs download ~3 MB of OCR data once. " +
-        "Text and text files (.txt, .md, .csv, .json, .log) return redactedText and maskCount, written to outputPath only when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath, replacing any file there, and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
+        "Text and text files (.txt, .md, .csv, .json, .log) return redactedText and maskCount, written to outputPath only when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath, replacing an existing file only when overwrite is true, and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -715,7 +737,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional output path for the redacted PNG, PDF or text file. Default for images and PDFs: <name>-redacted.png, or .pdf for several pages, beside the input; text is written only when this is given. Replaces any file there."),
+          .describe("Optional output path for the redacted PNG, PDF or text file. Default for images and PDFs: <name>-redacted.png, or .pdf for several pages, beside the input; text is written only when this is given. Refuses an existing file unless overwrite is true."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         terms: z
           .array(z.string().trim().min(1))
           .optional()
@@ -755,6 +781,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           inputPath: args.inputPath,
           text: args.text,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           terms: args.terms,
           color: args.color,
           pad: args.pad,
@@ -776,7 +803,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, optionally resize it, and remove private metadata such as GPS location, camera and dates (on by default). " +
         "Use it to shrink photos for the web, change formats or strip location before sharing. " +
         "Not for removing backgrounds (use cutout), enlarging small images (use upscale) or masking visible text (use redact). To check which metadata a file carries use image_info. " +
-        "Pass width or height to resize; the other side keeps the aspect ratio. Runs locally with no model and no network. Never changes the original: it writes <name>-converted.<ext> beside the input, or outputPath, replacing any other file there. " +
+        "Pass width or height to resize; the other side keeps the aspect ratio. Runs locally with no model and no network. Never changes the original: it writes <name>-converted.<ext> beside the input, or outputPath, replacing another existing file there only when overwrite is true. " +
         "Returns path, format, width, height, resized, metadataStripped, removedMetadata, removedGps, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).describe("Path to a local image file."),
@@ -786,6 +813,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Destination path; its extension sets the format when format is omitted. Default: <name>-converted.<ext> beside the input."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["jpeg", "png", "webp", "avif", "tiff", "gif"])
           .optional()
@@ -850,9 +881,48 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   return server;
 }
 
+function describeFailure(err) {
+  return err instanceof Error ? err.stack || err.message : String(err);
+}
+
+// Keep a stray rejection from killing the session, log crashes to stderr (stdout
+// carries the protocol), and exit cleanly when the host closes stdin or stops us.
+export function installProcessHandlers(server, { proc = process, stdin = process.stdin } = {}) {
+  let stopping = false;
+  const log = (text) => {
+    try {
+      proc.stderr.write(`tooldrawer mcp: ${text}\n`);
+    } catch {
+      // stderr already closed; nothing else to do.
+    }
+  };
+  const shutdown = async (code) => {
+    if (stopping) return;
+    stopping = true;
+    const forced = setTimeout(() => proc.exit(code), 2000);
+    forced.unref?.();
+    await server.close().catch(() => {});
+    proc.exit(code);
+  };
+  const onRejection = (reason) => log(`unhandled rejection: ${describeFailure(reason)}`);
+  const onException = (err) => {
+    log(`uncaught exception: ${describeFailure(err)}`);
+    void shutdown(1);
+  };
+  const onStop = () => void shutdown(0);
+  proc.on("unhandledRejection", onRejection);
+  proc.on("uncaughtException", onException);
+  proc.on("SIGTERM", onStop);
+  proc.on("SIGINT", onStop);
+  stdin.on("end", onStop);
+  stdin.on("close", onStop);
+  return shutdown;
+}
+
 export async function startMcpServer(options = {}) {
   const server = createMcpServer(options);
   const transport = new StdioServerTransport();
+  installProcessHandlers(server);
   await server.connect(transport);
   return server;
 }

@@ -66,6 +66,7 @@ const MIME_BY_EXT = new Map([
   [".svg", "image/svg+xml"],
   [".ico", "image/x-icon"],
   [".webp", "image/webp"],
+  [".jpg", "image/jpeg"],
   [".webmanifest", "application/manifest+json; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".md", "text/markdown; charset=utf-8"],

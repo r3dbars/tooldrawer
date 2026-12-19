@@ -6,16 +6,8 @@ import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, networkError, serializeError } from "./core/errors.mjs";
 import { formatBytes, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { VERSION } from "./version.mjs";
 import { suggestCommand } from "./suggest.mjs";
-
-const VERSION = (() => {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.6.0";
-  } catch {
-    return "0.6.0";
-  }
-})();
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
@@ -256,6 +248,7 @@ const COMMAND_HELP = {
     "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
+    "  --overwrite          Replace the output file if it already exists",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
@@ -270,6 +263,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
+    "  --overwrite          Replace the output file if it already exists",
     "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
@@ -283,6 +277,7 @@ const COMMAND_HELP = {
     "",
     "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
+    "  --overwrite          Replace the output file if it already exists",
     "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
@@ -298,6 +293,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  -o, --out <path>     Output PNG path",
+    "  --overwrite          Replace the output file if it already exists",
     "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
@@ -314,6 +310,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  -o, --out <path>     Output WAV path",
+    "  --overwrite          Replace the output file if it already exists",
     "  --shorten-pauses     Shorten long silent intervals between words",
     "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
     "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
@@ -330,6 +327,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  -o, --out <path>     Write extracted text/JSON to a file",
+    "  --overwrite          Replace the output file if it already exists",
     "  --offline            Fail instead of downloading missing Tesseract data",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
@@ -346,6 +344,7 @@ const COMMAND_HELP = {
     "Options:",
     "  --text <str>         Raw text string to redact locally",
     "  -o, --out <path>     Output path (flattened PNG/PDF or redacted text file)",
+    "  --overwrite          Replace the output file if it already exists",
     "  --terms <a,b>        Comma-separated custom terms to mask (repeatable)",
     "  --color <#hex>       Solid mask box hex color (default: #000000)",
     "  --pad <px>           Padding pixels around redacted boxes (default: 4)",
@@ -364,6 +363,7 @@ const COMMAND_HELP = {
     "  --paste <str>        Pasted YouTube transcript text (offline)",
     "  --paste-file <path>  Local file containing pasted transcript text (offline)",
     "  -o, --out <path>     Write transcript to a file",
+    "  --overwrite          Replace the output file if it already exists",
     "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
     "  --no-timestamps      Omit timestamps in text format",
     "  --offline            Refuse URL lookups; pasted transcripts still work",
@@ -381,6 +381,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  -o, --out <path>     Output path; its extension sets the format (default: <name>-converted.<ext>)",
+    "  --overwrite          Replace the output file if it already exists",
     "  --format <fmt>       jpeg | png | webp | avif | tiff | gif (default: from --out, else input format)",
     "  --width <px>         Target width (1–16384)",
     "  --height <px>        Target height (1–16384)",
@@ -791,6 +792,7 @@ async function executeCli(argv, io) {
             voice: { type: "string", short: "v" },
             speed: { type: "string" },
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             compact: { type: "boolean" },
             "no-compact": { type: "boolean" },
             offline: { type: "boolean" },
@@ -848,6 +850,7 @@ async function executeCli(argv, io) {
           voice: values.voice,
           speed,
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           compact,
           offline: Boolean(values.offline),
           signal,
@@ -881,6 +884,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             format: { type: "string" },
             "chunk-sec": { type: "string" },
             offline: { type: "boolean" },
@@ -914,6 +918,7 @@ async function executeCli(argv, io) {
         const result = await transcribe({
           inputPath: positionals[0],
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           format,
           chunkSec,
           offline: Boolean(values.offline),
@@ -943,6 +948,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             detail: { type: "string" },
             width: { type: "string" },
             offline: { type: "boolean" },
@@ -976,6 +982,7 @@ async function executeCli(argv, io) {
           width,
           detail,
           offline: Boolean(values.offline),
+          overwrite: Boolean(values.overwrite),
           signal,
           onProgress,
         });
@@ -993,6 +1000,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             bg: { type: "string" },
             background: { type: "string" },
             trim: { type: "boolean" },
@@ -1024,6 +1032,7 @@ async function executeCli(argv, io) {
         const result = await cutout({
           inputPath: positionals[0],
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           background: values.bg ?? values.background,
           trim: Boolean(values.trim),
           square,
@@ -1057,6 +1066,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             "shorten-pauses": { type: "boolean" },
             "keep-ms": { type: "string" },
             "min-ms": { type: "string" },
@@ -1088,6 +1098,7 @@ async function executeCli(argv, io) {
         const result = await cleanAudio({
           inputPath: positionals[0],
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           shortenPauses: Boolean(values["shorten-pauses"]),
           keepPauseMs,
           minPauseMs,
@@ -1123,6 +1134,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -1148,6 +1160,7 @@ async function executeCli(argv, io) {
         const result = await extractText({
           inputPath: positionals[0],
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           offline: Boolean(values.offline),
           signal,
           onProgress,
@@ -1172,6 +1185,7 @@ async function executeCli(argv, io) {
           options: {
             text: { type: "string" },
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             terms: { type: "string", multiple: true },
             color: { type: "string" },
             pad: { type: "string" },
@@ -1219,6 +1233,7 @@ async function executeCli(argv, io) {
           inputPath,
           text,
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           terms,
           color: values.color,
           pad,
@@ -1247,6 +1262,7 @@ async function executeCli(argv, io) {
             paste: { type: "string" },
             "paste-file": { type: "string" },
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             format: { type: "string" },
             timestamps: { type: "boolean" },
             "no-timestamps": { type: "boolean" },
@@ -1297,6 +1313,7 @@ async function executeCli(argv, io) {
           paste,
           pasteFile,
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           format,
           timestamps,
           signal,
@@ -1324,6 +1341,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
             format: { type: "string" },
             width: { type: "string" },
             height: { type: "string" },
@@ -1356,6 +1374,7 @@ async function executeCli(argv, io) {
         const result = await convertImage({
           inputPath: positionals[0],
           outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
           format: values.format,
           width: parseFiniteNumber(values.width, "--width", side),
           height: parseFiniteNumber(values.height, "--height", side),

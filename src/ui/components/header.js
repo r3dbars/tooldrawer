@@ -8,6 +8,14 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
       </span>
     </button>`;
 
-// setupSound in sfx.js counts presses as "extras.sound" with the new state, so this button has no tag.
-export const soundSwitch = `<button type="button" id="sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
+// The one sound effects button. setupSound in sfx.js finds it by id, sets
+// aria-pressed and the title, and counts presses as "extras.sound", so it has
+// no tag. Each page styles it; `.waves` shows when on and `.mute` when off.
+// `text` adds a visible label, `solid` fills the speaker.
+export function soundButton({ className = "", title = "", text = "", solid = false } = {}) {
+  const attrs = (className ? ` class="${className}"` : "") + (title ? ` title="${title}"` : "");
+  return `<button type="button" id="sound"${attrs} aria-pressed="false" aria-label="Sound effects">${text ? `<span>${text}</span>` : ""}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"${solid ? ' fill="currentColor"' : ""}/>
 <path class="waves" d="M15 9q3 3 0 6m3-9q6 6 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg></button>`;
+}
+
+export const soundSwitch = soundButton({ text: "Sound effects", solid: true });

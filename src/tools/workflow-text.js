@@ -1,6 +1,6 @@
 import { el, editor, button, line, select } from "./controls.js";
 import { parseCSV } from "./workflow-tables.js";
-import { field, note, check, report, ordered } from "./workflow-kit.js";
+import { field, note, check, report, ordered, coded, trackEdits } from "./workflow-kit.js";
 import { mask, maskPattern } from "./formats.js";
 import { readPDF, raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
@@ -8,21 +8,7 @@ import { groupNotes, groupedText, noteLines } from "./notes.js";
 import { narrate } from "./sound.js";
 import { passagesOf, rankPassages, searchPhrase } from "./passage-search.js";
 import { control, reportError } from "../ui/metrics.js";
-import { editShape } from "../telemetry/vocab.js";
-
-// One control event per editing session: the length change between focus and the
-// committed change (blur). Never the words themselves.
-export function trackEdits(area, id, data) {
-  let before = area.value;
-  area.addEventListener("focus", () => (before = area.value));
-  area.addEventListener("change", () => {
-    try {
-      control(id, { ...data?.(), ...editShape(before, area.value) });
-      before = area.value;
-    } catch {}
-  });
-  return area;
-}
+import { unknownWorkflow } from "./workflow-list.js";
 
 export function substitute(text, names) {
   const map = new Map();
@@ -472,7 +458,7 @@ function search(ctx, pages) {
 }
 export async function textWorkflow(ctx, pages) {
   if (!pages.some((p) => p.text.trim()))
-    throw Object.assign(Error("No readable words. Try a clearer page."), { code: "empty_input" });
+    throw coded("No readable words. Try a clearer page.", "empty_input");
   switch (ctx.tool.id) {
     case "private-copy":
       return privateCopy(ctx, pages);
@@ -481,7 +467,10 @@ export async function textWorkflow(ctx, pages) {
     case "support-ticket":
     case "listening-queue":
       return assemble(ctx, pages);
-    default:
+    case "find-source":
+    case "find-screenshot":
       return search(ctx, pages);
+    default:
+      throw unknownWorkflow(ctx.tool.id);
   }
 }

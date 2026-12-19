@@ -7,7 +7,8 @@ npm run tools:grade                          # /mcp, /mcp/claude and the local s
 npm run tools:grade -- --server local -v     # one server, with the reason for every lost point
 npm run tools:grade -- --url https://tooldrawer.app/mcp   # a live endpoint
 npm run tools:grade -- --check               # exit 1 below 4.5 or on any overlap
-npm run tools:grade -- --judge               # also ask claude -p (heavy job: take a slot first)
+npm run tools:grade -- --judge               # also ask claude -p, median of 3 runs (heavy job: take a slot first)
+npm run tools:grade -- --judge --offline     # report the cached judge runs only, with no new calls
 ```
 
 The bar: **every tool scores at least 4.5 of 5, and every near-sibling pair is told apart on both sides.** [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) holds both hosted endpoints to it in `npm run check`. `packages/tooldrawer/test/mcp-quality.test.mjs` holds the local server to it.
@@ -72,119 +73,130 @@ Remaining disagreements: the directory flagged `erase`, `bleep` and `clip_proof`
 
 ## Before and after
 
-Before is `origin/dev` at `920261d6`; after is this branch. "≥ 4.5" counts tools at or above the bar.
+Two rounds. The first ([#26](https://github.com/r3dbars/tooldrawer-dev/pull/26)) reworded every description against the rules; its judge numbers are single runs. The second (this page's current numbers) made the judge measurement robust and worked through what the judge still marked down. "≥ 4.5" counts tools at or above the bar.
 
-| Server | Before: rules mean / min, ≥ 4.5 | Before: judge mean / min, ≥ 4.5 | After: rules mean / min, ≥ 4.5 | After: judge mean / min, ≥ 4.5 | Overlapping pairs |
+| Server | Before #26: rules mean / min, ≥ 4.5 | Before #26: judge mean / min, ≥ 4.5 | After #26: judge (1 run) mean / min, ≥ 4.5 | Now: rules mean / min, ≥ 4.5 | Now: judge median of 3, mean / min, ≥ 4.5 | Overlapping pairs |
+| --- | --- | --- | --- | --- | --- | --- |
+| `/mcp` (46) | 4.3 / 3.4, 17 | 4.1 / 3.5, 3 | 4.5 / 3.9, 39 | 5.0 / 4.8, 46 | 4.6 / 4.0, 39 | 17 → 0 → 0 |
+| `/mcp/claude` (18) | 4.3 / 3.4, 8 | 4.0 / 3.5, 0 | 4.3 / 3.9, 11 | 5.0 / 4.8, 18 | 4.5 / 4.2, 11 | 2 → 0 → 0 |
+| local stdio (10) | 4.7 / 4.2, 8 | 4.8 / 4.5, 10 | 4.7 / 4.5, 10 | 4.9 / 4.5, 10 | 4.7 / 4.5, 10 | 4 → 0 → 0 |
+
+The #26 judge numbers came from a prompt that never showed the judge a tool's input schema (see [The judge](#the-judge)), so they are not directly comparable. The current numbers use the fixed prompt.
+
+### What moved the judge, pass by pass
+
+Each pass judged every changed tool three times. Calls are fresh `claude -p` calls with `sonnet`.
+
+| Pass | Change | `/mcp` ≥ 4.5 | `/mcp/claude` ≥ 4.5 | Calls |
+| --- | --- | --- | --- | --- |
+| 1 | `outputSchema` with bare fields (no descriptions), stopped early | most tools 4.45: completeness 4 for "undescribed fields" | | 94 |
+| 2 | Short descriptions on the output fields; reworded the shared call sentence | 41 / 46 | 10 / 18 | 178 |
+| 3 | The shared sentence says the call processes nothing | 40 / 46 | 11 / 18 | 149 |
+| 4 | Fixed the judge prompt so it shows the input schema; call sentence moved right after the purpose | 38 / 46 | 10 / 18 | 188 |
+| 5 | Purpose sentences say the job happens in an interactive panel (an experiment on 5 tools first, 15 calls) | 39 / 46 | 11 / 18 | 161 |
+
+What worked: described output fields lifted completeness from 4 to 5 on most tools (most now score 5, 5, 4, 4, 4, 5, which is 4.55). Fixing the prompt lifted the tools with arguments: `fit_thread` and `audiobook` stopped getting parameters 3. Saying "in an interactive panel" in the purpose sentence moved `private_copy` from 4.0 to 4.6 and `speaker_turns` from 4.2 to 4.6.
+
+What is left: every tool still under 4.5 scores 4 on purpose, with the same reason in different words: the tool's job is to transcribe, extract or compare, but the call only opens a panel. Which tools land there changes from pass to pass. `takes` passed in pass 4 and failed in pass 5 on near-identical text, and `extract` and `transcribe_audio` did the reverse. A tool at 4.55 needs only one 5 to become a 4 to fall to 4.3. That is the judge's floor for panel launchers on this rubric, not a wording gap the rules can find.
+
+#### /mcp, judge median of 3
+
+| Tool | Rules | Rules lowest | Judge median | Runs | Judge lowest |
 | --- | --- | --- | --- | --- | --- |
-| `/mcp` (46) | 4.3 / 3.4, 17 | 4.1 / 3.5, 3 | 5.0 / 4.7, 46 | 4.5 / 3.9, 39 | 17 → 0 |
-| `/mcp/claude` (18) | 4.3 / 3.4, 8 | 4.0 / 3.5, 0 | 5.0 / 4.7, 18 | 4.3 / 3.9, 11 | 2 → 0 |
-| local stdio (10) | 4.7 / 4.2, 8 | 4.8 / 4.5, 10 | 4.9 / 4.5, 10 | 4.7 / 4.5, 10 | 4 → 0 |
+| private_copy | 4.8 | usage 4 | 4.6 | 4.2 4.6 4.6 | behavior 4 |
+| attention | 5.0 | complete 5 | 4.6 | 4.6 4.4 4.6 | behavior 4 |
+| audiobook | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| bleep | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| blur_faces | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| caption | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| charts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| clean_audio | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| clean_contacts | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
+| client_check | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
+| clip | 5.0 | complete 5 | 4.5 | 4.5 4.5 4.5 | behavior 4 |
+| clip_proof | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| cluster | 5.0 | complete 5 | 4.3 | 4.6 4.3 4.2 | purpose 4 |
+| compare | 5.0 | complete 5 | 4.2 | 4.3 4.2 4.2 | purpose 4 |
+| compare_estimates | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| cutout | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| dumpling | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| edit_audio | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.5 | behavior 4 |
+| erase | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| extract | 5.0 | complete 5 | 4.6 | 4.6 4.5 4.6 | behavior 4 |
+| feedback | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| fill_forms | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| find_screenshot | 5.0 | complete 5 | 4.3 | 4.6 4.2 4.3 | purpose 4 |
+| find_sound | 5.0 | complete 5 | 4.6 | 4.6 4.9 4.6 | behavior 4 |
+| find_source | 5.0 | complete 5 | 4.3 | 4.3 4.6 4.3 | purpose 4 |
+| find_tool | 5.0 | complete 5 | 4.6 | 4.7 4.6 4.6 | behavior 4 |
+| fit_thread | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| grab | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| handwriting | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| listening_queue | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| missing_receipts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| open_tool | 5.0 | complete 5 | 4.3 | 4.6 4.3 4.2 | purpose 4 |
+| product_photos | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| read_aloud | 5.0 | complete 5 | 4.7 | 4.7 4.7 4.7 | behavior 4 |
+| redact | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| searchable_pdf | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| speaker_turns | 5.0 | complete 5 | 4.6 | 4.9 4.6 4.6 | behavior 4 |
+| spreadsheet | 5.0 | complete 5 | 4.3 | 4.6 4.2 4.3 | purpose 4 |
+| support_ticket | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.3 | behavior 4 |
+| takes | 5.0 | complete 5 | 4.0 | 4.0 4.0 4.1 | purpose 4 |
+| trace | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| transcribe_audio | 5.0 | complete 5 | 4.8 | 4.8 4.3 4.8 | params 4 |
+| translate_subtitles | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| upscale | 5.0 | complete 5 | 4.8 | 4.8 4.6 4.8 | params 4 |
+| whiteboard | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.7 | behavior 4 |
+| youtube_transcript | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
 
-The judge still puts seven `/mcp` tools and seven `/mcp/claude` tools under 4.5. Most score 5 on purpose and usage and 4 elsewhere, which rounds to exactly 4.5, so noise decides them. Its recurring reasons:
+#### /mcp/claude, judge median of 3
 
-- No output schema, so "the response shape beyond webUrl" is undescribed (completeness 3 or 4). A documented `outputSchema` would answer this, but it adds about 9 KB to `tools/list` and hosts validate results against it. That is an owner decision.
-- With 46 calls there is always another sibling it wants contrasted (purpose 4). The focused edition drops pointers to calls it does not serve, so its `transcribe_audio`, `extract` and `find_source` lose the alternatives the judge asks for.
-- Tools that take chat text (`fit_thread`, `redact`, `audiobook`) get parameters 3: the judge wants the text path's result spelled out.
-
-#### /mcp
-
-| Tool | Before rules | Before judge | After rules | After judge | After judge lowest |
+| Tool | Rules | Rules lowest | Judge median | Runs | Judge lowest |
 | --- | --- | --- | --- | --- | --- |
-| fit_thread | 4.1 | 3.6 | 4.8 | 3.9 | params 3 |
-| fill_forms | 4.0 | 3.5 | 5.0 | 4.2 | purpose 4 |
-| find_source | 4.5 | 3.9 | 5.0 | 4.2 | purpose 4 |
-| open_tool | 4.4 | 3.8 | 5.0 | 4.2 | purpose 4 |
-| audiobook | 4.6 | 4.3 | 5.0 | 4.3 | params 3 |
-| redact | 4.0 | 3.8 | 5.0 | 4.3 | params 3 |
-| upscale | 4.5 | 4.4 | 5.0 | 4.3 | usage 4 |
-| attention | 4.1 | 3.8 | 5.0 | 4.5 | behavior 4 |
-| bleep | 4.3 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| blur_faces | 4.2 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| caption | 4.3 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| clean_audio | 4.3 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| client_check | 3.4 | 3.8 | 5.0 | 4.5 | behavior 4 |
-| clip | 4.3 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| clip_proof | 4.2 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| cluster | 4.5 | 3.8 | 5.0 | 4.5 | behavior 4 |
-| compare | 3.8 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| compare_estimates | 4.5 | 4.0 | 5.0 | 4.5 | behavior 4 |
-| cutout | 4.3 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| dumpling | 4.5 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| edit_audio | 4.2 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| erase | 4.0 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| extract | 4.3 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| feedback | 4.5 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| find_screenshot | 4.3 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| find_sound | 4.3 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| handwriting | 4.5 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| listening_queue | 4.1 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| missing_receipts | 4.5 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| private_copy | 4.5 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| product_photos | 4.3 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| read_aloud | 4.6 | 4.0 | 5.0 | 4.5 | behavior 4 |
-| searchable_pdf | 4.5 | 4.4 | 5.0 | 4.5 | behavior 4 |
-| speaker_turns | 4.5 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| spreadsheet | 4.3 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| support_ticket | 4.0 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| trace | 4.2 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| transcribe_audio | 4.7 | 4.6 | 4.7 | 4.5 | behavior 4 |
-| translate_subtitles | 4.4 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| youtube_transcript | 4.2 | 3.8 | 5.0 | 4.5 | params 3 |
-| grab | 3.6 | 4.6 | 5.0 | 4.6 | behavior 4 |
-| takes | 4.5 | 3.9 | 5.0 | 4.6 | behavior 4 |
-| whiteboard | 4.6 | 3.9 | 5.0 | 4.6 | behavior 4 |
-| charts | 4.7 | 4.6 | 5.0 | 4.7 | params 4 |
-| clean_contacts | 4.3 | 3.7 | 5.0 | 4.7 | params 4 |
-| find_tool | 4.4 | 4.2 | 5.0 | 4.8 | params 4 |
+| private_copy | 4.8 | usage 4 | 4.6 | 4.2 4.6 4.6 | behavior 4 |
+| clean_contacts | 5.0 | complete 5 | 4.6 | 4.6 4.8 4.6 | behavior 4 |
+| client_check | 5.0 | complete 5 | 4.6 | 4.8 4.6 4.6 | behavior 4 |
+| cluster | 5.0 | complete 5 | 4.3 | 4.6 4.3 4.2 | purpose 4 |
+| compare | 5.0 | complete 5 | 4.2 | 4.3 4.2 4.2 | purpose 4 |
+| compare_estimates | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| extract | 5.0 | complete 5 | 4.3 | 4.5 4.3 4.2 | purpose 4 |
+| feedback | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| fill_forms | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| find_source | 5.0 | complete 5 | 4.3 | 4.2 4.3 4.3 | purpose 4 |
+| find_tool | 5.0 | complete 5 | 4.6 | 4.7 4.6 4.6 | behavior 4 |
+| fit_thread | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| missing_receipts | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.6 | behavior 4 |
+| open_tool | 5.0 | complete 5 | 4.2 | 4.2 4.2 4.6 | purpose 4 |
+| redact | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.2 | behavior 4 |
+| spreadsheet | 5.0 | complete 5 | 4.2 | 4.2 4.2 4.2 | purpose 4 |
+| support_ticket | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.3 | behavior 4 |
+| transcribe_audio | 5.0 | complete 5 | 4.3 | 4.3 4.3 4.0 | purpose 4 |
 
-Overlapping pairs before (17): product_photos/grab, edit_audio/clip, find_sound/clip, find_screenshot/extract, youtube_transcript/caption, redact/client_check, extract/charts, bleep/clean_audio, read_aloud/open_tool, cutout/erase, clip_proof/find_sound, clip/takes, blur_faces/erase, read_aloud/listening_queue, edit_audio/clean_audio, compare/client_check, spreadsheet/charts. After (0): none.
+#### local stdio, judge median of 3
 
-#### /mcp/claude
-
-| Tool | Before rules | Before judge | After rules | After judge | After judge lowest |
+| Tool | Rules | Rules lowest | Judge median | Runs | Judge lowest |
 | --- | --- | --- | --- | --- | --- |
-| fill_forms | 4.0 | 3.5 | 5.0 | 3.9 | complete 3 |
-| find_source | 4.1 | 3.7 | 5.0 | 3.9 | complete 3 |
-| fit_thread | 4.1 | 3.6 | 4.8 | 3.9 | params 3 |
-| open_tool | 4.5 | 3.9 | 5.0 | 3.9 | params 3 |
-| transcribe_audio | 4.2 | 4.0 | 4.7 | 3.9 | complete 3 |
-| extract | 4.5 | 3.8 | 5.0 | 4.0 | purpose 4 |
-| spreadsheet | 4.7 | 4.2 | 5.0 | 4.1 | complete 3 |
-| client_check | 3.4 | 3.8 | 5.0 | 4.5 | behavior 4 |
-| cluster | 4.5 | 3.8 | 5.0 | 4.5 | behavior 4 |
-| compare | 3.8 | 4.1 | 5.0 | 4.5 | behavior 4 |
-| compare_estimates | 4.5 | 4.0 | 5.0 | 4.5 | behavior 4 |
-| feedback | 4.5 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| missing_receipts | 4.5 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| private_copy | 4.5 | 4.2 | 5.0 | 4.5 | behavior 4 |
-| redact | 4.0 | 4.3 | 5.0 | 4.5 | behavior 4 |
-| support_ticket | 4.0 | 3.9 | 5.0 | 4.5 | behavior 4 |
-| clean_contacts | 4.3 | 3.7 | 5.0 | 4.7 | params 4 |
-| find_tool | 4.4 | 4.2 | 5.0 | 4.8 | params 4 |
+| image_info | 4.5 | concise 4 | 4.9 | 4.9 4.7 4.9 | params 4 |
+| redact | 4.7 | concise 4 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| youtube_transcript | 4.8 | behavior 4 | 4.5 | 4.7 4.5 4.5 | behavior 4 |
+| clean_audio | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| convert_image | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.6 | params 4 |
+| cutout | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
+| ocr | 5.0 | complete 5 | 4.6 | 4.6 4.6 4.4 | behavior 4 |
+| speak | 5.0 | complete 5 | 4.7 | 4.7 4.7 4.7 | behavior 4 |
+| transcribe | 5.0 | complete 5 | 4.6 | 4.8 4.4 4.6 | behavior 4 |
+| upscale | 5.0 | complete 5 | 4.8 | 4.8 4.8 4.8 | params 4 |
 
-Overlapping pairs before (2): redact/client_check, compare/client_check. After (0): none.
-
-#### local stdio
-
-| Tool | Before rules | Before judge | After rules | After judge | After judge lowest |
-| --- | --- | --- | --- | --- | --- |
-| ocr | 5.0 | 4.5 | 5.0 | 4.5 | params 3 |
-| youtube_transcript | 4.7 | 4.5 | 4.8 | 4.5 | behavior 4 |
-| clean_audio | 4.9 | 4.9 | 5.0 | 4.6 | params 3 |
-| convert_image | 4.2 | 4.8 | 5.0 | 4.6 | behavior 4 |
-| image_info | 4.5 | 4.7 | 4.5 | 4.7 | params 3 |
-| redact | 4.3 | 4.8 | 4.7 | 4.8 | params 4 |
-| transcribe | 4.6 | 4.9 | 5.0 | 4.8 | params 4 |
-| upscale | 4.9 | 4.6 | 5.0 | 4.8 | params 4 |
-| cutout | 4.9 | 4.9 | 5.0 | 4.9 | params 4 |
-| speak | 5.0 | 4.9 | 5.0 | 4.9 | params 4 |
-
-Overlapping pairs before (4): ocr/redact, transcribe/clean_audio, convert_image/image_info, upscale/convert_image. After (0): none.
-
+Overlapping pairs before #26 (17 on `/mcp`): product_photos/grab, edit_audio/clip, find_sound/clip, find_screenshot/extract, youtube_transcript/caption, redact/client_check, extract/charts, bleep/clean_audio, read_aloud/open_tool, cutout/erase, clip_proof/find_sound, clip/takes, blur_faces/erase, read_aloud/listening_queue, edit_audio/clean_audio, compare/client_check, spreadsheet/charts. Now: none on any server.
 
 ## The judge
 
-`--judge` sends each tool to `claude -p` with the spec's tool prompt and user template, verbatim, and the server list to its coherence prompt. The prompts are fetched from the spec repository at the pinned commit and cached in `dist/tool-grade/`. Answers are cached by definition hash in `dist/tool-grade/judge/<model>/`, so a rerun only asks about tools whose text changed. Each `claude -p` call is a heavy job: take a slot first. The judge runs outside the repo so project instructions do not reach it. The default model is `sonnet`; pass `--model` to change it, and recalibrate if you do.
+`--judge` sends each tool to `claude -p` with the spec's tool prompt and user template, verbatim, and the server list to its coherence prompt. The prompts are fetched from the spec repository at the pinned commit and cached in `dist/tool-grade/`. Answers are cached by definition hash in `dist/tool-grade/judge/<model>/`, so a rerun only asks about tools whose text changed. The hash covers the name, title, description, input and output schemas and annotations.
+
+One judge run moves an unchanged tool by 0.12 on average and up to 0.3, and many tools sit right at 4.45, which rounds to 4.5. So a tool's judge score is the **median of 3 independent runs** (`--runs`). The table shows each run, and the summary line gives the mean and largest spread. The median run's dimension scores and reasons are the ones shown with `-v`.
+
+The spec's template has a placeholder with braces inside it, `{inputSchema JSON | "{}"}`. Until December 2026 the grader never filled it, so the judge saw no tool's arguments. That cost tools with arguments a point on parameters. The grader now fills placeholders by their exact text, and fails if one is left. The cache hash includes a message version, so answers to the old prompt no longer count. The calibration numbers above were measured before the fix. Each `claude -p` call is a heavy job: take a slot first. The judge runs outside the repo so project instructions do not reach it. The default model is `sonnet`; pass `--model` to change it, and recalibrate if you do.
 
 ## What the rules cannot see
 

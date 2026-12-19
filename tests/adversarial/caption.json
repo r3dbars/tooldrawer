@@ -1,0 +1,12 @@
+[
+  "srt from video",
+  "user has ./product_demo.mp4 and needs an .srt subtitle file timed to the speech for uploading with the video",
+  "put words on the bottom of my video that match what people say",
+  "make subtitles for a video locally, no upload",
+  "generate English subtitles for my tutorial video, fix a few lines, and export WebVTT plus a version with captions burned in",
+  "add subtitels to my video",
+  "video editor needs closed captions / burned-in subs for a short social clip",
+  "create a .vtt caption track synced to my lecture recording",
+  "on-screen text for a video so people can watch with sound off, free",
+  "user has interview_cut3.mov and wants timed caption cues they can edit"
+]

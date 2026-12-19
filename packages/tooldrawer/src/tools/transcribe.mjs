@@ -2,7 +2,7 @@ import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { fetchAsset } from "../core/assets.mjs";
 import { decodeAudioToMono } from "../core/audio.mjs";
-import { atomicWriteFile, sha256, ensureReadableFile } from "../core/io.mjs";
+import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { subtitles } from "../shared/formats.js";
 
@@ -660,6 +660,7 @@ export async function transcribe({
   format = "json",
   chunkSec = DEFAULT_CHUNK_SEC,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -677,6 +678,7 @@ export async function transcribe({
   }
 
   const absInput = await ensureReadableFile(inputPath);
+  if (hasOutputPath) await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
   signal?.throwIfAborted();
 
   if (typeof onProgress === "function") {
@@ -726,7 +728,7 @@ export async function transcribe({
     }
     const rendered = renderTranscript(normalizedFormat, result);
     const outBuf = Buffer.from(rendered, "utf8");
-    resolvedOut = await atomicWriteFile(outputPath, outBuf);
+    resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput] });
     bytes = outBuf.byteLength;
     digest = sha256(outBuf);
   }
