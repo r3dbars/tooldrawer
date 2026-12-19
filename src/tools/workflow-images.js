@@ -220,7 +220,7 @@ function crop(ctx, canvas) {
     () => {
       ctl(ctx, "image_tools.read_line", { index: preview.height });
       return ctx.run(async (job) => {
-        const shot = job.url(await png(preview).catch(staged("input_decode")));
+        const shot = await png(preview).catch(staged("input_decode"));
         const value = await timeModel(job, "handwriting", (j) => infer(j, "handwriting", shot));
         job.signal.throwIfAborted();
         job.measure?.("handwriting_lines", 1, value.trim() ? 0 : 1);
@@ -249,7 +249,7 @@ function crop(ctx, canvas) {
   );
 }
 async function product(ctx, file) {
-  const cut = await timeModel(ctx, "cutout", (c) => infer(c, "cutout", c.url(file)));
+  const cut = await timeModel(ctx, "cutout", (c) => infer(c, "cutout", file));
   const pic = await raster(cut).catch(staged("output"));
   const { width: w, height: h } = pic;
   const data = pic.getContext("2d").getImageData(0, 0, w, h).data;
