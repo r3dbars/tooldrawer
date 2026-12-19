@@ -96,7 +96,11 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   const [zero] = targetCandidates(latestOf([rec("bench.cutout-hard", "cutout", "false_holes.pet-flat", 0, { op: "<=", value: 0 }, { unit: "count", better: "lower" })]),
     [T("holes", "false_holes.pet-flat", { tool: "cutout", check: "bench.cutout-hard", better: "lower" })]);
   assert.equal(zero.at_best, true);
-  assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "fixed_pending_release" } }), "already fixed (fixed_pending_release)");
+  assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "merged" } }), "already fixed (merged)");
+  // A score target waits for its merged fix to ship and verify before it climbs again.
+  assert.equal(skipReason(c, { ...base, entry: { status: "merged" } }), "fix merged, waiting on a release");
+  assert.equal(skipReason(c, { ...base, entry: { status: "released" } }), "fix released, waiting on scores to verify it");
+  assert.equal(skipReason(c, { ...base, entry: { status: "verified" } }), null);
 });
 
 test("targets with a goal rank by the room left to it, after failing ones; a target at its goal is skipped", () => {
@@ -189,17 +193,27 @@ test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with so
   assert.equal(p.candidates.length, 2);
   assert.deepEqual(writeBriefs(p.picks, { root, ledger, now: NOW }), ["dist/loop/briefs/target.holdout.md"]);
   assert.ok(readFileSync(join(root, "dist/loop/briefs/target.holdout.md"), "utf8").includes("holdout_top1_rate"));
-  recordFixRun({ ledger, id: "target.holdout", now: NOW, run: { run: "r1", verdict: "revert", step: "compare" } });
+  const briefed = readLedger(ledger).get("target.holdout");
+  assert.deepEqual([briefed.kind, briefed.status, briefed.source, briefed.target_id], ["target", "brief_written", "score", "holdout"]);
+  assert.deepEqual(briefed.target, { check: "discovery", metric: "holdout_top1_rate", better: "higher" });
+  assert.deepEqual(briefed.history.map(h => [h.status, h.ref, h.by]), [["open", "target:holdout", "auto"], ["brief_written", "brief:target.holdout", "auto"]]);
+  recordFixRun({ ledger, id: "target.holdout", now: NOW, run: { run: "r1", verdict: "revert", step: "compare", reason: "1 regressed, 0 missing" } });
   const e = readLedger(ledger).get("target.holdout");
-  assert.equal(e.source, "score");
-  assert.equal(e.target, "holdout");
-  assert.equal(e.status, "brief_written");
-  assert.equal(e.fix_run.verdict, "revert");
+  assert.equal(e.status, "reverted");
+  assert.deepEqual(e.history.at(-1), { status: "reverted", at: NOW.toISOString(), ref: "revert:compare", by: "fix", note: "1 regressed, 0 missing" });
+  assert.equal(e.fix_runs.at(-1).verdict, "revert");
   // The revert now cools the target down, and --only narrows the plan.
   const again = plan({ ledger, root, home: root, max: 3, targets, metrics: {}, now: NOW, deps });
   assert.match(again.candidates.find(c => c.id === "target.holdout").skip, /cooldown/);
   assert.deepEqual(again.picks.map(c => c.id), ["target.discovery-top1"]);
   assert.deepEqual(plan({ ledger, root, home: root, only: ["holdout"], targets, metrics: {}, now: NOW, deps }).candidates.map(c => c.id), ["target.holdout"]);
+  // Briefed again after its cooldown, a reverted target moves back to brief_written; an open pull request keeps its status.
+  writeBriefs(again.candidates.filter(c => c.id === "target.holdout"), { root, ledger, now: new Date(NOW.getTime() + 8 * DAY) });
+  assert.equal(readLedger(ledger).get("target.holdout").status, "brief_written");
+  recordFixRun({ ledger, id: "target.holdout", now: NOW, run: { run: "r2", verdict: "keep", step: "pr", pr: 77, base: "c".repeat(40) } });
+  writeBriefs(again.candidates.filter(c => c.id === "target.holdout"), { root, ledger, now: NOW });
+  const kept = readLedger(ledger).get("target.holdout");
+  assert.deepEqual([kept.status, kept.pr, kept.base_commit, kept.fix_runs.length], ["fix_pr_open", 77, "c".repeat(40), 2]);
 });
 
 test("fixArgs: repro, port, protected paths and pass-through flags; default scores are not repeated", () => {

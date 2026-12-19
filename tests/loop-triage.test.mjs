@@ -339,7 +339,7 @@ test("--record adds findings from another source, then --mark works on them", ()
   const later = new Date(NOW.getTime() + 86400000);
   const [again] = recordFindings({ ledger: ctx.ledger, findings: [f], now: later });
   assert.deepEqual([again.status, again.fix_commit, again.first_seen, again.last_seen],
-    ["fixed_pending_release", "abc1234", NOW.toISOString(), later.toISOString()]);
+    ["merged", "abc1234", NOW.toISOString(), later.toISOString()]);
   // The CLI writes to $TOOLDRAWER_LOOP_HOME only.
   const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
   const file = join(ctx.dir, "findings.json");
