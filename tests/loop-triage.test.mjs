@@ -575,6 +575,47 @@ test("a fixed finding that is still reported as new or persistent is not verifie
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });
 
+test("a fresh checkout builds the UI before the repro step lists QA flows", () => {
+  // Missing build: build:ui runs once, then repro, and triage goes on to brief.
+  let built = false;
+  const ctx = setup();
+  const steps = fakeSteps({ available: { repro: () => true, uiBuilt: () => built } });
+  steps.buildUi = () => { steps.calls.push(["build:ui"]); built = true; return { status: 0 }; };
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.new_findings);
+  assert.deepEqual(steps.calls.filter(c => c[0] !== "pull").map(c => c[0]), ["find", "build:ui", "repro"]);
+  assert.deepEqual(r.steps.find(s => s.step === "build:ui"), { step: "build:ui", state: "ok", detail: "src/worker/html.generated.js was missing" });
+  // Already built: no build step.
+  const again = run(ctx, steps);
+  assert.equal(again.steps.filter(s => s.step === "build:ui").length, 0);
+  assert.equal(steps.calls.filter(c => c[0] === "build:ui").length, 1);
+  // A failed build stops before repro with exit 2 and writes nothing to the ledger.
+  const fresh = setup();
+  const failing = fakeSteps({ available: { repro: () => true, uiBuilt: () => false } });
+  failing.buildUi = () => ({ status: 1, stderr: "bun: command not found" });
+  const broke = run(fresh, failing);
+  assert.equal(broke.code, EXIT.broken);
+  assert.equal(broke.steps.find(s => s.step === "build:ui").state, "failed");
+  assert.ok(!failing.calls.some(c => c[0] === "repro"));
+  assert.match(broke.next[0], /npm run build:ui failed, and the repro step needs it/);
+  assert.ok(!existsSync(fresh.ledger));
+  // Nothing to reproduce: no build either.
+  const quiet = fakeSteps({ findings: [], available: { repro: () => true, uiBuilt: () => false } });
+  quiet.buildUi = () => { throw Error("should not build"); };
+  assert.equal(run(setup(), quiet).code, EXIT.clean);
+});
+
+test("the default runner builds the UI only when its output is missing", async () => {
+  const { defaultRunner, UI_BUILD } = await import("../scripts/loop/triage.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "triage-ui-"));
+  const r = defaultRunner({ cwd: dir });
+  assert.equal(r.available.uiBuilt(), false);
+  mkdirSync(join(dir, "src", "worker"), { recursive: true });
+  writeFileSync(join(dir, UI_BUILD), "export {};\n");
+  assert.equal(r.available.uiBuilt(), true);
+  assert.equal(typeof r.buildUi, "function");
+});
+
 test("a repro step that cannot list the QA flows says to build the UI first", () => {
   const ctx = setup();
   const steps = fakeSteps({ available: { repro: () => true } });

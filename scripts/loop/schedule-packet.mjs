@@ -63,6 +63,7 @@ export const TASKS = [
     reads: ["PostHog personal API key (query read scope): Keychain item `posthog-personal-api-key`, read inline by `telemetry:pull`",
       "GitHub CLI login, read-only: `gh pr list` in loop:status, `gh pr view` in loop:ledger sync", "Git over HTTPS to the private dev repo: `git fetch` only"],
     writes: [`${RUNNER}/dist/telemetry/*.json, dist/loop/findings.json and dist/loop/briefs/*.md (ignored by Git)`,
+      `${RUNNER}/src/worker/html.generated.js and dist/ assets: loop:triage runs npm run build:ui first when the checkout has no UI build (ignored by Git)`,
       `${LOOP_HOME}/ledger.jsonl and runs.jsonl (append-only)`, STATUS_HTML],
     never: ["start a fixer agent or spend model credits beyond the scheduled session itself", "push, open pull requests or issues, merge, release or deploy",
       "write production data: the telemetry pull runs read-only queries"],

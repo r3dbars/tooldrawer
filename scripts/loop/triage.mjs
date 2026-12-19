@@ -31,6 +31,8 @@ const SEV_RANK = { high: 3, medium: 2, low: 1 };
 // Directions that mean the problem is still there (improved and gone do not).
 export const STILL_SEEN = ["new", "persistent"];
 const DAY = 86400000;
+// The file npm run build:ui writes that the QA flow listing imports.
+export const UI_BUILD = "src/worker/html.generated.js";
 // telemetry:pull exits 2 when a credential is not set or refused.
 const NO_CREDENTIAL = 2;
 // Which source a finding came from: the edge readers set their own; every other source is a
@@ -121,6 +123,8 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
       pullDataset: ds => scriptMentions(cwd, "telemetry:pull", ds),
       find: () => scriptMentions(cwd, "analytics:report", "--findings-out"),
       repro: () => existsSync(join(cwd, "scripts/loop/repro.mjs")),
+      // The repro step lists QA flows, which import the built UI; a fresh checkout has none yet.
+      uiBuilt: () => existsSync(join(cwd, UI_BUILD)),
       score: () => !!packageScripts(cwd).score,
       read: source => !!packageScripts(cwd)[EDGE_SOURCES.find(e => e.source === source)?.reader],
     },
@@ -128,6 +132,7 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
     find: (current, baseline, out, diagnostics = []) => npm("analytics:report",
       [current, baseline, "--findings-out", out, ...(diagnostics.length ? ["--diagnostics", ...diagnostics] : [])]),
     repro: findings => exec(process.execPath, ["scripts/loop/repro.mjs", findings, "--json"]),
+    buildUi: () => npm("build:ui", []),
     read: (source, file, out) => npm(EDGE_SOURCES.find(e => e.source === source).reader, [file, "--findings-out", out]),
   };
 }
@@ -461,6 +466,15 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     step("repro", "unavailable", "scripts/loop/repro.mjs is not in this checkout");
     planNote = "Repro mapping step unavailable (scripts/loop/repro.mjs, item 16); the plan above is the finding's own repro hint.";
   } else if (findings.length) {
+    // A fresh checkout (a scheduled runner's new worktree) has no UI build: make it before listing flows.
+    if (steps.available.uiBuilt && !steps.available.uiBuilt()) {
+      const br = steps.buildUi();
+      if (br.status !== 0 || !steps.available.uiBuilt()) {
+        step("build:ui", "failed", tail(br.stderr));
+        return broken("npm run build:ui failed, and the repro step needs it. Run it by hand to see why, then rerun loop:triage.");
+      }
+      step("build:ui", "ok", UI_BUILD + " was missing");
+    }
     const rr = steps.repro(findingsFile);
     if (rr.status !== 0) {
       step("repro", "failed", tail(rr.stderr));
