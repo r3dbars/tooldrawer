@@ -33,11 +33,24 @@ const PLAIN = `Write requests the way ordinary people type them to an AI assista
 const AGENT = `Write requests the way an AI agent phrases a search for a tool when it cannot do the job itself: terse keyword strings, long task sentences with file paths (./notes/a.m4a), near-miss words, constraints such as offline, free, private or no upload, several wants in one request with the main job first, a few typos and trade jargon. Do not copy wording from the descriptions. Never name the tool, its call or the product.`;
 const RULES = `Each request must clearly belong to the one tool it is written for, not a sibling: read each description's "use X instead" sentences. Use only fictional names and example.com addresses. No request may repeat another.`;
 
+// Each writer call gets a few different people to write as, so sets written
+// with the same brief do not repeat one another's phrasing.
+const PEOPLE = [
+  "a nurse", "a high school teacher", "a wedding planner", "a landlord", "a podcaster", "a paralegal", "a retiree",
+  "a college student", "a small shop owner", "a youth soccer coach", "a church volunteer", "a real estate agent",
+  "a UX designer", "a field researcher", "a journalist", "a bookkeeper", "a parent of twins", "a contractor",
+  "an HR manager", "a musician", "a librarian", "a startup founder", "a translator", "a museum guide",
+  "a software tester", "a city council aide", "a travel blogger", "a home baker", "a grant writer", "a lab technician",
+];
+function people(seed, n = 4) {
+  return shuffle(PEOPLE, seed).slice(0, n).join(", ");
+}
+
 function describe(list) {
   return list.map((t) => `- ${t.id} (call ${t.call}): ${t.description}`).join("\n");
 }
 
-function toolPrompt(all, batch, per, style) {
+function toolPrompt(all, batch, per, style, seed) {
   return `You are writing test data for a search that picks a tool for a request.
 
 The tools:
@@ -46,6 +59,7 @@ ${describe(all)}
 ${style === "agent" ? AGENT : PLAIN}
 ${RULES}
 
+Write as different people with their own situations and words, for example ${people(seed)}.
 Write ${per} requests for each of these tool ids: ${batch.map((t) => t.id).join(", ")}.
 Reply with only a JSON object mapping each of those tool ids to an array of ${per} strings. No other text.`;
 }
@@ -131,7 +145,10 @@ async function write() {
   const jobs = [];
   for (let i = 0; i < order.length; i += size) {
     const batch = order.slice(i, i + size);
-    for (const writer of writers) jobs.push({ name: `${writer}-tools-${i / size + 1}`, writer, prompt: toolPrompt(all, batch, per, values.style) });
+    writers.forEach((writer, w) => jobs.push({
+      name: `${writer}-tools-${i / size + 1}`, writer,
+      prompt: toolPrompt(all, batch, per, values.style, `${values.seed}${i}${w}`.split("").reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 2147483647),
+    }));
   }
   const unsupported = Number(values.unsupported);
   if (unsupported) {
@@ -171,13 +188,25 @@ function assemble() {
   const tests = new URL("../tests/", import.meta.url);
   const key = (q) => q.trim().toLowerCase().replace(/\s+/g, " ");
   const seen = new Set();
+  // Near duplicates too: a request whose words mostly match a phrase in another set.
+  const words = (q) => new Set(q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w.length > 2));
+  const others = [];
+  const near = (q) => {
+    const a = words(q);
+    return others.some((b) => {
+      let shared = 0;
+      for (const w of a) if (b.has(w)) shared++;
+      return shared / Math.max(a.size, b.size, 1) >= 0.8;
+    });
+  };
+  let dropped = 0;
   for (const other of readdirSync(tests, { withFileTypes: true })) {
     if (!other.isDirectory() || other.name === set) continue;
     const folder = new URL(`${other.name}/`, tests);
     for (const f of readdirSync(folder).filter((f) => f.endsWith(".json"))) {
       try {
         const list = JSON.parse(readFileSync(new URL(f, folder), "utf8"));
-        if (Array.isArray(list)) for (const q of list) if (typeof q === "string") seen.add(key(q));
+        if (Array.isArray(list)) for (const q of list) if (typeof q === "string") { seen.add(key(q)); others.push(words(q)); }
       } catch {}
     }
   }
@@ -195,6 +224,7 @@ function assemble() {
       for (const queue of queues) {
         const q = queue.shift();
         if (typeof q !== "string" || !q.trim() || seen.has(key(q)) || kept.length >= limit) continue;
+        if (near(q)) { dropped++; continue; }
         seen.add(key(q));
         kept.push(q.trim());
       }
@@ -202,6 +232,7 @@ function assemble() {
     writeFileSync(new URL(`${id}.json`, target), JSON.stringify(kept, null, 2) + "\n");
     console.log(`${id}: ${kept.length}`);
   }
+  console.log(`near duplicates of other sets dropped: ${dropped}`);
 }
 
 if (values.assemble) assemble();
