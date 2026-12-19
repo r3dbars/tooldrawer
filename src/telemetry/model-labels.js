@@ -10,6 +10,7 @@ export const MODEL_REVS = Object.freeze({
   "opus-mt-es-en": "opus-mt-es-en-eadfd7c",
   "ormbg-ONNX": "ormbg-onnx-034e2d8",
   "pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
+  "realesr-general-x4v3": "realesr-general-x4v3-0e95d93",
   "tesseract": "tesseract-45b4cb3",
   "trocr-small-handwritten": "trocr-small-handwritten-02bea33",
   "whisper-tiny.en": "whisper-tiny-en-79fb389",

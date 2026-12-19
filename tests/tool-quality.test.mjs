@@ -340,7 +340,7 @@ test("the app's duplicate rule meets the contacts gates offline", () => {
 
 test("new tool tasks become score records with their seeds and gates", () => {
   const rows = [
-    { task: "upscale", id: "espcn", scores: [{ name: "text", seed: 71, psnr: 25.4, smoothPsnr: 24.2, gainDb: 1.16 }] },
+    { task: "upscale", id: "realesrgan", scores: [{ name: "text", seed: 71, psnr: 25.96, smoothPsnr: 24.21, gainDb: 1.75 }] },
     { task: "trace", id: "teed", scores: [{ name: "soft", seed: 53, f: 0.97, precision: 0.97, recall: 0.97 }] },
     { task: "speaker-turns", id: "pyannote", scores: [{ name: "similar-voices-10dB", seed: 63, accuracy: 0.5 }] },
     { task: "clean-contacts", id: "rules", scores: [{ name: "messy", seed: 43, f1: 0.56, precision: 0.63, recall: 0.5 }] },
@@ -358,7 +358,7 @@ test("new tool tasks become score records with their seeds and gates", () => {
   assert.equal(by["bench.find-screenshot top1_related.crowded-dark"].verdict, "info");
   const table = formatScorecard({ results: rows.map((r) => ({ ...r, coldBytes: 1, firstMs: 2, medianMs: 3, deltaMiB: 4,
     scores: r.scores.map((s) => ({ ...s, turns: 3, right: 5, pairs: 8, made: 5, needed: 10 })) })) });
-  assert.match(table, /PSNR gain dB text 1\.16/);
+  assert.match(table, /PSNR gain dB text 1\.75/);
   assert.match(table, /Speaker accuracy similar-voices-10dB 50\.0%/);
   assert.match(table, /Top 1 crowded-dark 100\.0% words, 40\.0% related/);
 });

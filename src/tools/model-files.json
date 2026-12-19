@@ -539,5 +539,28 @@
         "gzip": 1179665
       }
     }
+  },
+  "realesr-general-x4v3": {
+    "revision": "0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231",
+    "repo": "vlad-grig/realesr-general-x4v3-onnx",
+    "files": {
+      "onnx/model.onnx": {
+        "bytes": 4866420,
+        "parts": [
+          "IBNKqn4tjQalUs5EcpZLHNoz/IyAXo4cHkmS9f1XhGk=",
+          "q+AeGBOihACDGlg3HmEA/t+rZgt2403Qszt/GX23SMw="
+        ],
+        "sha256": "7b10e80021ec3e0ff35017ae5022791879d93a799b2e201e1010a37510202266",
+        "gzip": 4532592
+      },
+      "onnx/model_fp16.onnx": {
+        "bytes": 2444980,
+        "parts": [
+          "GehhcsL0NFpArFs0Z7yqZwJiPSTz3v35/s63oHDygog="
+        ],
+        "sha256": "19e86172c2f4345a40ac5b3467bcaa6702623d24f3defdf9feceb7a070f28288",
+        "gzip": 2278346
+      }
+    }
   }
 }

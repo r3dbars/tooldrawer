@@ -32,8 +32,10 @@ export function inventory() {
   const compact = source("compact-worker");
   const entries = compact.matchAll(/([\w-]+)"?:\s*\[\s*"([^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+)"/g);
   const mirrored = new Set(Object.values(models).map((m) => m.repo));
-  for (const [, id, repo, revision, path] of entries) {
+  for (const [, key, repo, revision, path] of entries) {
     if (mirrored.has(repo)) continue;
+    // Upscale's fallback model is listed as "quick".
+    const id = key === "quick" ? "upscale" : key;
     const root = "https://huggingface.co/" + repo + "/resolve/" + revision + "/";
     add(id, root + path);
     if (id === "fit-thread") add(id, root + path + "_data");

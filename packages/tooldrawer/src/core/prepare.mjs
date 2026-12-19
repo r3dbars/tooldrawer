@@ -10,7 +10,7 @@ export const PREPARE_TARGETS = {
   transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
     "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
   cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
-  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
+  upscale: ["realesr-general-x4v3", "onnx/model.onnx"],
 };
 
 // Only explicit preparation copies verified fallback assets into the shared

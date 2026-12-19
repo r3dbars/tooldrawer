@@ -8,7 +8,7 @@ Related docs: [model delivery](model-delivery.md) (hosts, hashes, gzip, caches),
 
 ## What runs where (Exists)
 
-Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
+Only Kokoro speech and Image Upscaler can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
 
 | Model / tool | Code | Runtime | Backend | Weights |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,8 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.1 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
 | Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
 | Whisper, cutout | `src/tools/inference.js` | Transformers 4.3.1 | `wasm`, `q8` | `whisper-tiny.en`, `ormbg-ONNX` |
-| Cluster, compare, upscale, trace, erase, fit-thread, client-check | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision |
+| Image Upscaler | `src/tools/compact-worker.js`, `upscale-tiles.js` | onnxruntime-web 1.23.2 | `webgpu` on desktops that pass the voice's GPU rules (`upscaleBackend` in `inference.js`), else `wasm`; threads only on a cross-origin isolated page | Real-ESRGAN general v3 through `installDelivery`: fp16 on WebGPU, fp32 on WASM; ESPCN as the fallback and as the quick model for images over 50,000 pixels on the CPU |
+| Cluster, compare, trace, erase, fit-thread, client-check | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision |
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
 | Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
 | OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |

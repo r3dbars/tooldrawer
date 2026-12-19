@@ -1,17 +1,18 @@
-import { upscaleTiles } from "./upscale-tiles.js";
+import { enhanceTiles, upscaleTiles } from "./upscale-tiles.js";
 import { installDelivery } from "./delivery.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 
 // Tools whose weights come through verified delivery once model-files.json
 // lists them: the pinned mirror, a compact file when one is listed, and the
 // original Hugging Face file as the last fallback. Others fetch the pinned file.
-const DELIVERED = { erase: "migan" };
+const DELIVERED = { erase: "migan", upscale: "realesr-general-x4v3" };
 
 // The worker program for a compact tool. models is the loaded manifest, or null.
 export function compactScript(type, models) {
-  if (type === "upscale") return `(${compactWorker.toString()})(null, undefined, ${upscaleTiles.toString()});`;
   const key = DELIVERED[type], entry = key && models?.[key];
-  if (!entry) return "(" + compactWorker.toString() + ")()";
+  // Upscale passes its two tile functions to the worker.
+  const tiles = type === "upscale" ? `, ${enhanceTiles.toString()}, ${upscaleTiles.toString()}` : "";
+  if (!entry) return tiles ? `(${compactWorker.toString()})(null, undefined${tiles});` : "(" + compactWorker.toString() + ")()";
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
   // What a cached or directly fetched copy must match: its size, the SHA-256 of
   // the original or of the decoded compact file, and the original's integrity.
@@ -25,7 +26,7 @@ export function compactScript(type, models) {
   // Delivery hashes every block, so it needs a secure context.
   return `const delivered = self.crypto?.subtle ? ${names} : null;
     if (delivered) (${installDelivery.toString()})(${lock}, self, self.tdDelivery = {}, undefined, ${decodeKokoroCompact.toString()});
-    (${compactWorker.toString()})(delivered, ${JSON.stringify(pins)});`;
+    (${compactWorker.toString()})(delivered, ${JSON.stringify(pins)}${tiles});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
@@ -36,9 +37,11 @@ export function compactScript(type, models) {
 // where decoded is the SHA-256 of a compact version once decoded.
 // The `loaded` note's `compact` says whether the model graph came from the
 // decoded compact file (true) or the original (false), for telemetry.
-// enlargeTiles is upscaleTiles, passed in for the upscale worker only.
-export function compactWorker(delivered, pins, enlargeTiles) {
-  let loaded;
+// Upscale passes its two tile functions: the compact 4x model (enhanceTiles)
+// and the small 2016 model it falls back to (upscaleTiles).
+export function compactWorker(delivered, pins, enhanceTiles, upscaleTiles) {
+  // Upscale also keeps its runtime and the small fallback session.
+  let loaded, runtime, fallback;
   self.onmessage = async ({ data }) => {
     if (!data) return;
     const { type, input, prepare } = data;
@@ -47,13 +50,20 @@ export function compactWorker(delivered, pins, enlargeTiles) {
     let stage = "model_fetch";
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/";
-      const spec = {
+      const specs = {
         cluster: [
           "TaylorAI/bge-micro-v2",
           "3edf6d7de0faa426b09780416fe61009f26ae589",
           "onnx/model_quantized.onnx",
         ],
         upscale: [
+          "vlad-grig/realesr-general-x4v3-onnx",
+          "0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231",
+          "onnx/model.onnx",
+        ],
+        // Upscale's fallback when the compact model cannot load, and its
+        // quick model for large images on the CPU.
+        quick: [
           "onnxmodelzoo/super-resolution-10",
           "395472c4b6b92f788357237983d83fd913cfe7e3",
           "super-resolution-10.onnx",
@@ -79,7 +89,8 @@ export function compactWorker(delivered, pins, enlargeTiles) {
           "c7ceb44141bd9a31a5f4c447fda52dbe700e48cb",
           "onnx/model_fp16.onnx",
         ],
-      }[type === "private-copy" ? "client-check" : type];
+      };
+      const spec = specs[type === "private-copy" ? "client-check" : type];
       if (!spec) throw Error("Unsupported model request.");
       const [repo, revision, path] = spec;
       // Whether every model file came from Cache Storage, for load telemetry.
@@ -87,9 +98,10 @@ export function compactWorker(delivered, pins, enlargeTiles) {
       // Which file a delivered graph with a compact version holds, saved with
       // its cache entry. A lossless compact file decodes to the original's bytes.
       const variant = "x-tooldrawer-variant";
-      async function asset(file) {
-        const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
-        const pin = pins?.[file];
+      // at: the [repo, revision] to fetch from; upscale's fallback has its own.
+      async function asset(file, at = spec) {
+        const url = "https://huggingface.co/" + at[0] + "/resolve/" + at[1] + "/" + file;
+        const pin = at === spec ? pins?.[file] : undefined;
         let cache;
         try {
           cache = await caches.open("tooldrawer-compact-v1");
@@ -118,7 +130,7 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         fetched = true;
         // Delivery intercepts the library-style main URL and returns verified
         // bytes. The cache keeps the pinned URL, so earlier downloads still count.
-        const served = delivered?.includes(file);
+        const served = at === spec && delivered?.includes(file);
         const source = served ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
         // Without delivery, the browser checks a pinned file's integrity itself.
         const response = await fetch(source, pin && !served ? { credentials: "omit", integrity: pin.integrity } : { credentials: "omit" });
@@ -134,8 +146,82 @@ export function compactWorker(delivered, pins, enlargeTiles) {
           } catch {}
         return new Response(bytes);
       }
+      const base = cdn + "onnxruntime-web@1.23.2/dist/";
+      if (type === "upscale") {
+        // The page decides whether this device may use the GPU (inference.js
+        // upscaleBackend). The WebGPU build of the runtime also runs WASM.
+        const gpu = !!(prepare ? data.gpu : input?.gpu), quick = !!input?.quick;
+        const library = base + (gpu ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs");
+        runtime ??= (async () => {
+          const ort = await import(library);
+          ort.env.wasm.wasmPaths = base;
+          // Threads need a cross-origin isolated page. The site sends no such
+          // headers today, so production runs one thread.
+          ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1)) : 1;
+          return ort;
+        })();
+        runtime.catch(() => (runtime = null));
+        const session = async (file, pin, providers) => (await runtime).InferenceSession.create(
+          new Uint8Array(await (await asset(file, pin)).arrayBuffer()), { executionProviders: providers });
+        // The small 2016 model: the fallback, and the quick model for large
+        // images on the CPU.
+        const small = () => (fallback ??= session(specs.quick[2], specs.quick, ["wasm"]).catch((e) => {
+          fallback = null;
+          throw e;
+        }));
+        // The compact model on the GPU, then on the CPU. If neither starts,
+        // the small model takes its place and the reason goes back to the page.
+        // The GPU runs the fp16 file: ten times faster there than fp32, and the
+        // same result to within 2 levels (docs/model-benchmarks.md).
+        const main = () => (loaded ??= (async () => {
+          let gpuFailed = false;
+          if (gpu)
+            try {
+              return { session: await session(path.replace(".onnx", "_fp16.onnx"), spec, ["webgpu"]), backend: "webgpu" };
+            } catch {
+              gpuFailed = true;
+            }
+          try {
+            return { session: await session(path, spec, ["wasm"]), backend: "wasm", gpuFailed };
+          } catch (e) {
+            if (prepare) throw e;
+            return { session: await small(), backend: "wasm", gpuFailed, small: true, fallback: true };
+          }
+        })().catch((e) => {
+          loaded = null;
+          throw e;
+        }));
+        if (prepare) return void (await main().catch(() => {}));
+        // A warm worker reports nothing about loading.
+        const cold = quick ? !fallback : !loaded;
+        if (cold) tell("Loading the local model…");
+        // Wait for a preparation in progress. If it found no cached weights, load normally.
+        let model = quick ? { session: await small(), backend: "wasm", small: true }
+          : (loaded && (await loaded.catch(() => null))) || (await main());
+        const net = self.tdDelivery;
+        if (cold) self.postMessage({ loaded: true, cache: !fetched,
+          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }) });
+        stage = "model_infer";
+        const ort = await runtime;
+        const run = (m) => (m.small ? upscaleTiles : enhanceTiles)(input, ort, m.session, (tile, total) =>
+          tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
+        let pixels, gpuFailed = model.gpuFailed;
+        try {
+          pixels = await run(model);
+        } catch (e) {
+          // A GPU that fails mid-run (lost device, out of memory): once more on the CPU.
+          if (model.backend !== "webgpu") throw e;
+          gpuFailed = true;
+          model = { session: await session(path, spec, ["wasm"]), backend: "wasm", gpuFailed };
+          loaded = Promise.resolve(model);
+          pixels = await run(model);
+        }
+        const result = { pixels, model: model.small ? "quick" : "enhance", backend: model.backend,
+          ...(gpuFailed && { gpuFailed }), ...(model.fallback && !quick && { fallback: true }) };
+        self.postMessage({ result }, [pixels.buffer]);
+        return;
+      }
       async function load() {
-        const base = cdn + "onnxruntime-web@1.23.2/dist/";
         const ort = await import(base + "ort.wasm.min.mjs");
         ort.env.wasm.wasmPaths = base;
         ort.env.wasm.numThreads = 1;
@@ -144,7 +230,7 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         if (type === "fit-thread")
           opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
         const session = await ort.InferenceSession.create(await bytes(path), opts);
-        if (["upscale", "trace", "erase"].includes(type)) return { ort, session };
+        if (["trace", "erase"].includes(type)) return { ort, session };
         const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
         const ner = type === "private-copy" || type === "client-check";
         const tokenizer = new Tokenizer(
@@ -171,12 +257,6 @@ export function compactWorker(delivered, pins, enlargeTiles) {
       if (prepare) return;
       stage = "model_infer";
       const { ort, session, tokenizer, labels } = model;
-      if (type === "upscale") {
-        const result = await enlargeTiles(input, ort, session, (tile, total) =>
-          tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
-        self.postMessage({ result }, [result.buffer]);
-        return;
-      }
       if (input?.rgb) {
         const { rgb, width, height, mask } = input;
         const n = width * height;

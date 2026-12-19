@@ -392,6 +392,13 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         { url: baseUrl, gzip: false },
       ]
     : [{ url: baseUrl, gzip: false }];
+  // Last, the pinned source revision, as the website's delivery does. Its bytes
+  // pass the same checks, so a new file works before the mirror has a copy.
+  const entry = manifest[modelKey];
+  if (!origin && /^[0-9a-f]{40}$/.test(entry?.revision ?? "")) {
+    const repo = entry.repo ?? `onnx-community/${modelKey}`;
+    candidates.push({ url: `https://huggingface.co/${repo}/resolve/${entry.revision}/${fileName}`, gzip: false, origin: true });
+  }
 
   let lastError = null;
   for (const candidate of candidates) {
@@ -443,8 +450,9 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
     } catch (err) {
       if (signal?.aborted) throw err;
       lastError = err;
-      if (candidate !== candidates.at(-1)) {
-        fallbacks.push({ from: candidate.gzip ? "mirror_gzip" : "mirror", to: "mirror", reason: fallbackReasonOf(err) });
+      const next = candidates[candidates.indexOf(candidate) + 1];
+      if (next) {
+        fallbacks.push({ from: candidate.gzip ? "mirror_gzip" : "mirror", to: next.origin ? "origin" : "mirror", reason: fallbackReasonOf(err) });
       }
     }
   }

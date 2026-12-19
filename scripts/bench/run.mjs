@@ -27,7 +27,7 @@ const groups = {
   "translate-subtitles": ["opus-mt"],
   "transcribe-hard": ["moonshine", "whisper"],
   "cutout-hard": ["ormbg", "modnet"],
-  upscale: ["espcn"],
+  upscale: ["realesrgan", "espcn"],
   trace: ["teed"],
   "speaker-turns": ["pyannote"],
   "clean-contacts": ["rules"],

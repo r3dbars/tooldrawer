@@ -508,7 +508,75 @@ test("photos.upscale matches reference pixel-for-pixel across opaque, translucen
         assert.deepEqual(photoCanvas._ctx._imageData.data, expected, `mismatch at detail=${val}`);
       }
     },
-    (w) => queueMicrotask(() => w.onmessage({ data: { result: luma } })),
+    (w) => queueMicrotask(() => w.onmessage({ data: { result: { pixels: luma, model: "quick", backend: "wasm" } } })),
+  );
+});
+
+test("photos.upscale sends images over the CPU budget to the quick model", async () => {
+  const { UPSCALE_CPU_PIXELS } = photos;
+  assert.ok(UPSCALE_CPU_PIXELS <= 50000, "a phone-class CPU must stay under about 10 s");
+  for (const [w, h, quick] of [[256, 171, false], [250, 200, false], [251, 200, true], [400, 320, true], [224, 224, true]]) {
+    let sent;
+    await withMockBrowser(
+      async () => {
+        const ctx = { signal: new AbortController().signal, status() {}, measure() {}, show() {}, run(fn) { return fn(ctx); }, cleanup() {} };
+        await photos.upscale(ctx, { size: 1000, _fakeBitmap: { width: w, height: h, close() {} } });
+      },
+      (worker, msg) => {
+        sent = msg.input;
+        const n = w * h * 9;
+        queueMicrotask(() => worker.onmessage({ data: { result: { pixels: new Uint8ClampedArray(sent.quick ? n : 3 * n), model: sent.quick ? "quick" : "enhance", backend: "wasm" } } }));
+      },
+    );
+    assert.equal(sent.quick, quick, `${w} x ${h}`);
+    assert.equal(sent.gpu, false, "no WebGPU in this test");
+  }
+});
+
+test("photos.upscale moves from the plain enlargement to the compact model's colors and keeps alpha", async () => {
+  const rand = mulberry32(404);
+  const sw = 13, sh = 11, W = sw * 3, H = sh * 3, N = W * H;
+  const model = new Uint8ClampedArray(N * 3);
+  for (let i = 0; i < model.length; i++) model[i] = (rand() * 256) | 0;
+  const basePixels = new Uint8ClampedArray(N * 4);
+  for (let i = 0; i < N * 4; i++) basePixels[i] = i % 4 === 3 ? (i % 7 === 3 ? (rand() * 256) | 0 : 255) : (rand() * 256) | 0;
+  await withMockBrowser(
+    async () => {
+      const origCreate = document.createElement;
+      let photoCanvas = null;
+      document.createElement = (tag) => {
+        const el = origCreate(tag);
+        if (tag === "canvas") {
+          const origGetCtx = el.getContext.bind(el);
+          el.getContext = (type, opts) => {
+            const c = origGetCtx(type, opts);
+            if (el.width === W && el.height === H && !c._seeded) {
+              c._seeded = true;
+              photoCanvas = el;
+              c._imageData = new MockImageData(W, H, new Uint8ClampedArray(basePixels));
+            }
+            return c;
+          };
+        }
+        return el;
+      };
+      let shown = null;
+      const ctx = { signal: new AbortController().signal, status() {}, measure() {}, show(...els) { shown = els; }, run(fn) { return fn(ctx); }, cleanup() {} };
+      await photos.upscale(ctx, { size: 1000, _fakeBitmap: { width: sw, height: sh, close() {} } });
+      const detailInput = shown[2].children[0];
+      assert.equal(String(detailInput.value), "100", "the compact model starts at full detail");
+      for (const val of [100, 0, 50, 37]) {
+        detailInput.value = String(val);
+        detailInput.oninput();
+        const expected = new Uint8ClampedArray(N * 4), s = val / 100;
+        for (let i = 0, k = 0; k < expected.length; i += 3, k += 4) {
+          for (let c = 0; c < 3; c++) expected[k + c] = basePixels[k + c] + (model[i + c] - basePixels[k + c]) * s;
+          expected[k + 3] = basePixels[k + 3];
+        }
+        assert.deepEqual(photoCanvas._ctx._imageData.data, expected, `mismatch at detail=${val}`);
+      }
+    },
+    (w) => queueMicrotask(() => w.onmessage({ data: { result: { pixels: model, model: "enhance", backend: "wasm" } } })),
   );
 });
 

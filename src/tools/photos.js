@@ -1,8 +1,9 @@
 import { el, button, line, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
-import { infer } from "./inference.js";
-import { lumaDiff, applyDetail, traceThreshold, TRACE_DETAIL, UPSCALE_DETAIL } from "./photo-detail.js";
+import { infer, upscaleBackend } from "./inference.js";
+import { lumaDiff, applyDetail, blendColors, traceThreshold, TRACE_DETAIL, UPSCALE_DETAIL, ENHANCE_DETAIL } from "./photo-detail.js";
+import { noteBackend } from "../telemetry/capabilities.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -582,8 +583,16 @@ export async function upscale(ctx, file) {
     throw err;
   }
 }
+// Image Upscaler's CPU budget. The compact model takes about 1.2 s per 10,000
+// pixels on one desktop WASM thread (docs/model-benchmarks.md), and a recent
+// iPhone is about 1.6 times slower, so 50,000 pixels (the sample is 43,776)
+// stays under about 10 s. Larger images on the CPU use the quick model.
+export const UPSCALE_CPU_PIXELS = 50000;
+
 async function enlarge(ctx, file, step) {
   if (file.size > 12e6) throw Error("Choose a small image under 12 MB.");
+  const device = await upscaleBackend();
+  ctx.signal.throwIfAborted();
   step("input_decode");
   const source = await raster(file, false, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
@@ -596,10 +605,20 @@ async function enlarge(ctx, file, step) {
     let alpha = false;
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
-    const luma = await infer(ctx, "upscale", { width, height, rgb: rgba });
+    // Large images on the CPU take the quick model.
+    const quick = !device.gpu && width * height > UPSCALE_CPU_PIXELS;
+    const result = await infer(ctx, "upscale", { width, height, rgb: rgba, gpu: device.gpu, quick });
     ctx.signal.throwIfAborted();
     step("output");
-    ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
+    // enhanced: RGB bytes of the 3x image from the compact model. Otherwise
+    // luma bytes from the small 2016 model, its fallback.
+    const enhanced = result.model === "enhance", detailed = result.pixels;
+    try {
+      noteBackend({ tool: "upscale", model_id: "upscale", backend: result.backend,
+        cpu_reason: result.gpuFailed ? "gpu_failed" : quick ? "small_model" : device.reason });
+      if (result.fallback) reportError("model_session", { name: "Error", message: "Compact upscale model unavailable", code: "load_failed" }, { fallback: true });
+    } catch {}
+    ctx.measure?.("upscale_invalid_detail", 1, detailed.length === width * height * (enhanced ? 27 : 9) ? 0 : 1);
     const photo = canvas(width * 3, height * 3);
     photo.className = "";
     const g = context2d(photo, { willReadFrequently: true });
@@ -614,7 +633,11 @@ async function enlarge(ctx, file, step) {
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    // Which model and backend made this result, for QA.
+    viewport.setAttribute("data-model", result.model);
+    viewport.setAttribute("data-backend", result.backend);
+    // The compact model is best at full strength; the small one at half.
+    const detail = range("Detail", 0, 100, enhanced ? ENHANCE_DETAIL : UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -672,15 +695,20 @@ async function enlarge(ctx, file, step) {
       g.putImageData(original ? base : adjusted, 0, 0);
     }
     function draw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      baseDiff ??= lumaDiff(p, luma);
-      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
+      const strength = Number(detail.field.value) / 100;
+      // The compact model's colors over the plain enlargement, or the small
+      // model's luminance only (photo-detail.js). Both keep transparency.
+      if (enhanced) blendColors(p, detailed, strength, q);
+      else applyDetail(p, baseDiff ??= lumaDiff(p, detailed), strength, q);
       show(false);
     }
     draw();
     ctx.show(line(before, after), viewport, detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        " px. Check fine edges and lettering at full size."),
+        " px. Check fine edges and lettering at full size." + (enhanced ? "" : result.fallback
+          ? " The sharper model could not start here, so the quick one was used."
+          : " For a sharper result on this device, crop to about " + Math.floor(Math.sqrt(UPSCALE_CPU_PIXELS)) + " × " +
+            Math.floor(Math.sqrt(UPSCALE_CPU_PIXELS)) + " px.")),
       dimensions, line(zoom, saveButton));
     ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
   } finally {

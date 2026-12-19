@@ -17,7 +17,7 @@ Run ten everyday media, image and document tools directly on your machine, with 
 | `transcribe` | `transcribe` | Moonshine-Tiny (quantized ONNX) | ~21 MB gzip |
 | `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB gzip |
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
-| `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
+| `upscale` | `upscale` | Real-ESRGAN general v3 (ONNX) | 4.9 MB |
 | `youtube` | `youtube_transcript` | Public YouTube captions + local parser | 0 MB |
 | `ocr` | `ocr` | Tesseract 4 English | ~3 MB |
 | `redact` | `redact` | Tesseract 4 English + PII matcher | ~3 MB (0 MB for plain text) |
@@ -189,7 +189,7 @@ Windsurf, Goose, LM Studio, Cline and Zed are listed on the [install page](https
 
 - **Local execution, zero uploads:** `speak`, `transcribe`, `upscale`, `cutout`, `clean-audio`, `ocr`, `redact`, `convert-image` and `image-info` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
 - **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline. Apart from model downloads, the only other requests come from `tooldrawer doctor`: a `HEAD` to the model host and a `GET` of the site's `/api/status`. They send no data, and `--offline` skips them.
-- **Verified content-addressed cache:** Image Upscaler downloads the [pinned Super Resolution 10 model](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) (Apache-2.0) from Hugging Face. Other models come from `models.tooldrawer.app`. ToolDrawer verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
+- **Verified content-addressed cache:** Image Upscaler downloads the [pinned Real-ESRGAN general v3 model](https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/tree/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231) (BSD-3-Clause) from `models.tooldrawer.app`, or from Hugging Face when the mirror lacks it. If it cannot load, the [pinned Super Resolution 10 model](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) (Apache-2.0) takes its place. Other models come from `models.tooldrawer.app`. ToolDrawer verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
   - Override the default MCP speech output directory (`~/Downloads/ToolDrawer`) with `TD_SPEECH_DIR`.
   - Use `tooldrawer cache prepare speak --voice af_heart` or `tooldrawer cache prepare transcribe` to verify and stage weights before working offline. You can also prepare `upscale`, `cutout`, `ocr` and `redact`. Add `--offline` to require cached assets or `--no-compact` for standard Q8 speech weights.

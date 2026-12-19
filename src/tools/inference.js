@@ -5,6 +5,7 @@ import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS } from "../telemetry/vocab.js";
+import { cpuPolicyReason, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
 // A worker's delivery switched download hosts: the fixed reason, for the
 // load's ready mark. Anything unexpected becomes "other".
@@ -19,8 +20,9 @@ const modelOf = type => MODEL_OF[type] || "other";
 // Pinned file, weights and library per worker type: inference() runs
 // Transformers, compactWorker runs onnxruntime-web (compact-worker.js pins
 // each repo at a commit). Precision is the file the session opens: the
-// `_quantized` files are Q8, Ettin is `model_fp16`, and the upscale, trace and
-// Erase graphs hold only FP32 weights. Erase can also be served a decoded
+// `_quantized` files are Q8, Ettin is `model_fp16`, and the trace and Erase
+// graphs hold only FP32 weights. Upscale opens its FP32 file on the CPU and its
+// `model_fp16` file on WebGPU. Erase can also be served a decoded
 // compact file; its worker says which when the model is ready.
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
 export const LABELS_OF = {
@@ -30,7 +32,7 @@ export const LABELS_OF = {
   "fit-thread": modelLabels("onnx-community/granite-embedding-30m-english-ONNX", "q8", ORT),
   "client-check": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
   "private-copy": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
-  upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  upscale: modelLabels("realesr-general-x4v3", "fp32", ORT),
   trace: modelLabels("Shaboomi/teed-onnx", "fp32", ORT),
   erase: modelLabels("migan", "fp32", ORT),
 };
@@ -298,11 +300,33 @@ function spawn(type, models) {
 }
 
 // Workers that download through verified delivery need the pinned hashes.
-const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns"].includes(type)
+const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns", "upscale"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 export function prepareModel(type) {
-  prepare(type, async () => spawn(type, await manifest(type)), { type, prepare: true });
+  const message = { type, prepare: true };
+  prepare(type, async () => {
+    if (type === "upscale") message.gpu = (await upscaleBackend()).gpu;
+    return spawn(type, await manifest(type));
+  }, message);
+}
+
+// Whether Image Upscaler may run its model on the GPU: the voice's rules
+// (no phones, tablets, Linux, low memory or data saver) and a hardware
+// adapter. Resolves {gpu, reason}, reason a CPU_REASONS label. Never throws.
+let upscaleGpu;
+export function upscaleBackend(nav = globalThis.navigator) {
+  return upscaleGpu ??= (async () => {
+    const policy = cpuPolicyReason(nav);
+    if (policy) return { gpu: false, reason: policy };
+    if (!nav?.gpu) return { gpu: false, reason: "no_webgpu" };
+    try {
+      const { adapter } = await requestAdapterOnce(nav.gpu, { tool: "upscale", model_id: "upscale" });
+      return adapter && !softwareAdapter(adapter) ? { gpu: true } : { gpu: false, reason: "no_adapter" };
+    } catch {
+      return { gpu: false, reason: "no_adapter" };
+    }
+  })();
 }
 
 // One model_load timeline for a cold Whisper worker, from its own messages:
@@ -347,7 +371,7 @@ function speechLoad(tool) {
 // job spawns its worker, or when a claimed idle worker still has to load. A
 // "Loading" status is the download, the worker's `loaded` note ends the load
 // and the result is the first inference. Warm jobs send nothing. Never throws.
-function loadClock(ctx, type) {
+function loadClock(ctx, type, backend = "wasm") {
   const tool = ctx?.tool?.id, on = TIMED.has(type) && !ctx?.modelTimed;
   let clock, state = "idle", fetching = false;
   const safe = (f) => { try { f(); } catch {} };
@@ -355,8 +379,9 @@ function loadClock(ctx, type) {
     start() {
       safe(() => {
         if (!on || clock) return;
-        setBackend("wasm", undefined, tool);
-        clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] });
+        setBackend(backend, undefined, tool);
+        clock = modelTimer(modelOf(type), { backend, ...LABELS_OF[type],
+          ...(type === "upscale" && backend === "webgpu" && { model_variant: "fp16" }) });
         clock.mark("start", { tool });
         state = "loading";
       });
@@ -422,7 +447,7 @@ export async function infer(ctx, type, input) {
   // its first "Loading" status starts the timeline then.
   let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
   const claimed = !!main;
-  const cold = type === "speech" ? null : loadClock(ctx, type);
+  const cold = type === "speech" ? null : loadClock(ctx, type, input?.gpu ? "webgpu" : "wasm");
   if (!main) cold?.start();
   main ??= spawn(type, models);
   const workers = [main];

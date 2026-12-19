@@ -27,6 +27,7 @@ test("gzip study includes the pinned browser model families once", () => {
       "grab",
       "cluster",
       "upscale",
+      "realesr-general-x4v3",
       "trace",
       "migan",
       "compare",

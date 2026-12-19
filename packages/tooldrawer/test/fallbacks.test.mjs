@@ -131,6 +131,27 @@ test("when every path fails, the error keeps each earlier reason and its own fix
   assert.deepEqual(error.details.fallbacks, error.fallbacks);
 });
 
+test("a pinned model missing from the mirror downloads its source revision and says why", async t => {
+  await sandbox(t);
+  const body = Buffer.from("synthetic upscale weights");
+  const previous = manifest["fixture-pinned"];
+  manifest["fixture-pinned"] = { revision: "0123456789abcdef0123456789abcdef01234567", repo: "example/fixture",
+    files: { "onnx/model.onnx": { bytes: body.length, sha256: sha256(body), gzip: 10 } } };
+  t.after(() => { if (previous) manifest["fixture-pinned"] = previous; else delete manifest["fixture-pinned"]; });
+  const source = "https://huggingface.co/example/fixture/resolve/0123456789abcdef0123456789abcdef01234567/onnx/model.onnx";
+  const calls = network(t, [[source, () => new Response(body)]]);
+  const asset = await fetchAsset("fixture-pinned", "onnx/model.onnx");
+  assert.deepEqual(asset.bytes, body);
+  assert.equal(calls.at(-1), source);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(asset.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "mirror_http_4xx" },
+    { from: "mirror", to: "origin", reason: "mirror_http_4xx" }]);
+  checkLabels(asset.fallbacks);
+  // Altered source bytes never reach the cache.
+  manifest["fixture-pinned"].files["onnx/model.onnx"].sha256 = sha256(Buffer.from("other"));
+  await assert.rejects(fetchAsset("fixture-pinned", "onnx/model.onnx"), e => e.errCode === "hash_mismatch" || /integrity/.test(e.message));
+});
+
 test("OCR's mirror-to-origin fallback says why", async t => {
   await sandbox(t);
   const body = Buffer.from("synthetic language data");
@@ -180,7 +201,9 @@ test("a failed --json command keeps its fallbacks next to the error", async t =>
   assert.equal(await runCli(["cache", "prepare", "cutout", "--json"], { stdout: out.stream, stderr: output().stream }), 3);
   const result = out.json();
   assert.equal(result.ok, false);
-  assert.deepEqual(result.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "mirror_network" }]);
+  // The pinned source is the last try; the fake network has no copy either.
+  assert.deepEqual(result.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "mirror_network" },
+    { from: "mirror", to: "origin", reason: "mirror_http_5xx" }]);
   assert.deepEqual(result.error.details.fallbacks, result.fallbacks);
 });
 

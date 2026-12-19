@@ -53,6 +53,44 @@ Fit This Thread — IBM Granite Embedding 30M English (Apache-2.0)
 https://huggingface.co/ibm-granite/granite-embedding-30m-english
 https://huggingface.co/onnx-community/granite-embedding-30m-english-ONNX
 
+Image Upscaler — Real-ESRGAN general v3, realesr-general-x4v3 (BSD-3-Clause)
+Official weights from https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0
+(realesr-general-x4v3.pth, SHA-256 8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292),
+in an unchanged ONNX export whose weights match that file tensor for tensor:
+https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/tree/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231
+Image Upscaler falls back to ESPCN super-resolution-10 (Apache-2.0):
+https://huggingface.co/onnxmodelzoo/super-resolution-10
+
+  BSD 3-Clause License
+
+  Copyright (c) 2021, Xintao Wang
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this
+     list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+  3. Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+  FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+  OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 Wrong Client Check — Ettin 32M Nemotron PII (MIT)
 Ettin encoder by Johns Hopkins CLSP, fine-tuning by Kalyan KS, ONNX export
 by bakshinghampalace. MIT permission and warranty terms are reproduced below.

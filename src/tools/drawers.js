@@ -206,7 +206,7 @@ export const DRAWERS = [
       id: "upscale",
       name: "Image Upscaler",
       category: "Images",
-      model: "ESPCN",
+      model: "Real-ESRGAN",
       tagline: "Enlarge a small photo to three times its size.",
       keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 3x small",
       examplePrompt: "Make this small photo bigger and sharper",
@@ -214,8 +214,9 @@ export const DRAWERS = [
       pick: "Choose a small photo",
       formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
     }),
-    // A 240 KB model plus the 2 MB compressed ONNX runtime on first use.
-    size: "2.2 MB",
+    // First use, compressed: the CPU build (2.0 MB runtime, 4.5 MB fp32 model)
+    // or the WebGPU build (4.6 MB runtime, 2.3 MB fp16 model).
+    size: "7 MB",
   },
   {
     ...drawer({

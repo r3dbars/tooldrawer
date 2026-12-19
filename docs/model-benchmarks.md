@@ -239,14 +239,34 @@ A 30-minute file took 114 s in desktop Chrome under the same load, and the saved
 
 ## Photo Upscaler and Note Sorter
 
-These tools use pinned, unmodified publisher files in the [compact worker](../src/tools/compact-worker.js). The [public notices](../public/licenses/compact.txt) include the MIT notice and a reference to the Apache license. No new model binaries are distributed in the app. The first run also downloads ONNX Runtime Web and, for notes, the tokenizer library. Model sizes below exclude runtime code.
+These tools use pinned, unmodified publisher files in the [compact worker](../src/tools/compact-worker.js). The [public notices](../public/licenses/compact.txt) include the MIT, BSD-3 and Apache notices. The first run also downloads ONNX Runtime Web and, for notes, the tokenizer library. Model sizes below exclude runtime code.
 
-- [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) is Apache-2.0. The 240,078-byte graph takes a fixed 224 × 224 luminance tile and produces 672 × 672 pixels. One worker processes a tile at a time and discards an eight-pixel input halo. The 600,000-pixel input cap bounds output to 5.4 MP. At the limit each RGBA buffer takes 21.6 MB and multiple buffers coexist during comparison and export.
+- [Real-ESRGAN general v3](https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/tree/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231) (`realesr-general-x4v3`, BSD-3-Clause) is Image Upscaler's model since December 2026. WebGPU runs the 2,444,980-byte fp16 file; WASM and the CLI run the 4,866,420-byte fp32 file. The fp32 graph is an unchanged export of the official release weights: all 101 tensors match `realesr-general-x4v3.pth` (SHA-256 `8dc7edb9…6292`) bit for bit, and its output matches PyTorch within 4e-6. It is a 4x network of 34 3 × 3 convolutions on RGB. [`enhanceTiles`](../src/tools/upscale-tiles.js) area-averages each 4 × 4 output block into 3 × 3 pixels, so results stay 3x. Tiles overlap by the full 34-pixel receptive radius and edge tiles move inward instead of padding, so tiled output equals one whole-image pass exactly (`tests/upscale-tiles.test.mjs`). Hidden pixels of a transparent image take their visible neighbors' colors first; alpha comes from the plain enlargement.
+- [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) is Apache-2.0. It is the fallback when the compact model cannot load, and the quick model for images over 50,000 pixels on the CPU. The 240,078-byte graph takes a fixed 224 × 224 luminance tile and produces 672 × 672 pixels. One worker processes a tile at a time and discards an eight-pixel input halo. The 600,000-pixel input cap bounds output to 5.4 MP. At the limit each RGBA buffer takes 21.6 MB and multiple buffers coexist during comparison and export.
 - [TaylorAI BGE Micro v2](https://huggingface.co/TaylorAI/bge-micro-v2/tree/3edf6d7de0faa426b09780416fe61009f26ae589) is MIT. The quantized graph is 17,409,774 bytes plus 713,225 bytes of tokenizer data. English lines are embedded individually with mean pooling. Average-link clustering uses a heuristic cosine threshold of 0.58. Changing the count reuses the vectors. Up to 120 lines and 30,000 characters bound computation. Group headings come from the source words.
 
 A desktop Chrome run with touch and a 390 × 844 viewport took 1.34 s to enlarge the drawer thumbnail and 0.83 s after reload. Grouping the nine sample notes took 2.38 s and 0.37 s after reload, including opening the sample. One context ran both tools in that order, so the second tool could reuse runtime code. These single observations are provisional. Physical phone memory, speed and battery usage are unmeasured.
 
 For a visual sanity check, the 256 × 171 thumbnail was enlarged to 768 × 513 and compared with the source artwork drawn at that size over the same blue background. RGB PSNR was 26.96 dB at zero detail, 27.33 dB at the default 50% and 26.72 dB at full detail. This one synthetic illustration cannot establish general photo quality. Check halos and text manually. The [browser tests](browser-qa.md#photo-upscaler-and-note-sorter) cover downloaded results and host consent.
+
+### Image Upscaler model choice (December 2026)
+
+Held-out set: four CC0 photos (street sign, two market stalls, flower), a rendered order-confirmation screenshot and a rendered logo with transparency, none used to tune anything. Each 960 × 720 original (logo 720 × 720) was shrunk 3x with antialiased bicubic, and the photos and screenshot also saved as JPEG quality 70. Scores compare the 3x result with the original: luma PSNR and SSIM, and LPIPS (AlexNet, lower is better) on RGB, 6-pixel border excluded. The logo is scored over white, black and gray.
+
+| Method | Photos LPIPS clean / JPEG | Photos luma PSNR clean / JPEG | Screenshot LPIPS clean / JPEG | Logo LPIPS |
+| --- | ---: | ---: | ---: | ---: |
+| Lanczos resize | 0.552 / 0.667 | 22.62 / 22.08 | 0.174 / 0.231 | 0.067 |
+| Lanczos + unsharp mask (1.5 px, 50%) | 0.540 / 0.660 | 22.79 / 22.10 | 0.155 / 0.214 | 0.062 |
+| ESPCN at Detail 50 (before this change) | 0.516 / 0.639 | 22.81 / 22.08 | 0.147 / 0.205 | 0.077 |
+| **Real-ESRGAN general v3, fp32 (shipped)** | **0.423 / 0.456** | 22.79 / 22.04 | **0.061 / 0.067** | **0.050** |
+| Same, fp16 | 0.423 / 0.456 | 22.79 / 22.04 | 0.061 / 0.067 | 0.050 |
+| Same, int8 (static QDQ) | 0.350 / 0.382 | 22.64 / 21.96 | 0.114 / 0.106 | 0.092 |
+| Same at Detail 50 | 0.453 / 0.521 | 23.08 / 22.47 | 0.097 / 0.113 | 0.057 |
+| Real-ESRGAN general weak-denoise v3 | 0.342 / 0.375 | 22.76 / 22.12 | 0.062 / 0.068 | 0.052 |
+| Real-ESRGAN anime video v3 | 0.474 / 0.520 | 22.71 / 22.21 | 0.079 / 0.091 | 0.061 |
+| Swin2SR lightweight 2x, then Lanczos 1.5x | 0.378 / 0.578 | 24.25 / 22.22 | 0.051 / 0.124 | 0.056 |
+
+The compact model wins where people see it: text and edges come back crisp and JPEG blocks disappear, which pixel PSNR barely rewards. The weak-denoise sibling (same network, same speed) keeps more natural photo texture and is the better photo model; it is not shipped because no upstream ONNX export of it exists to pin, so it needs a ToolDrawer-hosted file. Swin2SR lightweight was trained on clean bicubic shrinking, which this clean set happens to match; on JPEG input it falls behind. int8 rings around text and logo edges (screenshot LPIPS nearly doubles) and is rejected. fp16 matched fp32 per image: at most 2 levels and 0.034 mean difference at 4x, LPIPS equal within 0.0001.
 
 ## Gzip delivery benchmark
 

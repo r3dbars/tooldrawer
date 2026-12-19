@@ -5,7 +5,7 @@ import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
-import { upscaleTiles } from "../shared/upscale-tiles.js";
+import { enhanceTiles, upscaleTiles } from "../shared/upscale-tiles.js";
 
 async function readImage(path) {
   if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
@@ -36,11 +36,42 @@ export async function enlargeBase({ rgb, width, height }) {
   return base;
 }
 
+// The compact 4x model, and the small 2016 model if it cannot load. The
+// website tries them in the same order (src/tools/compact-worker.js).
+export const UPSCALE_MODELS = Object.freeze({
+  enhance: PREPARE_TARGETS.upscale,
+  fallback: ["super-resolution-10", "super-resolution-10.onnx"],
+});
+
+async function session(bytes) {
+  return ort.InferenceSession.create(bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 });
+}
+
+// The compact model's RGB at 3x, or null when its file or session is unavailable.
+async function enhanced(source, [key, file], { offline, onProgress, signal }) {
+  let model;
+  try {
+    model = await session((await fetchAsset(key, file, { offline, onProgress, signal })).bytes);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  try {
+    return await enhanceTiles(source, ort, model, (tile, total) => {
+      signal?.throwIfAborted();
+      onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
+    });
+  } finally {
+    await model.release();
+  }
+}
+
+// models replaces UPSCALE_MODELS in tests only.
 export async function upscale({
-  inputPath, outputPath, width, detail = 50, offline = false, overwrite = false, signal, onProgress,
+  inputPath, outputPath, width, detail, offline = false, overwrite = false, signal, onProgress, models = UPSCALE_MODELS,
 } = {}) {
   signal?.throwIfAborted();
-  if (!Number.isInteger(detail) || detail < 0 || detail > 100) throw inputError("Detail must be an integer from 0 to 100.");
+  if (detail !== undefined && (!Number.isInteger(detail) || detail < 0 || detail > 100)) throw inputError("Detail must be an integer from 0 to 100.");
   const input = await ensureReadableFile(inputPath);
   const resolved = resolveOutputPath(input, outputPath, "png", "-upscaled");
   if (resolved === input || !/\.png$/i.test(resolved)) throw inputError("Choose a separate .png output file.");
@@ -50,35 +81,52 @@ export async function upscale({
   if (width === undefined) width = w;
   if (!Number.isInteger(width) || width < 1 || width > w) throw inputError(`Width must be an integer from 1 to ${w}.`);
   const height = Math.max(1, Math.round(width * h / w));
-  const [key, file] = PREPARE_TARGETS.upscale;
-  const asset = await fetchAsset(key, file, { offline, onProgress, signal });
-  signal?.throwIfAborted();
-  const session = await ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 });
-  let luma;
-  try {
-    luma = await upscaleTiles(source, ort, session, (tile, total) => {
-      signal?.throwIfAborted();
-      onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    });
-  } finally {
-    await session.release();
-  }
+  const rgb = await enhanced(source, models.enhance, { offline, onProgress, signal });
   signal?.throwIfAborted();
   const base = await enlargeBase(source);
   const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);
-  // Match the panel's Detail slider. Preserve interpolated color and alpha.
-  const strength = detail / 100;
-  for (let i = 0, k = 0; i < luma.length; i++, k += 4) {
-    const y = 0.299 * rgba[k] + 0.587 * rgba[k + 1] + 0.114 * rgba[k + 2];
-    const delta = (luma[i] - y) * rgba[k + 3] / 255 * strength;
-    rgba[k] += delta;
-    rgba[k + 1] += delta;
-    rgba[k + 2] += delta;
+  let model = models.enhance[0];
+  if (rgb) {
+    // Match the panel: Detail moves from the plain enlargement to the model's
+    // colors. The plain enlargement keeps alpha.
+    detail ??= 100;
+    const strength = detail / 100;
+    for (let i = 0, k = 0; k < rgba.length; i += 3, k += 4) {
+      rgba[k] += (rgb[i] - rgba[k]) * strength;
+      rgba[k + 1] += (rgb[i + 1] - rgba[k + 1]) * strength;
+      rgba[k + 2] += (rgb[i + 2] - rgba[k + 2]) * strength;
+    }
+  } else {
+    model = models.fallback[0];
+    detail ??= 50;
+    const [key, file] = models.fallback;
+    const asset = await fetchAsset(key, file, { offline, onProgress, signal });
+    signal?.throwIfAborted();
+    const fallback = await session(asset.bytes);
+    let luma;
+    try {
+      luma = await upscaleTiles(source, ort, fallback, (tile, total) => {
+        signal?.throwIfAborted();
+        onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
+      });
+    } finally {
+      await fallback.release();
+    }
+    // Match the panel's Detail slider. Preserve interpolated color and alpha.
+    const strength = detail / 100;
+    for (let i = 0, k = 0; i < luma.length; i++, k += 4) {
+      const y = 0.299 * rgba[k] + 0.587 * rgba[k + 1] + 0.114 * rgba[k + 2];
+      const delta = (luma[i] - y) * rgba[k + 3] / 255 * strength;
+      rgba[k] += delta;
+      rgba[k + 1] += delta;
+      rgba[k + 2] += delta;
+    }
   }
+  signal?.throwIfAborted();
   const image = sharp(base, { raw: { width: w, height: h, channels: 4 } });
   if (width !== w) image.resize(width, height, { fit: "fill" });
   const png = await image.png().toBuffer();
   signal?.throwIfAborted();
   await writeOutputFile(path, png, { overwrite, inputPaths: [input] });
-  return { tool: "upscale", inputPath: input, path, width, height, detail, bytes: png.length, sha256: sha256(png) };
+  return { tool: "upscale", inputPath: input, path, width, height, detail, model, bytes: png.length, sha256: sha256(png) };
 }

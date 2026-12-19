@@ -33,7 +33,7 @@ test("benchmark inventory covers each current tool and shared model", () => {
     grab: "EdgeTAM",
     whiteboard: "M-LSD Tiny",
     takes: "Gesture Recognizer",
-    upscale: "ESPCN", cluster: "BGE Micro",
+    upscale: "Real-ESRGAN", cluster: "BGE Micro",
     trace: "TEED", erase: "MI-GAN", compare: "MiniLM",
     "client-check": "Ettin", "fit-thread": "Granite", dumpling: "Face Landmarker",
     voice: "Kokoro 82M", audiobook: "Kokoro 82M",

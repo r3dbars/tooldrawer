@@ -2,7 +2,7 @@ import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
 import { detectTiled, canvasMaker } from "/face-tiles.js";
-import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "/photo-detail.js";
+import { lumaDiff, applyDetail, blendColors, UPSCALE_DETAIL, ENHANCE_DETAIL } from "/photo-detail.js";
 import { contactColumns, duplicate } from "/contact-match.js";
 import { passagesOf, rankPassages, searchPhrase } from "/passage-search.js";
 import { keepVoice } from "/voice-mix.js";
@@ -131,15 +131,18 @@ function appWorker(type) {
 }
 const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
 
-// Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
-// the browser's smooth 3x enlargement, as the panel shows it.
-function upscaler() {
+// Image Upscaler, as the panel shows it at its default Detail over the browser's smooth 3x
+// enlargement: the app's worker with the compact 4x model ("realesrgan", its colors), or the
+// small ESPCN model it falls back to and uses for large images on the CPU ("espcn", luminance).
+function upscaler(quick) {
   const run = appWorker("upscale");
   return async small => {
     const { width, height } = small;
-    const luma = await run({ width, height, rgb: rgbaOf(small) });
-    const base = smooth3x(small);
-    return applyDetail(base, lumaDiff(base, luma), UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
+    const { pixels, model } = await run({ width, height, rgb: rgbaOf(small), quick });
+    if (model !== (quick ? "quick" : "enhance")) throw Error("The upscale worker used another model");
+    const base = smooth3x(small), out = new Uint8ClampedArray(base.length);
+    return quick ? applyDetail(base, lumaDiff(base, pixels), UPSCALE_DETAIL / 100, out)
+      : blendColors(base, pixels, ENHANCE_DETAIL / 100, out);
   };
 }
 // The panel's starting point: the photo drawn at 3x with high-quality smoothing.
@@ -197,7 +200,7 @@ export async function load(id, task) {
   if (id === "best-int" || id === "fast") return ocr(id === "fast", task === "spreadsheet");
   if (id === "blazeface") return faces();
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
-  if (id === "espcn") return upscaler();
+  if (id === "realesrgan" || id === "espcn") return upscaler(id === "espcn");
   // Trace My Toy: the app's TEED worker; the edge map is scored at the panel's default Detail.
   if (id === "teed") { const run = appWorker("trace"); return c => run({ width: c.width, height: c.height, rgb: rgbaOf(c) }); }
   // Who Said What: the app's Pyannote worker, with its window alignment.
