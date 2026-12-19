@@ -25,7 +25,7 @@ import {
 import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
-import { searchTools } from "./find-tool-search.js";
+import { searchTools, relatedResults } from "./find-tool-search.js";
 import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
@@ -385,7 +385,8 @@ const panelOutput = (extra) => ({ type: "object", properties: extra ? { ...PANEL
 const PANEL_OUTPUT = panelOutput();
 const FIND_OUTPUT_FIELDS = {
   query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
-  unsupported: { type: "string", description: "Set when no tool does the job; readyNow is then empty." }, instead: LIST,
+  unsupported: { type: "string", description: "Set when no tool does the job; readyNow is then empty." },
+  instead: { ...LIST, description: "Related tools that make a different result, said in makes. None does the requested job." },
 };
 // An unknown tool_id opens no panel: status, message and suggestions replace tab.
 const OPEN_OUTPUT_FIELDS = {
@@ -920,7 +921,8 @@ function buildFindToolPayload(query, origin, focused) {
 
   let note;
   if (boundary) {
-    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse tools at ${drawerLink}.`;
+    // Only the first sentence: a second one about a related tool reads as a way to do the job.
+    note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
   } else if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
@@ -939,7 +941,8 @@ function buildFindToolPayload(query, origin, focused) {
   };
   if (boundary) {
     payload.unsupported = boundary.id;
-    payload.instead = instead.map((tool) => summarizeLiveTool(tool, origin, focused));
+    // No webUrl or howToOpen: these tools don't do the job, so nothing here invites opening one.
+    payload.instead = instead.map((tool) => ({ id: tool.id, name: tool.name, mcpToolName: tool.mcpToolName, makes: relatedResults[tool.id] ?? tool.tagline }));
   }
   return payload;
 }

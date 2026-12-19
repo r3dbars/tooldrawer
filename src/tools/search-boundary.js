@@ -40,7 +40,7 @@ const boundaryRules = [
     test: (q) =>
       /\b(?:pptx?|powerpoint|keynote) (?:in)?to\b/.test(q) ||
       (/\b(?:convert\w*|turn|change|export|save|make|create|build|transform)\b/.test(q) &&
-        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)) ||
+        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:\d+ ?slides? )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)) ||
       /\b(?:generate|make|create|build) (?:me )?(?:an? )?(?:slide ?deck|slides|powerpoint)\b/.test(q),
   },
   {
