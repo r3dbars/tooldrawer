@@ -65,6 +65,12 @@ test("scrubMessage removes links, emails, quoted text, paths, ids and long numbe
     ["Cannot read file C:\\Users\\Robin\\Desktop\\plan.txt", "Cannot read file <path>"],
     ["Cannot read file D:\\plan.txt", "Cannot read file <path>"],
     ["Open ~/notes.txt failed", "Open <path> failed"],
+    // A bare document or media filename, with or without accents; model and code files keep their names.
+    ["Failed to decode canary-7f3a.pdf", "Failed to decode <file>"],
+    ["Could not read résumé.docx (page 2)", "Could not read <file> (page 2)"],
+    ["Bad cue in clip.final.srt:12", "Bad cue in <file>:12"],
+    ["Fetch ort-wasm-simd.wasm failed", "Fetch ort-wasm-simd.wasm failed"],
+    ["Loaded model.onnx and tokenizer.json", "Loaded model.onnx and tokenizer.json"],
     ["Order 1234567 failed", "Order # failed"],
     ["Request 0123abcdef9876 failed", "Request <id> failed"],
     ["Token eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop expired", "Token <id> expired"],

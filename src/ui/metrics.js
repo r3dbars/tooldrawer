@@ -5,7 +5,7 @@ import { directoryBuild } from "../edition.js";
 import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
-import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
+import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
   RUN_MARK_STAGES } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
@@ -403,7 +403,24 @@ function send(event, action, data) {
       if (!fields.cores) delete fields.cores;
       if (!fields.ram) delete fields.ram;
       data = fields;
-    } else data = { ...device, ...data, elapsed_ms };
+    } else {
+      // Detailed reports keep the same shape rule for whatever a caller
+      // passes: a lowercase field name, and a value that is a number, a flag,
+      // a fixed label, an error constructor name or the scrubbed message. A
+      // stray sentence, filename, link or object never leaves the page.
+      const fields = {};
+      for (const [k, v] of Object.entries({ ...device, ...data })) {
+        if (!fieldName.test(k)) continue;
+        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
+            (k === "err_name" ? ERROR_NAME_SET.has(v) : k === "err_msg" ? isScrubbedMessage(v) : label.test(v))))
+          fields[k] = v;
+      }
+      data = { ...fields, elapsed_ms };
+    }
+    // The envelope follows the same rule: a mistaken event, action or tool
+    // name is never sent, since it could carry content too.
+    if (!label.test(event) || !(label.test(action) || CONTROL_SET.has(action)) || !label.test(data.tool ?? tool))
+      return false;
     queue.push({
       tool,
       client,
@@ -486,6 +503,9 @@ const spend = (k, max) => {
   return true;
 };
 const label = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+// A field name a report may carry (saveData is the one camelCase name).
+// Never a name built from content: no spaces, dots, dashes or @.
+const fieldName = /^[a-z][a-zA-Z0-9_]{0,39}$/;
 const runId = v => typeof v === "string" && uuid.test(v);
 const caps = {
   rate_pct: 200, position_s: 86400, jump_s: 86400, drag_ms: 86400000, chars: 1000000, chars_added: 1000000,
@@ -981,7 +1001,7 @@ function diagnosticsDisclosure(parent) {
   } catch {}
 }
 
-const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
+const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, filenames, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();

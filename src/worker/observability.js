@@ -722,6 +722,28 @@ const posthogSuffixKeys = new Set([
 
 export const eventSchema = {actions, options, binary, numeric};
 
+// Every field the collector accepts, with the kind of value its rule allows:
+// `enum` (a fixed list in eventSchema.options), `number` (a bounded integer),
+// `flag` (a boolean), `id` (a random UUID or the 12-hex app build), `scrubbed`
+// (err_msg, only as scrubMessage leaves it) or `envelope` (event, action, tool,
+// surface, edition, visit and id, checked first from fixed lists or as UUIDs).
+// A rule of any other kind reads `unclassified`, and the privacy canary
+// (tests/telemetry-privacy-canary.test.mjs) refuses it until it is classified.
+export function schemaFields() {
+  const out = {};
+  for (const [key, rule] of fieldRules) {
+    out[key] = rule instanceof Set ? "enum"
+      : typeof rule !== "number" ? "unclassified"
+      : rule > 0 ? "number"
+      : rule === RULE_BINARY ? "flag"
+      : rule === RULE_UUID || rule === RULE_CALL_ID || rule === RULE_APP_BUILD ? "id"
+      : rule === RULE_ERR_MSG ? "scrubbed"
+      : rule === RULE_SKIP ? "envelope"
+      : "unclassified";
+  }
+  return out;
+}
+
 // err_msg is accepted only on a detailed `error` event and only when it is
 // exactly what scrubMessage would produce. The collector drops a field that
 // fails this instead of discarding the whole event.
