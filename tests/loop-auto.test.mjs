@@ -6,12 +6,13 @@ import { join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
-  reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs } from "../scripts/loop/auto.mjs";
+  reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs, latestScores, offBaseHeads } from "../scripts/loop/auto.mjs";
 import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
 import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
 import { locksDir, pidAlive, tryAcquire } from "../scripts/loop/slots.mjs";
 import { readLedger, recordFixRun } from "../scripts/loop/triage.mjs";
 import { TARGETS } from "../scripts/loop/targets.mjs";
+import { score as makeScore } from "../scripts/loop/contracts.mjs";
 
 const AUTO = fileURLToPath(new URL("../scripts/loop/auto.mjs", import.meta.url));
 const FIX = fileURLToPath(new URL("../scripts/loop/fix.mjs", import.meta.url));
@@ -516,4 +517,32 @@ test("a fake-agent loop:auto pass runs loop:fix on a real target with --target a
   assert.deepEqual([m.health.last_auto.run, m.health.last_auto.status, m.health.last_auto.picks, m.health.last_auto.verdicts],
     [summary.run, "done", 1, { keep: 1 }]);
   assert.deepEqual(m.in_flight, []);
+});
+
+// A real run saved its reverted head's 1.0 to the score store, and the next plan skipped the target
+// as already at its goal. A fix head counts only once the base contains it.
+test("scores from a fix head that is not on the base never stand in for the base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loop-auto-offbase-"));
+  const repo = join(dir, "repo"), home = join(dir, "home"), store = join(dir, "scores");
+  mkdirSync(repo); mkdirSync(store, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  const commit = msg => { git(repo, "-c", "user.name=Loop Test", "-c", "user.email=loop@example.com", "commit", "-q", "--allow-empty", "-m", msg); return git(repo, "rev-parse", "HEAD"); };
+  const base = commit("base");
+  git(repo, "checkout", "-q", "-b", "loop/fix-x");
+  const reverted = commit("fix");
+  git(repo, "checkout", "-q", "main");
+  const run = (name, head) => { const d = join(home, "fix-runs", name); mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "state.json"), JSON.stringify({ run: name, id: "target.x", status: "done" }));
+    writeFileSync(join(d, "summary.json"), JSON.stringify({ verdict: head === base ? "keep" : "revert", base, head })); };
+  run("target-x-1", reverted);
+  run("target-x-2", base);
+  const skip = offBaseHeads({ root: repo, home, base: "main" });
+  assert.deepEqual([...skip], [reverted]);
+  const line = (c, value, at) => JSON.stringify(makeScore({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value, unit: "ratio",
+    better: "higher", host: "ci-mac", at, git: { commit: c, dirty: false } })) + "\n";
+  writeFileSync(join(store, base + ".jsonl"), line(base, 0.5556, "2026-12-18T01:00:00Z"));
+  writeFileSync(join(store, reverted + ".jsonl"), line(reverted, 1, "2026-12-18T02:00:00Z"));
+  const key = "bench.clean-contacts|clean-contacts|pair_f1.messy";
+  assert.equal(latestScores({ dirs: [store] }).get(key).value, 1, "without the skip the newest record wins");
+  assert.equal(latestScores({ dirs: [store], skip }).get(key).value, 0.5556);
 });

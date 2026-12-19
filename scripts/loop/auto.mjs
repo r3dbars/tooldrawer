@@ -67,13 +67,15 @@ export const repeatFor = c => c.kind === "speed" ? 3 : 2;
 const keyOf = (check, tool, metric) => `${check}|${tool ?? "-"}|${metric}`;
 
 // Newest record per (check, tool, metric) across the score store and dist/scores. Clean records
-// beat dirty ones; then the newest wins.
-export function latestScores({ dirs = [storeDir(), join(ROOT, SCORES_DIR)] } = {}) {
+// beat dirty ones; then the newest wins. Records from `skip` commits never count: loop:fix saves
+// each run's head scores to the store, and a reverted head's 1.0 once hid its target as at goal.
+export function latestScores({ dirs = [storeDir(), join(ROOT, SCORES_DIR)], skip = new Set() } = {}) {
   const best = new Map();
   for (const dir of dirs) {
     let records = [];
     try { records = readScores({ dir }); } catch { continue; }
     for (const r of records) {
+      if (skip.has(r.commit)) continue;
       const k = keyOf(r.check, r.tool, r.metric);
       const b = best.get(k);
       if (!b || (b.dirty && !r.dirty) || (b.dirty === r.dirty && Date.parse(r.at) > Date.parse(b.at))) best.set(k, r);
@@ -293,9 +295,17 @@ export function renderTargetBrief(c) {
 
 // ---- Plan ----
 
-export function defaultDeps({ root = REPO, base = DEFAULTS.base } = {}) {
+// Fix-run heads that are not on the base: their scores measure a change the base does not have
+// (a revert, or a pull request still waiting), so they never stand in for the base's value.
+export function offBaseHeads({ root = REPO, home = loopHome(), base = DEFAULTS.base } = {}) {
+  const heads = new Set(listRuns({ home }).map(r => r.summary?.head ?? r.state?.head).filter(h => typeof h === "string" && /^[0-9a-f]{40}$/.test(h)));
+  for (const h of heads) if (spawnSync("git", ["merge-base", "--is-ancestor", h, base], { cwd: root }).status === 0) heads.delete(h);
+  return heads;
+}
+
+export function defaultDeps({ root = REPO, base = DEFAULTS.base, home = loopHome() } = {}) {
   return {
-    latest: () => latestScores({ dirs: [storeDir(), join(root, SCORES_DIR)] }),
+    latest: () => latestScores({ dirs: [storeDir(), join(root, SCORES_DIR)], skip: offBaseHeads({ root, home, base }) }),
     // Head branches of open pull requests with the approval label; null when gh cannot answer.
     openPrs() {
       const r = spawnSync("gh", ["pr", "list", "--state", "open", "--label", "needs-owner-approval", "--json", "headRefName", "--limit", "200"],
@@ -316,7 +326,7 @@ export function defaultDeps({ root = REPO, base = DEFAULTS.base } = {}) {
 }
 
 export function plan({ ledger: ledgerFile = ledgerPath(), root = REPO, home = loopHome(), max = DEFAULTS.max, only, cooldownDays = DEFAULTS.cooldownDays,
-  targets = TARGETS, metrics = TOOL_METRICS, now = new Date(), deps = defaultDeps({ root }) } = {}) {
+  targets = TARGETS, metrics = TOOL_METRICS, now = new Date(), deps = defaultDeps({ root, home }) } = {}) {
   const latest = deps.latest();
   const ledger = readLedger(ledgerFile);
   let candidates = mergeCandidates([findingCandidates(ledger, { root }), targetCandidates(latest, targets), benchCandidates(latest, metrics)]);
@@ -405,7 +415,7 @@ function startFix(c, args, { home, runId, env, log, onSpawn }) {
 
 export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledgerPath(), deps, out = console.log, err = console.error,
   graceMs = GRACE_MS + 5000, now = new Date() } = {}) {
-  deps ??= defaultDeps({ root, base: o.base ?? DEFAULTS.base });
+  deps ??= defaultDeps({ root, home, base: o.base ?? DEFAULTS.base });
   const max = o.max ?? DEFAULTS.max, parallel = Math.min(o.parallel ?? DEFAULTS.parallel, SLOT_COUNT);
   const say = o.json ? () => {} : m => out("loop:auto " + m);
 
