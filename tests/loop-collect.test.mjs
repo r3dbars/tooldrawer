@@ -278,3 +278,9 @@ test("CLI: writes from files, and a missing or malformed file fails", () => {
   assert.equal(main(["bench", bench, "--dry-run", "--json", "--dir", join(dir, "none")], io), 0);
   assert.ok(JSON.parse(logs[0]).records.length > 0);
 });
+
+test("every discovery set has a score prefix", async () => {
+  const { DISCOVERY_SETS } = await import("./discovery-bench.mjs");
+  const { DISCOVERY_PREFIX } = await import("../scripts/loop/collect.mjs");
+  for (const set of Object.keys(DISCOVERY_SETS)) assert.ok(set in DISCOVERY_PREFIX, `${set} needs a prefix in DISCOVERY_PREFIX`);
+});
