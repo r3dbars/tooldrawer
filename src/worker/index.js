@@ -163,7 +163,7 @@ function callFirst(text) {
 // the limit. WORKFLOW_LIMITS words the limit for a model; without one the guide's
 // limit stands in. A workflow without a lead falls back to its tagline.
 const WORKFLOW_LEADS = {
-  find_source: "Find passages that answer a question in PDFs, scans or text files, with page numbers, or the screenshot with remembered words. For chat logs use fit_thread. For full text use extract.",
+  find_source: "Find passages that answer a question in PDFs, scans or text files, with page numbers. Use it to cite, not to summarize. For chat logs use fit_thread. For full text use extract.",
   private_copy: "Replace names and contact details with the same alias in every file, and export masked text with a local restore key. Use it to share plain text, not page images. To keep the layout with solid boxes use redact.",
   clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context either side, plus the quote and its timestamp. Use it to cite speech, not to edit it. For a tight excerpt with no context use clip. To find applause or laughter use find_sound.",
   missing_receipts: "Match receipts against a card statement CSV and export a CSV of the charges that have no receipt. Use it before an expense report, not to total receipts. To read receipt totals into a CSV instead use spreadsheet.",
@@ -186,12 +186,12 @@ const WORKFLOW_LEADS = {
 };
 // A panel step in place of "picks <inputs>", for a workflow that needs more than files.
 const WORKFLOW_STEPS = {
-  find_source: "picks PDF, image or text files and asks a question",
+  find_source: "picks PDF or image files and asks a question",
   fill_forms: "picks forms and enters answers once",
 };
 // When to pass mode, for a workflow call that serves two panels (CALL_MODES).
 const WORKFLOW_MODES = {
-  find_source: "Pass mode screenshots to search screenshots.",
+  find_source: "Pass mode screenshots to find a screenshot by its words.",
   edit_audio: "Pass mode mute to bleep words and keep the length.",
 };
 const WORKFLOW_LIMITS = {
@@ -273,17 +273,17 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cluster",
-    "Sort short English notes into topic groups, or survey replies into counted themes with quotes, and save TXT. Use it for notes or surveys. For chat logs use fit_thread instead. " + textCall("Pass mode feedback, with no text, for survey themes. Pass notes as text, one per line, only if in chat.", "pastes the notes") + " It takes 2 to 120 lines.",
+    "Sort short English notes into topic groups, or survey replies into themes with counts and quotes, and save them as TXT. Use it for notes or surveys, not to summarize a chat. For chat logs use fit_thread instead. " + textCall("For survey themes pass mode feedback and no text. Pass notes as text, one per line, only if in chat.", "pastes 2 to 120 lines"),
     "Optional notes already in chat, one per line. Not used with mode feedback. Omit for private notes: the user pastes them in the panel."
   ),
-  drawerTool("attention", "Predict which parts of a design, screenshot, poster or photo draw the eye first, as a heatmap overlay saved as PNG. Use it to check a layout before publishing, not to measure real clicks. To remove a distracting object from a photo use erase. " + panelCall("an image") + " It is an estimate, not eye tracking."),
+  drawerTool("attention", "Predict which parts of a design, screenshot or photo draw the eye first, as a heatmap overlay saved as PNG. Use it to check a layout before publishing, not to measure real clicks. To remove a distraction use erase. " + panelCall("an image") + " It is an estimate, not eye tracking. If no panel shows, give the user the webUrl."),
   drawerTool("charts", "Find the figures, charts and tables in an unlocked PDF of up to 30 pages and save each as an image. Use it to reuse figures, not for page text. For the page text use extract. To read table values into rows use spreadsheet. " + panelCall("a PDF") + " Check each crop: the detector can miss figures or captions."),
   drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG, even when the photo holds several things. Use it for one of many objects, not for the main subject. To remove the whole background use cutout. To delete an object and fill the gap use erase. " + panelCall("a photo") + " Overlapping items can merge into the selection."),
   drawerTool("whiteboard", "Straighten a whiteboard photo to its four corners, soften shadows, and save the cleaned image. Use it for board photos, not for paper pages. To copy the writing as text, even handwriting, use extract. " + panelCall("a photo of the whole board") + " Faint marks can wash out."),
   drawerTool("takes", "Find the good takes in a video, each marked by a held thumbs-up, trim them, and save their timings as TXT. Use it after recording several attempts, not for audio. To find a spoken quote use clip instead. " + panelCall("a video up to 2 minutes") + " Brief gestures can be missed."),
   drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet, and save PNG or PDF. Use it for coloring pages, not for photo edits. For an animated face sticker use dumpling. To cut out the subject use cutout. " + panelCall("a photo with a simple background") + " Large, distinct shapes work best."),
   drawerTool("erase", "Remove a small distraction from a photo, such as a leash or stray object, by filling it from the surroundings, and save a new PNG. Use it for small spots, not big areas. To lift an object out or remove the whole background use cutout. To hide faces use blur_faces. " + panelCall("a photo") + " The fill is invented; check edges."),
-  drawerTool("compare", "Show what changed between two versions of a document, or what two to four bids leave out, and save TXT. Use it for drafts or bids; for a wrong client name use client_check instead. " + textCall("Pass mode estimates, with no text, for bids. Pass the earlier version as text only if in chat.", "adds both versions or bids") + " Similar lines may pair wrongly.", "Optional earlier version already in chat. Not used with mode estimates. Omit for private work: the user pastes or chooses both versions in the panel."),
+  drawerTool("compare", "Compare two versions of a document and show what changed, saved as TXT. Use it for edits or bids, not to proofread. For wrong client names use client_check. " + textCall("For two to four bids pass mode estimates. Pass the earlier version as text if in chat.", "adds versions or bids") + " Similar lines may pair wrongly. If no panel shows, give the user the webUrl.", "Optional earlier version already in chat. Not used with mode estimates. Omit for private work: the user pastes or chooses both versions in the panel."),
   drawerTool("client_check", "Check a draft for leftover names of the wrong client. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
   drawerTool("fit_thread", "Rank a long chat's messages by relevance to a question and keep what fits a character budget, to brief a new chat. For documents use find_source. To group notes use cluster. " + textCall("Pass the conversation as text only if it is in chat.", "enters the question and budget") + " Budgets are 500, 1,500 or 4,000 characters.", "Optional conversation already in chat, one message per line with a speaker label, such as Sam: Can we move the call? Up to 300 lines and 60,000 characters. Omit for private work: the user pastes it or picks a file in the panel."),
   drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. Use it for a fun chat sticker, not for photo edits. For a coloring sheet use trace. To cut a subject out use cutout. " + panelCall("a photo or short video with one clear face") + " Poor light can hide expressions."),
@@ -465,13 +465,12 @@ const FOCUSED_SWAPS = {
   ],
   extract: [
     ["Copy printed or handwritten text from", "Copy printed text from"],
-    ["To search many files use find_source.", "To search many files for an answer use find_source."],
+    ["To search many files use find_source.", "Use it to copy one file's text, not to answer a question. To search many files for an answer use find_source."],
     [". Pass mode handwriting for handwritten notes; otherwise call with {}.", ": call with {}."],
-    ["Faint or messy writing may be misread.", "Faint text may be misread."],
+    ["Faint or messy writing may be misread.", "Faint text may be misread. If no panel shows, give the user the webUrl."],
   ],
   find_source: [
-    [", or the screenshot with remembered words.", "."],
-    [". Pass mode screenshots to search screenshots; otherwise call with {}.", ": call with {}."],
+    [". Pass mode screenshots to find a screenshot by its words; otherwise call with {}.", ": call with {}."],
   ],
   // With charts gone the judge read this call as only opening a panel; the
   // fallback sentence settled it (docs/tool-grading.md).
