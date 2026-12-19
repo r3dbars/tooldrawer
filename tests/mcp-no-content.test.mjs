@@ -309,7 +309,7 @@ test("protocol envelope fields, request metadata and signed session headers neve
     ],
   ]);
   assert.equal(unknownClientRun.events.length, 1);
-  assert.equal(unknownClientRun.events[0].properties.$mcp_client_name, "unknown");
+  assert.equal(unknownClientRun.events[0].properties.$mcp_client_name, "unlisted", "a name off the allowlist is kept apart from no name, never sent raw");
   assert.equal(unknownClientRun.events[0].properties.$mcp_client_version, undefined);
   assertNoCanaries(unknownClientRun.raw, canaries);
 

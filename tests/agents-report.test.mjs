@@ -64,9 +64,49 @@ test("clients map onto fixed labels, unknown and unlisted kept apart", () => {
   assert.equal(clientLabel("openai"), "chatgpt");
   assert.equal(clientLabel("chatgpt"), "chatgpt");
   assert.equal(clientLabel("github-copilot"), "vscode");
-  assert.equal(clientLabel("grok"), "other");
+  assert.equal(clientLabel("grok"), "grok");
+  assert.equal(clientLabel("gemini"), "gemini");
+  assert.equal(clientLabel("unlisted"), "unlisted");
+  assert.equal(clientLabel("node", "inferred"), "inferred");
+  assert.equal(clientLabel("python"), "inferred");
+  assert.equal(clientLabel("some-future-label"), "other");
   assert.equal(clientLabel("unknown"), "unknown");
   assert.equal(clientLabel(null), "unknown");
+});
+
+test("coverage keeps named, unlisted and inferred clients apart", () => {
+  const rows = [
+    call(1, { session: 1 }),
+    call(2, { session: 2, client: "unlisted" }),
+    call(3, { session: 3, client: "curl", clientEvidence: "inferred", evidence: "request" }),
+    call(4, { session: 4, client: "unknown", clientEvidence: "unknown", evidence: "request" }),
+  ];
+  const s = summarize(rows).periods.current;
+  assert.deepEqual([s.coverage.client_reported, s.coverage.client_known, s.coverage.client_unlisted, s.coverage.client_inferred],
+    [2, 1, 1, 1]);
+  assert.deepEqual([s.clients.unlisted.calls, s.clients.inferred.calls, s.clients.unknown.calls], [1, 1, 1]);
+  const text = render(summarize(rows));
+  assert.match(text, /client sent an unlisted name \| 25% of 4/);
+  assert.match(text, /client family inferred \(no name, no session\) \| 25% of 4/);
+});
+
+test("every panel run counts by host app and signed MCP family, and hostless runs name their builds", () => {
+  const rows = [
+    row({ ...card("td_run_started", 1, { host: "grok" }), mcp_family: "cursor", app_build: "c1e3f9178f28" }),
+    row({ ...card("td_run_started", 2, { host: null }), mcp_family: "claude", app_build: "0123456789ab" }),
+    row({ ...card("td_run_started", 3, { host: null }), app_build: "0123456789ab" }),
+    row({ ...card("td_run_started", 4, { host: null }), app_build: "ba9876543210" }),
+    row({ ...card("td_run_started", 5, { host: "grok", scope: "test" }), mcp_family: "cursor" }),
+  ];
+  const cov = summarize(rows).periods.current;
+  assert.deepEqual([cov.coverage.panel_runs, cov.coverage.panel_runs_with_host_app, cov.coverage.builds_without_host_app], [4, 1, 2]);
+  assert.equal(cov.coverage.rates.host_app_on_runs, 0.25);
+  assert.deepEqual(Object.values(cov.run_hosts).map(h => [h.host_app, h.mcp_family, h.runs]).sort(),
+    [["grok", "cursor", 1], ["unknown", "claude", 1], ["unknown", "none", 2]]);
+  const text = render(summarize(rows));
+  assert.match(text, /\| grok \| cursor \| 1 \| 0 \|/);
+  assert.match(text, /card builds behind runs without a host app \| 2 \|/);
+  assert.doesNotMatch(text, /0123456789ab|c1e3f9178f28/, "builds are counted, never printed");
 });
 
 test("the call ID join follows a call to its run ending and save", () => {
@@ -105,8 +145,8 @@ test("sessions count once in the window of their first call; repeats need two ca
   const s = summarize(fixture()).periods.current.clients;
   assert.deepEqual([s["claude-code"].sessions, s["claude-code"].repeat_sessions], [1, 1]);
   assert.deepEqual([s.chatgpt.sessions, s.chatgpt.repeat_sessions], [1, 0]);
-  assert.equal(s.other.sessions, 0, "a one-off call is not a session");
-  assert.equal(s.other.one_off_calls, 1);
+  assert.equal(s.grok.sessions, 0, "a one-off call is not a session");
+  assert.equal(s.grok.one_off_calls, 1);
   assert.equal(s.all.sessions, 4);
   // A session that started in the previous window stays there.
   const straddle = summarize([

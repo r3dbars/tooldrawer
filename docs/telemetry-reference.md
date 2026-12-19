@@ -32,6 +32,20 @@ Every `$mcp_*` event also carries:
 | `err_code` | Failures only. JSON-RPC -32700 `parse_failed`, -32600 and -32602 `bad_format`, -32601 `not_supported`, -32603 `unknown`. Thrown exceptions use the fixed error codes. |
 | `jsonrpc_code` | Integer JSON-RPC code (-32768 to -32000). Thrown exceptions report -32603. |
 
+#### Client identity
+
+`$mcp_client_name` says which agent client made the call, and `client_evidence` says how the Worker knows. Every value is a fixed label from `MCP_CLIENT_NAMES` and `MCP_CLIENT_EVIDENCE` in [observability.js](../src/worker/observability.js). The raw name a client sends at initialize is matched in the Worker and never leaves it.
+
+| `client_evidence` | `$mcp_client_name` | Meaning |
+| --- | --- | --- |
+| `reported` | `claude`, `claude-code`, `claude-desktop`, `openai`, `chatgpt`, `codex`, `cursor`, `github-copilot`, `vscode`, `windsurf`, `gemini`, `zed`, `cline`, `goose`, `lm-studio`, `inspector`, `sdk-default`, `grok`, `t3` | The client's initialize name matched the allowlist (`harness()` in [mcp-analytics.js](../src/worker/mcp-analytics.js)). `sdk-default` is the bare name `mcp` that an MCP SDK sends when the app sets none. |
+| `reported` | `unlisted` | The client sent a name that matches nothing on the list. It is a real name, so it is kept apart from no name. |
+| `hint` | `claude`, `openai` | No name, but the user agent names a chat host. |
+| `inferred` | `node`, `python`, `curl` | No name and no session, so only the HTTP client family is known. A coarse runtime, not an app. |
+| `unknown` | `unknown` | None of the above. |
+
+The label from initialize, `unlisted` included, is signed into the session handle, so later calls in the session keep it. A client that sends no name, or does not echo the session, is labelled per request. Such a request also carries `$mcp_protocol_version` from its `MCP-Protocol-Version` header (`other` when not a known version). To add a client, add its match to `harness()`, the label to `MCP_CLIENT_NAMES` and `CLIENTS` in [agents.mjs](../scripts/analytics/agents.mjs), and a test.
+
 `$mcp_tool_call` adds the argument and result shape. It never sends values, unknown key names or messages.
 
 | Property | Values |
@@ -51,7 +65,7 @@ Every `$mcp_*` event also carries:
 
 ### Sessions and call links
 
-A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request. Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
+A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request, and the client label falls back to a hint or an inferred family ([Client identity](#client-identity)). Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
 Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
@@ -96,7 +110,7 @@ Hosts are fixed buckets. Every input is self-reported, so treat them as hints:
 | `claude` | `$mcp_client_name` `claude`, `claude-desktop` or `claude-code`; else an unknown client with a Claude HTTP agent or the `/mcp/claude` edition (`focused`) | `host_app` `claude_*`, else signed `mcp_family = claude` | stdio from `claude-code` or `claude` |
 | `chatgpt` | `openai` or `chatgpt`, else an OpenAI HTTP agent | `host_app` `chatgpt_*`, else `mcp_family = openai` | — |
 | `codex` | `codex` | `host_app = codex`, else `mcp_family = codex` | stdio from `codex` |
-| `other_mcp` | Cursor, VS Code, Windsurf, GitHub Copilot, Grok, T3 and unknown clients | Any other card | Any other stdio agent |
+| `other_mcp` | Cursor, VS Code, Windsurf, GitHub Copilot, Grok, T3, other listed agents, unlisted and unknown clients | Any other card | Any other stdio agent |
 | `web` | — | Website events (`surface = web`) | — |
 | `cli` | — | — | `surface = cli` (a terminal) |
 
@@ -161,7 +175,7 @@ The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_fin
 
 | Column | Meaning |
 | --- | --- |
-| client | `$mcp_client_name` mapped onto `claude-ai` (`claude`), `claude-code`, `claude-desktop`, `chatgpt` (`openai`, `chatgpt`), `codex`, `cursor`, `vscode` (`vscode`, `github-copilot`), `t3`, `other` (a known family with no label here, such as `grok`) and `unknown` (no name, or a name the Worker does not recognize). |
+| client | `$mcp_client_name` mapped onto `claude-ai` (`claude`), `claude-code`, `claude-desktop`, `chatgpt` (`openai`, `chatgpt`), `codex`, `cursor`, `vscode` (`vscode`, `github-copilot`), `gemini`, `windsurf`, `zed`, `cline`, `goose`, `lm-studio`, `grok`, `t3`, `inspector`, `sdk-default`, `other` (a label this report does not know yet), `unlisted` (sent a name the Worker does not list), `inferred` (no name and no session; `node`, `python` or `curl` from the HTTP client) and `unknown` (no signal). Calls recorded before `unlisted` and `inferred` existed show both as `unknown`. |
 | sessions | Signed MCP sessions whose first `tools/call` falls in the window. This is the unit for "first calls". |
 | repeat sessions | Sessions that made two or more calls. This is the unit for "came back". |
 | one-off calls | Calls from a client that did not echo the session header (`session_evidence = request`). They cannot be followed, so they are not sessions. |
@@ -171,6 +185,7 @@ The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_fin
 | ok, failed, cancelled, no end | The linked run's ending: `ready` or `step_complete`; `failed`, `timeout`, `blocked` or `empty`; `cancelled`; or no `td_run_finished` yet. |
 | saved | The linked run started a save (`td_export` `browser_started` or `host_confirmed`, same `run`). |
 | host app | The card's `host_app` on the linked run. MCP calls carry no host app, so it is known only through the join. |
+| host app and MCP caller | Every real panel run by its own `host_app` and the `mcp_family` signed into its ticket, with no join. A mismatch says the calling client's name does not match the app showing the card. |
 | local package | `tooldrawer_local_run` by `agent` and `surface`. One install is one cache folder: `return_band = first` is a new install and `same_day`, `week`, `month` or `later` is a returning one. |
 
 **What counts as an install.** Remote MCP has no install ID, by design: a signed session lasts 30 minutes and nothing survives between conversations ([Return within seven days](#return-within-seven-days)). So for hosted MCP the report counts sessions, and "repeat" means more calls in the same session, not a return visit days later. A client that opens a new session per conversation (ChatGPT does) shows one session per call. Only the local package measures return, through its opt-in `return_band`.
@@ -178,9 +193,11 @@ The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_fin
 ### How to read it
 
 1. Read **Coverage** first. It says how much of the traffic the other tables can see:
-   * *client reported its name* and *client known*: the share of calls with a client label. The rest is `unknown`.
+   * *client reported its name*: calls whose client sent a name at initialize, listed or not.
+   * *client named*: calls with a listed name or a host hint. *unlisted* and *inferred* are the shares that sent an unknown name, or sent none and kept no session. The rest is `unknown`.
    * *session followed*: the share of calls on a session that can be followed.
    * *join*: linkable panel offers that came back on a card run. Offers before `CALL_LINK_SINCE` (the first release whose basic cards send the call ID) do not count. A low join rate is a broken or blocked link (no card diagnostics, a host that drops tool metadata, a card that never rendered), not low completion. Completion rates are only as good as this number.
+   * *host app on panel runs*: real panel runs whose card named its host app, and how many card builds the rest came from. A run without one comes from a card build whose basic events carried no device fields; current builds always send it.
    * *panel runs carrying a call ID*: the card side of the join. A card sends the call ID only on the first run after a call, so later runs in the same panel stay unlinked.
    * *runs linked to a call outside the pull*: a card named a call ID the pull never saw. It should stay near 0.
    * *PostHog real calls / Cloudflare real calls*: PostHog delivery against the Worker's own count. Cloudflare can only drop audit traffic, so PostHog reads somewhat lower once debug browsers and the historical QA windows are left out.
@@ -191,7 +208,7 @@ Every input is self-reported and none is authenticated. The team's own use witho
 
 ### Score records
 
-`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
+`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.client_unlisted`, `coverage.client_inferred`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, `coverage.host_app_on_runs`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
 
 ### Scheduling
 
@@ -732,6 +749,10 @@ Known gaps:
 | Anything else in a frame | `other` |
 | Top-level page | `browser` |
 
+`host_app` is the card's own view and can differ from the MCP client that asked for the card (`mcp_family` on ticketed card events). On 2026-12-17 and 18 every real Grok card carried `mcp_family = cursor`: the Grok connector's client name matches the `cursor` rule, so trust `host_app` for the app and treat `cursor` calls as possibly Grok until the two can be told apart. The agents report shows both side by side.
+
+Basic card events carry `host_app` on every event, run starts and finishes included, before and after the host names itself ([telemetry-client.test.mjs](../tests/telemetry-client.test.mjs)). Real panel runs without one all came from five card builds of 2026-12-17 whose basic events carried no device fields.
+
 A webview is an iOS WebKit agent without `Safari/`, an Android agent with `; wv)` or an old `Version/x Chrome/` pair, or a Mac WebKit agent without a Safari, Chrome or Firefox token. `os_major` comes from the user agent. macOS is always 0, because browsers freeze it at 10.15.
 
 ## Time to first value and speech continuity
@@ -985,7 +1006,7 @@ After opt-in, `td_interaction` records fixed categories such as editing, picking
 
 Each MCP endpoint includes a separate 30-minute signed reporting ticket in the tool result metadata when both reporting switches and the session key are configured. The random ticket is independent of the analytics call ID. It grants no file or tool access. The panel holds it in memory and accepts it only after the requested tool opens, so card events name the right tool. Basic diagnostics start when a ticket arrives unless Global Privacy Control or Do Not Track is set. If a tool opened before diagnostics started, the card sends one `tool_opened` for it. **Card diagnostics** turns reports off for that card, including subsequent results. A fresh card starts independently. **Device & privacy** separately enables detailed reports with fresh IDs.
 
-When a signed MCP session identifies a caller, the reporting ticket carries only its coarse family. The collector adds `mcp_family` to card events after signature verification. This can differ from `client`, the app rendering the card, and from `host_app`. A missing value means no family was established. Never pair a call and a card by timestamp alone. Count actual player starts per view separately from connections.
+When a signed MCP session identifies a caller, the reporting ticket carries only its coarse family. A caller with an `unlisted` name carries `other`. The collector adds `mcp_family` to card events after signature verification. This can differ from `client`, the app rendering the card, and from `host_app`. A missing value means no family was established. Never pair a call and a card by timestamp alone. Count actual player starts per view separately from connections.
 
 For JavaScript voices, `download_ms` measures acquiring and verifying the model, including any cache read. `init_ms` measures parsing it. The total `load_ms` also covers the parallel dictionary and tokenizer work. A buffered load reports verified model size at readiness. That size does not measure network usage.
 

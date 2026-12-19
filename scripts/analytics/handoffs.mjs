@@ -1,5 +1,5 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema, MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
@@ -12,8 +12,8 @@ import { isDiagnostic } from "./diagnostic-events.mjs";
 // tools is dropped and counted under `dropped`, never guessed.
 
 // The MCP protocol distinguishes individual clients within host families.
-const mcpClients = new Set([...eventSchema.options.client, "claude-code", "claude-desktop",
-  "chatgpt", "github-copilot", "vscode", "windsurf"]);
+// Every label the Worker can record (src/worker/observability.js MCP_CLIENT_NAMES).
+const mcpClients = new Set([...eventSchema.options.client, ...MCP_CLIENT_NAMES]);
 export const mcpClient = name => mcpClients.has(name) ? name : "unknown";
 
 export const MAX_EVENTS = 200_000;

@@ -27,12 +27,14 @@ export const CALL_LINK_SINCE = "2026-12-18T18:58:00Z";
 
 export const COLUMNS = ["timestamp", "period", "scope", "event", "session", "session_evidence", "client",
   "client_evidence", "http_client", "mcp_tool", "tool", "route", "outcome", "outcome_category", "call_id", "run",
-  "action", "host_app", "agent", "surface", "return_band", "ok"];
+  "action", "host_app", "agent", "surface", "return_band", "ok", "mcp_family", "app_build"];
 export const EVENTS = ["$mcp_tool_call", "td_run_started", "td_run_finished", "td_export", "tooldrawer_local_run"];
 export const PERIODS = ["current", "previous"];
 export const SCOPES = ["real", "test"];
-// Fixed client labels. Order is display order.
-export const CLIENTS = ["claude-ai", "claude-code", "claude-desktop", "chatgpt", "codex", "cursor", "vscode", "t3", "other", "unknown"];
+// Fixed client labels. Order is display order. `unlisted` sent a name the Worker does not list,
+// `inferred` sent none and did not echo a session, so only its HTTP client family is known.
+export const CLIENTS = ["claude-ai", "claude-code", "claude-desktop", "chatgpt", "codex", "cursor", "vscode", "gemini", "windsurf",
+  "zed", "cline", "goose", "lm-studio", "grok", "t3", "inspector", "sdk-default", "other", "unlisted", "inferred", "unknown"];
 export const ROUTES = ["search", "browse", "open", "direct", "rejected"];
 
 const LABEL = /^-?[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -87,7 +89,9 @@ export function agentsQuery({ days: n = DEFAULT_DAYS } = {}) {
   ${label("properties.agent")} AS agent,
   ${label("properties.surface")} AS surface,
   ${label("properties.return_band")} AS return_band,
-  ${label("properties.ok")} AS ok
+  ${label("properties.ok")} AS ok,
+  ${label("properties.mcp_family")} AS mcp_family,
+  ${label("properties.app_build")} AS app_build
 FROM events
 WHERE timestamp >= now() - INTERVAL ${2 * n} DAY
   AND (event IN ('$mcp_tool_call', 'tooldrawer_local_run')
@@ -157,22 +161,24 @@ export function cfRows(input) {
 
 // ---- Labels ----
 
-// $mcp_client_name is the session's normalized name from initialize ("reported"), or a request
-// header hint ("hint"), or "unknown". Map it onto the fixed report labels.
-export function clientLabel(name) {
+// $mcp_client_name is the session's normalized name from initialize ("reported", `unlisted` when
+// the Worker does not list it), a user agent hint ("hint"), the HTTP client family ("inferred") or
+// "unknown". Map it onto the fixed report labels (src/worker/observability.js MCP_CLIENT_NAMES).
+const SAME_LABEL = new Set(["claude-code", "claude-desktop", "codex", "cursor", "gemini", "windsurf", "zed", "cline", "goose",
+  "lm-studio", "grok", "t3", "inspector", "sdk-default", "unlisted"]);
+const INFERRED = new Set(["node", "python", "curl"]);
+export function clientLabel(name, evidence) {
+  if (evidence === "inferred" || INFERRED.has(name)) return "inferred";
   switch (name) {
     case "claude": return "claude-ai";
-    case "claude-code": return "claude-code";
-    case "claude-desktop": return "claude-desktop";
     case "openai": case "chatgpt": return "chatgpt";
-    case "codex": return "codex";
-    case "cursor": return "cursor";
     case "vscode": case "github-copilot": return "vscode";
-    case "t3": return "t3";
     case null: case undefined: case "unknown": return "unknown";
-    default: return "other";
+    default: return SAME_LABEL.has(name) ? name : "other";
   }
 }
+// Labels that name no client family.
+const UNNAMED = new Set(["unknown", "unlisted", "inferred"]);
 
 // Older releases sent only `outcome`; derive the category the same way the Worker does.
 export function outcomeCategory(row) {
@@ -200,9 +206,9 @@ function blankClient() {
 }
 
 function blankCoverage() {
-  return { calls: 0, client_reported: 0, client_known: 0, session_followed: 0, call_id: 0,
+  return { calls: 0, client_reported: 0, client_known: 0, client_unlisted: 0, client_inferred: 0, session_followed: 0, call_id: 0,
     linkable_offers: 0, linked: 0, linked_with_host_app: 0, panel_runs_since_link: 0, panel_runs_with_call_id: 0,
-    orphan_links: 0 };
+    panel_runs: 0, panel_runs_with_host_app: 0, builds_without_host_app: 0, orphan_links: 0 };
 }
 
 // Build the join once over every row: call ID -> run(s), run -> ending, run -> saved.
@@ -234,7 +240,7 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
 
   const out = { periods: {}, traffic: {}, cf: null };
   for (const period of PERIODS) {
-    out.periods[period] = { clients: {}, tools: {}, host_apps: {}, local: {}, coverage: blankCoverage() };
+    out.periods[period] = { clients: {}, tools: {}, host_apps: {}, run_hosts: {}, local: {}, coverage: blankCoverage() };
   }
   const client = (period, c) => (out.periods[period].clients[c] ??= blankClient());
 
@@ -244,10 +250,10 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     if (r.scope !== "real" || !r.session || !FOLLOWED.has(r.session_evidence)) continue;
     const s = sessions.get(r.session);
     const t = time(r.timestamp);
-    if (!s) sessions.set(r.session, { first: t, period: r.period, client: clientLabel(r.client), calls: 1 });
+    if (!s) sessions.set(r.session, { first: t, period: r.period, client: clientLabel(r.client, r.client_evidence), calls: 1 });
     else {
       s.calls++;
-      if (t < s.first) Object.assign(s, { first: t, period: r.period, client: clientLabel(r.client) });
+      if (t < s.first) Object.assign(s, { first: t, period: r.period, client: clientLabel(r.client, r.client_evidence) });
     }
   }
   for (const s of sessions.values()) {
@@ -257,7 +263,7 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
 
   for (const r of calls) {
     if (r.scope !== "real") continue;
-    const p = out.periods[r.period], name = clientLabel(r.client), cov = p.coverage;
+    const p = out.periods[r.period], name = clientLabel(r.client, r.client_evidence), cov = p.coverage;
     const category = outcomeCategory(r);
     const runs = r.call_id ? [...(runsByCall.get(r.call_id) ?? [])] : [];
     const linkable = category === "panel" && time(r.timestamp) >= since;
@@ -294,7 +300,9 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     }
     cov.calls++;
     if (r.client_evidence === "reported") cov.client_reported++;
-    if (name !== "unknown") cov.client_known++;
+    if (!UNNAMED.has(name)) cov.client_known++;
+    if (name === "unlisted") cov.client_unlisted++;
+    if (name === "inferred") cov.client_inferred++;
     if (r.session && FOLLOWED.has(r.session_evidence)) cov.session_followed++;
     if (r.call_id) cov.call_id++;
     if (linkable) {
@@ -303,11 +311,17 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     }
   }
 
-  // Card side: panel runs that carry a call ID, and links to calls the pull never saw.
-  const orphanSeen = new Set();
+  // Card side: panel runs that carry a call ID, and links to calls the pull never saw. Every run
+  // also counts by its own host app and the MCP family signed into its ticket, with no join needed.
+  const orphanSeen = new Set(), hostlessBuilds = { current: new Set(), previous: new Set() };
   for (const r of rows) {
     if (r.scope !== "real" || r.event !== "td_run_started") continue;
-    const cov = out.periods[r.period].coverage;
+    const p = out.periods[r.period], cov = p.coverage;
+    cov.panel_runs++;
+    if (r.host_app) cov.panel_runs_with_host_app++;
+    else hostlessBuilds[r.period].add(r.app_build ?? "none");
+    const key = (r.host_app ?? "unknown") + "|" + (r.mcp_family ?? "none");
+    (p.run_hosts[key] ??= { host_app: r.host_app ?? "unknown", mcp_family: r.mcp_family ?? "none", runs: 0 }).runs++;
     if (time(r.timestamp) >= since) {
       cov.panel_runs_since_link++;
       if (r.call_id) cov.panel_runs_with_call_id++;
@@ -337,6 +351,7 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
 
   for (const period of PERIODS) {
     const p = out.periods[period];
+    p.coverage.builds_without_host_app = hostlessBuilds[period].size;
     for (const c of Object.values(p.clients)) {
       c.join_rate = ratio(c.linked, c.linkable_offers);
       c.ok_rate = ratio(c.ok, c.linked);
@@ -346,10 +361,13 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     cov.rates = {
       client_reported: ratio(cov.client_reported, cov.calls),
       client_known: ratio(cov.client_known, cov.calls),
+      client_unlisted: ratio(cov.client_unlisted, cov.calls),
+      client_inferred: ratio(cov.client_inferred, cov.calls),
       session_followed: ratio(cov.session_followed, cov.calls),
       call_id: ratio(cov.call_id, cov.calls),
       join: ratio(cov.linked, cov.linkable_offers),
       host_app_on_linked: ratio(cov.linked_with_host_app, cov.linked),
+      host_app_on_runs: ratio(cov.panel_runs_with_host_app, cov.panel_runs),
       card_runs_with_call_id: ratio(cov.panel_runs_with_call_id, cov.panel_runs_since_link),
     };
   }
@@ -412,6 +430,13 @@ export function render(summary, { meta = null, rejected = 0 } = {}) {
   out.push(hosts.length ? mdTable(["host app", "client", "linked runs", "ok", "failed", "cancelled", "no end", "saved"],
     hosts.map(h => [h.host_app, h.client, h.linked, h.ok, h.failed, h.cancelled, h.no_end, h.saved])) : "No linked runs.", "");
 
+  out.push("## Panel runs by host app and MCP caller, current window", "");
+  const runHosts = Object.values(cur.run_hosts).sort((a, b) => b.runs - a.runs || a.host_app.localeCompare(b.host_app) || a.mcp_family.localeCompare(b.mcp_family));
+  out.push(runHosts.length ? mdTable(["host app", "MCP caller family", "runs", "previous"],
+    runHosts.map(h => [h.host_app, h.mcp_family, h.runs, prev.run_hosts[h.host_app + "|" + h.mcp_family]?.runs ?? 0])) : "No panel runs.", "");
+  out.push("The host app is the card's own label. The MCP caller family is the client that asked for the card, signed into its " +
+    "reporting ticket. They can differ, and a mismatch says the client name does not match the app showing the card.", "");
+
   out.push("## Local package (CLI and stdio MCP), current window", "");
   const local = Object.values(cur.local).sort((a, b) => b.runs - a.runs || a.agent.localeCompare(b.agent));
   out.push(local.length ? mdTable(["agent", "surface", "runs", "ok", "first install", "returning", "no band"],
@@ -424,11 +449,15 @@ export function render(summary, { meta = null, rejected = 0 } = {}) {
   const covRow = (name, key, numKey, denKey) => [name, `${pct(c.rates[key])} of ${c[denKey]}`, `${pct(p.rates[key])} of ${p[denKey]}`];
   const covRows = [
     covRow("client reported its name", "client_reported", "client_reported", "calls"),
-    covRow("client known (name or hint)", "client_known", "client_known", "calls"),
+    covRow("client named (listed name or hint)", "client_known", "client_known", "calls"),
+    covRow("client sent an unlisted name", "client_unlisted", "client_unlisted", "calls"),
+    covRow("client family inferred (no name, no session)", "client_inferred", "client_inferred", "calls"),
     covRow("session followed", "session_followed", "session_followed", "calls"),
     covRow("call ID on the call", "call_id", "call_id", "calls"),
     covRow("join: linkable panel offers with a run", "join", "linked", "linkable_offers"),
     covRow("host app on linked runs", "host_app_on_linked", "linked_with_host_app", "linked"),
+    covRow("host app on panel runs", "host_app_on_runs", "panel_runs_with_host_app", "panel_runs"),
+    ["card builds behind runs without a host app", String(c.builds_without_host_app), String(p.builds_without_host_app)],
     covRow("panel runs carrying a call ID", "card_runs_with_call_id", "panel_runs_with_call_id", "panel_runs_since_link"),
     ["runs linked to a call outside the pull", String(c.orphan_links), String(p.orphan_links)],
   ];
@@ -470,8 +499,8 @@ export function agentScores(summary, { at = new Date().toISOString(), git } = {}
     add(`${name}.ok_rate`, c.ok_rate, "ratio", c.linked);
   }
   const cov = cur.coverage;
-  for (const [k, den] of [["client_known", "calls"], ["session_followed", "calls"], ["call_id", "calls"], ["join", "linkable_offers"],
-    ["card_runs_with_call_id", "panel_runs_since_link"]])
+  for (const [k, den] of [["client_known", "calls"], ["client_unlisted", "calls"], ["client_inferred", "calls"], ["session_followed", "calls"],
+    ["call_id", "calls"], ["join", "linkable_offers"], ["card_runs_with_call_id", "panel_runs_since_link"], ["host_app_on_runs", "panel_runs"]])
     add(`coverage.${k}`, cov.rates[k], "ratio", cov[den]);
   for (const l of Object.values(cur.local)) {
     add(`local.${l.agent}.${l.surface}.runs`, l.runs, "count");
@@ -486,23 +515,25 @@ export function demoRows() {
   const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const call = (n, at, client, tool, route, outcome, session, evidence = "continued", scope = "real") => ({
     timestamp: at, period: "current", scope, event: "$mcp_tool_call", session: id(1000 + session), session_evidence: evidence,
-    client, client_evidence: client === "unknown" ? "unknown" : "reported", mcp_tool: tool, tool, route, outcome, call_id: id(n) });
-  const run = (event, at, n, action, call_id, host_app) => ({ timestamp: at, period: "current", scope: "real", event, run: id(5000 + n),
-    action, call_id, host_app, surface: "panel" });
+    client, client_evidence: client === "unknown" ? "unknown" : client === "node" ? "inferred" : "reported", mcp_tool: tool, tool, route, outcome, call_id: id(n) });
+  const run = (event, at, n, action, call_id, host_app, mcp_family) => ({ timestamp: at, period: "current", scope: "real", event, run: id(5000 + n),
+    action, call_id, host_app, surface: "panel", mcp_family });
   return [
     call(1, "2026-12-18T19:00:00Z", "claude", "read_aloud", "direct", "panel_offered", 1),
-    run("td_run_started", "2026-12-18T19:00:20Z", 1, "prefill", id(1), "claude_web"),
+    run("td_run_started", "2026-12-18T19:00:20Z", 1, "prefill", id(1), "claude_web", "claude"),
     run("td_run_finished", "2026-12-18T19:00:40Z", 1, "ready", id(1), "claude_web"),
     run("td_export", "2026-12-18T19:00:50Z", 1, "browser_started", null, "claude_web"),
     call(2, "2026-12-18T19:05:00Z", "claude", "transcribe_audio", "direct", "panel_offered", 1),
     call(3, "2026-12-18T19:10:00Z", "claude-code", "find_tool", "search", "matches", 2),
     call(4, "2026-12-18T19:10:30Z", "claude-code", "open_tool", "open", "panel_offered", 2),
-    run("td_run_started", "2026-12-18T19:11:00Z", 4, "file", id(4), "other"),
+    run("td_run_started", "2026-12-18T19:11:00Z", 4, "file", id(4), "other", "claude"),
     run("td_run_finished", "2026-12-18T19:12:00Z", 4, "failed", id(4), "other"),
     call(5, "2026-12-18T19:20:00Z", "openai", "read_aloud", "direct", "panel_offered", 3, "request"),
-    run("td_run_started", "2026-12-18T19:20:30Z", 5, "prefill", id(5), "chatgpt_web"),
+    run("td_run_started", "2026-12-18T19:20:30Z", 5, "prefill", id(5), "chatgpt_web", "openai"),
     run("td_run_finished", "2026-12-18T19:20:45Z", 5, "cancelled", id(5), "chatgpt_web"),
     call(6, "2026-12-18T19:30:00Z", "unknown", "caption", "direct", "panel_offered", 4, "request"),
+    call(8, "2026-12-18T19:32:00Z", "unlisted", "find_tool", "search", "matches", 6),
+    call(9, "2026-12-18T19:34:00Z", "node", "find_tool", "search", "matches", 7, "request"),
     call(7, "2026-12-18T19:40:00Z", "codex", "read_aloud", "direct", "panel_offered", 5, "continued", "test"),
     { timestamp: "2026-12-18T19:50:00Z", period: "current", scope: "real", event: "tooldrawer_local_run", agent: "claude-code",
       surface: "stdio", tool: "speak", ok: "true", return_band: "week" },

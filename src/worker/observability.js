@@ -36,6 +36,21 @@ const methods = new Set([
   "parse_error",
 ]);
 const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
+
+// `$mcp_client_name` on native MCP events (src/worker/mcp-analytics.js). A
+// reported name is matched against a fixed allowlist in the Worker and never
+// sent raw: `unlisted` means the client sent a name that is not on the list.
+// Without a reported name, `claude` or `openai` can come from a user agent hint,
+// and `node`, `python` or `curl` from the HTTP client family. `unknown` is the rest.
+export const MCP_CLIENT_NAMES = Object.freeze([
+  "claude", "claude-code", "claude-desktop", "openai", "chatgpt", "codex", "cursor", "github-copilot", "vscode",
+  "windsurf", "gemini", "zed", "cline", "goose", "lm-studio", "inspector", "sdk-default", "grok", "t3",
+  "unlisted", "node", "python", "curl", "unknown",
+]);
+// `client_evidence`: where `$mcp_client_name` came from. `reported` is the
+// client's own initialize name (listed or `unlisted`), `hint` a user agent that
+// names a chat host, `inferred` only the HTTP client family. Never proof.
+export const MCP_CLIENT_EVIDENCE = Object.freeze(["reported", "hint", "inferred", "unknown"]);
 export function clientFamily(name) {
   if (typeof name !== "string") return "other";
   const n = name.toLowerCase();

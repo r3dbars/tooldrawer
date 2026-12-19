@@ -273,6 +273,32 @@ test("basic panel diagnostics send errors, model loads and panel events but neve
   assert.equal(local.fields.err_msg, "Load failed", "the local log keeps the message");
 });
 
+// Card runs once arrived with no host_app, from builds whose basic events
+// carried no device fields. Every basic run event
+// must now name a host_app in every chat host, before and after the host names itself.
+test("every basic card run event names a host app in each chat host", async t => {
+  const hosts = [
+    [{ ua: UA.iosWebview, origin: CLAUDE_ORIGIN }, "Claude", "claude_ios"],
+    [{ ua: UA.chromeMac, origin: CHATGPT_ORIGIN }, "ChatGPT", "chatgpt_web"],
+    [{ ua: UA.iosWebview, origin: "sand-mcp-app://panel" }, "", "grok"],
+    [{ ua: UA.chromeMac, origin: "https://panel.example.test" }, "codex-example-host", "codex"],
+  ];
+  for (const [where, name, want] of hosts) {
+    const { m, events } = await page(t, { embedded: true, basic: true, ...where });
+    m.acceptPanelTicket(TICKET);
+    const early = m.begin("voice", "prefill");
+    early("ready");
+    m.connected(name, {});
+    const late = m.begin("voice", "prefill");
+    late("ready");
+    const runs = events().filter(e => e.event === "run_started" || e.event === "run_finished");
+    assert.equal(runs.length, 4, want);
+    assert.ok(runs.every(e => e.basic === true && typeof e.host_app === "string" && e.host_app), want + ": " + JSON.stringify(runs.map(e => e.host_app)));
+    assert.ok(runs.every(validEvent), want);
+    assert.deepEqual(runs.slice(2).map(e => e.host_app), [want, want], "after the host names itself");
+  }
+});
+
 test("the debug flag marks events but never turns reporting on", async t => {
   {
     const { m, local, events } = await page(t, { search: "?td_debug=1" });
