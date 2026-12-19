@@ -21,15 +21,43 @@ Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.
 | `claude-remote` | `claude -p` with only the hosted MCP (`--mcp-url`, default `https://tooldrawer.app/mcp`). No shell or file tools, like a chat app |
 | `claude-local` | `claude -p` with only the local stdio MCP (`node packages/tooldrawer/bin/tooldrawer.mjs mcp`; `--local-mcp npx` uses the published `npx -y tooldrawer mcp`), plus its shell and file tools |
 | `claude-cli` | `claude -p` with no MCP, its shell and file tools, and the agent skill (`public/.well-known/agent-skills/tooldrawer/SKILL.md`) installed as a user skill. `npx -y tooldrawer` resolves to the checkout packed with `npm pack`; `--cli-version 0.5.2` installs a published version instead |
-| `codex-remote`, `codex-local` | `codex exec --json` with the same MCP servers |
-| `opencode-remote`, `opencode-local` | `opencode run --format json` with the same MCP servers |
-| `cursor-remote`, `cursor-local` | `cursor-agent -p --output-format stream-json` with the same MCP servers in `.cursor/mcp.json` |
+| `codex-remote`, `codex-local`, `codex-cli` | `codex exec --json` with the same MCP servers. In `codex-cli` the skill is the work folder's `AGENTS.md` |
+| `opencode-remote`, `opencode-local`, `opencode-cli` | `opencode run --format json` with the same MCP servers. In `opencode-cli` the skill is the work folder's `AGENTS.md` |
+| `cursor-remote`, `cursor-local`, `cursor-cli` | `cursor-agent -p --output-format stream-json` with the same MCP servers in a throwaway `mcp.json`. In `cursor-cli` the skill is the work folder's `AGENTS.md` |
 
-**Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, or `HOME` for Cursor) and only the MCP servers above. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex links the person's `auth.json`; the run stops if Codex ever replaces the link with a copy. opencode uses its free default model (`opencode/big-pickle`) and needs no login.
+**Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, or `HOME` for Cursor) and only the MCP servers above. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex, opencode and Cursor are set up as described [below](#codex-opencode-and-cursor).
 
 Before a setup runs, a one-line prompt checks that the agent can run headless. If it cannot, the summary says why and the setup is skipped.
 
 **Models** download once into `dist/agent-trials/cache` (`TOOLDRAWER_CACHE_DIR`) and every agent uses that cache. Local tasks that run a model go one at a time; the rest run three at once (`--concurrency`).
+
+## Codex, opencode and Cursor
+
+Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one task, runs the agent headless and parses its event stream. `tests/agent-trial-adapters.test.mjs` tests the parsers on recorded event samples and the configs they write. `npm run agents:isolation -- --setups codex-remote,codex-local,codex-cli` asks each setup to list every MCP tool it can see and fails if anything but ToolDrawer shows up, or if the CLI setup sees MCP tools at all. It is a heavy job: hold a slot.
+
+### Codex
+
+- `codex exec --json --ephemeral --skip-git-repo-check -s workspace-write`, with `CODEX_HOME` and `HOME` set to the throwaway home. Its `config.toml` holds `approval_policy = "never"`, network access for the shell and only the setup's MCP server, with `default_tools_approval_mode = "approve"`. Without that, `codex exec` refuses every local tool that writes a file ("MCP tool call requires approval, but approval policy is never") and the agent falls back to its own tools.
+- `--disable apps --disable plugins --disable remote_plugin`. Without these, a ChatGPT login brings the account's connected apps into every run, about 30 MCP namespaces, even with an empty `CODEX_HOME`.
+- The shell writes only to the work folder, the throwaway home and the model cache (`--add-dir`).
+- The model is the one named in the person's own `~/.codex/config.toml` (only that line is read), passed with `-m`, so the record names it. `--model` overrides it.
+- Login: the throwaway home gets a copy of `~/.codex/auth.json`, deleted after the task. Codex rotates a ChatGPT login's refresh token when it refreshes, so a refresh inside the copy would sign the person out. The adapter refuses to run when the login is 7 or more days old or the access token has less than a day left. It then asks the owner to run any `codex` command once, so the login refreshes in place. If the copy changes anyway, the task fails and nothing is written back.
+- Events: `item.completed` with `mcp_tool_call` (`server`, `tool`, `arguments`, `result`, `error`), `command_execution` (`command`) and `agent_message`. Code mode wraps calls in an `exec` tool call; the MCP call still arrives as its own item.
+
+### opencode
+
+- `opencode run --format json -m opencode/big-pickle`: a free model that needs no login.
+- `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` point into the throwaway home, and `OPENCODE_CONFIG` names the one config file. `OPENCODE_DISABLE_CLAUDE_CODE=1` stops it reading `~/.claude/CLAUDE.md` and Claude skills.
+- Permissions: shell and edits allowed, web fetch denied, as in the Claude setups.
+- opencode has no write sandbox of its own. The run is wrapped in `sandbox-exec` with a profile that denies every file write outside the work folder, the throwaway home and the model cache (`scripts/agent-trials/adapters/isolate.mjs`). The local MCP server and the shell inherit it.
+- The free models share a usage limit. When it is reached, opencode writes `Free usage limit reached` to its own log only, then retries until the task times out. The adapter watches that log, stops the run at once and returns the reason; `available()` returns it too, so the setup is skipped instead of timing out task by task. On 2026-12-18 the limit was reached after about 50 opencode runs in two hours. The other free models answered with a server error at the same moment, so it is not per model.
+- Events: `tool_use` parts with `tool` named `<server>_<tool>` (`tooldrawer_read_aloud`, `tooldrawer-local_speak`), `state.input` and `state.status`; `bash` for shell commands; `text` for the answer.
+
+### Cursor
+
+- `cursor-agent -p --output-format stream-json --approve-mcps --trust --force`, with `HOME`, `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR` in the throwaway home, the MCP server in that folder's `mcp.json`, and the same `sandbox-exec` write limits.
+- Login: `CURSOR_API_KEY` from the trial's environment, when set, is passed to the agent only. Otherwise it uses its saved login.
+- **Not runnable on this Mac yet (2026-12-18, cursor-agent 2026.09.02).** Every `-p` run, with the real home or a throwaway one, fails with `Error: Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.` `cursor-agent status` still prints `Logged in (unable to fetch user details)`, so the saved login is no longer valid. The owner has to run `cursor-agent login`, or provide `CURSOR_API_KEY`. Until then `available()` returns this reason and the setups are skipped. The parser is tested on samples written from the event names in Cursor's documentation (`system`, `assistant`, `tool_call` with `mcpToolCall` and `shellToolCall`, `result`), not on a recorded run.
 
 ## How a task is scored
 

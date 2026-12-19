@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { runTriage, readLedger, markFinding, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
+import { runTriage, readLedger, markFinding, recordFindings, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
 
 const NOW = new Date("2026-12-18T00:00:00Z");
 const WINDOW = { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" };
@@ -279,6 +279,32 @@ test("guides follow the cohort", () => {
   assert.ok(paths(finding({ cohort: { surface: "cli" } })).includes("docs/agent-cli.md"));
   assert.doesNotThrow(() => renderBrief(finding({ current: null, baseline: null, lower: null, upper: null, repro: undefined })));
   assert.equal(demoFindings(NOW).length, 3);
+});
+
+test("--record adds findings from another source, then --mark works on them", () => {
+  const ctx = setup();
+  const f = finding({ id: "diag.error_rate.browser:firefox", metric: "error_rate", cohort: { browser: "firefox" },
+    current: 1, baseline: null, lower: null, upper: null, n: 4, severity: "low", direction: "new", repro: { url_path: "/voice" } });
+  assert.throws(() => recordFindings({ ledger: ctx.ledger, findings: [] }), /list of findings/);
+  assert.throws(() => recordFindings({ ledger: ctx.ledger, findings: [{ ...f, cohort: { text: "free" } }] }), /unknown dimension/);
+  assert.equal(existsSync(ctx.ledger), false, "an invalid finding writes nothing");
+  const [r] = recordFindings({ ledger: ctx.ledger, findings: { findings: [f] }, now: NOW });
+  assert.deepEqual([r.id, r.status, r.first_seen, r.cohort], [f.id, "open", NOW.toISOString(), { browser: "firefox" }]);
+  markFinding({ ledger: ctx.ledger, id: f.id, status: "fixed", commit: "abc1234" });
+  // Recording it again keeps its status and first sighting.
+  const later = new Date(NOW.getTime() + 86400000);
+  const [again] = recordFindings({ ledger: ctx.ledger, findings: [f], now: later });
+  assert.deepEqual([again.status, again.fix_commit, again.first_seen, again.last_seen],
+    ["fixed_pending_release", "abc1234", NOW.toISOString(), later.toISOString()]);
+  // The CLI writes to $TOOLDRAWER_LOOP_HOME only.
+  const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
+  const file = join(ctx.dir, "findings.json");
+  writeFileSync(file, JSON.stringify({ findings: [finding()] }));
+  const env = { ...process.env, TOOLDRAWER_LOOP_HOME: join(ctx.dir, "cli-home") };
+  const cli = spawnSync(process.execPath, [script, "--record", file], { encoding: "utf8", env });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /voice-run-failed-phone: open/);
+  assert.equal(readLedger(join(ctx.dir, "cli-home", "ledger.jsonl")).get("voice-run-failed-phone").status, "open");
 });
 
 test("--demo runs end to end on synthetic data in a scratch folder", () => {

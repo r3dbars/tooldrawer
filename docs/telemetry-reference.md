@@ -326,7 +326,7 @@ One event per failure, with the original error object, reported before the page 
 | `format`, `bytes_mb` | MIME major type (`audio`, `video`, `image`, `text`, `application`, `other`) and size in MB (≤ 1024) |
 | `err_msg` | Detailed only, and only for an error thrown with a `code` from `ERROR_CODES`. A scrubbed developer message, 1–160 characters. |
 
-An identical stage, code and name within 2 seconds is dropped. Code that reports an error marks it with `Symbol.for("td.reported")`, so the drawer, Voice and Speech to Text runners skip it. The first three `script` and `promise` window errors per view also send `td_error`, alongside the existing `td_issue`.
+An identical stage, code and name within 2 seconds is dropped. Code that reports an error marks it with `Symbol.for("td.reported")`, so the drawer, Voice and Speech to Text runners skip it. The first three `script` and `promise` window errors per view also send `td_error`, alongside the existing `td_issue`. A `script` error with no thrown value from a file outside the page's origin sends neither and does not count toward the three. Browsers mute errors from other origins that way, and Firefox on iPhone injects scripts into every page; such an error has nothing to act on. Our own scripts are inline or load with CORS, so their errors keep the thrown value.
 
 Sentry gets every accepted `td_error`:
 

@@ -13,9 +13,9 @@ export const ADAPTERS = { claude, codex, opencode, cursor };
 export const KINDS = { remote: "hosted", local: "local", cli: "local" };
 export const SETUPS = [
   "claude-remote", "claude-local", "claude-cli",
-  "codex-remote", "codex-local",
-  "opencode-remote", "opencode-local",
-  "cursor-remote", "cursor-local",
+  "codex-remote", "codex-local", "codex-cli",
+  "opencode-remote", "opencode-local", "opencode-cli",
+  "cursor-remote", "cursor-local", "cursor-cli",
 ];
 export const DEFAULT_SETUPS = ["claude-remote", "claude-local", "claude-cli"];
 

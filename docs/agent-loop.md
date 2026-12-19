@@ -254,6 +254,10 @@ npm run loop:triage -- --exports <dir> --out <dir> --release-repo <git dir>
 - `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing PostHog export stops the run with exit 2. `sentry-issues.json` and `cf-mcp.json` are read when present, with their `.meta.json`; a missing one skips that source without a network call.
 - `--out <dir>` writes `findings.json` and `briefs/` there instead of `dist/loop`.
 - `--release-repo <git dir>` reads `live-*` release tags from that checkout instead of the current one, for a checkout without the tags fetched.
+npm run loop:triage -- --record <findings.json>   # findings from another source
+```
+
+The weekly report finds only what its windows can test. A problem seen elsewhere, such as a Sentry group or a cohort too small for the regression screen, goes in with `--record`: a file of finding records (`{findings: [...]}` or a list) that each pass `validateFinding()`. A new id starts `open`; a known one only moves its last sighting. Then `--mark` works on it like any other.
 
 For each new brief, start a fixer agent in a fresh worktree off `dev` and give it the brief. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
 

@@ -4,6 +4,7 @@
 //   npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
 //   npm run loop:triage -- --mark <finding-id> wont_fix
 //   npm run loop:triage -- --exports <dir> [--out <dir>] [--release-repo <git dir>]
+//   npm run loop:triage -- --record <findings.json>   add findings from another source to the ledger
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
 // subprocess. Every source with a credential is pulled: PostHog, Sentry and Cloudflare. A source
@@ -91,6 +92,24 @@ export function markFinding({ ledger, id, status, commit, now = new Date() }) {
   for (const k of Object.keys(r)) if (r[k] === undefined) delete r[k];
   appendLedger(ledger, [r]);
   return r;
+}
+
+// Record findings that the weekly report cannot produce yet (a Sentry group, a cohort too small
+// for the regression screen) so they can be marked like any other. Accepts {findings: [...]} or a
+// list. Each must pass validateFinding. A new id starts open; a known id only updates last_seen.
+export function recordFindings({ ledger, findings, now = new Date() }) {
+  const list = Array.isArray(findings) ? findings : findings?.findings;
+  if (!Array.isArray(list) || !list.length) throw Error("Expected a list of findings");
+  list.forEach(validateFinding);
+  const known = readLedger(ledger), stamp = now.toISOString();
+  const records = list.map(f => {
+    const prev = known.get(f.id);
+    const r = entry(prev, f, { first_seen: prev?.first_seen ?? stamp, last_seen: stamp });
+    for (const k of Object.keys(r)) if (r[k] === undefined) delete r[k];
+    return r;
+  });
+  appendLedger(ledger, records);
+  return records;
 }
 
 // ---- Releases: the earliest live-* tag that contains a commit. ----
@@ -546,6 +565,7 @@ function parse(argv) {
     else if (a === "--exports") o.exports = dir();
     else if (a === "--out") o.out = dir();
     else if (a === "--release-repo") o.releaseRepo = dir();
+    else if (a === "--record") o.record = argv[++i];
     else throw Error("Unknown argument " + a);
   }
   return o;
@@ -562,10 +582,15 @@ function print(r, json) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parse(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open");
+    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>");
     process.exit(EXIT.broken);
   }
   try {
+    if (o.record) {
+      const rs = recordFindings({ ledger: ledgerPath(), findings: JSON.parse(readFileSync(o.record, "utf8")) });
+      console.log(o.json ? JSON.stringify(rs) : rs.map(r => `${r.id}: ${r.status}`).join("\n"));
+      process.exit(0);
+    }
     if (o.mark) {
       const r = markFinding({ ledger: ledgerPath(), id: o.mark, status: o.status, commit: o.commit });
       console.log(o.json ? JSON.stringify(r) : `${r.id}: ${r.status}`);

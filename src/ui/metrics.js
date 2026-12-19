@@ -921,6 +921,7 @@ export function startMetrics(page, embedded = false) {
   } catch {}
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, e => {
+      if (event === "error" && mutedScriptError(e)) return;
       const stage = event === "error" ? "script" : "promise";
       if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
@@ -933,6 +934,17 @@ export function startMetrics(page, embedded = false) {
   freshVisit = false;
   recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
+}
+
+// A script error with no thrown value from outside the page's own origin. Browsers hand on
+// errors from scripts of another origin this way (muted: no value, stack or file), and so do
+// scripts a browser injects into every page, as Firefox on iPhone does. Our own scripts are
+// inline or load with CORS, so their errors keep the thrown value, even `throw "text"`. A muted
+// error says nothing we can act on, and it would count a working visit as a failure and use up
+// the view's three error reports. No import.meta here: chat cards inline this in a classic script.
+export function mutedScriptError(e, pageOrigin = globalThis.location?.origin) {
+  if (e?.error != null) return false;
+  try { return new URL(e.filename).origin !== pageOrigin; } catch { return true; }
 }
 
 // A collapsed, local-only log viewer. Loaded only when someone opens it.
