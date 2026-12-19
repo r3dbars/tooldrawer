@@ -1,6 +1,8 @@
 import {workflowModels} from "./workflow-models.js";
 import {compactScript} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
+import { decodeKokoroCompact } from "./kokoro-compact.js";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "./cutout-holes.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
@@ -33,6 +35,8 @@ export const LABELS_OF = {
   upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
   trace: modelLabels("Shaboomi/teed-onnx", "fp32", ORT),
   erase: modelLabels("migan", "fp32", ORT),
+  // Background Remover's second opinion, loaded only for holes inside the subject.
+  "cutout-second": modelLabels("IS-Net", "fp32", TRANSFORMERS),
 };
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
 // their caller (timeModel), and speech by its own tools. The review tools
@@ -140,13 +144,49 @@ export function trimPauses(words, pcm, rate = 16000) {
   return words;
 }
 
-export function inference(model, photo, align) {
+export function inference(model, photo, align, second) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
-  let loading, ready = false, helper = false, RawImage;
+  let loading, ready = false, helper = false, RawImage, lib, checker;
+  // Background Remover's second opinion (cutout-holes.js): only when the
+  // first mask has a hole inside the subject, load IS-Net once and fill the
+  // holes it sees as subject. Any failure keeps the first mask as it is.
+  async function check(mask, pixels) {
+    const [h, w] = mask.dims.slice(-2), holes = second.cutoutHoles(mask.data, w, h);
+    if (!holes.length) return {};
+    let filled = 0;
+    try {
+      if (second.guard(self.navigator)) throw new Error("guard");
+      self.postMessage({ status: "Double-checking with a second model…" });
+      // The page times the second model's first load in this worker.
+      const fresh = !checker, sizes = new Map();
+      if (fresh) self.postMessage({ second: "start" });
+      const isnet = await (checker ??= lib.AutoModel.from_pretrained(second.model, {
+        device: "wasm", dtype: "fp32",
+        progress_callback(p) {
+          if (p.status !== "progress" || !p.loaded) return;
+          sizes.set(p.file, p.loaded);
+          const mb = Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6);
+          self.postMessage({ status: "Double-checking with a second model · " + mb + " MB" });
+        },
+      }).catch((e) => {
+        checker = null;
+        self.postMessage({ second: "failed", errorName: e?.name });
+        throw e;
+      }));
+      if (fresh) self.postMessage({ second: "ready", compact: self.tdDelivery?.compact === "used" });
+      const run = isnet.sessions.model, input = second.secondInput(pixels.data);
+      const out = await isnet({ [run.inputNames[0]]: new lib.Tensor("float32", input, pixels.dims) });
+      filled = second.fillHoles(mask.data, second.secondMask(out[run.outputNames[0]].data, w * h), holes);
+    } catch {
+      // Keep the first model's mask.
+    }
+    return { holes: holes.length, filled };
+  }
   const load = () => (async () => {
     const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
-    const lib = await import(url), { env, pipeline } = lib;
+    lib = await import(url);
+    const { env, pipeline } = lib;
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
     const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
@@ -223,7 +263,16 @@ export function inference(model, photo, align) {
           for (let i = 0; i < own.length; i++) own[i] = raw.data[i * 4 + 3];
           if (own.every((a) => a === 255)) own = null;
         }
-        const [image] = await pipe([raw]);
+        // What the background-removal pipeline does, keeping the 1024 px
+        // mask so the second opinion can check it before it is resized.
+        const { inputNames, outputNames } = pipe.model.sessions.model;
+        const inputs = await pipe.processor([raw]);
+        if (!inputNames.includes("pixel_values")) inputs[inputNames[0]] = inputs.pixel_values;
+        const item = (await pipe.model(inputs))[outputNames[0]][0];
+        if (item.data.some((x) => x < -1e-5 || x > 1 + 1e-5)) item.sigmoid_();
+        const mask = item.mul_(255).to("uint8");
+        const holes = second ? await check(mask, inputs.pixel_values) : {};
+        const image = raw.clone().putAlpha(await RawImage.fromTensor(mask).resize(raw.width, raw.height));
         if (own && own.length !== image.width * image.height) own = null;
         // The pipeline truncates its mask, so a solid subject stops at 254
         // and the background keeps a faint 1 to 4. Make both exact.
@@ -233,7 +282,7 @@ export function inference(model, photo, align) {
           if (own) a = Math.round((a * own[j]) / 255);
           px[i] = a;
         }
-        self.postMessage({ result: await image.toBlob("image/png") });
+        self.postMessage({ result: await image.toBlob("image/png"), ...holes });
       } else {
         // One overlapping window of a longer recording, starting at sample
         // `first`. The page joins the windows in order.
@@ -256,8 +305,43 @@ export function inference(model, photo, align) {
     }
   };
 }
+// The cutout's second model has its own td_model_load timeline, from its first
+// load in a worker: `start`, then `ready` (compact when its compact copy was
+// used) or `failed`. state holds the open timer. Never throws.
+function secondLoad(state, data, tool) {
+  try {
+    if (data.second === "start") {
+      state.clock = modelTimer(modelOf("cutout"), { backend: "wasm", ...LABELS_OF["cutout-second"] });
+      state.clock.mark("start", { tool });
+    } else if (data.second === "ready") state.clock?.done({ tool, ...variantOf(data.compact) });
+    else if (data.second === "failed") state.clock?.fail({ name: data.errorName || "Error", message: "The second model did not load." }, "model_fetch", { tool });
+  } catch {}
+}
 // Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
+// The cutout's second model, its manifest key.
+const SECOND = "IS-Net";
+// The second model adds a ~39 MB download, a decode to 179 MB and a second
+// session in the same worker. Phones and tablets have not been tried on a
+// real device yet, so they keep the first model's mask. Runs in the worker on
+// its own navigator. To lift the guard after a physical-device check, stop
+// matching that platform here.
+export function secondGuard(nav) {
+  const ua = String(nav?.userAgent || "");
+  return /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && nav?.maxTouchPoints > 1) || !!nav?.userAgentData?.mobile;
+}
+// The cutout worker program: OR-MBG, and IS-Net as its second opinion when
+// the manifest pins it, both through verified delivery. IS-Net's compact file
+// comes first, decoded in the worker; the original file is its fallback.
+export function cutoutScript(models) {
+  const key = "ormbg-ONNX", entry = models[key], isnet = models[SECOND];
+  const lock = isnet ? { [key]: entry, [SECOND]: isnet } : { [key]: entry };
+  const decode = isnet ? `, undefined, ${decodeKokoroCompact.toString()}` : "";
+  const second = isnet ? `{ model: ${JSON.stringify(isnet.repo)}, guard: ${secondGuard},
+    cutoutHoles: ${cutoutHoles}, secondInput: ${secondInput}, secondMask: ${secondMask}, fillHoles: ${fillHoles} }` : "null";
+  return `(${installDelivery.toString()})(${JSON.stringify(lock)}, self, self.tdDelivery = {}${decode});
+    (${inference.toString()})(${JSON.stringify("onnx-community/" + key)}, true, null, ${second});`;
+}
 function workerScript(type, models) {
   if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
     // Weights come from the pinned mirror, gzip first, with the source as the
@@ -276,8 +360,9 @@ function workerScript(type, models) {
   if (!scripts.has(key)) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
-    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()});`;
+    const script = type === "cutout" ? cutoutScript(models)
+      : `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
+      (${inference.toString()})(${JSON.stringify(model)}, false, ${alignTokenTimes.toString()});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);
@@ -458,9 +543,11 @@ export async function infer(ctx, type, input) {
     arm();
     if (type !== "speech") {
       main.onerror = blocked;
+      const second = {};
       main.onmessage = ({ data }) => {
         if (!data || ctx.signal.aborted) return;
-        if (data.error) failed(data);
+        if (data.second) secondLoad(second, data, ctx.tool?.id);
+        else if (data.error) failed(data);
         else if (data.loaded) {
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
           // A job timed by timeModel (workflow-models.js) reads the reason there.
@@ -472,6 +559,8 @@ export async function infer(ctx, type, input) {
           arm();
         } else {
           cold?.result();
+          // Cutout: holes found inside the subject, and how many the second model filled.
+          if (data.holes) ctx.measure?.("cutout_holes", data.holes, data.filled);
           resolve(data.result);
         }
       };

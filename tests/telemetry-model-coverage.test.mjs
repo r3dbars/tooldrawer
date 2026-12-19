@@ -46,7 +46,7 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/runtime.js": { loaders: 2, labels: "forward.js LABELS.kokoro (q8, tooldrawer-js)" },
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
-  "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.speech / LABELS_OF.cutout" },
+  "src/tools/inference.js": { loaders: 2, labels: "LABELS_OF.speech / LABELS_OF.cutout; IS-Net, the cutout's second opinion, LABELS_OF[\"cutout-second\"]" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF per job type; Erase variant from the worker's `compact` note" },
   "src/tools/workflow-models.js": { loaders: 3, labels: "WORKFLOW_LABELS per type, through timeModel" },
   "src/tools/visual-model.js": { loaders: 5, labels: "visual.js LABELS_OF per tool, FALLBACK_LABELS_OF on a Grab fallback" },
@@ -60,7 +60,7 @@ const LOAD_SITES = {
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
 const TIMERS = {
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 2,
+  "src/tools/inference.js": 3,
   "src/tools/visual.js": 1,
   "src/tools/workflow-models.js": 1,
   "src/tools/local-vision.js": 1,
@@ -229,7 +229,7 @@ test("every label set passes the collector, and the coverage table prints", () =
     rows.push([where, model_id === "other" ? "-" : model_id, labels.model_rev, labels.model_variant, labels.runtime]);
   };
   const INFER_IDS = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
-    "client-check": "ner", "private-copy": "ner", upscale: "upscale", trace: "vision", erase: "vision" };
+    "client-check": "ner", "private-copy": "ner", upscale: "upscale", trace: "vision", erase: "vision", "cutout-second": "segment" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
   for (const [t, l] of Object.entries(WORKFLOW_LABELS)) add(`workflow:${t}`, WORKFLOW_MODEL_IDS[t], l);
   for (const [t, l] of Object.entries(VISUAL_LABELS)) add(`visual:${t}`, VISUAL_MODEL_OF[t], l);

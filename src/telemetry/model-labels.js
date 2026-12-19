@@ -4,6 +4,7 @@
 
 // Manifest key -> `model_rev` label (repo slug and pinned revision prefix).
 export const MODEL_REVS = Object.freeze({
+  "IS-Net": "is-net-9783722",
   "Kokoro-82M-v1.0-ONNX": "kokoro-82m-v1-0-onnx-1939ad2",
   "migan": "migan-406830d",
   "moonshine-tiny-ONNX": "moonshine-tiny-onnx-a6da124",

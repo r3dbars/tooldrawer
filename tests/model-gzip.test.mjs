@@ -9,6 +9,7 @@ test("gzip study includes the pinned browser model families once", () => {
   assert.deepEqual(
     Object.keys(groups).sort(),
     [
+      "IS-Net",
       "Kokoro Q8",
       "Kokoro FP32",
       "Kokoro dictionary",

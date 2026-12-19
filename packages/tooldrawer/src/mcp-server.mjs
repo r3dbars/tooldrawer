@@ -442,7 +442,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Remove the background from a local photo with the OR-MBG segmentation model and save the subject as a PNG. " +
         "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
         "Not for erasing objects inside the picture or for other edits (use convert_image to resize or change format). Pass background, trim or square only when a filled, tight or square result is wanted. " +
-        "The first call downloads a ~30 MB model once; the image is never uploaded. " +
+        "The first call downloads a ~30 MB model once, plus a ~39 MB second model the first time a cutout has a hole to double-check; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, background, transparentRatio, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z

@@ -130,6 +130,13 @@ function appWorker(type) {
   });
 }
 const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+async function alphaOfPng(blob) {
+  const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none" });
+  const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+  g.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return g.getImageData(0, 0, g.canvas.width, g.canvas.height).data.filter((_, i) => i % 4 === 3);
+}
 
 // Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
 // the browser's smooth 3x enlargement, as the panel shows it.
@@ -204,6 +211,9 @@ export async function load(id, task) {
   if (id === "pyannote") return appWorker("speaker-turns");
   if (id === "rules") return contactPairs();
   if (id === "bge-micro") return screenshotSearch();
+  // Background Remover: the app's cutout worker (OR-MBG, then IS-Net on holes inside the
+  // subject), scored on the alpha of the PNG the panel saves.
+  if (id === "ormbg") { const run = appWorker("cutout"); return async input => alphaOfPng(await run(input)); }
   installDelivery(files, self);
   if (id === "kokoro") {
     const { KokoroTTS } = await import(cdn + "kokoro-js@1.2.1/dist/kokoro.web.js");
@@ -231,8 +241,7 @@ export async function load(id, task) {
     // (src/tools/moonshine-js/transcriber.js), which ends repetition loops early.
     return async input => (await asr(input, { max_new_tokens: Math.max(1, Math.floor(input.length / 16000) * 6) })).text;
   }
-  const cutout = await pipeline("background-removal", id === "modnet" ? "Xenova/modnet" : "onnx-community/ormbg-ONNX",
-    id === "modnet" ? { ...wasm, revision: "fa2fa546052fba4c08921230a26cc69a333fca12" } : wasm);
+  const cutout = await pipeline("background-removal", "Xenova/modnet", { ...wasm, revision: "fa2fa546052fba4c08921230a26cc69a333fca12" });
   return async input => {
     const [image] = await cutout([input]);
     if (image.channels !== 4) throw Error("Expected RGBA");

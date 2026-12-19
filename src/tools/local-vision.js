@@ -657,6 +657,12 @@ export async function cutout(ctx, file) {
   pic.decoding = "async";
   pic.src = ctx.url(blob);
   pic.alt = "Transparent cutout";
+  // The pressed button is gone when the result appears: the shell moves focus
+  // here, so a screen reader names the result instead of staying silent.
+  stage.tabIndex = 0;
+  stage.setAttribute("role", "group");
+  stage.setAttribute("aria-label", "Cutout preview");
+  stage.setAttribute("data-focus-result", "");
   before.decoding = "async";
   before.alt = "";
   slide.type = "range";
