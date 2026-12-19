@@ -55,17 +55,30 @@ export function secondMask(data, n) {
 }
 
 // Fill each hole where the second mask's mean alpha is at least half, taking
-// the larger alpha of the two per pixel. Changes mask in place and returns how
-// many holes were filled. A hole the second model also sees as clear stays.
-export function fillHoles(mask, second, holes) {
+// the larger alpha of the two per pixel. The fill also reaches up to 3 pixels
+// into the hole's soft rim (alpha under 255), so no half-clear ring is left
+// around a filled eye. Changes mask in place and returns how many holes were
+// filled. A hole the second model also sees as clear stays.
+export function fillHoles(mask, second, holes, width) {
+  const n = mask.length, reached = new Uint8Array(n);
   let filled = 0;
   for (const hole of holes) {
     let sum = 0;
     for (let k = 0; k < hole.length; k++) sum += second[hole[k]];
     if (sum < 128 * hole.length) continue;
-    for (let k = 0; k < hole.length; k++) {
-      const i = hole[k];
-      if (second[i] > mask[i]) mask[i] = second[i];
+    let ring = Array.from(hole);
+    for (const i of ring) reached[i] = 1;
+    for (let step = 0; ring.length; step++) {
+      const next = [];
+      for (const i of ring) {
+        if (second[i] > mask[i]) mask[i] = second[i];
+        if (step === 3) continue;
+        const x = i % width;
+        for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width]) {
+          if (j >= 0 && j < n && !reached[j] && mask[j] < 255) { reached[j] = 1; next.push(j); }
+        }
+      }
+      ring = next;
     }
     filled++;
   }

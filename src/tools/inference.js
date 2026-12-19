@@ -177,7 +177,7 @@ export function inference(model, photo, align, second) {
       if (fresh) self.postMessage({ second: "ready", compact: self.tdDelivery?.compact === "used" });
       const run = isnet.sessions.model, input = second.secondInput(pixels.data);
       const out = await isnet({ [run.inputNames[0]]: new lib.Tensor("float32", input, pixels.dims) });
-      filled = second.fillHoles(mask.data, second.secondMask(out[run.outputNames[0]].data, w * h), holes);
+      filled = second.fillHoles(mask.data, second.secondMask(out[run.outputNames[0]].data, w * h), holes, w);
     } catch {
       // Keep the first model's mask.
     }

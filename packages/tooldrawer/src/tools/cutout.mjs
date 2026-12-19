@@ -193,7 +193,7 @@ async function secondOpinion(mask1024, pixels, { offline, signal, onProgress }) 
     const input = new ort.Tensor("float32", secondInput(pixels), [1, 3, MODEL_SIZE, MODEL_SIZE]);
     const outputs = await session.run({ [session.inputNames[0]]: input });
     const second = secondMask(outputs[session.outputNames[0]].data, PLANE_SIZE);
-    return { holes: holes.length, filled: fillHoles(mask1024, second, holes) };
+    return { holes: holes.length, filled: fillHoles(mask1024, second, holes, MODEL_SIZE) };
   } catch (err) {
     if (signal?.aborted) throw err;
     return { holes: holes.length, filled: 0 };

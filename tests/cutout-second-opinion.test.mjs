@@ -32,6 +32,12 @@ test("holes are clear regions inside the subject, from 0.05% (and 16 px) to 2% o
   for (let x = 0; x < 20; x++) edge[20 * W + x] = 0;
   assert.equal(cutoutHoles(edge, W, W).length, 0);
   assert.deepEqual(cutoutHoles(maskWith([]), W, W), [], "a solid subject has no hole, so no second model");
+  // A small clear notch at the image border is background showing past a subject that fills the frame.
+  const full = new Uint8Array(N).fill(255);
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) full[y * W + x] = 0;
+  assert.deepEqual(cutoutHoles(full, W, W), []);
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) { full[y * W + x] = 255; full[(y + 10) * W + x + 10] = 0; }
+  assert.equal(cutoutHoles(full, W, W).length, 1, "the same notch away from the border is a hole");
   // Alpha 127 is clear, 128 solid.
   const soft = maskWith([[16, 16, 6]]);
   for (let y = 16; y < 22; y++) for (let x = 16; x < 22; x++) soft[y * W + x] = 127;
@@ -57,7 +63,7 @@ test("a hole fills where the second model's mean alpha is at least half, with it
   for (const i of holes[0]) second[i] = 128;
   holes[1].forEach((i, k) => { second[i] = k % 2 ? 127 : 128; });
   second[0] = 0; // Outside every hole: never touched.
-  assert.equal(fillHoles(mask, second, holes), 1);
+  assert.equal(fillHoles(mask, second, holes, W), 1);
   assert.ok(holes[0].every(i => mask[i] === 128), "the filled hole keeps the second model's alpha, not 255");
   assert.ok(holes[1].every(i => mask[i] === 0), "a hole the second model also sees as clear stays clear");
   assert.equal(mask[8 * W + 8], 255);
@@ -66,9 +72,28 @@ test("a hole fills where the second model's mean alpha is at least half, with it
   edge[h[0][0]] = 100;
   const s = new Uint8Array(N).fill(200);
   s[h[0][0]] = 50;
-  fillHoles(edge, s, h);
+  fillHoles(edge, s, h, W);
   assert.equal(edge[h[0][0]], 100);
   assert.equal(edge[h[0][1]], 200);
+});
+
+test("a filled hole takes its soft rim too, up to 3 px, so no half-clear ring is left", () => {
+  const mask = maskWith([[20, 20, 6]]), holes = cutoutHoles(mask, W, W);
+  // A soft rim 5 px wide around the hole (alpha 200), and one soft pixel the rim never reaches.
+  for (let y = 15; y < 31; y++) for (let x = 15; x < 31; x++) if (mask[y * W + x] === 255) mask[y * W + x] = 200;
+  mask[40 * W + 40] = 200;
+  const second = new Uint8Array(N).fill(250);
+  assert.equal(fillHoles(mask, second, holes, W), 1);
+  for (const d of [1, 2, 3]) assert.equal(mask[(20 - d) * W + 22], 250, `rim pixel ${d} px out`);
+  assert.equal(mask[(20 - 4) * W + 22], 200, "4 px out is past the rim");
+  assert.equal(mask[40 * W + 40], 200);
+  // The rim never spreads through solid subject: a 1 px solid wall keeps the soft pixels beyond it.
+  const walled = maskWith([[20, 20, 6]]), h = cutoutHoles(walled, W, W);
+  for (let y = 15; y < 31; y++) for (let x = 15; x < 31; x++) if (walled[y * W + x] === 255 && (x < 19 || x > 26 || y < 19 || y > 26)) walled[y * W + x] = 200;
+  fillHoles(walled, new Uint8Array(N).fill(250), h, W);
+  assert.equal(walled[19 * W + 22], 255, "the wall stays solid");
+  assert.equal(walled[18 * W + 22], 200, "a soft pixel past the wall is not part of the hole's rim");
+  assert.equal(walled.filter(v => v === 250).length, 36);
 });
 
 test("IS-Net's input and output scaling", () => {
@@ -81,7 +106,7 @@ test("IS-Net's input and output scaling", () => {
 test("the shared helpers run from their source text, as the worker and the CLI copy use them", () => {
   // Each one runs alone in an empty context: no imports, no outside variables.
   const calls = {
-    cutoutHoles: "f(new Uint8Array(16).fill(255), 4, 4)", fillHoles: "f(new Uint8Array(4), new Uint8Array(4), [Int32Array.of(1)])",
+    cutoutHoles: "f(new Uint8Array(16).fill(255), 4, 4)", fillHoles: "f(new Uint8Array(4), new Uint8Array(4), [Int32Array.of(1)], 2)",
     secondInput: "f(Float32Array.of(0.5))", secondMask: "f(Float32Array.of(0, 1), 2)", secondGuard: "f({ userAgent: 'x' })",
   };
   for (const f of [cutoutHoles, fillHoles, secondInput, secondMask, secondGuard]) {
@@ -325,4 +350,40 @@ test("without a pinned IS-Net the cutout worker runs OR-MBG alone", async () => 
   await w.run();
   assert.deepEqual(w.loads, []);
   assert.deepEqual([...result(w).result.alpha], [...first]);
+});
+
+// scripts/compress/tdk-rows.mjs, which built IS-Net's compact copy: a tiny ONNX
+// file (one 8 x 1024 weight, one small bias) round-trips through the shipped decoder.
+test("the row-step encoder writes a compact file the shipped decoder rebuilds", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const varint = n => { const out = []; do { out.push((n & 0x7f) | (n >= 0x80 ? 0x80 : 0)); n = Math.floor(n / 128); } while (n); return Buffer.from(out); };
+  const field = (f, body) => Buffer.concat([varint(f * 8 + 2), varint(body.length), body]);
+  const tensor = (name, dims, values) => Buffer.concat([
+    ...dims.map(d => Buffer.concat([varint(8), varint(d)])), Buffer.concat([varint(16), varint(1)]),
+    field(8, Buffer.from(name)), field(9, Buffer.from(Float32Array.from(values).buffer))]);
+  const weights = Array.from({ length: 8 * 1024 }, (_, i) => Math.sin(i * 0.37) * (1 + (i >> 10)));
+  const bias = [0.125, -3.5, 7];
+  const graph = Buffer.concat([field(1, Buffer.from("node bytes stay")), field(5, tensor("w", [8, 1024], weights)), field(5, tensor("b", [3], bias))]);
+  const model = Buffer.concat([Buffer.from([8, 7]), field(7, graph)]);
+  const dir = mkdtempSync(tmpdir() + "/td-tdk-");
+  try {
+    writeFileSync(dir + "/m.onnx", model);
+    const report = JSON.parse(execFileSync(process.execPath, [new URL("../scripts/compress/tdk-rows.mjs", import.meta.url).pathname, dir + "/m.onnx", dir + "/m.tdk", "8"]));
+    assert.equal(report.tensors, 1, "only the weight tensor is coded");
+    const decoded = Buffer.from(await decodeKokoroCompact(new Uint8Array(readFileSync(dir + "/m.tdk"))));
+    assert.equal(decoded.length, model.length);
+    const at = model.indexOf(Buffer.from(Float32Array.from(weights).buffer));
+    // Everything but the weight bytes is unchanged, the bias included.
+    assert.deepEqual(decoded.subarray(0, at), model.subarray(0, at));
+    assert.deepEqual(decoded.subarray(at + weights.length * 4), model.subarray(at + weights.length * 4));
+    const out = new Float32Array(decoded.buffer.slice(decoded.byteOffset + at, decoded.byteOffset + at + weights.length * 4));
+    for (let r = 0; r < 8; r++) {
+      const row = weights.slice(r * 1024, r * 1024 + 1024), step = Math.max(...row.map(Math.abs)) / 127;
+      for (let k = 0; k < 1024; k++) assert.ok(Math.abs(out[r * 1024 + k] - row[k]) <= step * 0.51, `row ${r} value ${k}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

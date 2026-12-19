@@ -625,11 +625,18 @@ describe("tooldrawer end-to-end verification", () => {
       manifest["IS-Net"] = pinned;
     }
 
-    // A cutout with no hole inside the subject never loads the second model.
+    // A cutout with no hole inside the subject never loads the second model; one with holes does.
     const mugPath = path.join(tmpDir, "mug.png");
     await createMugPhotoPng(mugPath);
     const plain = await runCliJson(["cutout", mugPath, "-o", path.join(tmpDir, "mug-plain.png"), "--overwrite", "--offline", "--json"]);
     assert.deepEqual([plain.holesFound, plain.holesFilled], [0, 0]);
+    const stages = async inputPath => {
+      const seen = new Set();
+      await cutout({ inputPath, outputPath: path.join(tmpDir, "stages.png"), overwrite: true, onProgress: e => seen.add(e.stage) });
+      return seen.has("second-model");
+    };
+    assert.equal(await stages(mugPath), false, "no second model without a hole");
+    assert.equal(await stages(dogPath), true, "the second model runs for the eye holes");
   });
 
   it("5. ocr & redact (Tesseract + sharp): reads text, masks PII/terms to black, strips EXIF, and defeats re-OCR", async () => {
