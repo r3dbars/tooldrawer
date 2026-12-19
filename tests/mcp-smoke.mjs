@@ -99,6 +99,8 @@ const FILE_DRAWERS = [
   { name: "takes", tab: "takes" },
   { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
+  { name: "depth_pop", tab: "depth-pop" },
+  { name: "split_song", tab: "split-song" },
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
@@ -522,8 +524,8 @@ const currentHtml = current.text || "";
 assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
 // 540 KB since the compact Kokoro decoder, 565 KB since merging it with the audit
-// fixes (see tests/perf-build-bundle.test.mjs).
-assert(Buffer.byteLength(currentHtml) < 565_000, "Embedded UI must stay under 565000 bytes");
+// fixes, 620 KB since adding 3D Photo Pop and Split Any Song (see tests/perf-build-bundle.test.mjs).
+assert(Buffer.byteLength(currentHtml) < 620_000, "Embedded UI must stay under 620000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"

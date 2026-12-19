@@ -55,6 +55,8 @@ const LOAD_SITES = {
   "src/tools/sticker.js": { loaders: 1, labels: "modelLabels Face Landmarker fp16" },
   "src/tools/workflow-audio.js": { loaders: 1, labels: "modelLabels YAMNet fp32" },
   "src/tools/workflow-images.js": { loaders: 1, labels: "modelLabels BlazeFace fp16" },
+  "src/tools/depth-pop.js": { loaders: 1, labels: "modelLabels Depth Anything V2 Small q8" },
+  "src/tools/split-song.js": { loaders: 1, labels: "modelLabels HTDemucs v4 fp16" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
@@ -68,6 +70,8 @@ const TIMERS = {
   "src/tools/sticker.js": 1,
   "src/tools/workflow-audio.js": 1,
   "src/tools/workflow-images.js": 1,
+  "src/tools/depth-pop.js": 1,
+  "src/tools/split-song.js": 1,
 };
 const SPREADS = /\.\.\.(?:modelLabels\(|LABELS_OF[[.]|WORKFLOW_LABELS\[|DENOISE_LABELS\b|labels\b)/;
 

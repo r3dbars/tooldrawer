@@ -148,7 +148,7 @@ test("tools/list stays compact", async () => {
   // Every connected chat pays for the part of this list a model reads: names,
   // titles, descriptions, input schemas and annotations. Raise only with a reason.
   const withoutOutput = (tools) => JSON.stringify(tools.map(({ outputSchema, ...rest }) => rest)).length;
-  assert.ok(withoutOutput(full) <= 45000, `/mcp tools/list without outputSchema is ${withoutOutput(full)} bytes`);
+  assert.ok(withoutOutput(full) <= 47500, `/mcp tools/list without outputSchema is ${withoutOutput(full)} bytes`);
   assert.ok(withoutOutput(focused) <= 17500, `/mcp/claude tools/list without outputSchema is ${withoutOutput(focused)} bytes`);
   // outputSchema was added in December 2026 so hosts can validate results and
   // directory graders stop marking every panel call down for an undocumented
@@ -160,6 +160,6 @@ test("tools/list stays compact", async () => {
   // "undescribed fields" and left most tools at 4.45. Short descriptions on the
   // three panel fields cost about 9 KB more and lift them. Keep them short.
   const outputBytes = (tools) => JSON.stringify(tools).length - withoutOutput(tools);
-  assert.ok(outputBytes(full) <= 18000, `/mcp outputSchema adds ${outputBytes(full)} bytes`);
+  assert.ok(outputBytes(full) <= 19200, `/mcp outputSchema adds ${outputBytes(full)} bytes`);
   assert.ok(outputBytes(focused) <= 7800, `/mcp/claude outputSchema adds ${outputBytes(focused)} bytes`);
 });

@@ -71,6 +71,8 @@
     { "id": "h-charts", "tool": ["charts"], "prompt": "Save all the charts and tables from a PDF annual report as separate images." },
     { "id": "h-grab", "tool": ["grab"], "prompt": "Lift just the coffee cup out of a busy cafe photo by tapping on it." },
     { "id": "h-whiteboard", "tool": ["whiteboard"], "prompt": "I took a crooked photo of our whiteboard with glare on it. Straighten it out and make it readable." },
-    { "id": "h-takes", "tool": ["takes"], "prompt": "When I film, I give a thumbs up after a good take. Find those moments in my video." }
+    { "id": "h-takes", "tool": ["takes"], "prompt": "When I film, I give a thumbs up after a good take. Find those moments in my video." },
+    { "id": "h-depth-pop", "tool": ["depth_pop"], "prompt": "Turn a photo of my dog into a tilting 3D parallax clip or give it DSLR portrait background blur." },
+    { "id": "h-split-song", "tool": ["split_song"], "prompt": "Separate an MP3 song into vocals, drums, bass and other tracks so I can make a karaoke WAV." }
   ]
 }

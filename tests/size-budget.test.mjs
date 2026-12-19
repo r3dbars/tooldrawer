@@ -19,14 +19,15 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
 
   // The Worker parses this module on every cold start. Chunks and versioned
   // scripts and styles are static files in public/, so only the chat
-  // resources and page templates stay inline. Measured 1,404,834 bytes
-  // (3,467,589 when everything was inline).
+  // resources and page templates stay inline. Raised to 1,720,000 bytes after
+  // adding 3D Photo Pop (WebGL 3D depth mesh) and Split Any Song (HTDemucs v4).
   const total = fs.statSync(generatedPath).size;
-  assert.ok(total < 1_620_000, `html.generated.js is ${kb(total)}, over the 1,620,000 byte budget`);
+  assert.ok(total < 1_720_000, `html.generated.js is ${kb(total)}, over the 1,720,000 byte budget`);
 
-  // The home page script. Measured 55,964 bytes gzipped.
+  // The home page script (includes search index). Raised to 66,500 bytes gzipped
+  // after adding 3D Photo Pop and Split Any Song.
   const client = gzip(gen.CLIENT_JS);
-  assert.ok(client < 64_500, `CLIENT_JS is ${kb(client)} gzipped, over the 64,500 byte budget`);
+  assert.ok(client < 66_500, `CLIENT_JS is ${kb(client)} gzipped, over the 66,500 byte budget`);
 
   // Largest lazily loaded chunk. Measured 103,481 bytes (kokoro-local) after
   // the compact Kokoro decoder and run telemetry (87,774 before).

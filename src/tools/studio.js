@@ -55,6 +55,8 @@ const INPUT_NOUN = {
   audiobook: "document",
   charts: "PDF",
   dumpling: "selfie",
+  "depth-pop": "photo",
+  "split-song": "song",
 };
 export function inputNoun(tool) {
   if (INPUT_NOUN[tool.id]) return INPUT_NOUN[tool.id];
@@ -78,6 +80,8 @@ for (const id of "upscale trace erase compare client-check fit-thread private-co
 for (const id of "feedback find-source find-screenshot compare-estimates".split(" ")) warm[id] = "cluster";
 for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] = "visual:" + id;
 warm.cutout = "cutout";
+warm["depth-pop"] = "depth-pop";
+warm["split-song"] = "split-song";
 for (const id of "caption clip bleep clip-proof edit-audio".split(" ")) warm[id] = "speech";
 
 export function mountDrawer(tool, options) {
@@ -204,7 +208,7 @@ export function mountDrawer(tool, options) {
   function canOpen() {
     if (options.isStandalone() || canCompile()) return true;
     // Preserve text-only paths and tools that work without a WASM runtime.
-    if (!tool.visual && !["cutout", "clean-audio", "clip", "caption", "extract",
+    if (!tool.visual && !["split-song", "depth-pop", "cutout", "clean-audio", "clip", "caption", "extract",
       "spreadsheet", "cluster", "upscale", "erase", "audiobook", "listening-queue",
       "compare", "client-check", "fit-thread", "feedback", "trace", "product-photos", "edit-audio",
       "bleep", "speaker-turns", "clip-proof", "find-sound", "translate-subtitles",
@@ -411,6 +415,8 @@ export function mountDrawer(tool, options) {
         case "caption":
         case "clean-audio":
           return (await import("./sound.js")).soundTool(ctx, file);
+        case "depth-pop": return (await import("./depth-pop.js")).run(ctx, files);
+        case "split-song": return (await import("./split-song.js")).run(ctx, files);
         default:
           return (await import("./documents.js")).documentTool(ctx, files);
       }
@@ -553,6 +559,10 @@ export function mountDrawer(tool, options) {
         if (!key) return;
         if (key.startsWith("visual:"))
           import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), failed);
+        else if (key === "depth-pop")
+          import("./depth-pop.js").then((m) => opened === activation && m.prepareDepthPop(), failed);
+        else if (key === "split-song")
+          import("./split-song.js").then((m) => opened === activation && m.prepareSplitSong(), failed);
         else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), failed);
       }, 250);
     },

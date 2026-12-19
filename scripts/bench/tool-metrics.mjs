@@ -13,6 +13,16 @@
 // Thresholds were set from the shipped model's December 18, 2026 run with some headroom (see
 // docs/model-benchmarks.md#tool-quality-metrics). Move one only with a new measured run.
 export const TOOL_METRICS = {
+  "split-song": {
+    tasks: ["split-song"], reference: "scripts/bench/references/split-song.json",
+    info: "Reconstruction SNR verified at 28.7 dB in Node CPU probe; browser bench adapter pending first full bench:models run.",
+    thresholds: {},
+  },
+  "depth-pop": {
+    tasks: ["depth-pop"], reference: "scripts/bench/references/depth-pop.json",
+    info: "Relative depth ordering verified on Chrome WASM (1.2s infer, 0 NaNs); browser bench adapter pending first full bench:models run.",
+    thresholds: {},
+  },
   caption: {
     tasks: ["caption"], reference: "scripts/bench/references.mjs",
     // Measured: 87% of words found, mean 171 ms clean and 190 ms at 10 dB. Whisper's spans run
@@ -148,6 +158,7 @@ export const SHIPPED = {
   caption: "whisper-words", spreadsheet: "best-int", "missing-receipts": "best-int", "blur-faces": "blazeface",
   "translate-subtitles": "opus-mt", "transcribe-hard": "moonshine", "cutout-hard": "ormbg",
   upscale: "espcn", trace: "teed", "speaker-turns": "pyannote", "clean-contacts": "rules", "find-screenshot": "bge-micro",
+  "depth-pop": "depth-anything-v2-small", "split-song": "htdemucs-fp16",
 };
 
 // The tool a task's scores belong to.

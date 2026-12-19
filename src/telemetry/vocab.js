@@ -75,7 +75,7 @@ export const MODEL_STAGES = [
 // Model families and files we ship. Keep in step with src/tools/model-files.json.
 export const MODEL_IDS = [
   "kokoro", "kokoro_compact", "kitten", "moonshine", "whisper", "parakeet", "silero_vad",
-  "denoise", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
+  "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
   "yamnet", "ner", "translate", "diarize", "handwriting", "face", "other",
 ];
 

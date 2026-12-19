@@ -274,6 +274,15 @@ const terms = {
   grab: [["oneObject", 10], [String.raw`pull (?:the |a |one |my )?\w+ out of (?:a |the |my |this )?(?:\w+ )?(?:photo|picture|image|shot)`, 8], [String.raw`transparent|alpha|cut ?out|isolate|sticker|png`, 3]],
   whiteboard: [[String.raw`white ?boards?|dry erase|marker board|(?:class(?:room)?|meeting|brainstorm|planning|team|school|kanban) board|board (?:photo|picture|pic|snapshot|image|notes)|photo of (?:the|our|my) board|chalkboard|flip ?chart|straighten\w*|skew\w*|deskew|keystone|perspective|squared? up|crooked|tilted|slanted|at an angle|glare|shadows?|four corners`, 8]],
   takes: [[String.raw`takes|(?:best|good|keeper|approved|marked) takes?|thumbs? ?up|thumb|gesture\w*|hand signals?|keepers?|circle takes|approved|attempts|tries|in and out|in out points|good ones|best ones|signal\w*`, 9]],
+  "depth-pop": [
+    [String.raw`3d (?:tilt\w*|parallax|photo|pop|depth|spatial|wiggle\w*|wobble|effect|clip|view|orbit|perspective|lenticular)|parallax|depth map|depth of field|bokeh|portrait (?:mode )?blur|rack focus|tap to (?:re)?focus|blur (?:out )?the (?:cluttered )?(?:room|background|backdrop|scenery) behind|displacement (?:depth )?map|monocular depth`, 11],
+    [String.raw`3d|depth|spatial|tilt\w*|bokeh|dslr|focus plane|foreground|refocus`, 4],
+  ],
+  "split-song": [
+    [String.raw`stem(?:s| split\w*)|karaoke (?:track|version|wav|instrumental|backing|maker)|vocal remov\w*|(?:remove|mute|take out|isolate|extract|separate|pull out|solo) (?:\w+ ){0,3}(?:vocals?|singing|singer|drums?|bass(?:line)?|instruments?)|acapella|a cappella|instrumental (?:backing|track|version|only|wav)|backing track|unmix|demucs|htdemucs|drumless`, 11],
+    [String.raw`vocals|drums|bass|stems|karaoke|instrumental|acapella|song|music track`, 4],
+    [String.raw`captions?|subtitles?|srt|vtt`, -8],
+  ],
 };
 
 // The inputs each tool accepts. A request that names only other kinds of input
@@ -290,7 +299,7 @@ const media = {
   "translate-subtitles": ["video", "doc"], "edit-audio": ["audio", "video"], "fill-forms": ["doc"],
   "find-screenshot": ["screenshot", "image"], handwriting: ["image", "doc"], "listening-queue": ["doc", "textIn"],
   "find-sound": ["audio", "video"], attention: ["image", "screenshot", "doc"], charts: ["doc"], grab: ["image"],
-  whiteboard: ["image"], takes: ["video"],
+  whiteboard: ["image"], takes: ["video"], "depth-pop": ["image"], "split-song": ["audio", "video"],
 };
 const mediaFacts = ["audio", "video", "image", "doc", "screenshot"];
 

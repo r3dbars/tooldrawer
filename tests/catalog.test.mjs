@@ -48,6 +48,8 @@ const calls = {
   handwriting: "handwriting",
   listening_queue: "listening-queue",
   find_sound: "find-sound",
+  depth_pop: "depth-pop",
+  split_song: "split-song",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {

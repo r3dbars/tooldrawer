@@ -448,6 +448,8 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "split_song_results",
+    "depth_pop_results",
     "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
     "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
     "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",

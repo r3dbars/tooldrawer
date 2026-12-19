@@ -105,6 +105,8 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Animate a selfie reaction as a dumpling | `dumpling` | `dumpling` |
 | Find a spoken phrase and trim a WAV clip | `clip` | `clip` |
 | Convert a receipt or photographed table to CSV | `spreadsheet` | `spreadsheet` |
+| Turn a photo into a tilting 3D view or portrait blur | `depth-pop` | `depth_pop` |
+| Split a song into vocals, drums, bass and other tracks | `split-song` | `split_song` |
 
 **Panel-only options**
 - For YouTube, pass the link in `youtube_url`. The user selects **Get transcript** and can share the text with chat. Opening the panel does not retrieve captions.

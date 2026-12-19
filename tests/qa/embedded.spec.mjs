@@ -9,6 +9,8 @@ import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["split_song", "split-song", "Split Any Song", "Choose a song"],
+  ["depth_pop", "depth-pop", "3D Photo Pop", "Choose a photo"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
@@ -388,6 +390,8 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await ready();
       }
       const save = {
+        "split-song": "Save WAV",
+        "depth-pop": "Save PNG",
         grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
         cluster: "Save TXT", upscale: "Save PNG",
         trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
@@ -437,7 +441,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
     else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
+    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling","depth-pop"].includes(id)) {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
       expect(bytes.length).toBeGreaterThan(1000);
