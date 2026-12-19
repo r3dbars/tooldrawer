@@ -14,7 +14,7 @@ import { validLocalEvent } from "../src/worker/local-events.js";
 import { createEngine } from "../src/tools/engine.js";
 import { watchLoad } from "../src/tools/visual.js";
 import { infer, fallbackFields } from "../src/tools/inference.js";
-import { prepare } from "../src/tools/warm.js";
+import { claim, keep, prepare } from "../src/tools/warm.js";
 import { onDiagnostic, diagnosticLog } from "../src/ui/metrics.js";
 import { CLI_ERROR_CODES, httpCode, nodeErrorCode, errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 
@@ -244,6 +244,38 @@ test("image, text and visual loads carry the labels of the file that ran", async
   assert.deepEqual(marks.map(f => [f.model_rev, f.model_variant, f.runtime]).at(-1),
     ["mediapipe-interactivesegmenter-m-61de3ef", "q8", "mediapipe-vision-1-4-0"]);
   assert.equal(new Set(marks.map(f => f.load)).size, 1, "one load ID across the fallback");
+});
+
+// Image Upscaler: the compact model's fp32 file on the CPU, its fp16 file on
+// WebGPU, and the quick model for large images on the CPU.
+test("upscale loads name the compact model's file or the quick model", async () => {
+  class MockWorker {
+    constructor() { this.sent = []; }
+    postMessage(message) { this.sent.push(message); }
+    terminate() {}
+  }
+  const worker = new MockWorker();
+  // Replace an earlier test's idle upscale worker with this one.
+  claim("upscale");
+  if (!keep("upscale", worker)) prepare("upscale", () => worker, { prepare: true });
+  for (const [input, backend, rev, variant] of [
+    [{ gpu: false }, "wasm", "realesr-general-x4v3-0e95d93", "fp32"],
+    [{ gpu: true }, "webgpu", "realesr-general-x4v3-0e95d93", "fp16"],
+    [{ gpu: false, quick: true }, "wasm", "super-resolution-10-395472c", "fp32"],
+  ]) {
+    await tick();
+    const n = diagnosticLog().length;
+    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
+    const job = infer(ctx, "upscale", { width: 1, height: 1, rgb: new Uint8Array(4), ...input });
+    await tick();
+    worker.onmessage({ data: { status: "Loading the local model…" } });
+    worker.onmessage({ data: { loaded: true, cache: false } });
+    worker.onmessage({ data: { result: "done" } });
+    assert.equal(await job, "done");
+    const ready = diagnosticLog().slice(n).find(e => e.event === "model_load" && e.action === "ready").fields;
+    assert.deepEqual([ready.backend, ready.model_rev, ready.model_variant, ready.runtime], [backend, rev, variant, "ort-1-23-2"],
+      JSON.stringify(input));
+  }
 });
 
 test("delivery workers post the reason with their loaded note", () => {
