@@ -151,7 +151,8 @@ async function runSetup(setupId, ctx) {
     const pf = await setup.adapter.available();
     if (!pf.ok) { log(`${label}: unavailable: ${pf.reason}`); return { ...info, unavailable: pf.reason, results: [] }; }
   }
-  let workBase = join(ctx.workRoot, label);
+  // Scratch folders are per run, so two runs at once (another thread's, or a repeat) never share them.
+  let workBase = join(ctx.workRoot, ctx.runId, label);
   if (setup.kind === "cli" && !opt.oracle) workBase = join(prepareCliPrefix(ctx.workRoot, opt["cli-version"]), ctx.runId + "-" + label);
   const heavy = mutex();
   const timeout = Number(opt.timeout || (setup.agent === "opencode" ? 600 : 300));
@@ -199,6 +200,7 @@ async function runSetup(setupId, ctx) {
     };
     return isHeavy ? heavy(go) : go();
   });
+  if (!opt["keep-work"]) rmSync(workBase, { recursive: true, force: true });
   info.model = results.map(r => r.model).find(Boolean) || null;
   return { ...info, results };
 }
@@ -260,6 +262,7 @@ async function runOnce(rep) {
     setups = [];
     for (const id of ids) setups.push(await runSetup(id, ctx));
   }
+  if (!opt["keep-work"] && !opt.rescore) rmSync(join(ctx.workRoot, runId), { recursive: true, force: true });
   for (const s of setups) s.summary = summarize(s.results);
   const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
     setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
