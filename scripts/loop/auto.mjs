@@ -36,6 +36,7 @@ import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor, ledgerPath, readLedger, recordScoreTarget } from "./triage.mjs";
 import { TARGETS } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const EXIT = { done: 0, pick_broken: 1, broken: 2, interrupted: 3 };
@@ -46,7 +47,7 @@ const SEVERITY_MARGIN = { high: -1, medium: -0.5, low: -0.25 };
 const DONE_STATUSES = ["fixed_pending_release", "merged", "released", "verified", "verified_in_field"];
 // Paths a fix may not edit for each kind of score: the measuring stick itself.
 export function protectFor(check) {
-  if (check === "discovery") return ["tests/queries/", "tests/holdout/", "tests/discovery-bench.mjs"];
+  if (check === "discovery") return ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(s => `tests/${s}/`)];
   if (check.startsWith("bench.")) return ["scripts/bench/"];
   return [];
 }

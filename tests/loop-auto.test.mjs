@@ -58,7 +58,7 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   assert.equal(cutout.repro, "npm run bench:models -- --run cutout");
   assert.deepEqual(cutout.protect, ["scripts/bench/"]);
   assert.equal(ranked.at(-1).margin, null);
-  assert.deepEqual(protectFor("discovery"), ["tests/queries/", "tests/holdout/", "tests/discovery-bench.mjs"]);
+  for (const p of ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "tests/holdout-v3/", "tests/adversarial/"]) assert.ok(protectFor("discovery").includes(p), p);
   // A field finding is failing by definition and sorts by severity.
   assert.equal(ocr.margin.toFixed(2), "-0.40");
   assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, ocr) < 0);
@@ -119,7 +119,7 @@ test("a target brief holds labels and numbers, the commands, the bar and the pri
   assert.match(b, /\| headroom \| \+3\.0% \|/);
   assert.match(b, /## Reproduce\n\n```sh\nnpm run bench:discovery -- --check --holdout\n```/);
   assert.match(b, /## Score\n\n```sh\nnode tests\/discovery-bench\.mjs --scores --holdout\n```/);
-  assert.match(b, /Do not edit the measuring stick: `tests\/queries\/`/);
+  assert.match(b, /Do not edit the measuring stick: `tests\/discovery-bench\.mjs`, `tests\/queries\/`/);
   assert.match(b, /## Verification bar/);
   assert.match(b, /## Privacy rules/);
   assert.doesNotMatch(b, /https?:|@|undefined|NaN/);
