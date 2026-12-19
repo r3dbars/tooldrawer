@@ -23,7 +23,7 @@
 // Env: QA_IPHONE_UDID (required), QA_SAFARIDRIVER_URL or QA_SAFARIDRIVER_PORT (default 51965),
 // IPHONE_RETRY_OUT=<dir> (keep the WAV there), IPHONE_RETRY_SECOND_TAP=1 (after a failure,
 // wait, then tap again), QA_RUN (the audit run id, else a new one).
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { currentQaRun } from "./loop/qa-run.mjs";
@@ -124,12 +124,43 @@ export const PAGE_HOOK = `(() => {
 
 // ---- Loading this checkout's built site code into the released page.
 
-// The built site code, from src/worker/html.generated.js (npm run build:ui).
+// The built site code (npm run build:ui). src/worker/html.generated.js names the files; the code
+// itself is in public/, where the Worker serves it from as static assets: tools.js and tools.css
+// under public/static/<version>/ (STATIC_ASSETS), and every hashed chunk at public/<name>
+// (CHUNK_PATHS). Every chunk is loaded, not only the voice page's, so a dynamic import the page
+// makes later still gets the build's code.
 export async function branchBuild(root) {
-  const g = await import(pathToFileURL(join(root, "src/worker/html.generated.js")).href + "?t=" + Date.now());
-  const abs = src => src.replace(/(["'`])\.\/((?:chunk|panel|standalone)[\w.-]*\.js)\1/g, (_, q, name) => q + ORIGIN + "/" + name + q);
-  const chunks = Object.fromEntries(Object.entries(g.CHUNKS).map(([path, src]) => [path, abs(src)]));
-  return { js: g.TOOLS_JS, jsVersion: g.JS_VERSION, css: g.TOOLS_CSS, appBuild: g.APP_BUILD, chunks };
+  const generated = join(root, "src/worker/html.generated.js");
+  if (!existsSync(generated)) throw Error("no " + generated + ": run npm run build:ui first");
+  const g = await import(pathToFileURL(generated).href + "?t=" + Date.now());
+  const need = name => {
+    if (g[name] == null) throw Error("src/worker/html.generated.js has no " + name + " export: the build layout changed, update branchBuild in scripts/qa-iphone-retry.mjs");
+    return g[name];
+  };
+  const read = (path, what) => {
+    const file = join(root, "public", path);
+    if (!existsSync(file)) throw Error("the build names " + what + " " + path + " but public" + path + " is missing: run npm run build:ui");
+    return readFileSync(file, "utf8");
+  };
+  const asset = route => {
+    const a = need("STATIC_ASSETS")[route];
+    if (!a?.file) throw Error("STATIC_ASSETS in src/worker/html.generated.js has no " + route);
+    return read(a.file, route);
+  };
+  const paths = need("CHUNK_PATHS"), jsVersion = need("JS_VERSION"), tools = need("SITE_TOOL_CHUNKS");
+  if (!Array.isArray(paths) || !paths.length) throw Error("CHUNK_PATHS in src/worker/html.generated.js is empty");
+  // The chunks the voice page imports must be among them.
+  for (const path of [...(tools.shared || []), ...(tools.voice || [])])
+    if (!paths.includes(path)) throw Error("the voice page imports " + path + ", which CHUNK_PATHS does not list");
+  if (!tools.voice?.length) throw Error("SITE_TOOL_CHUNKS in src/worker/html.generated.js lists no voice chunks");
+  // A blob module has no base for "./chunk-x.js". Make each such name absolute, so it resolves
+  // to a tooldrawer.app address the import map points back at the build's blob.
+  const abs = src => src.replace(/(["'`])\.\/((?:chunk|panel|standalone|voice-engine|kokoro-local|moonshine-local)[\w.-]*\.js)\1/g,
+    (_, q, name) => q + ORIGIN + "/" + name + q);
+  const chunks = Object.fromEntries(paths.map(path => [path, abs(read(path, "chunk"))]));
+  const js = asset("/tools.js");
+  if (!js.includes("./chunk-")) throw Error("public" + need("STATIC_ASSETS")["/tools.js"].file + " imports no chunks: not the site entry");
+  return { js, jsVersion, css: asset("/tools.css"), appBuild: need("APP_BUILD"), chunks };
 }
 
 // Open /voice with the hooks in place before any page script runs: start from a script-free

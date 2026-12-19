@@ -10,7 +10,7 @@
 // packages/tooldrawer's dependencies for the transcription, and Bun for npm run build:ui. A
 // dedicated safaridriver starts on port 51965 unless QA_SAFARIDRIVER_URL names one.
 import { spawn } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check } from "../contract.mjs";
@@ -31,7 +31,20 @@ function run(cmd, args, { cwd, env, timeoutMs }) {
 }
 
 const within = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
-const weights = f => /^mirror:[0-9a-f]{64}\.bin$/.test(f.file);
+const weights = f => /^mirror:[0-9a-f]{64}\.bin(?:\.gz)?$/.test(f.file);
+
+// The model file a mirror request is for. The mirror serves one model file in up to three
+// forms, each named by its own SHA-256: the compact copy, the gzip copy (.bin.gz) and the
+// original (.bin). A worker whose compact download fails falls through to the others, so the
+// first worker can ask for forms a successful retry never needs. Judge by model file.
+function modelFileOf(root) {
+  const files = JSON.parse(readFileSync(join(root, "src/tools/model-files.json"), "utf8"));
+  const byHash = new Map();
+  for (const [model, { files: entries = {} }] of Object.entries(files))
+    for (const [name, entry] of Object.entries(entries))
+      for (const hash of [entry?.sha256, entry?.compact?.sha256]) if (hash) byHash.set(hash, model + "/" + name);
+  return f => { const hash = f.file.slice("mirror:".length, "mirror:".length + 64); return byHash.get(hash) || hash; };
+}
 
 export const proof = {
   id: "ios-retry-device",
@@ -74,8 +87,9 @@ export const proof = {
     const forced = (r.fetches || []).filter(f => f.forced);
     const armed = (r.workers || []).findIndex(w => w.forced);
     const next = armed >= 0 ? (r.fetches || []).filter(f => f.worker > armed && !f.forced) : [];
-    const droppedFiles = [...new Set(forced.filter(weights).map(f => f.file))];
-    const retriedFiles = new Set(next.filter(f => weights(f) && f.status === 200).map(f => f.file));
+    const modelFile = modelFileOf(ctx.root);
+    const droppedFiles = [...new Set(forced.filter(weights).map(modelFile))];
+    const retriedFiles = new Set(next.filter(f => weights(f) && f.status === 200).map(modelFile));
     const fetchError = (r.events || []).find(e => e.event === "error" && e.action === "model_fetch" && e.after_tap);
     const loads = (r.events || []).filter(e => e.event === "model_load" && e.after_tap);
     const backends = [...new Set(loads.map(e => e.backend))];
@@ -107,7 +121,7 @@ export const proof = {
       check("exactly one retry, in a fresh worker", inference.length === 2,
         "2 inference workers", inference.length + " inference workers"),
       check("the retry downloaded the same weight files", droppedFiles.length > 0 && droppedFiles.every(f => retriedFiles.has(f)),
-        droppedFiles.length + " of " + droppedFiles.length + " dropped parts fetched again with 200", `${droppedFiles.filter(f => retriedFiles.has(f)).length} of ${droppedFiles.length}`),
+        droppedFiles.length + " of " + droppedFiles.length + " dropped model files fetched again with 200, in any form", `${droppedFiles.filter(f => retriedFiles.has(f)).length} of ${droppedFiles.length}`),
       check("the retry is reported as attempt 2 and loads", loads.some(e => e.action === "fallback" && e.attempt === 2 && e.fallback_reason) &&
         loads.some(e => e.action === "ready" && e.attempt === 2),
         "model_load fallback and ready at attempt 2", loads.map(e => e.action + "@" + e.attempt).join(" ") || "no load reports"),
