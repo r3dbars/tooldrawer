@@ -3,6 +3,7 @@
 Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). Nothing here has been submitted. Submitting, opening a pull request elsewhere or creating an account needs Justin.
 
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose, plus README badges
+- [Publish packet](publish-packet.md): status, ranked plan and the owner's steps for every channel
 - [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator
 
 ## Shared copy
