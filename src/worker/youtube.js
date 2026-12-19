@@ -366,9 +366,13 @@ export async function youtubeResponse(id, request = fetch, env = {}, onError) {
   } finally { clearTimeout(timer); }
 }
 
+const OPENAI_SANDBOX_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)?web-sandbox\.oaiusercontent\.com$/;
+const CLAUDE_SANDBOX_RE = /^https:\/\/[a-f0-9]{32}\.claudemcpcontent\.com$/;
+
 // Browser callers: the site itself and the hosted panels (the configured chat
-// sandboxes, opaque sandboxes and Grok Bot), as the panel collector allows.
-// Requests without an Origin (agents, scripts) are served without CORS.
+// sandboxes, Claude/ChatGPT custom connector sandboxes, opaque sandboxes and
+// Grok Bot), as the panel collector allows. Requests without an Origin
+// (agents, scripts) are served without CORS.
 function allowedOrigin(request, env) {
   const origin = request.headers.get("origin");
   if (origin === null) return { ok: true };
@@ -376,7 +380,7 @@ function allowedOrigin(request, env) {
   try { own = new URL(request.url).origin; } catch { own = ""; }
   if (origin === own) return { ok: true };
   const panels = typeof env?.PANEL_ORIGINS === "string" && env.PANEL_ORIGINS ? env.PANEL_ORIGINS.split(",") : [];
-  const ok = (origin.startsWith("https://") && panels.includes(origin)) ||
+  const ok = (origin.startsWith("https://") && (panels.includes(origin) || OPENAI_SANDBOX_RE.test(origin) || CLAUDE_SANDBOX_RE.test(origin))) ||
     origin === "null" || origin === "https://grok.com" || /^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin);
   return ok ? { ok, cors: origin } : { ok: false };
 }

@@ -134,6 +134,13 @@ test("metrics without a direction report a change without failing", () => {
 test("records that disagree on unit or direction are bad input", () => {
   assert.throws(() => groupScores([mk(BASE, { value: 1 }), mk(BASE, { value: 1, unit: "count" })]), /disagree/);
   assert.throws(() => compareScores([mk(BASE, { value: 1 })], [mk(HEAD, { value: 1, better: "higher" })]), /disagree/);
+  // An unmeasured/skipped baseline placeholder does not conflict with a newly measured metric.
+  const firstMeasured = compareScores(
+    [mk(BASE, { value: null, unit: "ratio", better: "none", verdict: "skip" })],
+    [mk(HEAD, { value: 0, unit: "count", better: "lower", verdict: "pass" })],
+  );
+  assert.equal(firstMeasured.rows[0].status, "new");
+  assert.equal(firstMeasured.rows[0].reason, "first measured value");
 });
 
 test("budgets: first match wins, patterns, tolerance and validation", () => {
