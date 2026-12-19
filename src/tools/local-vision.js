@@ -623,6 +623,16 @@ async function flatten(pic, color) {
     release(canvas);
   }
 }
+// The upscaler takes at most 1,024 px on the long side and 600,000 pixels.
+// A larger cutout would be shrunk before upscaling, so the result could come
+// out smaller than the cutout itself: offer the handoff only up to 1,024 px.
+// Within that, report the exact size it is resized to before the person taps.
+export function upscaleOffer(width, height) {
+  if (!(width > 0 && height > 0) || Math.max(width, height) > 1024) return null;
+  const scale = Math.min(1, Math.sqrt(600000 / (width * height)));
+  return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
+}
+
 export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
@@ -719,12 +729,10 @@ export async function cutout(ctx, file) {
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
   preview(0);
-  // The upscaler has a strict input budget. Show the actual conversion before
-  // the user commits and keep the full transparent PNG available separately.
   // It always receives the transparent cutout, never the preview background.
-  const scale = Math.min(1, 1024 / Math.max(width, height), Math.sqrt(600000 / (width * height)));
-  const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
-  const upscale = button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
+  const offer = upscaleOffer(width, height);
+  const { scale, w, h } = offer || {};
+  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
@@ -749,7 +757,7 @@ export async function cutout(ctx, file) {
       upscale.disabled = false;
     }
   });
-  tag(upscale, "vision.cutout_upscale");
+  if (upscale) tag(upscale, "vision.cutout_upscale");
   const backgroundLabel = el("span", "", "Preview background");
   backgroundLabel.setAttribute("aria-hidden", "true");
   const backgrounds = line(backgroundLabel, ...swatches);
@@ -766,7 +774,7 @@ export async function cutout(ctx, file) {
     line("Cutout", slide, reveal),
     backgrounds,
     saves,
-    upscale,
+    ...(upscale ? [upscale] : []),
     feedback,
   );
 }
