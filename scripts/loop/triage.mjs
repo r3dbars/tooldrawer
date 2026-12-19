@@ -20,7 +20,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
-import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf } from "./ledger.mjs";
+import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf, FIELD_WINDOW_VERSION } from "./ledger.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { CAPTURE_ROOT, capturePath } from "./audit-cohort.mjs";
 
@@ -577,8 +577,9 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   });
   // The window just judged, for npm run loop:ledger -- sync.
   // The field window sync verifies field findings against; an audit run is not one.
-  if (!audit) writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: 1, at: stamp, window: { from: new Date(windowFrom).toISOString(),
-    to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], sources: [...ran] }) + "\n");
+  // `still` lists findings reported as new or persistent: still there, so sync must not verify them.
+  if (!audit) writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: FIELD_WINDOW_VERSION, at: stamp, window: { from: new Date(windowFrom).toISOString(),
+    to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], still: [...stillSeen.keys()], sources: [...ran] }) + "\n");
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);

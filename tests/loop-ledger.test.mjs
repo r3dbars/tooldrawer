@@ -298,10 +298,17 @@ test("sync: a merged pull request moves to merged, then released when a live tag
   assert.equal(e.release_commit, RELEASED);
   assert.equal(waitingOn(e), "field window");
   // A window after the release in which the cohort is still regressed: not verified.
-  const after = { window: { from: "2026-12-19T00:00:00.000Z", to: "2026-12-26T00:00:00.000Z" }, regressed: ["voice-run-failed-phone"] };
+  const after = { v: 2, window: { from: "2026-12-19T00:00:00.000Z", to: "2026-12-26T00:00:00.000Z" }, regressed: ["voice-run-failed-phone"], still: [] };
   r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ window: after }) });
   assert.deepEqual(r.moves, []);
   assert.match(r.notes[0], /still regressed after/);
+  // Not regressed, but still reported as new or persistent (an issue firing at a steady rate): not verified.
+  for (const still of [["voice-run-failed-phone"], undefined]) {
+    r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ window: { ...after, regressed: [], still } }) });
+    assert.deepEqual(r.moves, []);
+    assert.match(r.notes[0], still ? /still reported after live-20261218-3333333, so it is not verified/
+      : /does not say what is still reported; run npm run loop:triage/, "a v1 window cannot verify");
+  }
   // Quiet, but the finding's source did not run in that window: absence proves nothing.
   r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ window: { ...after, regressed: [], sources: ["sentry"] } }) });
   assert.deepEqual(r.moves, []);

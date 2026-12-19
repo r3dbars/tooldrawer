@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runTriage, readLedger, markFinding, recordFindings, recordFixRun, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
+import { syncLedger, fieldWindowPath } from "../scripts/loop/ledger.mjs";
 
 const NOW = new Date("2026-12-18T00:00:00Z");
 const WINDOW = { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" };
@@ -525,7 +526,12 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });
 
-test("a fixed finding that is still reported as new or persistent is not verified, even after its release", () => {
+// Facts for loop:ledger sync with no network: the field window triage just saved, nothing else.
+const syncFacts = ledger => ({ fetchTags: () => true, pr: () => { throw Error("no PRs here"); }, release: () => null, resolve: () => null,
+  parent: () => null, isAncestor: () => false, onDev: () => false, scoreCommits: () => [], scores: async () => [],
+  fieldWindow: () => JSON.parse(readFileSync(fieldWindowPath(ledger), "utf8")) });
+
+test("a fixed finding that is still reported as new or persistent is not verified, even after its release", async () => {
   for (const direction of ["new", "persistent"]) {
     const ctx = setup();
     run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
@@ -547,6 +553,14 @@ test("a fixed finding that is still reported as new or persistent is not verifie
     assert.deepEqual(r.verified, [], direction);
     assert.equal(r.code, EXIT.clean, direction);
     assert.ok(r.next.some(n => /still reported .* after live-2026-12-01, so it is not verified/.test(n)), direction);
+
+    // The window saved for sync says so too, so loop:ledger sync does not verify it either.
+    const w = JSON.parse(readFileSync(join(ctx.dir, "home", "field-window.json"), "utf8"));
+    assert.equal(w.v, 2);
+    assert.ok(!w.regressed.includes("sentry-issue-101") && w.still.includes("sentry-issue-101"), direction);
+    const synced = await syncLedger({ ledger: ctx.ledger, now: NOW, facts: syncFacts(ctx.ledger) });
+    assert.deepEqual(synced.moves, [], direction);
+    assert.match(synced.notes.join("\n"), /sentry-issue-101: still reported after live-2026-12-01, so it is not verified/, direction);
 
     // Gone from the next window: now it verifies.
     r = run(ctx, edgeSteps(), { releaseOf: released });
