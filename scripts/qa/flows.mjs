@@ -202,7 +202,8 @@ function listReport(args, env) {
     });
   } catch (e) {
     // Playwright exits 1 when a spec cannot load, but still prints the JSON report that says why.
-    if (!e.stdout) throw e;
+    // Without that report, the original error is the best clue.
+    if (!String(e.stdout || "").trimStart().startsWith("{")) throw e;
     out = e.stdout;
   }
   return parseListReport(out);
