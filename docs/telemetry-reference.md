@@ -61,7 +61,7 @@ The label from initialize, `unlisted` included, is signed into the session handl
 
 `$mcp_initialize` adds `requested_protocol` (`2025-03-26`, `2025-06-18`, `2025-11-25`, `other` or `none`, before fallback), `cap_roots`, `cap_sampling`, `cap_experimental`, `cap_extensions` (presence only) and `client_info` (a client name string was sent). `$mcp_protocol_version` stays the negotiated value.
 
-`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. Workers freeze the clock during pure CPU work, so most calls read 0 ms in production. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
+`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. It counts only time spent waiting on I/O inside the handler, and MCP handlers wait on none, so it reads 0 ms. For CPU and wall time use the `cf-worker-timing` pull. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
 
 ### Sessions and call links
 
@@ -249,7 +249,7 @@ ORDER BY hour DESC, requests DESC
 * Split public discovery documents from `tools/list`, `tools/call` and `resources/read`. A host can cache a resource, fetch it speculatively or never render it. Batch items count separately. The protocol does not establish who initiated a call, the agent's reasoning, or whether a human was present.
 * For `tools/call`, compare `browse`, `search`, `open` and `direct`. Compare `no_matches`, negative JSON-RPC codes including `-32602`, and `panel_offered`. An HTTP 200 can contain an RPC error. Compare launch, text prefill and video link categories. No search string, link, prompt, tool arguments, conversation ID or result body is stored.
 * Client family comes from the reported client name on initialize or an OpenAI/Claude request header hint. Neither is authenticated. Subsequent calls can be unknown. Do not join them by proximity, network or presumed identity.
-* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `blob11` is the QA run id on audit rows that name one, else empty. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
+* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `blob11` is the QA run id on audit rows that name one, else empty. `double1` is Worker handler milliseconds across awaited I/O only, so it reads 0 for every MCP method (max 0 over the 24 hours to 2026-12-18; [Worker clock](#worker-clock)). `double2` is ready matches, `double3` HTTP status. On discovery rows all three are 0 placeholders. For server CPU and wall time use `cf-worker-timing`; for perceived delay use browser timings.
 * This dataset has no error name, error code, JSON-RPC code or argument shape for MCP calls. Use PostHog `$mcp_tool_call` for those.
 
 ### Server failures
@@ -268,6 +268,7 @@ A Worker failure on any route is recorded. An exception is rethrown unchanged. A
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
 | `blob11` | QA run id on audit rows that name one, else empty |
+| `double1` | YouTube only: milliseconds the lookup waited on its upstream before it failed (also `upstream_ms` on `td_server_error` and in the Sentry `extra`). 0 on other routes |
 | `double3` | HTTP status: 500 for a thrown error, the returned status otherwise, 503 for YouTube |
 
 ```sql
@@ -289,7 +290,7 @@ The Worker builds the same envelope as client events, with no Sentry SDK. It sen
 | `fingerprint` | `[route, err_name, status]`, such as `["discovery", "TypeError", "500"]` |
 | `message` | `td_server_error <route> <err_name> <status>` |
 | `tags` | `runtime: worker`, `route`, `err_name`, `err_code`, `status`, `kind` (`thrown` or `returned`) |
-| `extra` | `repeats`: occurrences folded in since the last send for that key |
+| `extra` | `repeats`: occurrences folded in since the last send for that key; `upstream_ms` on YouTube failures |
 | `release`, `environment` | `RELEASE_SHA` (or `local`); `production`, `audit` for audit probes, `development` without a release |
 
 Each isolate sends one event per route, name, code and status per minute and at most 20 per minute, like `td_server_error`. No URL, path, query, header, body, stack or error message is sent, scrubbed or not: a Worker error can echo request content, and the route, name, code and status are enough to group it.
@@ -304,7 +305,49 @@ A failed send to PostHog or Sentry is counted per destination and class: `3xx` (
 
 #### Worker clock
 
-Inside a Worker, `Date.now()` and `performance.now()` advance only when the isolate waits on I/O, as a timing side-channel defense. Pure CPU work reads as 0 ms. `$mcp_duration_ms` and `double1` are therefore honest wall time across awaited I/O, but most MCP handlers do no I/O, so they read about 0. The routes with real I/O (YouTube lookups, sample clips, assets) are not timed yet. They need no new clock: `Date.now()` read on each side of the `await` gives the upstream wait. Nothing reports that number today. Use browser timings for perceived delay.
+Inside a Worker, `Date.now()` and `performance.now()` advance only when the isolate waits on I/O, as a timing side-channel defense. Pure CPU work reads as 0 ms. So a Worker-side timer measures waiting, never computing. Every server timing, what it includes and what it does not:
+
+| Metric | Where | Measures | Does not include | Reads |
+| --- | --- | --- | --- | --- |
+| `$mcp_duration_ms` | PostHog `$mcp_*` | Handler time across awaited I/O, including ticket signing | CPU work, body parsing, session checks, network to the client | 0: MCP handlers wait on no I/O |
+| `double1` on MCP rows | Analytics Engine, `index1` an edition | The same handler time | The same | 0 for every method |
+| Upstream wait, `double1` on `upstream` rows | Analytics Engine, `index1 = 'server'`, `blob1 = 'upstream'` | Time awaiting an upstream: YouTube or the caption origin, the asset store for sample clips and Worker-fetched assets, PostHog and Sentry delivery, the collector's rate limiter | CPU work; the body of an asset reply that streams to the client after the headers (a byte-range sample reads the body, so that wait is in) | Real milliseconds ([Upstream waits](#upstream-waits)) |
+| `upstream_ms` | `td_server_error`, Sentry `extra`, `double1` on YouTube `server_error` rows | How long a failed YouTube lookup waited before it failed | The same | Real milliseconds |
+| CPU time p50/p95/p99 | `cf-worker-timing` (Cloudflare Workers analytics) | CPU per invocation, garbage collection included, measured by Cloudflare outside the isolate | Waiting on I/O | Real milliseconds, every route of the script together |
+| Wall time p50/p95/p99 | `cf-worker-timing` | Invocation start until no more JavaScript runs: I/O waits and `waitUntil` work after the reply, such as PostHog and Sentry delivery | Network to the client | Real; higher than request time because delivery runs after the reply |
+| Request duration p50/p95/p99 | `cf-worker-timing` | First request byte until the response finishes | `waitUntil` work | Real; the server part of what a client waits for |
+
+Cloudflare does not split CPU, wall or request time by path, so MCP shares them with every other route. Over 24 hours on 2026-12-18: CPU p50 0.52 ms, p95 2.6 ms, p99 5.6 ms; wall p50 0.89 ms, p95 86 ms, p99 215 ms; request p50 0.79 ms, p95 3.7 ms, p99 11 ms. The baseline week had CPU p95 3.3 ms and request p95 4.6 ms. For perceived delay end to end, use browser timings. `/api/status?check=mirror` reports its own mirror `ms` and is not recorded.
+
+#### Upstream waits
+
+The Worker times each awaited upstream with `Date.now()` on either side, which is real time under the Worker clock. Rows go to Analytics Engine with `index1 = 'server'` and `blob1 = 'upstream'`, only when `MCP_METRICS` is on. Smoke probes write nothing; audit probes carry `audit-<sha>` and the QA run id, as elsewhere.
+
+| Column | Value |
+| --- | --- |
+| `blob2` | Route category (as in [Server failures](#server-failures)), or `background` for work after the reply |
+| `blob3` | Upstream: `youtube`, `caption_origin`, `assets`, `posthog`, `sentry`, `ratelimit` (`UPSTREAMS` in [observability.js](../src/worker/observability.js)) |
+| `blob4` | Outcome class: `2xx`, `3xx`, `4xx`, `5xx`, `timeout`, `transport` |
+| `blob9`, `blob11` | Release and QA run id, as on other rows |
+| `blob10` | `request`: one row per request (YouTube lookups, sample clips, Worker-fetched assets). `minute`: per-isolate sums written at most once a minute (PostHog and Sentry delivery, the rate limiter) |
+| `double1` | `request`: the wait in ms. `minute`: the summed wait |
+| `double2` | Upstream calls (a YouTube lookup makes one to three) |
+| `double3` | `request`: the reply status. `minute`: 0 |
+| `double4` | The longest single call in ms |
+
+A YouTube lookup's `double1` covers its whole lookup, which is upstream waits plus a little parsing. `blob4` on a lookup follows the reply: a busy or blocked lookup is `5xx` with status 503, a video with no captions `4xx`. Summed rows come from deliveries in any request, including audit ones, and an evicted isolate loses up to a minute. Waits are capped at ten minutes.
+
+```sql
+SELECT blob2 AS route, blob3 AS upstream, sum(_sample_interval) AS requests,
+       quantileExactWeighted(0.5)(double1, _sample_interval) AS p50_ms,
+       quantileExactWeighted(0.95)(double1, _sample_interval) AS p95_ms
+FROM tooldrawer_mcp
+WHERE index1 = 'server' AND blob1 = 'upstream' AND blob10 = 'request' AND blob9 NOT LIKE 'audit-%'
+  AND timestamp >= now() - INTERVAL '7' DAY
+GROUP BY route, upstream ORDER BY requests DESC
+```
+
+For summed rows, the mean is `sum(_sample_interval * double1) / sum(_sample_interval * double2)`. `npm run telemetry:pull -- cf-worker-timing` pulls both shapes with the Cloudflare quantiles ([Pull telemetry without a copy step](telemetry.md#pull-telemetry-without-a-copy-step)).
 
 ## Event catalog
 
@@ -490,7 +533,7 @@ Why these are basic. Every value is a yes/no flag or one of at most seven bands,
 
 ### `td_server_error`
 
-Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
+Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `upstream_ms` (YouTube only: how long the lookup waited before it failed, see [Worker clock](#worker-clock)), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
 
 ### `td_collector_rejects`
 

@@ -5,7 +5,7 @@ import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { collect, flushPipelineCounts, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply } from "./observability.js";
+import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, observeUpstream, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeRoute } from "./youtube.js";
@@ -1891,6 +1891,7 @@ const worker = {
         if (kind !== "youtube") observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
       }
       if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
+      if (upstreamWaitsPending()) flushUpstreamTiming(reportingEnv(request, env));
     } catch {
       /* Reporting must never change the response. */
     }
@@ -1922,7 +1923,7 @@ async function route(request, env, ctx) {
     // Only these four short homepage samples are routed through the Worker.
     if ((method === "GET" || method === "HEAD") &&
         /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
-      return sample(request, env);
+      return timeUpstream(env, "sample", "assets", () => sample(request, env));
 
     if (pathname === "/live-api/panel") return livePanel(request, url, worker);
     if (pathname === "/api/local-events") return localEvents(request, env, ctx);
@@ -2040,8 +2041,20 @@ async function route(request, env, ctx) {
 
     if (pathname.startsWith("/api/youtube/")) {
       if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
-      return youtubeRoute(pathname.slice(13), request, env,
-        (err) => observeServerError(env, ctx, "youtube", err, 503));
+      // The lookup is upstream waits plus a little parsing, so its clock is the
+      // upstream time, from the first upstream call.
+      const upstream = env?.CAPTION_ORIGIN || env?.CAPTION_TOKEN ? "caption_origin" : "youtube";
+      let waits = 0, longest = 0, start;
+      const timed = async (...args) => {
+        const t = Date.now();
+        start ??= t;
+        waits++;
+        try { return await fetch(...args); } finally { longest = Math.max(longest, Date.now() - t); }
+      };
+      const reply = await youtubeRoute(pathname.slice(13), request, env,
+        (err) => observeServerError(env, ctx, "youtube", err, 503, "thrown", true, start === undefined ? 0 : Date.now() - start), timed);
+      if (waits) observeUpstream(env, "youtube", upstream, { ms: Date.now() - start, waits, max: longest, status: reply.status });
+      return reply;
     }
 
     if (method === "GET" || method === "HEAD") {
@@ -2103,7 +2116,7 @@ async function route(request, env, ctx) {
         case "/voice/32c7d09e86ad.bin": {
           // Already compressed. Let the browser decode before verifying SRI.
           const asset = new Request(new URL("/voice/32c7d09e86ad.br", request.url), { method });
-          const patch = await env?.ASSETS?.fetch(asset);
+          const patch = env?.ASSETS && await timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(asset));
           if (!patch?.ok) return new Response(null, CORS_404_INIT);
           return new Response(isHead ? null : patch.body, {
             encodeBody: "manual",
@@ -2124,7 +2137,7 @@ async function route(request, env, ctx) {
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), HTML_CACHE_300_INIT);
 
         case "/install": {
-          const page = await env.ASSETS.fetch(new Request(new URL("/install.html", request.url)));
+          const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
           if (!page.ok) return new Response(null, CORS_404_INIT);
           const html = isHead ? null : (await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"');
           return new Response(html, HTML_CACHE_300_INIT);
@@ -2193,7 +2206,7 @@ async function route(request, env, ctx) {
       if (pathname.startsWith("/.well-known/agent-skills/")) {
         if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
         if (env?.ASSETS) {
-          const assetRes = await env.ASSETS.fetch(request);
+          const assetRes = await timeUpstream(env, "discovery", "assets", () => env.ASSETS.fetch(request));
           const headers = new Headers(assetRes.headers);
           headers.set("Access-Control-Allow-Origin", "*");
           headers.set("X-Content-Type-Options", "nosniff");
