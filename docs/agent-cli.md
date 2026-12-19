@@ -85,7 +85,7 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 
 ### Other clients
 
-Claude Desktop, VS Code, Windsurf, Goose, LM Studio, Cline and Zed each take a config file entry or a one-click link. All of them are in [install links](listings/install-links.md#links-by-client), generated from `CLIENT_SETUP` in `src/connectors.js`.
+Claude Desktop, VS Code, Windsurf, Goose, LM Studio, Cline and Zed each take a config file entry or a one-click link. All of them are in [install links](listings/install-links.md#links-by-client), generated from `CLIENT_SETUP` in `src/client-setup.js`.
 
 ### Running from a local checkout
 
@@ -449,7 +449,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
 | `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 46 tools, `/mcp/claude` 18 and the package 10 | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
-| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/connectors.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
+| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. Not in `npm run check`. |
 
 None of the package tests run in `npm run check`. Run them yourself before handoff.

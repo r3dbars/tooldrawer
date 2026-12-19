@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE, clientSetup } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } from "../src/connectors.js";
+import { clientSetup } from "../src/client-setup.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 
@@ -179,14 +180,14 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   for (const tool of LOCAL_TOOLS) {
     assert.ok(commands.some((argv) => argv[0] === tool.cliName), `skill runs \`tooldrawer ${tool.cliName}\``);
   }
-  // Install commands come from src/connectors.js.
+  // Install commands come from src/client-setup.js.
   assert.ok(skill.includes("`" + LOCAL_MCP_COMMAND + "`"), "skill gives the local MCP command");
   for (const id of ["claude-code", "codex"]) {
-    assert.ok(skill.includes(clientSetup(id).local.command), `skill uses the ${id} command from src/connectors.js`);
+    assert.ok(skill.includes(clientSetup(id).local.command), `skill uses the ${id} command from src/client-setup.js`);
   }
   for (const [, command] of skill.matchAll(/`((?:claude|codex|gemini) mcp add [^`]+)`/g)) {
     const known = ["claude-code", "codex", "gemini"].flatMap((id) => [clientSetup(id).local.command, clientSetup(id).remote.command]);
-    assert.ok(known.includes(command), `skill command matches src/connectors.js: ${command}`);
+    assert.ok(known.includes(command), `skill command matches src/client-setup.js: ${command}`);
   }
   assert.doesNotMatch(skill, /tooldrawer@\d/, "skill follows the latest release");
 });

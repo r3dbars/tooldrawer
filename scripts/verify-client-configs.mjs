@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Adds ToolDrawer to every MCP client CLI installed on this machine, exactly as
-// src/connectors.js tells people to, then lists the tools each server offers.
+// src/client-setup.js tells people to, then lists the tools each server offers.
 //
 // Every client runs with a throwaway HOME and config directory, so your own
 // editor and agent settings are never read or changed. The scratch folder is
@@ -17,7 +17,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { HOSTED_MCP_URL, LOCAL_NAME, REMOTE_NAME, clientSetup } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_NAME, REMOTE_NAME } from "../src/connectors.js";
+import { clientSetup } from "../src/client-setup.js";
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 
 const { values: options } = parseArgs({ options: { json: { type: "boolean" }, keep: { type: "boolean" } } });

@@ -1,5 +1,5 @@
 // Every MCP client setup people can copy comes from CLIENT_SETUP in
-// src/connectors.js. This test checks the catalog itself, decodes every
+// src/client-setup.js. This test checks the catalog itself, decodes every
 // one-click link back to its config, and checks every install command, JSON
 // config and link in the READMEs, llms-install.md, docs and the /install page
 // against the catalog.
@@ -7,10 +7,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import {
-  CLIENT_SETUP, CLIENTS_CHECKED, HOSTED_MCP_URL, INSTALL_LINKS, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO,
-  REMOTE_NAME, clientSetup,
-} from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -154,7 +152,7 @@ test("README, package README, llms-install.md, docs and /install match the catal
 
     // Install commands.
     for (const [line] of text.matchAll(/(?:claude|codex|gemini|openclaw|cline) mcp add [^\n`<]+/g)) {
-      assert.ok(catalogCommands.has(line.trim()), `${file}: \`${line.trim()}\` is not a command in src/connectors.js`);
+      assert.ok(catalogCommands.has(line.trim()), `${file}: \`${line.trim()}\` is not a command in src/client-setup.js`);
     }
 
     // JSON config blocks: any block that names a ToolDrawer server must match a catalog entry.
@@ -167,13 +165,13 @@ test("README, package README, llms-install.md, docs and /install match the catal
       const [key] = Object.keys(json);
       assert.ok(["mcpServers", "servers", "context_servers"].includes(key), `${file}: JSON block top-level key ${key}`);
       for (const [name, entry] of Object.entries(json[key])) {
-        assert.ok(catalogEntries.get(name)?.includes(JSON.stringify(entry)), `${file}: ${name} entry ${JSON.stringify(entry)} is not in src/connectors.js`);
+        assert.ok(catalogEntries.get(name)?.includes(JSON.stringify(entry)), `${file}: ${name} entry ${JSON.stringify(entry)} is not in src/client-setup.js`);
       }
     }
 
     // One-click links.
     for (const [link] of text.matchAll(/(?:https:\/\/cursor\.com\/install-mcp|cursor:\/\/anysphere\.cursor-deeplink|https:\/\/vscode\.dev\/redirect|lmstudio:\/\/add_mcp|goose:\/\/extension)[^\s)`"'<]*/g)) {
-      assert.ok(catalogLinks.has(link), `${file}: link ${link.slice(0, 80)}… is not in src/connectors.js`);
+      assert.ok(catalogLinks.has(link), `${file}: link ${link.slice(0, 80)}… is not in src/client-setup.js`);
     }
 
     // Hosted URL and package name.
