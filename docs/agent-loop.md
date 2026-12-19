@@ -386,19 +386,20 @@ Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this c
 A full `--measure` takes about 3 minutes of heavy-job slot time per repeat on this machine, plus about 20 seconds for the cheap targets. Waiting for a free slot is often longer.
 
 The score store holds every record saved for a commit, including other gates' runs. A compare of two stored commits can fail on a gate only one side ran, such as `check-fast`. Compare the records the target commands wrote on both sides.
+
 ## Hill-climb loop
 
 `npm run loop:auto` is one unattended pass of the whole loop: pick the weakest scores, brief them, run a fixer on each, and leave a pull request against `dev` only where the gates say keep. The owner reviews and merges. It never merges, releases, deploys, publishes or pushes to `main`.
 
 1. **Start**: takes `locks/auto.lock` in the loop home, so two runs never overlap (exit 2 while a live run holds it; a dead holder's lock is replaced). Then it reaps: stale [heavy-job slots](#heavy-job-slots), `git worktree prune`, fix runs whose process is gone (recorded `interrupted`, slot freed, both worktrees removed), worktrees of `interrupted` runs and the empty `loop/fix-*` branches they leave, and folders under `worktrees/` that no run registered and nothing touched for 6 hours. A live run and a verdict's kept worktree are never touched.
 2. **Candidates**, merged and ranked:
-   - hill-climb targets from `scripts/loop/targets.mjs` and every threshold in `scripts/bench/tool-metrics.mjs`, each against its newest stored score (the score store and `dist/scores`, clean records first). A target and a bench gate on the same score are one candidate; the target keeps its command and takes the gate's threshold.
+   - the [hill-climb targets](#hill-climb-targets) and every threshold in `scripts/bench/tool-metrics.mjs`, each against its newest stored score (the score store and `dist/scores`, clean records first). A target and a bench gate on the same score are one candidate; the target keeps its command and takes the gate's threshold.
    - field findings in the ledger with status `brief_written` or `reverted`.
 
-   Failing first (field findings by severity, scores by how far they miss), then the least headroom over the threshold, then scores with no stored value or threshold.
-3. **Skips**: `wont_fix`; a fix run still going for the same id (a live pid in its `state.json`); a fix pull request still open (status `fix_pr_open`, or an open `needs-owner-approval` pull request from `loop/fix-<id>`; without GitHub, a kept run with a pull request number); a revert within `--cooldown-days` (7) with no new commits on the base in the candidate's scope since; a score already at its best value (a ratio at 1 when higher is better; a ratio or count at 0 when lower is); no runnable repro command, or one whose npm script is not in the base's `package.json`.
-4. **Briefs**: each score pick gets `dist/loop/briefs/target.<id>.md` in the triage brief's shape (target, current against threshold, headroom, repro, score command, scope hints, the paths it may not edit, guides, verification bar, privacy rules) and a ledger entry with `source: "score"`.
-5. **Fixers**: `npm run loop:fix` for the top `--max` (3) picks, `--parallel` (1, at most 3) at a time, each with its own `QA_PORT` from `--port` (else `QA_PORT`, else 9170) upward and its own slot. It passes the repro (`--repro`), the score command (`--score`, unless it is one of the default discovery scores) and the benchmark's own files (`--protect`: `tests/discovery-bench.mjs` and every query set in its `DISCOVERY_SETS` for discovery, `scripts/bench/` for bench scores). `--max-budget-usd`, `--max-turns`, `--timeout-min`, `--model`, `--agent-cmd`, `--base`, `--no-pr` and `--no-slot` pass through. `--max-minutes` (180) caps the whole run: at the cap it stops like SIGTERM.
+   Failing first (field findings by severity, scores by how far they miss), then targets by their headroom to the goal (the most room first, as `loop:targets` ranks them), then bench gates by the least margin over the threshold, then scores with no stored value.
+3. **Skips**: `wont_fix`; a fix run still going for the same id (a live pid in its `state.json`); a fix pull request still open (status `fix_pr_open`, or an open `needs-owner-approval` pull request from `loop/fix-<id>`; without GitHub, a kept run with a pull request number); a revert within `--cooldown-days` (7) with no new commits on the base in the candidate's scope since; a target already at its goal, or a bench score at its best value (a ratio at 1 when higher is better; a ratio or count at 0 when lower is); no runnable repro command (an npm script without shell operators: the target's `repro`, else its `score`), or one whose npm script is not in the base's `package.json`.
+4. **Briefs**: each score pick gets `dist/loop/briefs/target.<id>.md` in the triage brief's shape (target, current against threshold, goal and headroom, repro, score command, scope hints, the paths it may not edit, guides, verification bar, privacy rules) and a ledger entry with `source: "score"`.
+5. **Fixers**: `npm run loop:fix` for the top `--max` (3) picks, `--parallel` (1, at most 3) at a time, each with its own `QA_PORT` from `--port` (else `QA_PORT`, else 9170) upward and its own slot. It passes the repro (`--repro`), the score command (`--score`, unless it is one of the default discovery scores) and the benchmark's own files (`--protect`: `tests/discovery-bench.mjs` and every query set in its `DISCOVERY_SETS` for discovery, `scripts/bench/` for bench and `mcp-perf` scores, `scripts/loop/page-bytes.mjs` for page bytes). `--max-budget-usd`, `--max-turns`, `--timeout-min`, `--model`, `--agent-cmd`, `--base`, `--no-pr` and `--no-slot` pass through. `--max-minutes` (180) caps the whole run: at the cap it stops like SIGTERM.
 6. **Summary**: `fix-runs/auto-<run>/summary.json` in the loop home, written as it goes: options, what the start reaped, every candidate with its rank data and skip reason, the picks, and each result (KEEP with the pull request number, REVERT with its reason, BROKEN or INTERRUPTED with the step).
 
 | Exit | Meaning |
@@ -414,7 +415,7 @@ On SIGINT, SIGTERM, SIGHUP or a crash it sends SIGTERM to every fixer, which cle
 npm run loop:auto -- --dry-run                      # the ranked plan and the briefs it would write; starts nothing
 npm run loop:auto -- --dry-run --json
 npm run loop:auto                                   # up to 3 fixers, one at a time, PRs on keep
-npm run loop:auto -- --max 1 --only discovery-holdout-top1 --max-budget-usd 5 --no-pr
+npm run loop:auto -- --max 1 --only receipts-small-f1 --max-budget-usd 5 --no-pr
 npm run loop:auto -- --reap                         # only the start's cleanup
 ```
 

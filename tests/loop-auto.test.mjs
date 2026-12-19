@@ -11,6 +11,7 @@ import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
 import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
 import { locksDir, pidAlive, tryAcquire } from "../scripts/loop/slots.mjs";
 import { readLedger, recordFixRun } from "../scripts/loop/triage.mjs";
+import { TARGETS } from "../scripts/loop/targets.mjs";
 
 const AUTO = fileURLToPath(new URL("../scripts/loop/auto.mjs", import.meta.url));
 const FIX = fileURLToPath(new URL("../scripts/loop/fix.mjs", import.meta.url));
@@ -96,6 +97,55 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
     [T("holes", "false_holes.pet-flat", { tool: "cutout", check: "bench.cutout-hard", better: "lower" })]);
   assert.equal(zero.at_best, true);
   assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "fixed_pending_release" } }), "already fixed (fixed_pending_release)");
+});
+
+test("targets with a goal rank by the room left to it, after failing ones; a target at its goal is skipped", () => {
+  const G = (id, metric, value, goal, extra = {}) => [T(id, metric, { goal, ...extra }), rec("discovery", null, metric, value)];
+  const rows = [G("far", "a", 0.5, 0.9), G("near", "b", 0.85, 0.9), G("done", "c", 0.95, 0.9),
+    G("bytes", "d", 120000, 90000, { better: "lower" })];
+  const failing = rec("discovery", null, "e", 0.7, { op: ">=", value: 0.8 });
+  const latest = latestOf([...rows.map(r => r[1]), failing]);
+  const targets = [...rows.map(r => r[0]), T("gate", "e", { goal: 0.95 }), T("unmeasured", "f", { goal: 1 })];
+  const ranked = mergeCandidates([[], targetCandidates(latest, targets), []]);
+  assert.deepEqual(ranked.map(c => c.id), ["target.gate", "target.far", "target.bytes", "target.near", "target.done", "target.unmeasured"]);
+  const far = ranked.find(c => c.id === "target.far");
+  assert.equal(far.goal, 0.9);
+  assert.equal(far.headroom.toFixed(4), "0.4444");
+  assert.equal(ranked.find(c => c.id === "target.bytes").headroom.toFixed(2), "0.25");
+  const done = ranked.find(c => c.id === "target.done");
+  assert.equal(done.at_best, true);
+  assert.equal(skipReason(done, { openPrs: [], newCommits: () => false, now: NOW }), "already at its goal (0.9)");
+  // A repro that is not an npm script cannot be handed to loop:fix; an npm score command stands in.
+  const [node] = targetCandidates(latest, [T("node", "a", { goal: 1, repro: "node tests/discovery-bench.mjs --verbose" })]);
+  assert.equal(node.repro, null);
+  const [bench] = targetCandidates(latest, [T("bench", "a", { goal: 1, repro: "node x.mjs", score: "npm run bench:models -- --run --shipped ocr" })]);
+  assert.equal(bench.repro, "npm run bench:models -- --run --shipped ocr");
+  assert.match(renderTargetBrief(far), /\| goal \| 0\.9 \(44\.4% of the way still to go\) \|/);
+});
+
+test("loop:auto --dry-run ranks every hill-climb target in scripts/loop/targets.mjs from the score store", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loop-auto-dry-"));
+  const home = join(dir, "home"), store = join(home, "scores");
+  mkdirSync(store, { recursive: true });
+  // Two stored scores: one target far from its goal, one already at it.
+  const at = "2026-12-18T10:00:00.000Z";
+  writeFileSync(join(store, "b".repeat(40) + ".jsonl"), [
+    { ...rec("bench.missing-receipts", "missing-receipts", "cell_f1.small", 0.3), commit: "b".repeat(40), at },
+    { ...rec("bench.translate-subtitles", "translate-subtitles", "empty_cues", 0, null, { unit: "count", better: "lower" }), commit: "b".repeat(40), at },
+  ].map(r => JSON.stringify(r)).join("\n") + "\n");
+  const r = spawnSync(process.execPath, [AUTO, "--dry-run", "--json", "--max", "2"], { encoding: "utf8",
+    env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_LOOP_ROOT: dir } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  const targets = out.candidates.filter(c => c.source === "target");
+  assert.equal(targets.length, TARGETS.length);
+  assert.ok(TARGETS.length >= 17);
+  assert.equal(out.candidates[0].id, "target.receipts-small-f1", "the measured target with the most room ranks first");
+  assert.equal(out.candidates[0].goal, 0.9);
+  assert.equal(out.candidates.find(c => c.id === "target.translate-empty-cues").skip, "already at its goal (0)");
+  assert.equal(out.picks[0], "target.receipts-small-f1");
+  assert.ok(out.briefs["dist/loop/briefs/target.receipts-small-f1.md"].includes("cell_f1.small"));
+  assert.ok(!existsSync(join(dir, "dist")), "a dry run writes nothing");
 });
 
 test("field findings come from briefed or reverted ledger entries, with the brief's repro", () => {
@@ -292,7 +342,9 @@ test("loop:fix SIGTERM mid-agent: the agent dies, the slot and base worktree go,
   assert.equal(registered(ctx), 0);
 });
 
-const autoArgs = ctx => [AUTO, "--max", "1", "--only", "discovery-holdout-top1", "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
+// A real hill-climb target from scripts/loop/targets.mjs whose score command is an npm script.
+const KILL_TARGET = "receipts-small-f1";
+const autoArgs = ctx => [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
 
 test("loop:auto SIGTERM mid-agent: exit 3, no lock, no slot, no base worktree; the next start removes the rest", async () => {
   const ctx = setup();
@@ -305,7 +357,7 @@ test("loop:auto SIGTERM mid-agent: exit 3, no lock, no slot, no base worktree; t
   await waitFor(() => !pidAlive(pid), "the agent to die", 5000);
   assert.deepEqual(readdirSync(locksDir(ctx.home)).filter(n => !n.startsWith(".")), []);
   assert.equal(worktrees(ctx).length, 1);
-  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").verdict, "interrupted");
+  assert.equal(lastRun(ctx, "target." + KILL_TARGET).verdict, "interrupted");
   const auto = readdirSync(join(ctx.home, "fix-runs")).find(n => n.startsWith("auto-"));
   const s = JSON.parse(readFileSync(join(ctx.home, "fix-runs", auto, "summary.json"), "utf8"));
   assert.equal(s.status, "interrupted");
@@ -323,8 +375,8 @@ test("loop:auto SIGKILL: its fixer notices the parent is gone and cleans up; the
   child.kill("SIGKILL");
   await exited(child);
   await waitFor(() => !pidAlive(pid), "the orphaned agent to be stopped", 20000);
-  await waitFor(() => lastRun(ctx, "target.discovery-holdout-top1")?.verdict === "interrupted", "the ledger", 10000);
-  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").reason, "parent process gone");
+  await waitFor(() => lastRun(ctx, "target." + KILL_TARGET)?.verdict === "interrupted", "the ledger", 10000);
+  assert.equal(lastRun(ctx, "target." + KILL_TARGET).reason, "parent process gone");
   assert.deepEqual(slots(ctx), []);
   assert.ok(existsSync(join(locksDir(ctx.home), "auto.lock")), "SIGKILL leaves the lock; the next start must clear it");
   const r = spawnSync(process.execPath, [AUTO, "--reap"], { env: ctx.env, encoding: "utf8" });
@@ -348,14 +400,14 @@ test("SIGKILL of every process in the run: the next start records it, frees its 
   await waitFor(() => ![supervisor, worker, agent].some(pidAlive), "every process to die", 5000);
   assert.deepEqual(slots(ctx), ["slot-1"], "nothing ran a handler");
   assert.equal(worktrees(ctx).length, 2);
-  assert.equal(lastRun(ctx, "target.discovery-holdout-top1"), undefined);
+  assert.equal(lastRun(ctx, "target." + KILL_TARGET), undefined);
   const r = spawnSync(process.execPath, [AUTO, "--reap"], { env: ctx.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /owner pid \d+ is gone; recorded as interrupted/);
   assert.deepEqual(slots(ctx), []);
   assert.equal(worktrees(ctx).length, 0);
   assert.equal(registered(ctx), 0);
-  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").verdict, "interrupted");
+  assert.equal(lastRun(ctx, "target." + KILL_TARGET).verdict, "interrupted");
   assert.equal(git(ctx.repo, "branch", "--list", "loop/fix-*"), "");
 });
 

@@ -8,10 +8,11 @@
 //
 // 1. Start: take locks/auto.lock (one run at a time), then reap what earlier runs left behind:
 //    stale heavy-job slots, dead fix runs, interrupted and unregistered worktrees.
-// 2. Candidates from three sources, merged and ranked by headroom: hill-climb targets
-//    (scripts/loop/targets.mjs) and bench thresholds (scripts/bench/tool-metrics.mjs) against their
-//    newest stored scores, and briefed field findings in the ledger. Failing first, then the least
-//    headroom. Skips a candidate that is wont_fix, has a fix pull request open, or was reverted
+// 2. Candidates from three sources, merged and ranked: hill-climb targets (scripts/loop/targets.mjs)
+//    and bench thresholds (scripts/bench/tool-metrics.mjs) against their newest stored scores, and
+//    briefed field findings in the ledger. Failing first, then targets by distance to their goal
+//    (the most room first, as loop:targets ranks them), then bench gates by the least headroom.
+//    Skips a candidate that is wont_fix, at its goal, has a fix pull request open, or was reverted
 //    within the cooldown with no new commits in its scope since.
 // 3. Briefs for score targets go to dist/loop/briefs/<id>.md and a ledger entry (source "score").
 // 4. `npm run loop:fix` for the top picks, each in its own worktree, slot and QA_PORT. loop:fix
@@ -34,7 +35,7 @@ import { DEFAULT_SCORES, GRACE_MS, REPO, reproFromBrief } from "./fix.mjs";
 import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writeJson } from "./runs.mjs";
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor, ledgerPath, readLedger, recordScoreTarget } from "./triage.mjs";
-import { TARGETS } from "./targets.mjs";
+import { TARGETS, headroom } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
@@ -48,7 +49,8 @@ const DONE_STATUSES = ["fixed_pending_release", "merged", "released", "verified"
 // Paths a fix may not edit for each kind of score: the measuring stick itself.
 export function protectFor(check) {
   if (check === "discovery") return ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(s => `tests/${s}/`)];
-  if (check.startsWith("bench.")) return ["scripts/bench/"];
+  if (check.startsWith("bench.") || check === "mcp-perf") return ["scripts/bench/"];
+  if (check === "page-bytes") return ["scripts/loop/page-bytes.mjs"];
   return [];
 }
 
@@ -93,19 +95,28 @@ export const targetId = id => "target." + String(id).toLowerCase().replace(/[^a-
 
 // ---- Candidates ----
 
-function fromScore({ source, id, tool, kind, check, metric, better, score, repro, heavy, minutes, scope, notes, threshold: fallback }, latest) {
+// A command loop:fix can run as the repro: an npm script without shell operators (triage's COMMAND).
+const runnable = (...cmds) => cmds.find(c => COMMAND.test(c || "")) ?? null;
+
+function fromScore({ source, id, tool, kind, check, metric, better, goal, score, repro, heavy, minutes, scope, notes, threshold: fallback }, latest) {
   const record = latest.get(keyOf(check, tool, metric)) ?? null;
   const threshold = thresholdOf(record, fallback);
   const value = record?.value ?? null;
   const margin = marginOf(value, threshold);
   const dir = better ?? record?.better ?? "higher";
-  // A ratio already at 1 (higher is better), or a ratio or count already at 0 (lower is better), has nowhere to climb.
-  const atBest = value != null && ((record?.unit === "ratio" && dir === "higher" && value >= 1) ||
-    (["ratio", "count"].includes(record?.unit) && dir === "lower" && value <= 0));
+  // A hill-climb target's distance to its goal (scripts/loop/targets.mjs headroom), 0 at or past it.
+  const hasGoal = Number.isFinite(goal);
+  const room = hasGoal ? headroom({ better: dir, goal }, value) : null;
+  const failing = (margin != null && margin < 0) || record?.verdict === "fail";
+  // A target at its goal, a ratio already at 1 (higher is better), or a ratio or count already at 0
+  // (lower is better) has nowhere to climb, unless it fails a threshold.
+  const atBest = value != null && !failing && (hasGoal ? room === 0 : ((record?.unit === "ratio" && dir === "higher" && value >= 1) ||
+    (["ratio", "count"].includes(record?.unit) && dir === "lower" && value <= 0)));
   return {
     id: targetId(id), target: id, source, tool: tool ?? null, kind: kind ?? "quality", check, metric, better: dir,
-    value, threshold, at_best: atBest, margin, failing: margin != null && margin < 0, n: record?.n ?? null, commit: record?.commit ?? null, measured_at: record?.at ?? null,
-    score, repro: repro || (COMMAND.test(score || "") ? score : null), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
+    value, threshold, ...(hasGoal && { goal, headroom: room }), at_best: atBest, margin, failing, n: record?.n ?? null,
+    commit: record?.commit ?? null, measured_at: record?.at ?? null,
+    score, repro: runnable(repro, score), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
     protect: protectFor(check), notes: notes ?? null,
   };
 }
@@ -144,8 +155,10 @@ export function findingCandidates(ledger, { root = REPO } = {}) {
 }
 
 const SOURCE_ORDER = { finding: 0, target: 1, bench: 2 };
-const tier = c => c.failing ? 0 : c.margin != null ? 1 : 2;
-export const compareCandidates = (a, b) => tier(a) - tier(b) || (a.margin ?? 0) - (b.margin ?? 0)
+// Failing first (by margin), then measured targets with room to their goal (the most room first),
+// then the rest by the least margin to a threshold, then the unmeasured.
+const tier = c => c.failing ? 0 : c.headroom > 0 ? 1 : c.margin != null ? 2 : c.value != null ? 3 : 4;
+export const compareCandidates = (a, b) => tier(a) - tier(b) || (tier(a) === 1 ? b.headroom - a.headroom : (a.margin ?? 0) - (b.margin ?? 0))
   || SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || a.id.localeCompare(b.id);
 
 // Merge, keep the first of each (check, tool, metric) so a target beats the same bench gate (and
@@ -195,7 +208,7 @@ export function skipReason(c, { entry, openPrs, newCommits, running = [], baseSc
     if (days < cooldownDays && !newCommits(new Date(at).toISOString(), c.scope))
       return `reverted ${days.toFixed(1)} days ago; no new commits in ${c.scope.join(", ")} since (cooldown ${cooldownDays} days)`;
   }
-  if (c.at_best) return "already at its best possible value";
+  if (c.at_best) return c.goal != null ? `already at its goal (${num(c.goal)})` : "already at its best possible value";
   if (!c.repro) return "no runnable repro command";
   const script = scriptOf(c.repro);
   if (baseScripts && script && !baseScripts.has(script)) return `repro script ${script} is not in the base's package.json`;
@@ -225,6 +238,7 @@ export function renderTargetBrief(c) {
     `| metric | \`${c.metric}\` (${dir} is better) |`,
     `| current | ${num(c.value)}${c.n != null ? ` (n ${c.n})` : ""}${c.commit ? `, commit ${c.commit.slice(0, 10)}` : ""}${c.measured_at ? `, ${c.measured_at.slice(0, 10)}` : ""} |`,
     `| threshold | ${c.threshold ? `${c.threshold.op} ${num(c.threshold.value)}` : "none"} |`,
+    ...(c.goal != null ? [`| goal | ${num(c.goal)} (${c.headroom == null ? "unmeasured" : (c.headroom * 100).toFixed(1) + "% of the way still to go"}) |`] : []),
     `| headroom | ${pct(c.margin)}${c.failing ? " (failing)" : ""} |`,
     "",
     ...(c.notes ? [c.notes, ""] : []),
@@ -349,7 +363,8 @@ export function reapAutoRuns({ home = loopHome(), now = new Date() } = {}) {
 
 const stampOf = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").toLowerCase();
 const brief = c => ({ id: c.id, source: c.source, tool: c.tool, check: c.check, metric: c.metric, value: c.value,
-  threshold: c.threshold, margin: c.margin == null ? null : +c.margin.toFixed(4), failing: c.failing, skip: c.skip ?? null });
+  threshold: c.threshold, ...(c.goal != null && { goal: c.goal, headroom: c.headroom == null ? null : +c.headroom.toFixed(4) }),
+  margin: c.margin == null ? null : +c.margin.toFixed(4), failing: c.failing, skip: c.skip ?? null });
 
 // One fixer as a child process. Resolves its result from the run registry (or its JSON output).
 function startFix(c, args, { home, runId, env, log, onSpawn }) {
@@ -495,10 +510,12 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
 }
 
 export function formatPlan({ candidates, picks }) {
-  const lines = [`Candidates (${candidates.length}, ranked; failing first, then least headroom):`];
+  const lines = [`Candidates (${candidates.length}, ranked; failing first, then the most room to a target's goal, then the least headroom):`];
   const show = candidates.slice(0, 25);
   for (const [i, c] of show.entries()) {
-    const val = c.source === "finding" ? `field finding, severity ${c.severity}` : `${num(c.value)} vs ${c.threshold ? c.threshold.op + " " + num(c.threshold.value) : "no threshold"}, headroom ${pct(c.margin)}`;
+    const val = c.source === "finding" ? `field finding, severity ${c.severity}`
+      : c.goal != null ? `${num(c.value)}, goal ${num(c.goal)}, ${c.headroom == null ? "unmeasured" : (c.headroom * 100).toFixed(1) + "% to go"}${c.failing ? ", failing" : ""}`
+      : `${num(c.value)} vs ${c.threshold ? c.threshold.op + " " + num(c.threshold.value) : "no threshold"}, headroom ${pct(c.margin)}`;
     lines.push(`${String(i + 1).padStart(3)}. ${picks.includes(c) ? "PICK" : c.skip ? "skip" : "    "} ${c.id} [${c.source}] ${val}${c.skip ? " - " + c.skip : ""}`);
   }
   if (candidates.length > show.length) lines.push(`     … ${candidates.length - show.length} more`);
