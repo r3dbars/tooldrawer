@@ -21,6 +21,13 @@
 //   minutes  rough wall time of `score` on a quiet machine
 //   scope    files a fixer should read first. Changing anything else needs a reason
 //   notes    where the headroom likely is, never the fix itself
+//   guard    required for quality targets: the held-out check(s) a fix must not make worse, one
+//            { check, metric, tool?, score, tolerance?, paths } or a list. The target's own cases
+//            are the tuning set a fixer may see; a guard is built from other seeds or sentence
+//            templates (scripts/bench/guards.mjs) or is a sealed query set, scored by the same code.
+//            score runs only after the fixer stops; paths are never shown to it and never editable
+//            (guardPaths, protectedPaths). A guard holds when its value is no worse than the base's
+//            by more than tolerance (default 0, the bench and discovery values repeat exactly).
 //
 // Records hold fixed labels and numbers only, as everywhere in the loop.
 import { spawnSync } from "node:child_process";
@@ -32,12 +39,13 @@ import { parseArgs } from "node:util";
 import { BETTER, LABEL, gitState } from "./contracts.mjs";
 import { budgetFor, budgetTolerance, BUDGETS } from "./budgets.mjs";
 import { loadScores, loopHome } from "./history.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const KINDS = ["speed", "size", "quality", "reliability"];
 
 // Shared score commands. A command named by several targets runs once per measure.
-const DISCOVERY = "node tests/discovery-bench.mjs && node tests/discovery-bench.mjs --holdout";
+const discovery = set => "node tests/discovery-bench.mjs --set " + set;
 const PAGE_BYTES = "npm run build:ui && node scripts/loop/page-bytes.mjs --pages home,voice,transcribe,cutout";
 // mcp-perf writes its own score records (scripts/loop/gate-scores.mjs).
 const MCP_SERVER = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only server,init --iterations 50 --cold-reps 5 " +
@@ -45,12 +53,27 @@ const MCP_SERVER = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only s
 const MCP_APP = "npm run build:ui && node scripts/bench/mcp-perf.mjs --only app --runs 3 --rates 1 --out dist/mcp-perf/targets-app.json";
 const bench = task => `npm run bench:models -- --run --shipped ${task}`;
 
+// Guards. A bench guard scores the task's guard set (bench:models --guard) under check
+// guard.bench.<task>, with the metric of the same name as the target's. Discovery guards are the
+// sealed query sets (docs/search-measurement.md): scored, never tuned on, never in the word model.
+export const GUARD_FILES = ["scripts/bench/guards.mjs"];
+export const SEALED_SETS = ["holdout-v3", "adversarial-v2"];
+const benchGuard = (task, metric, tolerance = 0) => ({ check: "guard.bench." + task, metric, tolerance,
+  score: `npm run bench:models -- --run --guard ${task}`, paths: GUARD_FILES });
+const SEALED_SCORE = SEALED_SETS.map(discovery).join(" && ");
+const sealedGuards = tool => [
+  ...SEALED_SETS.map(set => ({ check: "discovery", tool, metric: set.replace("-", "_") + "_top1_rate", score: SEALED_SCORE,
+    paths: SEALED_SETS.map(s => `tests/${s}/`) })),
+  ...SEALED_SETS.map(set => ({ check: "discovery", tool: null, metric: set.replace("-", "_") + "_top1_rate", score: SEALED_SCORE,
+    paths: SEALED_SETS.map(s => `tests/${s}/`) })),
+];
+
 export const TARGETS = [
   // ---------------------------------------------------------------- quality
   {
     id: "blur-faces-recall", tool: "blur-faces", kind: "quality",
     check: "bench.blur-faces", metric: "face_recall", better: "higher", goal: 1,
-    score: bench("blur-faces"), heavy: true, minutes: 2,
+    score: bench("blur-faces"), guard: benchGuard("blur-faces", "face_recall"), heavy: true, minutes: 2,
     scope: ["src/tools/face-tiles.js", "src/tools/workflow-images.js", "scripts/bench/tool-fixtures.mjs"],
     notes: "Share of the 11 seeded faces (one, a group of four, six small tilted ones) covered by a mask. " +
       "The bench runs the app's own detectTiled, so tiling, merging, thresholds and padding in face-tiles.js move this score. " +
@@ -60,7 +83,7 @@ export const TARGETS = [
   {
     id: "receipts-small-f1", tool: "missing-receipts", kind: "quality",
     check: "bench.missing-receipts", metric: "cell_f1.small", better: "higher", goal: 0.9,
-    score: bench("missing-receipts"), heavy: true, minutes: 2,
+    score: bench("missing-receipts"), guard: benchGuard("missing-receipts", "cell_f1.small"), heavy: true, minutes: 2,
     scope: ["src/tools/formats.js", "src/tools/workflow-tables.js"],
     notes: "Merchant, date and total read from four small, grainy receipts. The bench scores the app's receipt() parser on the " +
       "shipped OCR text, so the parser's tolerance for OCR slips (digits read as letters, split totals, date formats) is " +
@@ -69,7 +92,7 @@ export const TARGETS = [
   {
     id: "spreadsheet-dense-f1", tool: "spreadsheet", kind: "quality",
     check: "bench.spreadsheet", metric: "cell_f1.dense", better: "higher", goal: 0.95,
-    score: bench("spreadsheet"), heavy: true, minutes: 2,
+    score: bench("spreadsheet"), guard: benchGuard("spreadsheet", "cell_f1.dense"), heavy: true, minutes: 2,
     scope: ["src/tools/formats.js", "src/tools/workflow-tables.js"],
     notes: "Cell F1 on a dense 12-row table at 15 px with stripes and grain. The bench scores the app's tableRows() on the " +
       "OCR word boxes, so column splitting and row grouping from box positions is where the headroom is (exact rows are " +
@@ -78,7 +101,7 @@ export const TARGETS = [
   {
     id: "caption-word-timing", tool: "caption", kind: "quality",
     check: "bench.caption", metric: "word_mean_ms.clean", better: "lower", goal: 100,
-    score: bench("caption"), heavy: true, minutes: 4,
+    score: bench("caption"), guard: benchGuard("caption", "word_mean_ms.clean"), heavy: true, minutes: 4,
     scope: ["src/tools/inference.js"],
     notes: "Mean word start/end error against synthesized words with known times (also covers Clip, Bleep and Edit Audio). " +
       "The bench runs the app's alignTokenTimes and trimPauses on Whisper's word spans, which run edge to edge and absorb " +
@@ -87,7 +110,7 @@ export const TARGETS = [
   {
     id: "transcribe-hard-wer", tool: "transcribe", kind: "quality",
     check: "bench.transcribe-hard", metric: "wer_hard", better: "lower", goal: 0.35,
-    score: bench("transcribe-hard"), heavy: true, minutes: 3,
+    score: bench("transcribe-hard"), guard: benchGuard("transcribe-hard", "wer_hard"), heavy: true, minutes: 3,
     scope: ["src/tools/transcribe-chunks.js", "src/tools/moonshine-js/transcriber.js", "scripts/bench/models.mjs"],
     notes: "Pooled WER on 27-55 s clips with two voices, babble and 0 dB noise. Most of the error is repetition loops that run " +
       "to the token cap. The bench runs the app's speechCuts; anything else the app does to a chunk's text only counts once " +
@@ -96,7 +119,7 @@ export const TARGETS = [
   {
     id: "translate-hard-chrf", tool: "translate-subtitles", kind: "quality",
     check: "bench.translate-subtitles", metric: "chrf.hard", better: "higher", goal: 85,
-    score: bench("translate-subtitles"), heavy: true, minutes: 4,
+    score: bench("translate-subtitles"), guard: benchGuard("translate-subtitles", "chrf.hard"), heavy: true, minutes: 4,
     scope: ["src/tools/workflow-text.js", "scripts/bench/models.mjs", "scripts/bench/references/translate-es-en.json"],
     notes: "chrF on 12 hard cues: numbers, idioms and two-line cues. The bench sends each cue to the model as is; how the app " +
       "splits, joins or protects parts of a cue only counts once the bench runs that shared function. Never edit the " +
@@ -105,7 +128,7 @@ export const TARGETS = [
   {
     id: "contacts-messy-f1", tool: "clean-contacts", kind: "quality",
     check: "bench.clean-contacts", metric: "pair_f1.messy", better: "higher", goal: 0.9,
-    score: bench("clean-contacts"), heavy: true, minutes: 1,
+    score: bench("clean-contacts"), guard: benchGuard("clean-contacts", "pair_f1.messy"), heavy: true, minutes: 1,
     scope: ["src/tools/contact-match.js"],
     notes: "Pair F1 of duplicate suggestions on a messy contact list: 5 of 8 suggestions right, 5 of 10 real duplicates found. " +
       "Swapped letters and reversed names are missed, one-letter look-alikes are suggested. No model: the score is the app's " +
@@ -114,7 +137,7 @@ export const TARGETS = [
   {
     id: "speaker-similar-voices", tool: "speaker-turns", kind: "quality",
     check: "bench.speaker-turns", metric: "speaker_accuracy.similar-voices-10db", better: "higher", goal: 0.9,
-    score: bench("speaker-turns"), heavy: true, minutes: 2,
+    score: bench("speaker-turns"), guard: benchGuard("speaker-turns", "speaker_accuracy.similar-voices-10db"), heavy: true, minutes: 2,
     scope: ["src/tools/speaker-labels.js", "src/tools/workflow-audio.js"],
     notes: "Share of speech time given the right A/B label for two similar voices at 10 dB. The bench scores the panel's own " +
       "labels from speaker-labels.js, so how per-window speaker ids become A and B, and how short turns are smoothed, is " +
@@ -123,7 +146,7 @@ export const TARGETS = [
   {
     id: "screenshot-related-top1", tool: "find-screenshot", kind: "quality",
     check: "bench.find-screenshot", metric: "top1_related.crowded-dark", better: "higher", goal: 0.9,
-    score: bench("find-screenshot"), heavy: true, minutes: 2,
+    score: bench("find-screenshot"), guard: benchGuard("find-screenshot", "top1_related.crowded-dark"), heavy: true, minutes: 2,
     scope: ["src/tools/passage-search.js"],
     notes: "Share of ten related-wording searches (not the exact words) that rank the right screenshot first on crowded, dark " +
       "screenshots; 4 of 10 today (also covers Find the Source). The bench ranks with the app's rankPassages, so how passages " +
@@ -131,21 +154,25 @@ export const TARGETS = [
   },
   {
     id: "youtube-discovery", tool: "youtube", kind: "quality",
-    check: "discovery", metric: "top1_rate", better: "higher", goal: 0.9,
-    score: DISCOVERY, repro: "node tests/discovery-bench.mjs --verbose", heavy: false, minutes: 0.2,
-    scope: ["src/worker/catalog.js", "src/worker/discovery.js", "src/tools/registry.js"],
-    notes: "Share of ten YouTube requests where search puts YouTube first; the misses rank another transcript tool first. " +
-      "Fix the catalog wording or ranking, never the queries in tests/queries. The holdout set guards against tuning to " +
-      "these ten, so the combined holdout_top1_rate must not drop.",
+    check: "discovery", metric: "adversarial_top1_rate", better: "higher", goal: 1,
+    score: discovery("adversarial"), repro: "node tests/discovery-bench.mjs --set adversarial --verbose", guard: sealedGuards("youtube"),
+    heavy: false, minutes: 0.2,
+    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-boundary.js"],
+    notes: "Agent-style YouTube requests (a training set) where search puts YouTube first: 9 of 10; the miss is a misspelled " +
+      "request that ranks Transcribe first. Fix how the ranker reads the job in general words, never the queries. The guards are the " +
+      "sealed sets (YouTube's own and the combined holdout-v3 and adversarial-v2 rates): a rule aimed at one phrasing " +
+      "shows up there as no gain or a loss.",
   },
   {
-    id: "cutout-discovery-holdout", tool: "cutout", kind: "quality",
-    check: "discovery", metric: "holdout_top1_rate", better: "higher", goal: 0.9,
-    score: DISCOVERY, repro: "node tests/discovery-bench.mjs --holdout --verbose", heavy: false, minutes: 0.2,
-    scope: ["src/worker/catalog.js", "src/worker/discovery.js", "src/tools/registry.js"],
-    notes: "Held-out requests for Cutout: 3 of 10 miss even the first three. These queries are a generalization check: " +
-      "improve how the catalog describes the job in general words, never copy holdout phrasing into the catalog. The " +
-      "combined top1_rate and holdout_top1_rate must not drop.",
+    id: "grab-discovery", tool: "grab", kind: "quality",
+    check: "discovery", metric: "dev3_top1_rate", better: "higher", goal: 1,
+    score: discovery("dev-3"), repro: "node tests/discovery-bench.mjs --set dev-3 --verbose", guard: sealedGuards("grab"),
+    heavy: false, minutes: 0.2,
+    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-model.generated.js"],
+    notes: "Grab Anything requests in the dev-3 training set: 6 of 9 put Grab first. Two one-object requests go to Background " +
+      "Remover and one to an unsupported photo-edit rule. Tell the jobs apart in general words (one thing out of a busy " +
+      "photo versus the whole subject), and keep the word model current (scripts/build-search-model.mjs). The guards are the " +
+      "sealed sets.",
   },
   // ---------------------------------------------------------------- size
   {
@@ -205,7 +232,27 @@ export const TARGETS = [
 
 // ---------------------------------------------------------------- validation
 
-const KEYS = ["id", "tool", "kind", "check", "metric", "better", "goal", "score", "repro", "heavy", "minutes", "scope", "notes"];
+const KEYS = ["id", "tool", "kind", "check", "metric", "better", "goal", "score", "repro", "guard", "heavy", "minutes", "scope", "notes"];
+const GUARD_KEYS = ["check", "tool", "metric", "score", "tolerance", "paths"];
+
+// A target's guards as a list, each with its tool (the target's unless set) and direction.
+export function guardsOf(t) {
+  if (t?.guard == null) return [];
+  return [t.guard].flat().map(g => ({ ...g, tool: g.tool === undefined ? t.tool : g.tool, better: t.better, tolerance: g.tolerance ?? 0 }));
+}
+
+function validateGuard(t, g, bad) {
+  if (!g || typeof g !== "object") bad("guard must be an object");
+  const extra = Object.keys(g).filter(k => !GUARD_KEYS.includes(k));
+  if (extra.length) bad("unknown guard keys " + extra.join(", "));
+  if (!LABEL.test(g.check ?? "") || !LABEL.test(g.metric ?? "")) bad("guard check and metric must be labels");
+  if (g.tool != null && !LABEL.test(g.tool)) bad("guard tool must be a label or null");
+  if (g.check === t.check && g.metric === t.metric) bad("a guard cannot be the target's own score");
+  if (typeof g.score !== "string" || !g.score.trim()) bad("guard score must be a command");
+  if (g.score === t.score) bad("the guard must be scored by its own command, run after the fixer stops");
+  if (g.tolerance != null && !(Number.isFinite(g.tolerance) && g.tolerance >= 0)) bad("guard tolerance must be a number >= 0");
+  if (!Array.isArray(g.paths) || !g.paths.length || g.paths.some(p => typeof p !== "string" || !p)) bad("guard paths must list files");
+}
 
 export function validateTarget(t) {
   const bad = why => { throw Error(`Invalid target ${t?.id ?? "?"}: ${why}`); };
@@ -224,6 +271,12 @@ export function validateTarget(t) {
   if (!(Number.isFinite(t.minutes) && t.minutes > 0)) bad("minutes must be positive");
   if (!Array.isArray(t.scope) || !t.scope.length || t.scope.some(p => typeof p !== "string" || !p)) bad("scope must list files");
   if (typeof t.notes !== "string" || t.notes.length < 40) bad("notes must say where the headroom is");
+  if (t.kind === "quality" && t.guard == null) bad("a quality target needs a guard the fixer never sees");
+  if (t.guard != null) {
+    const list = [t.guard].flat();
+    if (!list.length) bad("guard must not be empty");
+    for (const g of list) validateGuard(t, g, bad);
+  }
   return t;
 }
 
@@ -242,6 +295,40 @@ export function commandRefs(command) {
   const scripts = [...command.matchAll(/\bnpm run ([a-z0-9:_-]+)/g)].map(m => m[1]);
   const files = [...command.matchAll(/\bnode ((?:scripts|tests)\/[^\s&|;]+\.mjs)/g)].map(m => m[1]);
   return { scripts, files };
+}
+
+// ---------------------------------------------------------------- guard and protected paths
+
+// The measuring stick of each kind of check: the files that build, run or score its cases. A fix
+// that edits them could move its own score, so the gate refuses it.
+export const BENCH_MEASURE_PATHS = ["scripts/bench/run.mjs", "scripts/bench/browser.mjs", "scripts/bench/fixtures.mjs",
+  "scripts/bench/tool-fixtures.mjs", "scripts/bench/references.mjs", "scripts/bench/references/", "scripts/bench/quality.mjs",
+  "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs", "scripts/bench/tool-metrics.mjs"];
+export const DISCOVERY_MEASURE_PATHS = ["tests/discovery-bench.mjs", "scripts/loop/collect.mjs"];
+
+// Files that hold a target's guard sets or their generator. A fixer never reads them (deny Read as
+// well as Edit) and its prompt and dist/loop/base/ never include their cases or outputs.
+export function guardPaths(target) {
+  return [...new Set(guardsOf(target).flatMap(g => g.paths))];
+}
+
+// Every path a fix for this target may not edit: its guards, the measuring stick of its own check
+// and of each guard's check, and this catalog. For loop:fix's gate paths and loop:auto's --protect.
+// discoverySets: the query set folders (tests/<set>/), from tests/discovery-bench.mjs DISCOVERY_SETS.
+export function protectedPaths(target, { discoverySets = Object.keys(DISCOVERY_SETS) } = {}) {
+  const checks = [target.check, ...guardsOf(target).map(g => g.check)];
+  const measure = checks.flatMap(c => /^(guard\.)?bench\./.test(c) ? BENCH_MEASURE_PATHS
+    : c === "discovery" ? [...DISCOVERY_MEASURE_PATHS, ...discoverySets.map(s => `tests/${s}/`)] : []);
+  return [...new Set([...guardPaths(target), ...measure, "scripts/loop/targets.mjs"])];
+}
+
+// Guard score commands of the chosen targets, each once. Run them only after a fixer stops.
+export const guardCommands = (targets = TARGETS) => [...new Set(targets.flatMap(t => guardsOf(t).map(g => g.score)))];
+
+// Is this score record a guard value? A fixer's dist/loop/base/ must not hold any.
+export function isGuardRecord(r, targets = TARGETS) {
+  if (String(r?.check ?? "").startsWith("guard.")) return true;
+  return targets.some(t => guardsOf(t).some(g => g.check === r?.check && g.metric === r?.metric));
 }
 
 // ---------------------------------------------------------------- ranking
@@ -323,7 +410,40 @@ export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
     headroom_before: headroom(target, b.value), headroom_after: headroom(target, h.value) };
 }
 
+// Did a fix hold its target's guards? Each guard compares the median of its records on each side:
+// held when the head is no worse than the base by more than the guard's tolerance, regressed when
+// it is, unmeasured when either side has no record (which fails the gate: a guard that did not run
+// proves nothing). { held, rows: [{ check, tool, metric, base, head, delta, tolerance, verdict }] }.
+export function guardVerdicts(target, base, head) {
+  const rows = guardsOf(target).map(g => {
+    const side = scores => median(targetScores(g, scores).map(r => r.value));
+    const b = side(base), h = side(head);
+    const row = { check: g.check, tool: g.tool, metric: g.metric, base: b, head: h, tolerance: g.tolerance };
+    if (b == null || h == null) return { ...row, delta: null, verdict: "unmeasured" };
+    const delta = h - b, loss = g.better === "higher" ? -delta : delta;
+    return { ...row, delta, verdict: loss > g.tolerance + 1e-9 ? "regressed" : "held" };
+  });
+  return { held: rows.every(r => r.verdict === "held"), rows };
+}
+
 const fmt = v => v == null ? "-" : Math.abs(v) >= 1000 ? String(Math.round(v)) : String(+v.toFixed(3));
+
+// One row per guard of the chosen targets: its median value at a commit, repeats and spread.
+export function guardRows(scores, { targets = TARGETS } = {}) {
+  return targets.flatMap(t => guardsOf(t).map(g => {
+    const values = targetScores(g, scores).map(r => r.value).filter(Number.isFinite);
+    return { id: t.id, check: g.check, tool: g.tool, metric: g.metric, value: median(values), n: values.length,
+      spread: values.length > 1 ? Math.max(...values) - Math.min(...values) : null, tolerance: g.tolerance };
+  }));
+}
+
+export function formatGuards(rows) {
+  const head = ["target", "guard check", "tool", "metric", "value", "n", "spread", "tolerance"];
+  const body = rows.map(r => [r.id, r.check, r.tool ?? "-", r.metric, fmt(r.value), String(r.n), r.spread == null ? "-" : fmt(r.spread),
+    fmt(r.tolerance)]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map(row => row[i].length)));
+  return [head, ...body].map(row => row.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd()).join("\n");
+}
 
 export function formatRanking(rows) {
   const head = ["#", "target", "tool", "kind", "value", "goal", "gate", "headroom", "status", "n", "spread"];
@@ -375,15 +495,18 @@ function run(command, { env, cwd = ROOT }) {
 // Run each distinct score command of the chosen targets `repeat` times: cheap ones first, then the
 // heavy ones one after another inside a single heavy-job slot, held for the batch so a busy machine
 // is waited on once. Returns { runs: [{command, status, seconds, heavy}], errors }.
-export async function measureTargets(targets = TARGETS, { repeat = 1, owner = "loop-targets", env = process.env,
+// guards: also run each target's guard commands, after its own (never where a fixer reads them).
+export async function measureTargets(targets = TARGETS, { repeat = 1, guards = false, owner = "loop-targets", env = process.env,
   runner = run, slot = withHeavySlot, log = console.error } = {}) {
   const commands = new Map();
-  for (const t of targets) {
-    const c = commands.get(t.score) ?? { command: t.score, heavy: false, ids: [] };
-    c.heavy ||= t.heavy;
-    c.ids.push(t.id);
-    commands.set(t.score, c);
-  }
+  const add = (command, heavy, id) => {
+    const c = commands.get(command) ?? { command, heavy: false, ids: [] };
+    c.heavy ||= heavy;
+    c.ids.push(id);
+    commands.set(command, c);
+  };
+  for (const t of targets) add(t.score, t.heavy, t.id);
+  if (guards) for (const t of targets) for (const g of guardsOf(t)) add(g.score, t.heavy, t.id + ":guard");
   const all = [...commands.values()];
   const runs = [], errors = {};
   const batch = (list, i) => {
@@ -402,19 +525,21 @@ export async function measureTargets(targets = TARGETS, { repeat = 1, owner = "l
 
 // Remove what bench runs leave behind for this port, so a shared disk does not fill up.
 export function cleanBenchOutput(port, root = ROOT) {
-  const dir = join(root, "dist", "bench-" + port);
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  for (const name of ["bench-" + port, "guard-" + port]) {
+    const dir = join(root, "dist", name);
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------- CLI
 
-const USAGE = `npm run loop:targets -- [--measure] [--only id,...] [--cheap] [--repeat N] [--commit sha] [--base sha] [--json] [--no-save]`;
+const USAGE = `npm run loop:targets -- [--measure] [--guards] [--only id,...] [--cheap] [--repeat N] [--commit sha] [--base sha] [--json] [--no-save]`;
 
 export async function main(argv = process.argv.slice(2), { out = console.log, err = console.error, env = process.env } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
-      measure: { type: "boolean" }, only: { type: "string" }, cheap: { type: "boolean" }, repeat: { type: "string" },
+      measure: { type: "boolean" }, guards: { type: "boolean" }, only: { type: "string" }, cheap: { type: "boolean" }, repeat: { type: "string" },
       commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" }, help: { type: "boolean" },
     } }));
   } catch (e) { err(e.message + "\n" + USAGE); return 2; }
@@ -436,7 +561,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   if (values.measure) {
     if (values.commit) { err("--measure always measures HEAD; drop --commit"); return 2; }
     const port = env.QA_PORT || "9175";
-    measured = await measureTargets(targets, { repeat, env: { ...env, QA_PORT: port }, log: err });
+    measured = await measureTargets(targets, { repeat, guards: values.guards, env: { ...env, QA_PORT: port }, log: err });
     cleanBenchOutput(port);
     if (!values["no-save"]) {
       const saved = spawnSync(process.execPath, [join(ROOT, "scripts/loop/history.mjs"), "save"], { cwd: ROOT, encoding: "utf8" });
@@ -450,13 +575,22 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
   } catch (e) { err("Cannot read stored scores: " + e.message); return 2; }
   const rows = rankTargets(scores, { targets, errors: measured?.errors });
   const progress = baseScores && targets.map(t => targetProgress(t, baseScores, scores));
-  if (values.json) out(JSON.stringify({ commit, rows, ...(progress && { base: values.base, progress }), runs: measured?.runs ?? null }, null, 2));
+  const guards = values.guards ? guardRows(scores, { targets }) : null;
+  const held = values.guards && baseScores ? targets.filter(t => t.guard).map(t => ({ id: t.id, ...guardVerdicts(t, baseScores, scores) })) : null;
+  if (values.json) out(JSON.stringify({ commit, rows, ...(guards && { guards }), ...(progress && { base: values.base, progress }),
+    ...(held && { guard_verdicts: held }), runs: measured?.runs ?? null }, null, 2));
   else {
     out(`Hill-climb targets at ${commit.slice(0, 10)} (${targets.length} targets, ${new Set(targets.map(t => t.tool ?? "app")).size} tools)`);
     out(formatRanking(rows));
     if (progress) {
       out(`\nAgainst ${values.base}: improved means a move toward the goal larger than the run-to-run spread`);
       out(progress.map(p => `${p.verdict.padEnd(10)} ${p.id.padEnd(26)} ${fmt(p.base)} -> ${fmt(p.head)}  (noise ${fmt(p.noise)})`).join("\n"));
+    }
+    if (guards) out("\nGuards (never shown to a fixer; a fix must hold every one)\n" + formatGuards(guards));
+    if (held) {
+      out(`\nGuards against ${values.base}: held means no worse than the base by more than the guard's tolerance`);
+      out(held.flatMap(h => h.rows.map(r => `${r.verdict.padEnd(10)} ${h.id.padEnd(26)} ${r.check} ${r.tool ?? "-"} ${r.metric}  ` +
+        `${fmt(r.base)} -> ${fmt(r.head)}  (tolerance ${fmt(r.tolerance)})`)).join("\n"));
     }
     if (measured) out("\n" + measured.runs.map(r => `${r.status === 0 ? "ok  " : "FAIL"} ${r.seconds}s  ${r.command}`).join("\n"));
   }
