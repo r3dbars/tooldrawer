@@ -1,0 +1,483 @@
+#!/usr/bin/env node
+// Fixer loop: hand one triage brief to a headless agent in its own worktree, gate what it did with
+// the repro, the fast check and a score comparison, and open a pull request for the owner only when
+// the comparison says keep. It never merges.
+//
+//   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
+//     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
+//     [--timeout-min 40] [--max-budget-usd 25] [--agent-cmd <executable>] [--no-pr] [--json]
+//
+// Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
+// 2 broken (a step could not run). On revert or broken the worktree stays for inspection and the
+// ledger records the outcome. Records hold labels, shas and numbers only. See docs/agent-loop.md.
+import { spawnSync } from "node:child_process";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { LABEL } from "./contracts.mjs";
+import { loopHome, saveFromDist } from "./history.mjs";
+import { COMMAND, ledgerPath, readLedger, recordFixRun } from "./triage.mjs";
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const EXIT = { keep: 0, revert: 1, broken: 2 };
+export const PR_BASE = "dev";
+export const APPROVAL_LABEL = "needs-owner-approval";
+export const DEFAULT_MODEL = "claude-opus-5-5";
+// Scores both sides always record: cheap, deterministic, and they cover tool discovery.
+export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node tests/discovery-bench.mjs --scores --holdout"];
+// The gate itself. A fix that edits these could pass by weakening the check, so it is refused. The
+// gates run from the fix's own tree, so this includes the npm scripts that define check:fast and the
+// repro (package.json), the lockfile, and what the default scores measure (the discovery benchmark
+// and its query sets).
+export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
+  "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"];
+
+// ---- The fixer's permission set ----
+
+// Commands the fixer may run without asking. Everything else is denied: --permission-mode dontAsk
+// turns any prompt into a denial. Deny rules win over allow rules.
+export const ALLOW_BASH = [
+  "npm run check:fast", "npm run check", "npm test", "npm run qa", "npm run build:ui", "npm run bench:discovery",
+  "npm run bench:models", "npm run score", "npm run score:collect", "npm run analytics:report", "npm run models",
+  "node --test", "node tests/", "node scripts/loop/repro.mjs", "node scripts/check-fast.mjs",
+  "git status", "git diff", "git log", "git show", "git blame", "git grep", "git ls-files", "git rev-parse",
+  "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "sort", "uniq", "diff", "jq", "pwd", "which",
+];
+export const DENY_BASH = [
+  "git push", "git commit", "git checkout", "git switch", "git reset", "git rebase", "git merge", "git worktree",
+  "git remote", "git config", "git tag", "git branch", "git fetch", "git pull", "git clone", "git stash",
+  "gh", "curl", "wget", "ssh", "scp", "rsync", "nc", "npx", "bunx", "wrangler", "npm publish", "npm install", "npm i",
+  "npm ci", "npm run release", "npm run deploy", "npm run dev", "npm run telemetry:pull", "npm run loop:triage", "npm run loop:fix",
+  "npm run verify:connectors", "npm run qa:fleet", "node scripts/release.mjs", "security", "sudo", "rm -rf /", "open",
+];
+
+// Path rules take //absolute/path. Edit rules cover Write too.
+export function fixerSettings(worktree, { root = ROOT } = {}) {
+  // "cmd" and "cmd *" match the command with or without arguments; a path prefix ("node tests/")
+  // matches any file under it.
+  const bash = list => list.flatMap(c => c.endsWith("/") ? [`Bash(${c}*)`] : [`Bash(${c})`, `Bash(${c} *)`]);
+  // "//" + absolute path; "/**" for everything under a folder.
+  const abs = (p, dir) => "/" + join(worktree, p) + (dir ? "/**" : "");
+  const tree = "/" + worktree + "/**";
+  return {
+    permissions: {
+      defaultMode: "dontAsk",
+      denyInsteadOfPrompting: true,
+      disableBypassPermissionsMode: "disable",
+      allow: [`Read(${tree})`, `Read(/${join(root, "node_modules")}/**)`, "Glob", "Grep", "TodoWrite", `Edit(${tree})`, ...bash(ALLOW_BASH)],
+      deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
+        ...GATE_PATHS.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
+    },
+    // OS-level backstop for every Bash command: writes stay in the worktree (and the temp folder), no
+    // network except local servers the QA flows start, and no retrying outside the sandbox.
+    sandbox: {
+      enabled: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+      network: { allowedDomains: [], allowLocalBinding: true },
+    },
+  };
+}
+
+export function fixerPrompt({ brief, worktree, base, repro, scores, id }) {
+  return [
+    `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
+    "",
+    "Rules:",
+    "- Edit files only inside this worktree. Do not commit, push, open pull requests, release, deploy or use the network. The runner commits your work.",
+    `- Do not edit ${GATE_PATHS.join(", ")}: the gate refuses any fix that touches them.`,
+    "- Follow AGENTS.md and the guides the brief lists. Use synthetic input, fictional names and example.com in tests.",
+    "- Keep the change small and add or update a test that would have caught the problem.",
+    `- Run \`npm run check:fast -- --base ${base}\` before you stop. Your commands run in a sandbox with no network, so Worker checks that probe the model mirror (mcp-smoke's status check) fail there. The runner reruns check:fast outside the sandbox, and that run is the gate.`,
+    "",
+    "After you stop, the runner keeps your change only when all of these hold:",
+    `1. The repro command passes on your change: \`${repro}\`.`,
+    `2. \`npm run check:fast -- --base ${base}\` passes.`,
+    `3. \`npm run score -- compare ${base.slice(0, 10)} <your commit>\` finds no regressed or missing score, after both sides run: ${scores.map(s => "`" + s + "`").join(", ")}.`,
+    "4. Something measurably improved: a score moved the better way, or the repro failed on the base and passes on your change.",
+    "Otherwise nothing is kept. If you cannot find a safe fix, change nothing and say why.",
+    "",
+    "End with a short summary: the cause, the change, the tests you added and the commands you ran.",
+    "",
+    "The brief (also at dist/loop/brief.md in the worktree):",
+    "",
+    brief,
+  ].join("\n");
+}
+
+// ---- Process helpers (injected in tests) ----
+
+const tail = (s, n = 6) => String(s || "").trim().split("\n").slice(-n).join("\n").slice(-800);
+
+function spawnLogged(cmd, args, { cwd, env, timeout, log, input }) {
+  mkdirSync(dirname(log), { recursive: true });
+  const fd = openSync(log, "a");
+  try {
+    const r = spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, timeout, stdio: [input == null ? "ignore" : "pipe", fd, fd], input, killSignal: "SIGTERM" });
+    const timedOut = r.error?.code === "ETIMEDOUT" || (r.signal === "SIGTERM" && timeout && r.status === null);
+    return { status: r.status ?? 1, timedOut, error: r.error?.message };
+  } finally { closeSync(fd); }
+}
+
+// root: the checkout whose node_modules a worktree may share.
+export function defaultDeps({ root = ROOT } = {}) {
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) throw Error(`git ${args[0]} failed: ${tail(r.stderr, 3)}`);
+    return r.stdout.trim();
+  };
+  return {
+    git,
+    gitOk: (cwd, ...args) => spawnSync("git", args, { cwd, stdio: "ignore" }).status === 0,
+    // A shell command from the brief or --score, in a worktree. The brief's commands passed triage's
+    // COMMAND check (npm scripts only, no shell operators).
+    sh: (command, { cwd, env, timeout, log }) => spawnLogged("/bin/sh", ["-c", command], { cwd, env, timeout, log }),
+    install(worktree, { log }) {
+      // Share the runner's node_modules when the lockfile matches; otherwise install fresh.
+      for (const pkg of [".", "packages/tooldrawer"]) {
+        const lock = join(worktree, pkg, "package-lock.json");
+        if (!existsSync(lock) || existsSync(join(worktree, pkg, "node_modules"))) continue;
+        const mine = join(root, pkg, "package-lock.json"), mods = join(root, pkg, "node_modules");
+        if (existsSync(mods) && existsSync(mine) && sameDependencies(readFileSync(mine, "utf8"), readFileSync(lock, "utf8"))) {
+          symlinkSync(mods, join(worktree, pkg, "node_modules"), "dir");
+          continue;
+        }
+        const r = spawnLogged("npm", ["ci", "--no-audit", "--no-fund"], { cwd: join(worktree, pkg), timeout: 15 * 60000, log });
+        if (r.status !== 0) throw Error(`npm ci failed in ${pkg}`);
+      }
+    },
+    agent({ cwd, prompt, settings, model, maxTurns, maxBudgetUsd, timeout, log, agentCmd }) {
+      if (agentCmd) {
+        const promptFile = join(dirname(log), "prompt.md");
+        writeFileSync(promptFile, prompt);
+        return spawnLogged(agentCmd, [], { cwd, timeout, log, env: { LOOP_FIX_PROMPT: promptFile, LOOP_FIX_SETTINGS: settings, LOOP_FIX_WORKTREE: cwd } });
+      }
+      const args = ["-p", "--model", model, "--output-format", "json", "--max-turns", String(maxTurns),
+        "--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settings,
+        "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
+        ...(maxBudgetUsd ? ["--max-budget-usd", String(maxBudgetUsd)] : [])];
+      const r = spawnLogged("claude", args, { cwd, timeout, log, input: prompt });
+      const out = agentResult(readFileSync(log, "utf8"));
+      return { ...r, result: out, status: r.status === 0 && out && !out.is_error ? 0 : r.status || 1 };
+    },
+    // The comparison runs from the runner's checkout, so a fix cannot change its own gate.
+    compare: (baseFile, headFile, { log }) => {
+      const r = spawnSync(process.execPath, [join(ROOT, "scripts/loop/score-cli.mjs"), "compare", baseFile, headFile, "--json"],
+        { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      writeFileSync(log, (r.stdout || "") + (r.stderr || ""));
+      let json = null;
+      try { json = JSON.parse(r.stdout); } catch { /* bad input: status 2 */ }
+      return { status: r.status ?? 2, json };
+    },
+    gh: (cwd, ...args) => {
+      const r = spawnSync("gh", args, { cwd, encoding: "utf8" });
+      return { status: r.status ?? 1, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim() };
+    },
+  };
+}
+
+// Two package-lock.json texts install the same packages: equal apart from the root package's own version.
+export function sameDependencies(a, b) {
+  const strip = text => {
+    try {
+      const j = JSON.parse(text);
+      delete j.version;
+      if (j.packages?.[""]) delete j.packages[""].version;
+      return JSON.stringify(j);
+    } catch { return null; }
+  };
+  const x = strip(a);
+  return x !== null && x === strip(b);
+}
+
+// The last JSON result object claude -p --output-format json printed.
+export function agentResult(text) {
+  const lines = String(text || "").trim().split("\n").reverse();
+  for (const l of lines) {
+    if (!l.startsWith("{")) continue;
+    try { const j = JSON.parse(l); if (j.type === "result") return j; } catch { /* keep looking */ }
+  }
+  return null;
+}
+
+// The unit test files a failed check:fast run names, when only a few unit test files failed and
+// every check passed. Null otherwise.
+export const MAX_RERUN = 3;
+export function failedUnitTests(log) {
+  const line = String(log || "").split("\n").reverse().find(l => l.startsWith("Failed: "));
+  if (!line) return null;
+  const names = line.slice(8).split(",").map(s => s.trim()).filter(Boolean);
+  const unit = /^tests\/(?:voice-loop\/)?[A-Za-z0-9_.-]+\.test\.mjs$/;
+  return names.length && names.length <= MAX_RERUN && names.every(n => unit.test(n)) ? names : null;
+}
+const readLog = file => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
+
+// ---- Brief parsing ----
+
+// The first runnable command in the brief's Reproduce section.
+export function reproFromBrief(brief) {
+  const section = brief.split(/^## /m).find(s => s.startsWith("Reproduce")) || "";
+  for (const m of section.matchAll(/```sh\n([\s\S]*?)```/g)) {
+    const cmd = m[1].trim().split("\n")[0].trim();
+    if (COMMAND.test(cmd)) return cmd;
+  }
+  return null;
+}
+
+// ---- Run ----
+
+const branchSafe = id => id.replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+const stampOf = now => now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").toLowerCase();
+
+export function runFix(opts, deps = defaultDeps()) {
+  const { id, root = ROOT, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
+    model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
+    extraScores = [], now = new Date(), log: say = () => {} } = opts;
+  if (!LABEL.test(id || "")) throw Error("Expected a finding id");
+  const entryOf = readLedger(ledger).get(id);
+  if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
+  if (["wont_fix", "verified_in_field"].includes(entryOf.status)) throw Error(`${id} is ${entryOf.status}; nothing to fix`);
+  const briefPath = resolve(root, opts.brief || entryOf.brief || join("dist/loop/briefs", id + ".md"));
+  if (!existsSync(briefPath)) throw Error("No brief at " + briefPath);
+  const brief = readFileSync(briefPath, "utf8");
+  const reproRaw = opts.repro || reproFromBrief(brief);
+  if (!reproRaw) throw Error("The brief has no runnable repro command. Pass --repro \"npm run ...\".");
+  if (!COMMAND.test(reproRaw)) throw Error("--repro must be an npm run command without shell operators");
+  if (!/^\d{4,5}$/.test(String(port))) throw Error("--port must be a number");
+  const repro = reproRaw.replaceAll("{port}", String(port));
+  const scores = [...DEFAULT_SCORES, ...extraScores];
+
+  const runId = `${branchSafe(id)}-${stampOf(now)}`;
+  const runDir = join(home, "fix-runs", runId);
+  const headDir = join(home, "worktrees", runId);
+  const baseDir = join(home, "worktrees", runId + "-base");
+  mkdirSync(runDir, { recursive: true });
+  const logs = name => join(runDir, name + ".log");
+  const summary = { id, run: runId, verdict: null, step: null, reason: null, base: null, head: null, branch: null,
+    pr: null, worktree: headDir, run_dir: runDir, gates: {}, compare: null };
+
+  const finish = (verdict, step, reason) => {
+    Object.assign(summary, { verdict, step, reason });
+    if (existsSync(baseDir)) { try { deps.git(root, "worktree", "remove", "--force", baseDir); } catch { /* left for inspection */ } }
+    if (verdict === "keep" && summary.pr && existsSync(headDir)) {
+      try { deps.git(root, "worktree", "remove", "--force", headDir); summary.worktree = null; } catch { /* keep it */ }
+    }
+    writeFileSync(join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+    recordFixRun({ ledger, id, now, run: { run: runId, verdict, step, base: summary.base, head: summary.head, branch: summary.branch,
+      ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }) } });
+    return { code: EXIT[verdict], ...summary };
+  };
+  const broken = (step, reason) => finish("broken", step, reason);
+  const revert = (step, reason) => finish("revert", step, reason);
+
+  // 1. Base and branch
+  try {
+    if (/^origin\//.test(baseRef)) deps.git(root, "fetch", "origin", baseRef.slice(7));
+    summary.base = deps.git(root, "rev-parse", "--verify", baseRef + "^{commit}");
+  } catch (e) { return broken("base", e.message); }
+  let branch = `loop/fix-${branchSafe(id)}`;
+  for (let i = 2; deps.gitOk(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch) ||
+    deps.gitOk(root, "ls-remote", "--exit-code", "--heads", "origin", branch); i++) branch = `loop/fix-${branchSafe(id)}-${i}`;
+  summary.branch = branch;
+  say(`base ${summary.base.slice(0, 10)} (${baseRef}), branch ${branch}`);
+
+  // 2. Worktrees, dependencies and the brief
+  try {
+    mkdirSync(dirname(headDir), { recursive: true });
+    deps.git(root, "worktree", "add", "-b", branch, headDir, summary.base);
+    deps.git(root, "worktree", "add", "--detach", baseDir, summary.base);
+    deps.install(headDir, { log: logs("install") });
+    deps.install(baseDir, { log: logs("install") });
+    mkdirSync(join(headDir, "dist/loop"), { recursive: true });
+    copyFileSync(briefPath, join(headDir, "dist/loop/brief.md"));
+  } catch (e) { return broken("worktree", e.message); }
+  say(`worktree ${headDir}`);
+
+  // 3. The agent
+  const settings = join(runDir, "settings.json");
+  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root }), null, 2) + "\n");
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id });
+  say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
+  const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
+  summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
+    ...(a.result && { turns: a.result.num_turns, cost_usd: a.result.total_cost_usd, subtype: a.result.subtype }) };
+  if (a.timedOut) return broken("agent", `agent timed out after ${timeoutMin} min`);
+  if (a.status !== 0) return broken("agent", `agent exited ${a.status}${a.result?.subtype ? " (" + a.result.subtype + ")" : ""}`);
+  summary.agent_summary = a.result?.result ? String(a.result.result).slice(0, 4000) : null;
+
+  // 4. Commit what the agent changed
+  try {
+    if (deps.git(headDir, "status", "--porcelain")) {
+      deps.git(headDir, "add", "-A");
+      deps.git(headDir, "-c", "user.name=ToolDrawer loop", "-c", "user.email=loop@example.com", "commit", "-q", "-m",
+        `Fix ${id} (loop:fix)\n\nMade by the loop:fix agent from the triage brief. Gated by the repro, check:fast and score compare.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`);
+    }
+    summary.head = deps.git(headDir, "rev-parse", "HEAD");
+  } catch (e) { return broken("commit", e.message); }
+  if (summary.head === summary.base) return revert("change", "the agent changed nothing");
+  const changed = deps.git(headDir, "diff", "--name-only", summary.base, summary.head).split("\n").filter(Boolean);
+  summary.changed = changed.length;
+  const gate = changed.filter(f => GATE_PATHS.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
+  if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
+  say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
+
+  const timeout = stepTimeoutMin * 60000;
+  const env = { QA_PORT: String(port) };
+  // 5. Repro: must pass on head; on base it is evidence.
+  const rh = deps.sh(repro, { cwd: headDir, env, timeout, log: logs("repro-head") });
+  const rb = deps.sh(repro, { cwd: baseDir, env, timeout, log: logs("repro-base") });
+  summary.gates.repro = { command: repro, head: rh.status === 0 ? "pass" : "fail", base: rb.status === 0 ? "pass" : "fail" };
+  say(`repro head ${summary.gates.repro.head}, base ${summary.gates.repro.base}`);
+  if (rh.status !== 0) return revert("repro", "the repro command fails on the fix");
+
+  // 6. Fast check on head, against the base
+  const cf = deps.sh(`npm run check:fast -- --base ${summary.base} --no-scores`, { cwd: headDir, env, timeout, log: logs("check-fast") });
+  summary.gates.check_fast = cf.status === 0 ? "pass" : "fail";
+  if (cf.status !== 0) {
+    // A few failed unit test files get one rerun on their own, so a timing flake does not throw
+    // away a fix. A pass on rerun is reported in the pull request; checks are never rerun.
+    const failed = failedUnitTests(readLog(logs("check-fast")));
+    if (failed?.length) {
+      const again = deps.sh("node --test " + failed.join(" "), { cwd: headDir, env, timeout, log: logs("check-fast-retry") });
+      if (again.status === 0) { summary.gates.check_fast = "pass after rerun"; summary.gates.flaky = failed; }
+    }
+  }
+  say(`check:fast ${summary.gates.check_fast}${summary.gates.flaky ? " (" + summary.gates.flaky.join(", ") + ")" : ""}`);
+  if (!summary.gates.check_fast.startsWith("pass")) return revert("check-fast", "npm run check:fast failed");
+
+  // 7. Scores on both sides, fresh, then the comparison
+  const files = {};
+  for (const [side, dir, sha] of [["base", baseDir, summary.base], ["head", headDir, summary.head]]) {
+    rmSync(join(dir, "dist/scores"), { recursive: true, force: true });
+    for (const [i, cmd] of scores.entries()) {
+      const r = deps.sh(cmd, { cwd: dir, env, timeout, log: logs(`scores-${side}-${i}`) });
+      if (r.status !== 0) say(`score command ${i + 1} exited ${r.status} on ${side} (its scores still count)`);
+    }
+    files[side] = join(dir, "dist/scores", sha + ".jsonl");
+    if (!existsSync(files[side])) return broken("scores", `no scores were written for ${side} ${sha.slice(0, 10)}`);
+    try { saveFromDist(sha, { dist: join(dir, "dist/scores"), store: join(home, "scores") }); } catch (e) { say("could not save scores to the store: " + e.message); }
+  }
+  const c = deps.compare(files.base, files.head, { log: logs("compare") });
+  if (c.status === 2 || !c.json) return broken("compare", "score compare could not read the scores");
+  summary.compare = { verdict: c.json.verdict, counts: c.json.counts, rows: c.json.rows };
+  say(`score compare: ${c.json.verdict} ${JSON.stringify(c.json.counts)}`);
+  if (c.status !== 0 || c.json.verdict !== "keep") return revert("compare", `${c.json.counts.regressed} regressed, ${c.json.counts.missing} missing`);
+  const improved = c.json.counts.improved > 0 || summary.gates.repro.base === "fail";
+  if (!improved) return revert("improvement", "nothing measurably improved: no score moved the better way and the repro passed on the base too");
+
+  // 8. Keep: push and open a pull request for the owner. Never merge.
+  if (!pr) return finish("keep", "done", "kept; --no-pr");
+  if ([PR_BASE, "main"].includes(branch)) return broken("push", "refusing to push " + branch);
+  try { deps.git(headDir, "push", "-u", "origin", `${branch}:refs/heads/${branch}`); } catch (e) { return broken("push", e.message); }
+  const lbl = deps.gh(headDir, "label", "create", APPROVAL_LABEL, "--color", "FBCA04", "--force",
+    "--description", "Opened by loop:fix. The owner reviews and merges; the loop never merges.");
+  if (lbl.status !== 0) return broken("pr", "could not create the approval label: " + tail(lbl.stderr, 2));
+  const bodyFile = join(runDir, "pr-body.md");
+  writeFileSync(bodyFile, prBody({ ...summary, brief, repro, scores, entry: entryOf }));
+  const created = deps.gh(headDir, "pr", "create", "--base", PR_BASE, "--head", branch, "--title", prTitle(id, entryOf),
+    "--body-file", bodyFile, "--label", APPROVAL_LABEL);
+  const url = created.stdout.split("\n").find(l => /^https:\/\/\S+\/pull\/\d+$/.test(l.trim()))?.trim();
+  if (created.status !== 0 || !url) return broken("pr", "gh pr create failed: " + tail(created.stderr, 2));
+  summary.pr = { url, number: Number(url.split("/").pop()) };
+  say(`pull request ${url}`);
+  return finish("keep", "done", "kept; pull request waits for the owner");
+}
+
+// ---- Pull request text: labels, shas and numbers only ----
+
+export const prTitle = (id, entry) => `loop:fix ${id}: ${entry?.metric ?? "finding"} back toward baseline`;
+
+const num = v => v === null || v === undefined ? "-" : Number.isInteger(v) ? String(v) : String(+Number(v).toPrecision(4));
+// Rows that moved, then one line for the rest.
+export function scoresTable(rows, { limit = 60 } = {}) {
+  const shown = rows.filter(r => r.status !== "unchanged").slice(0, limit);
+  const rest = rows.length - shown.length;
+  return ["| Status | Check | Tool | Metric | Base | Head | Change |", "| --- | --- | --- | --- | --- | --- | --- |",
+    ...shown.map(r => `| ${r.status} | ${r.check} | ${r.tool ?? "-"} | ${r.metric} | ${num(r.base)} | ${num(r.head)} | ${r.delta === null ? "-" : (r.delta > 0 ? "+" : "") + num(r.delta)} |`),
+    ...(rest ? [`| … | ${rest} more ${rest === rows.filter(r => r.status === "unchanged").length ? "unchanged " : ""}rows | | | | | |`] : [])].join("\n");
+}
+
+export function prBody(s) {
+  const c = s.compare;
+  return [
+    `Opened by \`npm run loop:fix -- ${s.id}\`. **Needs owner approval.** The loop never merges; review the change and merge it yourself, or close it.`,
+    "",
+    "## Verdict",
+    "",
+    `**KEEP.** \`npm run score -- compare ${s.base.slice(0, 10)} ${s.head.slice(0, 10)}\`: ${Object.entries(c.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ")}.`,
+    "",
+    "| Gate | Result |", "| --- | --- |",
+    `| Repro \`${s.repro}\` | head ${s.gates.repro.head}, base ${s.gates.repro.base} |`,
+    `| \`npm run check:fast -- --base ${s.base.slice(0, 10)}\` | ${s.gates.check_fast}${s.gates.flaky ? ": " + s.gates.flaky.map(f => "`" + f + "`").join(", ") + " failed once, passed when rerun alone" : ""} |`,
+    `| Score compare (${s.scores.map(x => "`" + x + "`").join(", ")} on both sides) | ${c.verdict} |`,
+    `| Agent | ${s.gates.agent.turns ?? "?"} turns${s.gates.agent.cost_usd != null ? ", $" + num(s.gates.agent.cost_usd) : ""} |`,
+    "",
+    "## Scores",
+    "",
+    scoresTable(c.rows),
+    "",
+    ...(s.agent_summary ? ["## Agent summary", "", s.agent_summary.trim(), ""] : []),
+    "## Brief",
+    "",
+    "<details><summary>Brief for " + s.id + "</summary>",
+    "",
+    s.brief.trim(),
+    "",
+    "</details>",
+    "",
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+    "",
+  ].join("\n");
+}
+
+// ---- CLI ----
+
+export function parseArgs(argv) {
+  const o = { extraScores: [], pr: true, json: false };
+  const val = (i, a) => { if (argv[i] === undefined) throw Error(a + " needs a value"); return argv[i]; };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") o.json = true;
+    else if (a === "--no-pr") o.pr = false;
+    else if (a === "--base") o.base = val(++i, a);
+    else if (a === "--brief") o.brief = val(++i, a);
+    else if (a === "--repro") o.repro = val(++i, a);
+    else if (a === "--score") o.extraScores.push(val(++i, a));
+    else if (a === "--port") o.port = val(++i, a);
+    else if (a === "--model") o.model = val(++i, a);
+    else if (a === "--max-turns") o.maxTurns = Number(val(++i, a));
+    else if (a === "--timeout-min") o.timeoutMin = Number(val(++i, a));
+    else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(val(++i, a));
+    else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
+    else if (a.startsWith("--")) throw Error("Unknown option " + a);
+    else if (!o.id) o.id = a;
+    else throw Error("Unexpected argument " + a);
+  }
+  if (!o.id) throw Error("Expected a finding id");
+  for (const k of ["maxTurns", "timeoutMin", "maxBudgetUsd"]) if (o[k] !== undefined && !(o[k] > 0)) throw Error(`--${k} must be a positive number`);
+  return o;
+}
+
+function print(r) {
+  console.log(`\nloop:fix ${r.id}: ${r.verdict.toUpperCase()} at ${r.step}${r.reason ? " (" + r.reason + ")" : ""}`);
+  if (r.compare) console.log("Scores: " + Object.entries(r.compare.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", "));
+  if (r.pr) console.log("Pull request (owner approves the merge): " + r.pr.url);
+  if (r.worktree && existsSync(r.worktree)) console.log("Worktree kept for inspection: " + r.worktree);
+  console.log("Logs: " + r.run_dir);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let o;
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
+    console.error(e.message + "\nUsage: npm run loop:fix -- <finding-id> [--base origin/dev] [--repro \"npm run ...\"] [--score \"<cmd>\"] [--port N] [--no-pr] [--json]");
+    process.exit(EXIT.broken);
+  }
+  try {
+    const r = runFix({ ...o, log: o.json ? () => {} : m => console.log("loop:fix " + m) });
+    if (o.json) console.log(JSON.stringify(r, null, 2)); else print(r);
+    process.exit(r.code);
+  } catch (e) {
+    console.error("loop:fix: " + e.message);
+    process.exit(EXIT.broken);
+  }
+}

@@ -72,7 +72,7 @@ function entry(prev, f, patch) {
     ...((f?.source ?? prev?.source) && { source: f?.source ?? prev?.source }),
     ...(prev?.brief && { brief: prev.brief }), ...(prev?.fix_commit && { fix_commit: prev.fix_commit }),
     ...(prev?.release && { release: prev.release, release_at: prev.release_at }), ...(prev?.reopened && { reopened: prev.reopened }),
-    ...(prev?.verified && { verified: prev.verified }),
+    ...(prev?.verified && { verified: prev.verified }), ...(prev?.fix_run && { fix_run: prev.fix_run }),
     ...patch,
   };
   if (!STATUSES.includes(r.status)) throw Error("Unknown status " + r.status);
@@ -110,6 +110,18 @@ export function recordFindings({ ledger, findings, now = new Date() }) {
   });
   appendLedger(ledger, records);
   return records;
+}
+
+// Record the outcome of one loop:fix run (scripts/loop/fix.mjs) on the finding's entry. The status
+// does not change: a kept fix is only a pull request until it lands on dev and is marked fixed.
+export const FIX_VERDICTS = ["keep", "revert", "broken"];
+export function recordFixRun({ ledger, id, run, now = new Date() }) {
+  const prev = readLedger(ledger).get(id);
+  if (!prev) throw Error("No ledger entry for " + id);
+  if (!FIX_VERDICTS.includes(run?.verdict)) throw Error("Fix verdict must be one of " + FIX_VERDICTS.join(", "));
+  const r = entry(prev, null, { fix_run: { at: now.toISOString(), ...run } });
+  appendLedger(ledger, [r]);
+  return r;
 }
 
 // ---- Releases: the earliest live-* tag that contains a commit. ----
@@ -169,7 +181,7 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
 
 const SAFE = /^[A-Za-z0-9 _.:/=@,+#'"-]{1,200}$/;
 // Our own QA commands (repro.mjs builds them from the flow listing): npm scripts only, no shell operators.
-const COMMAND = /^(?:QA_[A-Z_]+=\S+ )*npm run (?:(?!\$\(|\$\{)[^\n\r`;&<>]){1,400}$/;
+export const COMMAND = /^(?:QA_[A-Z_]+=\S+ )*npm run (?:(?!\$\(|\$\{)[^\n\r`;&<>]){1,400}$/;
 export function sanitizePlan(plan) {
   const out = {};
   let dropped = 0;
@@ -507,6 +519,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   appendLedger(ledger, updates);
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
+  for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
   for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
