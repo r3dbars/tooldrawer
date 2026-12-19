@@ -141,23 +141,38 @@ test("@workflow transparent cutout to an upscale preserves alpha", async ({ page
   test.setTimeout(200000);
   await page.goto("/cutout");
   const main = page.getByRole("main").filter({ visible: true });
-  await main.getByText("Try a sample", { exact: true }).click();
-  const next = main.getByRole("button", { name: /Resize to .* and upscale/ });
+  // A small product shot: the handoff is offered for cutouts up to 1,024 px.
+  const data = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 240;
+    c.height = 160;
+    const g = c.getContext("2d");
+    g.fillStyle = "#c8dce7";
+    g.fillRect(0, 0, 240, 160);
+    g.fillStyle = "#e8541e";
+    g.fillRect(70, 40, 100, 90);
+    g.fillStyle = "#2b2b2b";
+    g.fillRect(100, 70, 40, 10);
+    return c.toDataURL().split(",")[1];
+  });
+  await main.locator('input[type="file"]').setInputFiles({ name: "box.png", mimeType: "image/png", buffer: Buffer.from(data, "base64") });
+  const next = main.getByRole("button", { name: /upscale transparent PNG/i });
   await expect(next).toBeEnabled({ timeout: 120000 });
-  const [, cw, ch] = (await next.textContent()).match(/Resize to (\d+) × (\d+)/).map(Number);
+  const resized = (await next.textContent()).match(/Resize to (\d+) × (\d+)/);
+  const [cw, ch] = resized ? [Number(resized[1]), Number(resized[2])] : [240, 160];
   await next.click();
   const saveButton = main.getByRole("button", { name: "Save PNG" });
   await expect(saveButton).toBeVisible({ timeout: 60000 });
-  const data = await download(page, saveButton, /enlarged-3x\.png$/);
-  // Three times the resized cutout.
-  expect([data.readUInt32BE(16), data.readUInt32BE(20)]).toEqual([cw * 3, ch * 3]);
+  const data3x = await download(page, saveButton, /enlarged-3x\.png$/);
+  // Three times the handed-over cutout.
+  expect([data3x.readUInt32BE(16), data3x.readUInt32BE(20)]).toEqual([cw * 3, ch * 3]);
   const alpha = await page.evaluate(async base64 => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
     const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
     ctx.drawImage(bitmap, 0, 0);
     const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
     return [pixels[3], pixels.some((v, i) => i % 4 === 3 && v > 250)];
-  }, data.toString("base64"));
+  }, data3x.toString("base64"));
   expect(alpha).toEqual([0, true]);
 });
 
