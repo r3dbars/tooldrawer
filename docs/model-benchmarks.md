@@ -225,15 +225,15 @@ Measured December 18, 2026 on the shared M5 Max under heavy load, with the CLI (
 
 | Input | Noise floor drop, before → now | Parakeet WER: noisy, before, now, DeepFilterNet3 |
 | --- | --- | --- |
-| Pink noise, 0 dB | 45.7 → 35.0 dB | 0.155, 0.172, 0.190, 0.241 |
-| Fan hum, 0 dB | 41.6 → 32.8 dB | 0.121, 0.138, 0.138, 0.121 |
-| Street, 5 dB | 44.9 → 35.3 dB | 0.155, 0.172, 0.172, 0.155 |
-| Keyboard, 10 dB | 57.3 → 38.3 dB | 0.121, 0.121, 0.121, 0.121 |
-| Chatter, 5 dB | 4.0 → 2.8 dB | 0.155, 0.362, 0.224, 0.379 |
+| Pink noise, 0 dB | 45.7 → 38.9 dB | 0.155, 0.172, 0.207, 0.241 |
+| Fan hum, 0 dB | 41.6 → 36.9 dB | 0.121, 0.138, 0.138, 0.121 |
+| Street, 5 dB | 44.9 → 39.4 dB | 0.155, 0.172, 0.172, 0.155 |
+| Keyboard, 10 dB | 57.3 → 57.3 dB | 0.121, 0.121, 0.121, 0.121 |
+| Chatter, 5 dB | 4.0 → 2.9 dB | 0.155, 0.362, 0.224, 0.379 |
 | Echoey room, 0 dB DRR | 12.2 → 10.9 dB | 0.155, 0.241, 0.190, 0.155 |
 | Far from the mic, −6 dB DRR | 13.7 → 12.1 dB | 0.155, 0.362, 0.138, 0.155 |
 
-On steady noise RNNoise clears more noise than DeepFilterNet3 and keeps the same words. In echo and chatter it removed parts of the words. Where RNNoise reports a voice, the [voice mix](../src/tools/voice-mix.js) now keeps a tenth of the original (−20 dB) under the cleaned track and fades it out over about 200 ms. Pauses stay 33–38 dB quieter than the input. Speech level and the 4–8 kHz band stay within 1 dB of the clean reference on steady noise, and every output keeps the input's exact sample count. Chatter is still beyond this model: neither option cleans it.
+On steady noise RNNoise clears more noise than DeepFilterNet3 and keeps the same words. In echo and chatter it removed parts of the words. Where RNNoise reports a voice, the [voice mix](../src/tools/voice-mix.js) now keeps a tenth of the original (−20 dB) under the cleaned track and fades it out over about 200 ms. A frame RNNoise cleared below about −54 dBFS gets no mix, so pauses stay 37–57 dB quieter than the input on steady noise and Shorten pauses still finds them. Without that rule the mix leaked into pauses and Shorten pauses found none on the fan, pink-noise and noisy speech fixtures. Speech level and the 4–8 kHz band stay within 1 dB of the clean reference on steady noise, and every output keeps the input's exact sample count. Chatter is still beyond this model: neither option cleans it.
 
 A 30-minute file took 114 s in desktop Chrome under the same load, and the saved WAV was exactly 1,800.0 s. The CLI used about 1.5 GB of memory for it.
 

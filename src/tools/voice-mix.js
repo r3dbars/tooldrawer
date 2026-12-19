@@ -1,11 +1,14 @@
 // RNNoise clears steady noise well, but in an echoey room or under chatter it
 // also removes parts of the words. Where it hears a voice, keep a tenth of the
-// original (-20 dB) under the cleaned track, so the words survive and pauses
-// stay fully cleaned. Measured in docs/model-benchmarks.md#audio-enhancer.
+// original (-20 dB) under the cleaned track, so the words survive. A frame
+// RNNoise cleared to near silence gets none, so pauses stay as quiet as
+// before and Shorten pauses still finds them. Measured in docs/model-benchmarks.md#audio-enhancer.
 // Shared with packages/tooldrawer (scripts/sync-cli-shared.mjs) and the bench.
 export const VOICE_MIX = 0.1;
 // Voice threshold, and how fast the mix fades once the voice stops (per 10 ms frame, about 200 ms).
 const VOICE = 0.5, RELEASE = 0.9;
+// Below this level (about -54 dBFS, the ceiling Shorten pauses treats as quiet) a cleaned frame is a pause.
+const QUIET = 0.002;
 
 // Turn RNNoise's voice probability, one per frame, into a mix level per frame.
 export function voiceLevels(voice) {
@@ -24,7 +27,10 @@ export function keepVoice(cleaned, original, voice, frame) {
   const levels = voiceLevels(voice);
   let previous = 0;
   for (let k = 0; k < levels.length; k++) {
-    const start = k * frame, end = Math.min(start + frame, cleaned.length), next = levels[k];
+    const start = k * frame, end = Math.min(start + frame, cleaned.length);
+    let power = 0;
+    for (let i = start; i < end; i++) power += cleaned[i] * cleaned[i];
+    const next = end > start && Math.sqrt(power / (end - start)) >= QUIET ? levels[k] : 0;
     if (previous || next) {
       for (let i = start; i < end; i++) {
         const level = previous + ((next - previous) * (i - start + 1)) / frame;
