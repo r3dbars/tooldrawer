@@ -324,11 +324,13 @@ QA_PORT=9175 npm run loop:targets -- --measure         # every target; heavy one
 npm run loop:targets -- --only blur-faces-recall --json
 npm run loop:targets -- --commit <sha>                 # rank another commit's stored scores
 npm run loop:targets -- --base <sha>                   # did each target move since <sha>?
+npm run loop:targets -- --measure --guards --repeat 2  # also score every guard set (never in a fixer's view)
+npm run loop:targets -- --guards --base <sha>          # did each guard hold since <sha>?
 ```
 
 `--measure` runs each distinct score command once per repeat, cheap ones first, then the heavy ones one after another inside a single heavy-job slot held for the batch (`scripts/loop/slots.mjs` when present, else the same `mkdir locks/slot-<n>` protocol). It then saves `dist/scores` to the store (`score:history -- save`, skipped with `--no-save`), deletes its own `dist/bench-<QA_PORT>`, and exits 1 if any score command failed.
 
-Each target has `id`, `tool` (null for app-wide), `kind` (`speed`, `size`, `quality`, `reliability`), the `check`, `metric` and `better` of the score record it reads, a `goal`, the `score` command, an optional `repro` command, `heavy`, `minutes`, `scope` (the files to read first) and `notes` (where the headroom likely is, not the fix). `tests/loop-targets.test.mjs` checks that every command, file and scope path exists, that bench targets name a real task, and that each metric name is one its scorer writes.
+Each target has `id`, `tool` (null for app-wide), `kind` (`speed`, `size`, `quality`, `reliability`), the `check`, `metric` and `better` of the score record it reads, a `goal`, the `score` command, an optional `repro` command, a `guard` (required for quality targets, below), `heavy`, `minutes`, `scope` (the files to read first) and `notes` (where the headroom likely is, not the fix). `tests/loop-targets.test.mjs` checks that every command, file and scope path exists, that bench targets name a real task, and that each metric name is one its scorer writes.
 
 Ranking uses the median of the clean records for each target at the commit:
 
@@ -344,8 +346,43 @@ Choosing targets:
 - A target must be fixable in app code, without new models, weight changes, the owner's approval or a real device.
 - It must be measurable in minutes, and give the same value twice on one commit within its budget.
 - A bench target only moves when the bench runs the app's own code. Blur Faces runs `face-tiles.js`; Spreadsheet and Missing Receipts run `formats.js`; Caption runs `alignTokenTimes` and `trimPauses`; Transcribe runs `speechCuts`. When a fix lives elsewhere, the bench must call the same shared function, never a copy. Never edit a fixture or a reference to move a score.
-- Discovery targets read `tests/queries`. The holdout set guards against tuning to those ten queries, so combined `top1_rate` and `holdout_top1_rate` must not drop.
+- Discovery targets tune on a training set (`docs/search-measurement.md`) where their tool has headroom. The sealed sets are their guards, never their target.
 - `bench:models -- --run --shipped <task>` measures only the adapter the tool ships. Use it for targets. Candidate adapters are for swap decisions.
+
+### Guards
+
+A fixer sees its target's cases and, through `dist/loop/base/`, how the base scored on each of them. A fix can then win by fitting those cases: earlier real runs raised a discovery holdout rate by adding rules aimed at the held-out phrasings, and a receipt score after the fixer read the scored receipts' OCR text, with nothing held back to check either. So every quality target has a **tuning set**, its own `score` command, which the fixer may see, and a **guard** it never sees:
+
+- **Bench targets.** `npm run bench:models -- --run --guard <task>` builds the task's guard set from `scripts/bench/guards.mjs` with the same drawing or synthesis code and scores it with the same code as the tuning cases. Each guard case has the tuning case's name, so its record has the same metric under check `guard.bench.<task>`. What differs is the data: other seeds for faces, tables, receipts, contacts, turns and screenshots; other shops and items, other fictional people and towns, other screens and related-wording questions; other caption sentences and voices; the Pitch and Radio sample recordings instead of Draft and Story for Transcribe and Who Said What, other voice pairs and another noise seed; subtitle cues from sentence templates with seeded names, times and numbers. Results go to `dist/guard-<QA_PORT>/`, never `dist/bench-<QA_PORT>/`, and the guard run skips the timing repeats.
+- **Discovery targets.** The sealed sets `holdout-v3` and `adversarial-v2`: the tool's own rate and the combined rate of each. They have not been tuned on and are not in the word model.
+
+A target's `guard` is `{ check, metric, tool?, better?, score, tolerance?, paths }` or a list (`tool` and `better` default to the target's). It holds when its median on the head is no worse than the base's by more than `tolerance` (0 here: every guard value repeated exactly, below). A guard with no record on either side fails: a guard that did not run proves nothing. `guardVerdicts(target, base, head)` gives the verdicts; `loop:targets -- --guards --base <sha>` prints them. A fix is kept only when `score compare` keeps it, its target `improved` and every guard held.
+
+How `loop:fix` and `loop:auto` use it (wired where those scripts live):
+
+- **Never shown.** Run a target's guard commands (`guardCommands([target])`) only after the agent stops, on both sides. Leave every record `isGuardRecord()` matches out of `dist/loop/base/` and the prompt. Deny the fixer `Read` as well as `Edit` on `guardPaths(target)`: `scripts/bench/guards.mjs`, or the sealed set folders.
+- **Never editable.** `protectedPaths(target)` lists the guard paths, the measuring stick of the target's checks (the bench's runner, fixtures, references and scorers, or the discovery bench and every query set) and `scripts/loop/targets.mjs`. Pass each as `--protect` (or add it to the gate paths). `scripts/bench/models.mjs` stays editable: making the bench call the app's shared code is a real fix.
+- **Gate.** After `score compare`, require `guardVerdicts(target, base, head).held`. Record the rows in the fix run.
+
+Tuning and guard values, measured December 18, 2026 at `7cbd21d6`, whose app code (`src/`) is `origin/dev` at `3811ec19`. Two runs, each in one heavy-job slot; every value was identical in both (spread 0). Both runs are in the score store. Rows 8 and 9 of the baseline table above come from this measurement too: on that `dev`, the old discovery targets were already at 100% on their tuning queries, and Cutout's only misses were in sealed sets.
+
+| Target | Tuning value | Guard | Guard value |
+| --- | ---: | --- | ---: |
+| `screenshot-related-top1` | 0.4 | `top1_related.crowded-dark` | 0.3 |
+| `transcribe-hard-wer` | 0.75 | `wer_hard` | 0.696 |
+| `receipts-small-f1` | 0.522 | `cell_f1.small` (six receipts) | 0.833 |
+| `caption-word-timing` | 171.2 ms | `word_mean_ms.clean`, `word_match.clean` | 114.9 ms, 0.767 |
+| `contacts-messy-f1` | 0.556 | `pair_f1.messy` | 0.571 |
+| `grab-discovery` | 0.667 | Grab `holdout_v3`, `adversarial_v2` top-1; combined of each | 0.8, 0.875; 0.966, 0.972 |
+| `speaker-similar-voices` | 0.695 | `speaker_accuracy.similar-voices-10db` | 0.634 |
+| `blur-faces-recall` | 0.818 | `face_recall` | 0.727 |
+| `spreadsheet-dense-f1` | 0.835 | `cell_f1.dense` | 0.724 |
+| `translate-hard-chrf` | 75.5 | `chrf.hard` | 72.4 |
+| `youtube-discovery` | 0.9 | YouTube `holdout_v3`, `adversarial_v2` top-1; combined of each | 1, 0.889; 0.966, 0.972 |
+
+Every guard has room to move both ways, so a fix that only fits the tuning cases shows as a guard that stays flat or drops. Caption has a second guard because its mean error counts only the words it matched: a fix that matched fewer words could lower it.
+
+`tests/loop-guards.test.mjs` checks that every quality target has a guard, that guard commands and paths exist and every guard path is protected, that each guard set is deterministic for its seed, and that it shares no seed, name, sentence, recording, screen, cue or query with the tuning set.
 
 Noise found by measuring twice on one commit:
 
@@ -369,8 +406,8 @@ Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this c
 | 5 | `caption-word-timing` | caption | quality | `bench.caption` `word_mean_ms.clean` | 171 ms | 100 ms | 42% |
 | 6 | `contacts-messy-f1` | clean-contacts | quality | `bench.clean-contacts` `pair_f1.messy` | 0.556 | 0.9 | 38% |
 | 7 | `speaker-similar-voices` | speaker-turns | quality | `bench.speaker-turns` `speaker_accuracy.similar-voices-10db` | 0.695 | 0.9 | 23% |
-| 8 | `cutout-discovery-holdout` | cutout | quality | `discovery` `holdout_top1_rate` | 0.7 | 0.9 | 22% |
-| 9 | `youtube-discovery` | youtube | quality | `discovery` `top1_rate` | 0.7 | 0.9 | 22% |
+| 8 | `grab-discovery` | grab | quality | `discovery` `dev3_top1_rate` | 0.667 | 1 | 33% |
+| 9 | `youtube-discovery` | youtube | quality | `discovery` `adversarial_top1_rate` | 0.9 | 1 | 10% |
 | 10 | `voice-page-bytes` | voice | size | `page-bytes` `first_load_gzip_bytes` | 111,224 | 90,000 | 19% |
 | 11 | `chat-panel-bytes` | app | size | `mcp-perf` `server.mcp.resources_read.gzip_bytes` | 246,886 | 200,000 | 19% |
 | 12 | `blur-faces-recall` | blur-faces | quality | `bench.blur-faces` `face_recall` | 0.818 | 1 | 18% |
