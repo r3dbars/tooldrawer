@@ -180,3 +180,28 @@ test("the score collector never imports the Voice sweep script it is loaded from
   assert.ok(seen.has(resolve(root, "scripts/voice/gate.mjs")), "walk reaches the gate");
   assert.equal(seen.has(resolve(root, "scripts/voice/qa.mjs")), false);
 });
+
+test("the Voice sweep starts, loads its score collector and reports a failed browser run", async () => {
+  // Runs the real script with a stand-in npm that fails at once, so no browser starts.
+  // An import cycle back to the script exits with code 13; a missing name throws.
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "voice-qa-"));
+  try {
+    const bin = join(home, "bin");
+    (await import("node:fs")).mkdirSync(bin);
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(bin, "npm"), 0o755);
+    const script = fileURLToPath(new URL("../scripts/voice/qa.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [script, "--quick"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", timeout: 60_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, QA_PORT: "1",
+        TOOLDRAWER_SCORES_DIR: join(home, "scores"), TOOLDRAWER_LOOP_HOME: join(home, "loop") },
+    });
+    assert.doesNotMatch(run.stderr, /ReferenceError|unsettled top-level await/);
+    assert.equal(run.status, 3, run.stderr);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
