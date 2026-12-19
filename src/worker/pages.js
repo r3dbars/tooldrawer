@@ -789,13 +789,44 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.",
+  description: "Free local AI on your device, always. ToolDrawer Pro adds hosted GPUs for AI models too large to run on your device, until they shrink into the free tier.",
   pathname: "/pro",
   activeNav: "pro",
   bodyParts: [
-    `<h1>ToolDrawer Pro is coming soon.</h1>
-    <p>ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.</p>
-    <p><a href="/#drawer">Explore the free tools</a></p>`,
+    `<p class="eyebrow">ToolDrawer Pro</p>
+    <h1>ToolDrawer Pro is coming soon.</h1>
+    <p class="lead">ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device, giving you tomorrow's quality today on the exact same phone or laptop screen.</p>
+
+    <div class="callout">
+      <strong>Our promise:</strong> Today's Pro models will shrink into tomorrow's free local tier. As open-weight models get smaller and faster, we graduate them down to run free on your device automatically.
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <span class="tag">Always free · On your device</span>
+        <h3>Free Local</h3>
+        <p>100% free, no account, and your files never leave your device. Every free tool ships today's best open-weight model that fits inside your phone or laptop's memory, and upgrades automatically whenever a smaller, better model drops.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Coming soon · Hosted GPUs</span>
+        <h3>ToolDrawer Pro</h3>
+        <p>For open-weight models that are still too big for a browser or phone. Run studio-grade audio, image, 3D and video models on our GPUs from the exact same tools, with zero file retention after your job finishes.</p>
+      </div>
+    </div>
+
+    <h2 id="free-commitment">The free commitment</h2>
+    <p>Every local tool in ToolDrawer is free forever, with no account and no paywall. We do not artificially cripple free tools to push an upgrade. The only boundary between Free and Pro is physics: what fits in your device's RAM today versus what still needs a dedicated GPU.</p>
+
+    <h2 id="how-pro-works">What Pro changes (and what it does not)</h2>
+    <p>Pro keeps the exact same clean tools, web panels, chat connectors and CLI commands. Only the runner changes when you choose a larger model. Before you send anything to a Pro model, the tool clearly tells you it runs on ToolDrawer's server, and we never log or keep your inputs or results once the job completes.</p>
+
+    <h2 id="why-open">Why we are building this way</h2>
+    <p>Open-weight AI moves fast. Models that needed a server room a year ago already run in a browser tab today. By building the tools now and upgrading the weights underneath as they shrink, you get useful, private tools right away and a front-row seat as local AI catches up to the cloud.</p>
+
+    <div class="cta-row">
+      <a class="btn" href="/#drawer">Explore the free tools</a>
+      <a class="btn secondary" href="/privacy">Read our privacy promise</a>
+    </div>`,
   ],
 });
 
