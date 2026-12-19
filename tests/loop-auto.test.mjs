@@ -53,11 +53,14 @@ test("candidates rank failing first, then least headroom, then unmeasured; a tar
   assert.equal(ocr.failing, true);
   assert.equal(ocr.better, "lower");
   assert.equal(ocr.repro, "npm run bench:models -- --run ocr");
-  // The target had no threshold: it takes the bench gate's, and its score command doubles as the repro.
+  // The target had no threshold: it takes the bench gate's. Its evidence is its own score, so it needs no repro.
   assert.deepEqual(cutout.threshold, { op: ">=", value: 0.95 });
   assert.equal(cutout.source, "target");
-  assert.equal(cutout.repro, "npm run bench:models -- --run cutout");
-  assert.deepEqual(cutout.protect, ["scripts/bench/"]);
+  assert.equal(cutout.repro, null);
+  assert.equal(skipReason(cutout, { openPrs: [], newCommits: () => false, now: NOW }), null);
+  // The brief names the bench's measuring stick, from loop:fix's MEASURE_PATHS; the model adapters stay editable.
+  assert.ok(cutout.protect.includes("scripts/bench/references/") && cutout.protect.includes("scripts/bench/scores.mjs"));
+  assert.ok(!cutout.protect.includes("scripts/bench/models.mjs"));
   assert.equal(ranked.at(-1).margin, null);
   for (const p of ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "tests/holdout-v3/", "tests/adversarial/"]) assert.ok(protectFor("discovery").includes(p), p);
   // A field finding is failing by definition and sorts by severity.
@@ -85,8 +88,10 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   assert.equal(skipReason(c, { ...base, entry: reverted(8) }), null, "the cooldown ends");
   // The newer ledger shape: a fix_runs list and a reverted status.
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
-  assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro command");
+  assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro or score command");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["qa"]) }), "repro script bench:discovery is not in the base's package.json");
+  assert.equal(skipReason({ ...c, repro: null, score: "npm run bench:models -- --run --shipped ocr" }, { ...base, baseScripts: new Set(["qa"]) }),
+    "score script bench:models is not in the base's package.json");
   assert.equal(skipReason(c, { ...base, baseScripts: new Set(["bench:discovery"]) }), null);
   assert.equal(scriptOf("QA_PORT=9 npm run qa -- voice"), "qa");
   assert.match(skipReason(c, { ...base, running: [{ id: "target.holdout", run: "r9", pid: 42 }] }), /fix run is in progress \(r9, pid 42\)/);
@@ -119,11 +124,10 @@ test("targets with a goal rank by the room left to it, after failing ones; a tar
   const done = ranked.find(c => c.id === "target.done");
   assert.equal(done.at_best, true);
   assert.equal(skipReason(done, { openPrs: [], newCommits: () => false, now: NOW }), "already at its goal (0.9)");
-  // A repro that is not an npm script cannot be handed to loop:fix; an npm score command stands in.
-  const [node] = targetCandidates(latest, [T("node", "a", { goal: 1, repro: "node tests/discovery-bench.mjs --verbose" })]);
+  // A repro that is not an npm script cannot be handed to loop:fix; a target's score is its evidence.
+  const [node] = targetCandidates(latest, [T("node", "a", { goal: 1, repro: "node tests/discovery-bench.mjs --verbose", score: "node tests/discovery-bench.mjs && node tests/discovery-bench.mjs --holdout" })]);
   assert.equal(node.repro, null);
-  const [bench] = targetCandidates(latest, [T("bench", "a", { goal: 1, repro: "node x.mjs", score: "npm run bench:models -- --run --shipped ocr" })]);
-  assert.equal(bench.repro, "npm run bench:models -- --run --shipped ocr");
+  assert.equal(skipReason(node, { openPrs: [], newCommits: () => false, now: NOW }), null);
   assert.match(renderTargetBrief(far), /\| goal \| 0\.9 \(44\.4% of the way still to go\) \|/);
 });
 
@@ -216,12 +220,18 @@ test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with so
   assert.deepEqual([kept.status, kept.pr, kept.base_commit, kept.fix_runs.length], ["fix_pr_open", 77, "c".repeat(40), 2]);
 });
 
-test("fixArgs: repro, port, protected paths and pass-through flags; default scores are not repeated", () => {
-  const c = { id: "target.x", repro: "npm run bench:discovery -- --check", score: "node tests/discovery-bench.mjs --scores", protect: ["tests/holdout/"] };
+test("fixArgs: repro, port, the target and its repeats, pass-through flags; default scores are not repeated", () => {
+  const c = { id: "target.x", source: "target", kind: "quality", check: "discovery", metric: "holdout_top1_rate", repro: "npm run bench:discovery -- --check",
+    score: "node tests/discovery-bench.mjs --scores", protect: ["tests/holdout/"] };
   assert.deepEqual(fixArgs(c, { pr: false, maxBudgetUsd: 3, agentCmd: "/a.sh", slot: false }, 9172),
-    ["target.x", "--json", "--repro", "npm run bench:discovery -- --check", "--port", "9172", "--protect", "tests/holdout/",
+    ["target.x", "--json", "--repro", "npm run bench:discovery -- --check", "--port", "9172", "--target", "discovery/holdout_top1_rate", "--repeat", "2",
       "--max-budget-usd", "3", "--agent-cmd", "/a.sh", "--no-pr", "--no-slot"]);
-  assert.ok(fixArgs({ ...c, score: "npm run bench:models -- --run ocr" }, {}, 9170).includes("npm run bench:models -- --run ocr"));
+  // A score target without a repro: its score command and its target, three runs a side for a timing.
+  assert.deepEqual(fixArgs({ ...c, kind: "speed", check: "mcp-perf", metric: "m", repro: null, score: "npm run bench:models -- --run ocr" }, {}, 9170),
+    ["target.x", "--json", "--port", "9170", "--score", "npm run bench:models -- --run ocr", "--target", "mcp-perf/m", "--repeat", "3"]);
+  // A field finding: its repro only.
+  assert.deepEqual(fixArgs({ id: "f", source: "finding", check: "field", metric: "m", repro: "npm run qa -- voice", score: null }, {}, 9170),
+    ["f", "--json", "--repro", "npm run qa -- voice", "--port", "9170"]);
   assert.deepEqual(parseArgs(["--dry-run", "--max", "2", "--only", "a,b", "--no-pr"]), { dryRun: true, max: 2, only: ["a", "b"], pr: false });
   assert.throws(() => parseArgs(["--max", "0"]), /positive/);
   assert.throws(() => parseArgs(["--bogus"]), /Unknown option/);
@@ -434,4 +444,60 @@ test("a second loop:auto exits 2 while the first holds the lock", async () => {
   assert.match(second.stderr, /auto is already running \(pid \d+/);
   first.kill("SIGINT");
   assert.equal((await exited(first))[0], EXIT.interrupted);
+});
+
+// ---- One whole pass, with a fake agent ----
+
+// A throwaway repo whose npm scripts stand in for the real ones: bench:models scores the receipts
+// target from rate.txt, the discovery benchmark writes the same scores on both sides, check:fast passes.
+function e2eRepo() {
+  const ctx = setup();
+  const contracts = new URL("../scripts/loop/contracts.mjs", import.meta.url).href;
+  const scorer = `import { readFileSync } from "node:fs";
+import { score, appendScores } from ${JSON.stringify(contracts)};
+const [check, tool, metric, file] = process.argv.slice(2);
+const value = file ? Number(readFileSync(file, "utf8")) : 0.9;
+appendScores([score({ check, tool: tool === "-" ? null : tool, metric, value, unit: "ratio", better: "higher" })]);
+`;
+  writeFileSync(join(ctx.repo, "score.mjs"), scorer);
+  mkdirSync(join(ctx.repo, "tests"), { recursive: true });
+  writeFileSync(join(ctx.repo, "tests/discovery-bench.mjs"), `import { execFileSync } from "node:child_process";
+execFileSync(process.execPath, ["score.mjs", "discovery", "-", process.argv.includes("--holdout") ? "holdout_top1_rate" : "top1_rate"]);
+`);
+  writeFileSync(join(ctx.repo, "package.json"), JSON.stringify({ name: "loop-e2e", private: true, type: "module", scripts: {
+    "check:fast": "true", "bench:models": "node score.mjs bench.missing-receipts missing-receipts cell_f1.small rate.txt" } }, null, 2) + "\n");
+  git(ctx.repo, "add", ".");
+  git(ctx.repo, "commit", "-qm", "scorers");
+  git(ctx.repo, "push", "-q", "origin", "dev");
+  // The agent raises the receipts score from 0.6 to 0.7.
+  const agent = join(ctx.dir, "fix-agent.sh");
+  writeFileSync(agent, "#!/bin/sh\necho 0.7 > \"$LOOP_FIX_WORKTREE/rate.txt\"\n");
+  chmodSync(agent, 0o755);
+  return { ...ctx, fixAgent: agent };
+}
+
+test("a fake-agent loop:auto pass runs loop:fix on a real target with --target and --repeat, and the ledger records the keep", () => {
+  const ctx = e2eRepo();
+  const r = spawnSync(process.execPath, [AUTO, "--max", "1", "--only", KILL_TARGET, "--agent-cmd", ctx.fixAgent, "--no-pr", "--port", "9171", "--json"],
+    { env: ctx.env, encoding: "utf8", timeout: 240000 });
+  assert.equal(r.status, EXIT.done, r.stderr.slice(-2000));
+  const summary = JSON.parse(r.stdout);
+  const id = "target." + KILL_TARGET;
+  assert.deepEqual(summary.picks.map(p => p.id), [id]);
+  assert.equal(summary.results[0].verdict, "keep", JSON.stringify(summary.results[0]));
+  // loop:fix measured the target itself, two runs a side, and judged it by the target's own move.
+  const [run] = listRuns({ home: ctx.home });
+  const fix = JSON.parse(readFileSync(join(run.dir, "summary.json"), "utf8"));
+  assert.equal(fix.target.score, "bench.missing-receipts/cell_f1.small");
+  assert.deepEqual(fix.target.rows.map(x => [x.base, x.head, x.n_base, x.n_head, x.improved]), [[0.6, 0.7, 2, 2, true]]);
+  assert.equal(fix.gates.repro.command, null, "a target needs no repro");
+  // The ledger, written through scripts/loop/ledger.mjs: a target entry, briefed by auto, with the kept run.
+  const e = readLedger(ctx.ledger).get(id);
+  assert.deepEqual([e.kind, e.source, e.target_id, e.status], ["target", "score", KILL_TARGET, "brief_written"]);
+  assert.deepEqual(e.target, { check: "bench.missing-receipts", metric: "cell_f1.small", tool: "missing-receipts", better: "higher" });
+  assert.deepEqual(e.history.map(h => [h.status, h.by]), [["open", "auto"], ["brief_written", "auto"]]);
+  assert.deepEqual([e.fix_runs.length, e.fix_run.verdict, e.fix_run.step], [1, "keep", "done"]);
+  // Nothing left behind but the kept head worktree; every slot is free.
+  assert.deepEqual(slots(ctx), []);
+  assert.deepEqual(readdirSync(locksDir(ctx.home)).filter(n => !n.startsWith(".")), []);
 });

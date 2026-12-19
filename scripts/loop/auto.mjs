@@ -31,14 +31,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { LABEL, SCORES_DIR, readScores } from "./contracts.mjs";
 import { budgetFor } from "./budgets.mjs";
 import { loopHome, storeDir } from "./history.mjs";
-import { DEFAULT_SCORES, GRACE_MS, REPO, reproFromBrief } from "./fix.mjs";
+import { DEFAULT_SCORES, GRACE_MS, MEASURE_PATHS, REPO, reproFromBrief } from "./fix.mjs";
 import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writeJson } from "./runs.mjs";
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor } from "./triage.mjs";
 import { ledgerPath, readLedger, recordScoreTarget } from "./ledger.mjs";
 import { TARGETS, headroom } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
-import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const EXIT = { done: 0, pick_broken: 1, broken: 2, interrupted: 3 };
@@ -50,13 +49,18 @@ const SEVERITY_MARGIN = { high: -1, medium: -0.5, low: -0.25 };
 // target waits for its fix to ship and verify before it climbs again.
 const DONE_STATUSES = ["merged", "released", "verified", "verified_in_field"];
 const SHIPPING = { merged: "fix merged, waiting on a release", released: "fix released, waiting on scores to verify it" };
-// Paths a fix may not edit for each kind of score: the measuring stick itself.
+// The measuring stick a score reads, named in its brief. loop:fix refuses every MEASURE_PATHS
+// entry (and scripts/loop/) on every run, so this only tells the fixer which ones matter here.
 export function protectFor(check) {
-  if (check === "discovery") return ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(s => `tests/${s}/`)];
-  if (check.startsWith("bench.") || check === "mcp-perf") return ["scripts/bench/"];
+  if (check === "discovery") return MEASURE_PATHS.filter(p => p.startsWith("tests/"));
+  if (check.startsWith("bench.") || check === "mcp-perf") return MEASURE_PATHS.filter(p => p.startsWith("scripts/bench/"));
   if (check === "page-bytes") return ["scripts/loop/page-bytes.mjs"];
   return [];
 }
+
+// Score runs a side for a target's gate: timings drift with machine load, so three; quality scores
+// and bytes hold still between runs, and two repeats let a small steady gain clear the spread rule.
+export const repeatFor = c => c.kind === "speed" ? 3 : 2;
 
 // ---- Scores ----
 
@@ -120,7 +124,8 @@ function fromScore({ source, id, tool, kind, check, metric, better, goal, score,
     id: targetId(id), target: id, source, tool: tool ?? null, kind: kind ?? "quality", check, metric, better: dir,
     value, threshold, ...(hasGoal && { goal, headroom: room }), at_best: atBest, margin, failing, n: record?.n ?? null,
     commit: record?.commit ?? null, measured_at: record?.at ?? null,
-    score, repro: runnable(repro, score), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
+    // A target's evidence is its own score (loop:fix --target); a bench gate's command doubles as its repro.
+    score, repro: source === "target" ? runnable(repro) : runnable(repro, score), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
     protect: protectFor(check), notes: notes ?? null,
   };
 }
@@ -214,9 +219,11 @@ export function skipReason(c, { entry, openPrs, newCommits, running = [], baseSc
       return `reverted ${days.toFixed(1)} days ago; no new commits in ${c.scope.join(", ")} since (cooldown ${cooldownDays} days)`;
   }
   if (c.at_best) return c.goal != null ? `already at its goal (${num(c.goal)})` : "already at its best possible value";
-  if (!c.repro) return "no runnable repro command";
-  const script = scriptOf(c.repro);
-  if (baseScripts && script && !baseScripts.has(script)) return `repro script ${script} is not in the base's package.json`;
+  if (!c.repro && !scoreCommand(c.score)) return "no runnable repro or score command";
+  for (const [what, cmd] of [["repro", c.repro], ["score", scoreCommand(c.score)]]) {
+    const script = scriptOf(cmd);
+    if (baseScripts && script && !baseScripts.has(script)) return `${what} script ${script} is not in the base's package.json`;
+  }
   return null;
 }
 
@@ -340,9 +347,11 @@ export function writeBriefs(picks, { root = REPO, ledger = ledgerPath(), now = n
 }
 
 // The loop:fix arguments for one pick.
+// A score candidate's gate is its own move: --target <check>/<metric>, --repeat runs a side.
 export function fixArgs(c, o, port) {
-  return [c.id, "--json", "--repro", c.repro, "--port", String(port),
-    ...(scoreCommand(c.score) ? ["--score", c.score] : []), ...c.protect.flatMap(p => ["--protect", p]),
+  return [c.id, "--json", ...(c.repro ? ["--repro", c.repro] : []), "--port", String(port),
+    ...(scoreCommand(c.score) ? ["--score", c.score] : []),
+    ...(c.source !== "finding" && c.check && c.metric ? ["--target", `${c.check}/${c.metric}`, "--repeat", String(repeatFor(c))] : []),
     ...(o.base ? ["--base", o.base] : []), ...(o.model ? ["--model", o.model] : []),
     ...(o.maxTurns ? ["--max-turns", String(o.maxTurns)] : []), ...(o.maxBudgetUsd ? ["--max-budget-usd", String(o.maxBudgetUsd)] : []),
     ...(o.timeoutMin ? ["--timeout-min", String(o.timeoutMin)] : []), ...(o.agentCmd ? ["--agent-cmd", o.agentCmd] : []),

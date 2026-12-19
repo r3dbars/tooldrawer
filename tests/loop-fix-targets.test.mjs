@@ -212,21 +212,22 @@ test("no-op control: timings that drift the better way once a side are not evide
   // Seen on the shared Mac: a comment-only change, one mcp-perf run a side, 96 timings "improved"
   // past their 10% budget and none regressed in one draw. That must not be a KEEP.
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [6], head: [5] } }));
+  // The drift clears mcp-perf's cold-call noise budget (1.5 ms, scripts/loop/budgets.mjs) in one draw.
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [7] } }));
   assert.equal(r.compare.counts.improved, 1, "compare sees the drift");
   assert.equal(r.compare.counts.regressed, 0);
   assert.equal(r.verdict, "revert");
   assert.equal(r.step, "improvement");
   assert.match(r.reason, /timings measured once a side do not count/);
   // Repeated, a timing move the better way does count when it clears budget and spread.
-  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [6, 6.1, 6], head: [5, 5, 5.1] } }), { repeat: 3 });
+  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [7, 7, 7.1] } }), { repeat: 3 });
   assert.equal(kept.verdict, "keep", kept.reason);
   assert.deepEqual(kept.evidence, [kept.compare.rows.find(x => x.status === "improved").key]);
 });
 
 test("with --target, only the target's own move is evidence", () => {
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [6, 6.1, 6], head: [5, 5, 5.1] } }), { repeat: 3, target: TARGET });
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [7, 7, 7.1] } }), { repeat: 3, target: TARGET });
   assert.equal(r.compare.counts.improved, 1, "a timing improved");
   assert.equal(r.verdict, "revert", "but it is not the target");
   assert.equal(r.step, "improvement");
@@ -254,15 +255,12 @@ test("a target move under the minimum gain is not evidence, however steady", () 
   assert.throws(() => run(setup(), fakeDeps(), { minGain: 2 }), /--min-gain must be a fraction/);
 });
 
-test("--budgets passes a budgets file to score compare", () => {
-  const ctx = setup();
-  const file = join(ctx.dir, "budgets.mjs");
-  writeFileSync(file, 'export const BUDGETS = [{ unit: "bytes", rel: 0.5, gate: "drift", why: "test" }, { gate: "default", why: "test" }];\n');
-  // A 20% cut is inside a 50% budget, so compare calls it unchanged and nothing counts.
-  const r = run(ctx, fakeDeps({ panel: "80000" }), { budgets: file });
-  assert.equal(r.compare.rows.find(x => x.metric.endsWith("gzip_bytes")).status, "unchanged");
-  assert.equal(r.verdict, "revert");
-  assert.equal(parseArgs(["x", "--budgets", "b.mjs"]).budgets.endsWith("/b.mjs"), true);
+test("compare uses the repo's budgets: loop:fix takes no budgets file and no extra protected paths", () => {
+  // budgets.mjs holds the noise budgets every run uses; a caller cannot loosen the gate.
+  assert.throws(() => parseArgs(["x", "--budgets", "b.mjs"]), /Unknown option --budgets/);
+  // MEASURE_PATHS is the one list of measuring sticks; every discovery query set is in it.
+  assert.throws(() => parseArgs(["x", "--protect", "scripts/bench/"]), /Unknown option --protect/);
+  for (const set of ["queries", "holdout", "holdout-v3", "adversarial", "dev-2"]) assert.ok(MEASURE_PATHS.includes(`tests/${set}/`), set);
 });
 
 test("the fixer may copy a shared file into the CLI package, as check:fast requires", () => {

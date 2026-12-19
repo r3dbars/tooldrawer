@@ -6,7 +6,7 @@
 //   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
 //     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
 //     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
-//     [--agent-cmd <executable>] [--protect <path>]... [--budgets file.mjs] [--min-gain 0.002] [--no-pr] [--no-slot] [--json]
+//     [--agent-cmd <executable>] [--min-gain 0.002] [--no-pr] [--no-slot] [--json]
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
 // 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
@@ -31,6 +31,7 @@ import { acquireSlotSync } from "./slots.mjs";
 import { COMMAND } from "./triage.mjs";
 import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 import { groupScores, SPREAD_K } from "./score-cli.mjs";
+import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
@@ -48,8 +49,9 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // The measurement counts as the gate: score commands run each side's own copy of the bench, so a
 // fix that edits the queries, references, fixtures or scoring could move its own score. The model
 // adapters (scripts/bench/models.mjs) stay editable: making the bench call the app's shared code
-// is a real fix.
-export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "scripts/bench/references/",
+// is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
+// target's score reads in its brief, and every run refuses all of them.
+export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
   "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
   "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
@@ -80,9 +82,7 @@ export const DENY_BASH = [
 ];
 
 // Path rules take //absolute/path. Edit rules cover Write too.
-// protect: more paths the fix may not edit, such as a benchmark's own queries and references
-// (loop:auto passes them for score targets, so a score cannot move by changing its measuring stick).
-export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
+export function fixerSettings(worktree, { root = ROOT } = {}) {
   // "cmd" and "cmd *" match the command with or without arguments; a path prefix ("node tests/")
   // matches any file under it.
   const bash = list => list.flatMap(c => c.endsWith("/") ? [`Bash(${c}*)`] : [`Bash(${c})`, `Bash(${c} *)`]);
@@ -96,7 +96,7 @@ export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
       disableBypassPermissionsMode: "disable",
       allow: [`Read(${tree})`, `Read(/${join(root, "node_modules")}/**)`, "Glob", "Grep", "TodoWrite", `Edit(${tree})`, ...bash(ALLOW_BASH)],
       deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
-        ...[...GATE_PATHS, ...protect].map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
+        ...GATE_PATHS.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`)],
     },
     // OS-level backstop for every Bash command: writes stay in the worktree (and the temp folder), no
     // network except local servers the QA flows start, and no retrying outside the sandbox.
@@ -109,13 +109,13 @@ export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
   };
 }
 
-export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [], repeat = 1, measured = false }) {
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, repeat = 1, measured = false }) {
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
     "",
     "Rules:",
     "- Edit files only inside this worktree. Do not commit, push, open pull requests, release, deploy or use the network. The runner commits your work.",
-    `- Do not edit ${[...GATE_PATHS, ...protect].join(", ")}: the gate refuses any fix that touches them.`,
+    `- Do not edit ${GATE_PATHS.join(", ")}: the gate refuses any fix that touches them.`,
     "- Follow AGENTS.md and the guides the brief lists. Use synthetic input, fictional names and example.com in tests.",
     "- Keep the change small and add or update a test that would have caught the problem.",
     "- If you change a file the CLI package shares (see scripts/sync-cli-shared.mjs), run `node scripts/sync-cli-shared.mjs` to copy it.",
@@ -195,9 +195,9 @@ export function defaultDeps({ root = ROOT } = {}) {
       return { ...r, result: out, status: r.status === 0 && out && !out.is_error ? 0 : r.status || 1 };
     },
     // The comparison runs from the runner's checkout, so a fix cannot change its own gate.
-    compare: (baseFile, headFile, { log, budgets }) => {
-      const r = spawnSync(process.execPath, [join(ROOT, "scripts/loop/score-cli.mjs"), "compare", baseFile, headFile, "--json",
-        ...(budgets ? ["--budgets", budgets] : [])],
+    // It uses the repo's budgets (scripts/loop/budgets.mjs), never a file the caller passes.
+    compare: (baseFile, headFile, { log }) => {
+      const r = spawnSync(process.execPath, [join(ROOT, "scripts/loop/score-cli.mjs"), "compare", baseFile, headFile, "--json"],
         { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       writeFileSync(log, (r.stdout || "") + (r.stderr || ""));
       let json = null;
@@ -343,7 +343,7 @@ const stampOf = now => now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/,
 export function runFix(opts, deps = defaultDeps()) {
   const { id, root = REPO, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
     model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
-    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, budgets, minGain = MIN_TARGET_GAIN,
+    slot = true, autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, minGain = MIN_TARGET_GAIN,
     now = new Date(), log: say = () => {} } = opts;
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
@@ -451,8 +451,8 @@ export function runFix(opts, deps = defaultDeps()) {
   // 3b. The agent
   stage("agent", held ? { slot: held.slot } : {});
   const settings = join(runDir, "settings.json");
-  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect, repeat, measured });
+  writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root }), null, 2) + "\n");
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, repeat, measured });
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
   const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
@@ -474,7 +474,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (summary.head === summary.base) return revert("change", "the agent changed nothing");
   const changed = deps.git(headDir, "diff", "--name-only", summary.base, summary.head).split("\n").filter(Boolean);
   summary.changed = changed.length;
-  const gate = changed.filter(f => [...GATE_PATHS, ...protect].some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
+  const gate = changed.filter(f => GATE_PATHS.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
@@ -535,7 +535,7 @@ export function runFix(opts, deps = defaultDeps()) {
     if (!existsSync(files[side])) return broken("scores", `no scores were written for ${side} ${sha.slice(0, 10)}`);
     try { saveFromDist(sha, { dist: join(dir, "dist/scores"), store: join(home, "scores") }); } catch (e) { say("could not save scores to the store: " + e.message); }
   }
-  const c = deps.compare(files.base, files.head, { log: logs("compare"), budgets });
+  const c = deps.compare(files.base, files.head, { log: logs("compare") });
   if (c.status === 2 || !c.json) return broken("compare", "score compare could not read the scores");
   summary.compare = { verdict: c.json.verdict, counts: c.json.counts, rows: c.json.rows };
   say(`score compare: ${c.json.verdict} ${JSON.stringify(c.json.counts)}`);
@@ -639,7 +639,6 @@ export function parseArgs(argv) {
     else if (a === "--brief") o.brief = val(++i, a);
     else if (a === "--repro") o.repro = val(++i, a);
     else if (a === "--score") o.extraScores.push(val(++i, a));
-    else if (a === "--protect") (o.protect ??= []).push(val(++i, a));
     else if (a === "--port") o.port = val(++i, a);
     else if (a === "--model") o.model = val(++i, a);
     else if (a === "--max-turns") o.maxTurns = Number(val(++i, a));
@@ -647,7 +646,6 @@ export function parseArgs(argv) {
     else if (a === "--step-timeout-min") o.stepTimeoutMin = Number(val(++i, a));
     else if (a === "--repeat") o.repeat = Number(val(++i, a));
     else if (a === "--target") o.target = val(++i, a);
-    else if (a === "--budgets") o.budgets = resolve(val(++i, a));
     else if (a === "--min-gain") o.minGain = Number(val(++i, a));
     else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(val(++i, a));
     else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
