@@ -74,6 +74,249 @@ export function wav(samples, rate) {
   return encodeWav([out], rate);
 }
 
+// Hosts whose CSP blocks blob: media (ChatGPT, Grok) cannot play <audio src="blob:...">
+// and emit MEDIA_ERR_SRC_NOT_SUPPORTED (4) on load or NotSupportedError on play().
+// Fall back to direct Web Audio PCM playback using the 48 kHz samples already in memory,
+// keeping Original/Cleaned mid-word switching and Shortened playback intact.
+function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
+  const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+  const hasWebAudio = () => typeof AudioCtx() === "function";
+  let active = false, mediaReady = false, clearing = false;
+  let audioCtx = null, source = null, pairBuf = null, shortBuf = null, shortSamples = null;
+  let splitter = null, gains = null;
+  let mode = "clean";
+  let playing = false, ended = false, offset = 0, startCtxTime = 0, speed = 1, gen = 0;
+
+  const durationFor = (m) => (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
+  const currentTime = () => {
+    const dur = durationFor(mode);
+    if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
+    return Math.min(dur, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
+  };
+  const fire = (type) => {
+    try {
+      if (typeof player.dispatchEvent === "function" && typeof Event === "function") player.dispatchEvent(new Event(type));
+      else player.dispatch?.(type);
+    } catch {}
+  };
+  const stopNode = () => {
+    if (!source) return;
+    const node = source;
+    source = null;
+    node.onended = null;
+    try { node.stop(); } catch {}
+    try { node.disconnect(); } catch {}
+  };
+  const ensureGraph = () => {
+    if (audioCtx?.state === "closed") {
+      audioCtx = null;
+      pairBuf = shortBuf = splitter = gains = null;
+    }
+    if (!audioCtx) {
+      const Ctx = AudioCtx();
+      audioCtx = new Ctx();
+      splitter = audioCtx.createChannelSplitter(2);
+      gains = [1, 0].map((v, ch) => {
+        const g = audioCtx.createGain();
+        g.gain.value = v;
+        splitter.connect(g, ch);
+        g.connect(audioCtx.destination);
+        return g.gain;
+      });
+    }
+    if (!pairBuf) {
+      pairBuf = audioCtx.createBuffer(2, cleanSamples.length, rate);
+      pairBuf.copyToChannel(cleanSamples, 0);
+      pairBuf.copyToChannel(originalSamples, 1);
+    }
+    if (mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
+      shortBuf = audioCtx.createBuffer(1, shortSamples.length, rate);
+      shortBuf.copyToChannel(shortSamples, 0);
+    }
+  };
+  const setGains = (channel) => {
+    if (!gains || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    gains.forEach((g, i) => {
+      const target = Number(channel === i);
+      if (!playing) g.setValueAtTime(target, now);
+      else g.setTargetAtTime(target, now, 0.003);
+    });
+  };
+  const startNode = (myGen) => {
+    const buf = mode === "shortened" ? shortBuf : pairBuf;
+    const node = audioCtx.createBufferSource();
+    node.buffer = buf;
+    if (node.playbackRate) node.playbackRate.value = speed;
+    if (mode === "shortened") node.connect(audioCtx.destination);
+    else {
+      setGains(mode === "original" ? 1 : 0);
+      node.connect(splitter);
+    }
+    source = node;
+    startCtxTime = audioCtx.currentTime;
+    const startAt = Math.min(Math.max(0, offset), buf.duration);
+    node.onended = () => {
+      try { node.disconnect(); } catch {}
+      if (source !== node || !playing || myGen !== gen) return;
+      source = null;
+      playing = false;
+      offset = buf.duration;
+      ended = true;
+      fire("pause");
+      fire("ended");
+      if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+    };
+    node.start(0, startAt);
+  };
+  const fbPlay = () => {
+    if (playing) return Promise.resolve();
+    if (!hasWebAudio()) return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
+    const dur = durationFor(mode);
+    if (offset >= dur - 0.01) offset = 0;
+    ended = false;
+    try { ensureGraph(); } catch (err) { return Promise.reject(err); }
+    const myGen = ++gen;
+    const resuming = audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+      ? Promise.resolve(audioCtx.resume()) : Promise.resolve();
+    return resuming.then(() => {
+      if (myGen !== gen || !active) return;
+      playing = true;
+      startNode(myGen);
+      fire("play");
+      fire("playing");
+    });
+  };
+  const fbPause = () => {
+    if (!playing) return;
+    offset = currentTime();
+    gen++;
+    stopNode();
+    playing = false;
+    fire("pause");
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+  };
+  const fbSeek = (t) => {
+    const dur = durationFor(mode);
+    offset = Math.max(0, Math.min(dur, Number.isFinite(t) ? t : 0));
+    ended = false;
+    fire("seeking");
+    if (playing && audioCtx) {
+      const myGen = ++gen;
+      stopNode();
+      if (offset >= dur) {
+        playing = false;
+        ended = true;
+        fire("seeked");
+        fire("pause");
+        fire("ended");
+        return;
+      }
+      startNode(myGen);
+    }
+    fire("seeked");
+  };
+  const activate = () => {
+    if (active) return;
+    active = true;
+    clearing = true;
+    try {
+      const prevSrc = player.getAttribute?.("src");
+      player.pause();
+      if (prevSrc) {
+        if (prevSrc.startsWith("blob:")) URL.revokeObjectURL(prevSrc);
+        player.removeAttribute("src");
+        player.load?.();
+      }
+    } finally {
+      clearing = false;
+    }
+    player.dataset.stream = "1";
+    player.dataset.source = "clean-audio";
+    Object.defineProperties(player, {
+      paused: { configurable: true, get: () => !playing },
+      ended: { configurable: true, get: () => ended },
+      currentTime: { configurable: true, get: () => currentTime(), set: (t) => fbSeek(t) },
+      duration: { configurable: true, get: () => durationFor(mode) },
+      playbackRate: {
+        configurable: true,
+        get: () => speed,
+        set: (v) => {
+          const next = Number.isFinite(v) && v > 0 ? v : 1;
+          if (playing && audioCtx) {
+            offset = currentTime();
+            startCtxTime = audioCtx.currentTime;
+          }
+          speed = next;
+          if (source?.playbackRate) source.playbackRate.value = next;
+          fire("ratechange");
+        },
+      },
+      play: { configurable: true, writable: true, value: fbPlay },
+      pause: { configurable: true, writable: true, value: fbPause },
+    });
+    fire("loadedmetadata");
+  };
+
+  const nativePlay = player.play.bind(player);
+  player.play = () => nativePlay().catch((err) => {
+    if (!active && !mediaReady && err?.name === "NotSupportedError" && hasWebAudio()) {
+      activate();
+      return fbPlay();
+    }
+    throw err;
+  });
+
+  player.addEventListener("loadedmetadata", () => { if (!active) mediaReady = true; });
+  player.addEventListener("error", (event) => {
+    if (clearing || active) {
+      event?.stopImmediatePropagation?.();
+      return;
+    }
+    if (!mediaReady && player.error && player.error.code !== 3 && hasWebAudio()) {
+      event?.stopImmediatePropagation?.();
+      activate();
+    }
+  });
+  ctx.cleanup?.(() => {
+    gen++;
+    stopNode();
+    playing = false;
+    audioCtx?.close?.().catch?.(() => {});
+    audioCtx = null;
+  });
+
+  return {
+    get active() { return active; },
+    select(nextMode, nextSamples) {
+      if (nextMode === "shortened" && nextSamples) {
+        shortSamples = nextSamples;
+        shortBuf = null;
+      }
+      if (!active) {
+        mode = nextMode;
+        return false;
+      }
+      const prevMode = mode;
+      const wasPlaying = playing;
+      const switchingTimeline = prevMode === "shortened" || nextMode === "shortened";
+      mode = nextMode;
+      if (switchingTimeline) {
+        gen++;
+        stopNode();
+        playing = false;
+        offset = 0;
+        ended = false;
+        fire("loadedmetadata");
+        if (wasPlaying) fbPlay().catch((e) => playFailed(e));
+      } else {
+        setGains(nextMode === "original" ? 1 : 0);
+      }
+      return true;
+    },
+  };
+}
+
 // Both versions travel through the same decoder and clock. Split the preview
 // into two mono signals so a comparison changes only the mix, even mid-word.
 function comparison(ctx, player, clean, original) {
@@ -103,7 +346,7 @@ function comparison(ctx, player, clean, original) {
     idle();
     player.addEventListener("pause", idle);
     player.addEventListener("play", resume);
-    ctx.cleanup(() => {
+    ctx.cleanup?.(() => {
       player.removeEventListener("pause", idle);
       player.removeEventListener("play", resume);
       audio.close();
@@ -235,7 +478,7 @@ async function denoise(ctx, pcm, model) {
   function version(samples, name) {
     let file, encodeMs;
     return {
-      name, plot: waveform(samples), label: "Save " + name + " WAV",
+      name, samples, plot: waveform(samples), label: "Save " + name + " WAV",
       get file() {
         if (file) return file;
         const start = performance.now();
@@ -259,10 +502,12 @@ async function denoise(ctx, pcm, model) {
   const clean = version(out, "clean"), original = version(pcm, "original");
   const player = el("audio"), display = line(clean.plot);
   player.playsInline = true;
+  // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
+  // load switches cleanly without emitting a spurious unsupported_format error.
+  const fallback = pcmFallback(ctx, player, out, pcm, 48000);
   // The interleaved comparison doubles the preview's memory. Build it the first time
   // someone asks for Original, so a listen-and-save run never holds it.
   let mix, mixed = false;
-  player.src = clean.src = ctx.url(clean.file);
   let shortened, selected = clean;
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
@@ -291,27 +536,29 @@ async function denoise(ctx, pcm, model) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
-    const playing = selected.src;
-    if (next === original && !mixed) {
-      mixed = true;
-      mix = comparison(ctx, player, out, pcm);
-      if (mix) {
-        original.src = clean.src = mix.src;
-        // Safari needs resume inside the tap, before the asynchronous play event.
-        if (!player.paused) mix.resume();
+    if (!fallback.select(next.name, next.samples)) {
+      const playing = selected.src;
+      if (next === original && !mixed) {
+        mixed = true;
+        mix = comparison(ctx, player, out, pcm);
+        if (mix) {
+          original.src = clean.src = mix.src;
+          // Safari needs resume inside the tap, before the asynchronous play event.
+          if (!player.paused) mix.resume();
+        }
       }
+      // Only the shortened edit has a different timeline. Native-only players
+      // also need to change files, so preserve their last known position.
+      if (next.src !== playing) {
+        const from = pending ?? { time: player.currentTime, playing: !player.paused };
+        const time = selected === shortened || next === shortened ? 0 : from.time;
+        player.src = next.src ??= ctx.url(next.file);
+        pending = { time, playing: from.playing };
+        if (time) seekTo(player, time);
+        if (from.playing) play(player);
+      }
+      mix?.select(next === original ? 1 : 0);
     }
-    // Only the shortened edit has a different timeline. Native-only players
-    // also need to change files, so preserve their last known position.
-    if (next.src !== playing) {
-      const from = pending ?? { time: player.currentTime, playing: !player.paused };
-      const time = selected === shortened || next === shortened ? 0 : from.time;
-      player.src = next.src ??= ctx.url(next.file);
-      pending = { time, playing: from.playing };
-      if (time) seekTo(player, time);
-      if (from.playing) play(player);
-    }
-    mix?.select(next === original ? 1 : 0);
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
@@ -365,6 +612,7 @@ async function denoise(ctx, pcm, model) {
       report(action);
     },
   });
+  player.src = clean.src = ctx.url(clean.file);
   deck.append(result);
   const more = el("details", "more");
   more.ontoggle = () => { if (more.open) report("more_opened"); };
@@ -770,7 +1018,7 @@ export function narrate(ctx, text) {
   // LOOKAHEAD_S of speech. Kept in memory for the same sentences and narrator.
   const LOOKAHEAD_S = 30;
   let ahead = null, aheadTimer, aheadFailed = false;
-  ctx.cleanup(() => {
+  ctx.cleanup?.(() => {
     clearTimeout(aheadTimer);
     stopStreams();
     engine.clear();

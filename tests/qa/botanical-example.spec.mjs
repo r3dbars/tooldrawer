@@ -170,3 +170,45 @@ test("@upscale @example the butterfly sample saves a 3x PNG", async ({ page }) =
   expect(result).toMatchObject(expected);
   expect(result.solid, "visible butterfly pixels").toBeGreaterThan(0);
 });
+
+// Draw a plain studio shot: one round orange object on a light backdrop.
+async function studioShot(page, width, height) {
+  const base64 = await page.evaluate(async ([width, height]) => {
+    const c = new OffscreenCanvas(width, height), g = c.getContext("2d");
+    g.fillStyle = "#d9e2e7";
+    g.fillRect(0, 0, width, height);
+    g.fillStyle = "#e0662a";
+    g.beginPath();
+    g.arc(width / 2, height / 2, Math.min(width, height) * 0.3, 0, Math.PI * 2);
+    g.fill();
+    const bytes = new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  }, [width, height]);
+  return { name: `shot-${width}x${height}.png`, mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
+}
+
+// The upscaler shrinks anything over 1,024 px first, so its result could be
+// smaller than the cutout. The handoff appears only up to 1,024 px.
+test("@cutout @upscale Upscale is offered only for a cutout up to 1,024 px", async ({ page }) => {
+  test.setTimeout(400_000);
+  await page.goto("/cutout");
+  const main = page.getByRole("main").filter({ visible: true });
+  await expect(main).toHaveAttribute("data-panel", "cutout");
+  const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
+  const upscale = main.getByRole("button", { name: /upscale transparent PNG$/i });
+  for (const [width, height, label] of [
+    [1025, 400, null],
+    [1024, 768, "Resize to 894 × 670 and upscale transparent PNG"],
+    [1600, 1200, null],
+    [640, 480, "Upscale transparent PNG"],
+  ]) {
+    await main.locator('input[type="file"]').setInputFiles(await studioShot(page, width, height));
+    await expect(save).toBeEnabled({ timeout: 200_000 });
+    if (label) await expect(upscale, `${width} x ${height}`).toHaveText(label);
+    else await expect(upscale, `${width} x ${height}`).toHaveCount(0);
+    await main.getByRole("button", { name: "Start over", exact: true }).click();
+    await expect(save).toHaveCount(0);
+  }
+});

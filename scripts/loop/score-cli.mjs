@@ -74,7 +74,8 @@ export function headFailures(h, budget) {
 // Compare one key. b or h may be undefined when only one side has it.
 export function compareGroup(b, h, budgets = BUDGETS) {
   const meta = h ?? b;
-  if (b && h && (b.unit !== h.unit || b.better !== h.better)) throw Error(`Scores for ${meta.key} disagree on unit or direction`);
+  if (b && h && b.median !== null && h.median !== null && (b.unit !== h.unit || b.better !== h.better))
+    throw Error(`Scores for ${meta.key} disagree on unit or direction`);
   const budget = budgetFor(meta, budgets);
   const row = { key: meta.key, check: meta.check, tool: meta.tool, metric: meta.metric, unit: meta.unit, better: meta.better,
     base: b?.median ?? null, head: h?.median ?? null, delta: null, tolerance: null, status: "unchanged", reason: "",

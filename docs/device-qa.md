@@ -103,6 +103,22 @@ npm run proof -- --mutate-only --only iphone-files
 
 The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the six-tool proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Audio Enhancer mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 3 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
 
+## A dropped voice download on a physical iPhone
+
+`npm run proof -- --only ios-retry-device` checks the voice download retry on the phone in Safari. Code that is not released yet cannot be served to the phone, so the proof builds this checkout (`npm run build:ui`) and `scripts/qa-iphone-retry.mjs` loads that build into the released `/voice` page. The driver opens a script-free tooldrawer.app document first and installs its hooks there. It then writes the released `/voice` page into that document, with the build's `tools.js` inline and every chunk name mapped to a blob of the build through an import map. Model files, workers and reports still use tooldrawer.app. With `IPHONE_RETRY_CODE=production` the released `tools.js` loads unchanged, which shows the released behavior.
+
+The first inference worker holds its model requests until the tap on Save WAV (`IPHONE_RETRY_WHEN=tap`), then sends them to a port on the phone that refuses connections. With `open`, it drops the background load the page starts when it opens. WebKit rejects each request with its own `TypeError`. On iOS 27.0.1 every unreachable target tried (a refused port, an unknown host, an unroutable address, a 10-second timeout), in the page and in a worker, gave `TypeError: Load failed`, which the classifier already names `fetch_failed`.
+
+```sh
+npm ci --prefix packages/tooldrawer        # once: the local transcriber for the WAV check
+export QA_IPHONE_UDID=<paired id>          # never commit it or put it in a receipt
+npm run proof -- --only ios-retry-device
+npm run proof -- --mutate-only --only ios-retry-device
+IPHONE_RETRY_CODE=production IPHONE_RETRY_SECOND_TAP=1 node scripts/qa-iphone-retry.mjs   # the released behavior
+```
+
+The driver starts its own `safaridriver -p 51965`. The receipt (`dist/proof/<stamp>/ios-retry-device/receipt.json`) records the WebKit error name and message, the text the page showed (its own fixed advice), the label fields of each report, how many inference workers started, which model files each one requested, and the saved WAV's levels. The WAV sits next to it, outside Git.
+
 ## Grok Bot article playback on a physical iPhone
 
 Use a synthetic article of at least 1,200 words with distinct opening, middle and closing lines. Record the app build, iOS version, release, voice, cold or warm start and time to first audible word. Keep the phone and account details private.

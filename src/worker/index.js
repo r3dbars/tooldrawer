@@ -530,7 +530,9 @@ function boundedSet(map, key, value, max = MAX_ORIGINS) {
 }
 
 const claudeDomainCache = new Map();
+const searchClaudeDomainCache = new Map();
 const resourceMetaCache = new Map();
+const searchResourceMetaCache = new Map();
 const healthCache = new Map();
 const robotsCache = new Map();
 const sitemapCache = new Map();
@@ -987,7 +989,9 @@ function buildOpenToolPayload(args, origin, focused, resolvedTool) {
 }
 
 async function computeClaudeDomain(mcpUrl) {
-  const cached = claudeDomainCache.get(mcpUrl);
+  const hasQuery = mcpUrl.includes("?");
+  const cache = hasQuery ? searchClaudeDomainCache : claudeDomainCache;
+  const cached = cache.get(mcpUrl);
   if (cached !== undefined) return cached;
   const digest = await crypto.subtle.digest("SHA-256", UTF8_ENCODER.encode(mcpUrl));
   const bytes = new Uint8Array(digest);
@@ -996,7 +1000,7 @@ async function computeClaudeDomain(mcpUrl) {
     const b = bytes[i];
     hex += (b < 16 ? "0" : "") + b.toString(16);
   }
-  return boundedSet(claudeDomainCache, mcpUrl, `${hex}.claudemcpcontent.com`, MAX_ORIGINS * 2);
+  return boundedSet(cache, mcpUrl, `${hex}.claudemcpcontent.com`, hasQuery ? MAX_ORIGINS : MAX_ORIGINS * 2);
 }
 
 function resourceHost(request) {
@@ -1008,8 +1012,10 @@ function resourceHost(request) {
   return openai ? "openai" : "claude";
 }
 
-async function buildUiMeta(origin, pathname, host) {
-  const mcpUrl = origin + pathname;
+async function buildUiMeta(origin, pathname, host, search = "") {
+  // Claude hashes the exact registered connector URL (including query params
+  // such as ?td_probe=audit&td_qa_run=...) to compute and validate ui.domain.
+  const mcpUrl = origin + pathname + (host === "claude" ? search : "");
   const csp = pathname === "/mcp/claude" ? FOCUSED_CSP_CONFIG : CSP_CONFIG;
   const meta = {
     prefersBorder: true,
@@ -1058,12 +1064,14 @@ function concatBytes(chunks) {
   return out;
 }
 
-async function getResourceEntry(origin, pathname, host, focused) {
-  const key = origin + "\0" + pathname + "\0" + (host || "");
-  const cached = resourceMetaCache.get(key);
+async function getResourceEntry(origin, pathname, host, focused, search = "") {
+  const effectiveSearch = host === "claude" ? search : "";
+  const cache = effectiveSearch ? searchResourceMetaCache : resourceMetaCache;
+  const key = origin + "\0" + pathname + "\0" + effectiveSearch + "\0" + (host || "");
+  const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
-  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host), host === "openai");
+  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host, effectiveSearch), host === "openai");
   const metaJson = JSON.stringify(resourceMeta);
   const metaBytes = UTF8_ENCODER.encode(metaJson);
   const uri = focused ? directoryUri : UI_RESOURCE_URI;
@@ -1087,7 +1095,7 @@ async function getResourceEntry(origin, pathname, host, focused) {
     canonicalReadTailBytes: null,
     legacyReadTailBytes: null,
   };
-  return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
+  return boundedSet(cache, key, entry, effectiveSearch ? MAX_ORIGINS : MAX_ORIGINS * 3);
 }
 
 // The current panel URI and the shapes earlier builds published
@@ -1279,7 +1287,7 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
   return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
 }
 
-async function handleRpc(msg, origin, pathname, getHostHint, callId) {
+async function handleRpc(msg, origin, pathname, getHostHint, callId, search = "") {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
   // Only a missing id marks a notification. A null id is a malformed request.
@@ -1413,7 +1421,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
 
     case "resources/list": {
       const host = focused ? "claude" : getHostHint();
-      const entry = await getResourceEntry(origin, pathname, host, focused);
+      const entry = await getResourceEntry(origin, pathname, host, focused, search);
       return jsonRpcOkTail(id, entry.listTailBytes);
     }
 
@@ -1423,7 +1431,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
         return jsonRpcError(id, -32602, "Unknown resource.");
       }
       const host = focused ? "claude" : getHostHint();
-      const entry = await getResourceEntry(origin, pathname, host, focused);
+      const entry = await getResourceEntry(origin, pathname, host, focused, search);
       if (uri === entry.canonicalUri) {
         if (entry.canonicalReadTailBytes === null) {
           entry.canonicalReadTailBytes = concatBytes([
@@ -1986,7 +1994,7 @@ async function route(request, env, ctx) {
               }
               catch { /* Reporting must never prevent a launch. */ }
             }
-            response = await handleRpc(message, origin, pathname, getHostHint, ref);
+            response = await handleRpc(message, origin, pathname, getHostHint, ref, url.search);
             return response;
           } catch (err) {
             thrown = err;
