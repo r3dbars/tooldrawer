@@ -963,20 +963,22 @@ for (const surface of ["web", "panel"]) {
     expect(out.name).toBe("redacted.png");
 
     // Every pixel of both parts is under a mask: no white background shows
-    // between the letters.
-    const light = await helper.evaluate(async ({ b64, parts }) => {
+    // between the letters. The export may be scaled from the input.
+    const light = await helper.evaluate(async ({ b64, parts, inputWidth }) => {
       const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
       const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
       c.drawImage(img, 0, 0);
-      const count = ([x, y, w, h]) => {
+      const k = img.width / inputWidth;
+      const count = (rect) => {
+        const [x, y, w, h] = rect.map((v) => Math.round(v * k));
         const d = c.getImageData(x, y, w, h).data;
         let n = 0;
         for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 3 * 128) n++;
         return n;
       };
-      return { parts: parts.map(count) };
-    }, { b64: out.bytes.toString("base64"), parts });
-    expect(light.parts, "light pixels inside tobias. and wrenfield@example.org").toEqual([0, 0]);
+      return { parts: parts.map(count), size: [img.width, img.height, k] };
+    }, { b64: out.bytes.toString("base64"), parts, inputWidth: png.readUInt32BE(16) });
+    expect(light.parts, "light pixels inside tobias. and wrenfield@example.org; export " + light.size).toEqual([0, 0]);
 
     // Read the export back with the site's own OCR: nothing of the address, the rest intact.
     const text = await ocrBack(helper, file("check.png", "image/png", out.bytes));

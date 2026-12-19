@@ -6,10 +6,14 @@ import assert from "node:assert/strict";
 import { groupNotes } from "../src/tools/notes.js";
 import { compareRows, passages, rankedLines } from "../src/tools/review.js";
 import { documentTool } from "../src/tools/documents.js";
-import { mask, maskPattern, maskedLines } from "../src/tools/formats.js";
+import { addressStart, mask, maskPattern, maskedLines } from "../src/tools/formats.js";
 
-// Previous formats.js behavior.
-const refMask = (text) => text.replace(maskPattern(text), "[redacted]");
+// Previous formats.js behavior: the patterns, with each address trimmed after a
+// sentence break ("London. alex@") as the fast path does.
+const refMask = (text) => text.replace(maskPattern(text), (m, at) => {
+  const cut = addressStart(text, at, at + m.length) - at;
+  return m.slice(0, cut) + "[redacted]";
+});
 function refMaskedLines(lines) {
   let text = "";
   const spans = lines.map((line) => {
@@ -22,7 +26,8 @@ function refMaskedLines(lines) {
   const found = new Set();
   let offset = 0;
   for (const match of text.matchAll(maskPattern(text))) {
-    while (offset < spans.length && spans[offset].end <= match.index) offset++;
+    const start = addressStart(text, match.index, match.index + match[0].length);
+    while (offset < spans.length && spans[offset].end <= start) offset++;
     for (let i = offset; i < spans.length && spans[i].start < match.index + match[0].length; i++)
       found.add(spans[i].line);
   }

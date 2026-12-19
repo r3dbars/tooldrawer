@@ -48,9 +48,15 @@ test("plain sentences and separate words are not joined into an address", () => 
   assert.equal(mask("Support - help@example.com"), "Support - [redacted]");
   // Two spaces are a real gap, not an OCR split.
   assert.equal(mask("jordan.  lee@example.com"), "jordan.  [redacted]");
-  // A line ending a sentence right before an address is masked with it: one
-  // extra masked word, never a visible name.
-  assert.equal(mask("Thanks. sam@example.com"), "[redacted]");
+  // A capitalized word ending a sentence stays out of a lowercase address,
+  // across a space or a line break.
+  assert.equal(mask("Orchid in London. alex@example.org"), "Orchid in London. [redacted]");
+  assert.equal(mask("Thanks. sam@example.com"), "Thanks. [redacted]");
+  assert.equal(mask("Our office is in London.\nalex@example.org"), "Our office is in London.\n[redacted]");
+  assert.deepEqual(maskedLines(lines("Our office is in London.\nalex@example.org")).map((l) => l.text), ["alex@example.org"]);
+  // A lowercase or all-capitalized split is still one address.
+  assert.equal(mask("Email: Jordan. Lee@example.com"), "Email: [redacted]");
+  assert.equal(mask("write to us. help@example.com"), "write to [redacted]");
 });
 
 test("a phone number that wraps after its area code is masked across the break", () => {
@@ -64,5 +70,8 @@ test("Private Copy replaces a split address with one alias", () => {
   const { copy, changes } = substitute("Email: jordan. lee@example.com today", []);
   assert.equal(copy, "Email: [Private 1] today");
   assert.equal(changes[0].match, "jordan. lee@example.com");
+  const london = substitute("Orchid in London. alex@example.org", []);
+  assert.equal(london.copy, "Orchid in London. [Private 1]");
+  assert.equal(london.changes[0].match, "alex@example.org");
   assert.ok(maskPattern("x@y.co").test("jordan. lee@example.com"));
 });

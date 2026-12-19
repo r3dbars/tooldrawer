@@ -2,9 +2,9 @@
 // OCR and line wraps can split an address beside a dot, plus, underscore or
 // hyphen ("jordan. lee@", "riley.\nm.ortiz@"), so the part before @ may cross
 // one space or line break next to one of those, into a piece with a letter or
-// digit. A word ending a sentence right before an address ("Thanks. sam@") is
-// masked with it: one extra masked word beats a visible name. A phone may wrap
-// after "555-".
+// digit. A capitalized word ending a sentence before a lowercase address
+// ("London. alex@", "Thanks. sam@") stays out (see addressStart). A phone may
+// wrap after "555-".
 const email = /(?:[.+-]*\w[\w.+-]*(?:(?<=[.+_-])\s|\s(?=[.+_-])))*[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}/;
 const otherPrivateText =
   /(?:\+?\d[ \t.-]?|\+)?\(?\d{3}\)?(?:[.-]\s?|[ \t])?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account|(?:ship|bill)[ \t]+to)\s*[:#]\s*[^\n]+/gi;
@@ -13,9 +13,27 @@ const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi
 // Without @, skip retrying the email pattern at every suffix of long OCR tokens.
 export const maskPattern = (text) => (text.includes("@") ? privateText : otherPrivateText);
 
+// Where an address matched from `start` really begins: after the last
+// sentence break in its name part, a dot and a space or line break between a
+// capitalized word and a lowercase piece ("London. alex@"). "jordan. lee@" and
+// "Jordan. Lee@" stay whole. Other matches are returned unchanged.
+export function addressStart(text, start, end) {
+  const at = text.indexOf("@", start);
+  if (at < 0 || at >= end || !/^[\w.+\s-]*$/.test(text.slice(start, at))) return start;
+  let cut = start;
+  for (let b = text.indexOf(".", start); b >= 0 && b < at - 2; b = text.indexOf(".", b + 1)) {
+    if (!/\s/.test(text[b + 1]) || !/[a-z0-9]/.test(text[b + 2])) continue;
+    let piece = b;
+    while (piece > start && !/\s/.test(text[piece - 1])) piece--;
+    if (/[A-Z]/.test(text[piece])) cut = b + 2;
+  }
+  return cut;
+}
+
 // The matches of maskPattern(text) as [start, end] pairs, with the email first
-// at equal starts as in privateText. Emails are found from each "@" instead of
-// trying every position, which rescans long OCR tokens.
+// at equal starts as in privateText, each trimmed by addressStart. Emails are
+// found from each "@" instead of trying every position, which rescans long OCR
+// tokens.
 export function privateSpans(text) {
   const spans = [], local = /[\w.+-]/, joiner = /[.+_-]/, domain = /\s?[\w.-]+\.[a-z]{2,}/iy;
   // The leftmost email match starting at or after `from`.
@@ -42,7 +60,7 @@ export function privateSpans(text) {
   };
   let email = findEmail(0), other = findOther(0), span;
   while ((span = !email || other?.[0] < email[0] ? other : email)) {
-    spans.push(span);
+    spans.push([addressStart(text, span[0], span[1]), span[1]]);
     if (email?.[0] < span[1]) email = findEmail(span[1]);
     if (other?.[0] < span[1]) other = findOther(span[1]);
   }
