@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { plan, playwrightArgs, score, suites, validateReceipt, selection } from "../scripts/fleet/plan.mjs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { ARCHIVE_PATHS, plan, playwrightArgs, score, suites, validateReceipt, selection } from "../scripts/fleet/plan.mjs";
 
 function report(names, backend) {
   const attachments = backend
@@ -142,4 +145,42 @@ test("each fleet host gets the job's QA run with its own suffix, and receipts mu
   assert.throws(() => validateReceipt(job, { ...blocked, host_qa_run: "zzzzzzzzzz-m1" }, 1), /different QA run/);
   assert.throws(() => validateReceipt(job, { ...blocked, host_qa_run: "a1b2c3d4e5; rm" }, 1), /different QA run/);
   assert.throws(() => validateReceipt(job, { ...blocked, qa_run: "zzzzzzzzzz" }, 1), /different inputs/);
+});
+
+test("fleet archive includes every relative module imported by QA tests and fleet runners", () => {
+  const root = process.cwd();
+  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean));
+  const included = new Set(
+    execFileSync("git", ["ls-files", "-z", "--", ...ARCHIVE_PATHS], { encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean),
+  );
+  for (const name of ["plan", "run", "worker"]) included.add(`scripts/fleet/${name}.mjs`);
+  const missing = [];
+  const visited = new Set();
+  const queue = [...included].filter(
+    (f) => (f.startsWith("tests/qa/") || f.startsWith("scripts/fleet/")) && /\.(m?js|cjs)$/.test(f),
+  );
+  const re = /(?:import|export)\s+(?:[^"';]*?\s+from\s+)?["'](\.[^"']+)["']|import\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
+  while (queue.length) {
+    const file = queue.pop();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const abs = resolve(root, file);
+    if (!existsSync(abs) || !statSync(abs).isFile()) continue;
+    for (const m of readFileSync(abs, "utf8").matchAll(re)) {
+      const spec = m[1] || m[2];
+      let target = resolve(dirname(abs), spec);
+      if (!existsSync(target) && existsSync(target + ".mjs")) target += ".mjs";
+      if (!existsSync(target) && existsSync(target + ".js")) target += ".js";
+      if (existsSync(target) && statSync(target).isDirectory() && existsSync(target + "/index.js")) target += "/index.js";
+      if (existsSync(target) && statSync(target).isFile()) {
+        const rel = relative(root, target);
+        if (!tracked.has(rel)) continue;
+        if (!included.has(rel)) missing.push(`${rel} (imported by ${file})`);
+        queue.push(rel);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
 });

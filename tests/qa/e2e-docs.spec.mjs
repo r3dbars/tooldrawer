@@ -213,6 +213,7 @@ async function openCard(page, request, sink, id, name) {
   };
   u.open = async () => {
     await app.locator("#toolSwitch").click();
+    await app.locator("#drawerSearch").fill(id);
     await app.locator(`button.dr-item[data-tool="${id}"]`).click();
     await expect(u.root).toBeVisible();
   };
