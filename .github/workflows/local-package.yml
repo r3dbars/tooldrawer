@@ -22,6 +22,18 @@ on:
       - "src/tools/model-files.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
+      # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
+      - "src/tools/kokoro-js/english.js"
+      - "src/tools/kokoro-compact.js"
+      - "src/tools/upscale-tiles.js"
+      - "src/tools/encode-wav.js"
+      - "src/tools/voice-pcm.js"
+      - "src/tools/pauses.js"
+      - "src/tools/formats.js"
+      - "src/youtube.js"
+      - "src/tools/pasted-captions.js"
+      - "src/telemetry/fallback.js"
+      - "LICENSE"
       - "scripts/verify-local-package.mjs"
       - "tests/local-package/**"
       - "tests/local-package.test.mjs"
@@ -33,6 +45,18 @@ on:
       - "src/tools/model-files.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
+      # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
+      - "src/tools/kokoro-js/english.js"
+      - "src/tools/kokoro-compact.js"
+      - "src/tools/upscale-tiles.js"
+      - "src/tools/encode-wav.js"
+      - "src/tools/voice-pcm.js"
+      - "src/tools/pauses.js"
+      - "src/tools/formats.js"
+      - "src/youtube.js"
+      - "src/tools/pasted-captions.js"
+      - "src/telemetry/fallback.js"
+      - "LICENSE"
       - "scripts/verify-local-package.mjs"
       - "tests/local-package/**"
       - "tests/local-package.test.mjs"
@@ -53,7 +77,7 @@ jobs:
     outputs:
       floor: ${{ steps.floor.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - id: floor
@@ -89,11 +113,11 @@ jobs:
       TD_VERIFY_PERF_SCALE: ${{ startsWith(matrix.os, 'windows') && '1.5' || '1' }}
       REPORT: dist/local-package/report-${{ matrix.os }}-node${{ matrix.node }}.json
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -109,7 +133,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: local-package-${{ matrix.os }}-node${{ matrix.node }}
           path: ${{ env.REPORT }}

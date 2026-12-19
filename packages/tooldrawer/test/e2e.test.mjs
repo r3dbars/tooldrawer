@@ -461,7 +461,9 @@ describe("tooldrawer end-to-end verification", () => {
     for (let k = 0; k < rgb.length; k += 4) if (!rgb[k + 3]) rgb.fill(0, k, k + 3);
     const centered = await enlargeBase({ rgb, width: input.width, height: input.height });
     assert.ok((await sharp(plain.path).raw().toBuffer()).equals(centered), "Detail 0 must save the centered base");
-    const resized = await upscale({ inputPath, width: 300, offline: true });
+    // The default path already holds the first result, so replacing it needs overwrite.
+    await assert.rejects(upscale({ inputPath, width: 300, offline: true }), /already exists/);
+    const resized = await upscale({ inputPath, width: 300, offline: true, overwrite: true });
     const exported = await sharp(resized.path).metadata();
     assert.deepEqual([exported.width, exported.height], [300, 277]);
   });
@@ -671,7 +673,7 @@ describe("tooldrawer end-to-end verification", () => {
   });
 
   it("6. youtube: fetches captions via mocked watch/player/timedtext endpoints and writes SRT", async () => {
-    const videoId = "dQw4w9WgXcQ";
+    const videoId = "abcDE123_-4";
     const apiKey = "MOCK_INNERTUBE_KEY_9876";
     const calls = [];
 

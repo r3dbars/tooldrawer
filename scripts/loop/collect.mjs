@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
 import { quality } from "../bench/scorecard.mjs";
-import { checkLatency, gate, MODES } from "../voice-gate.mjs";
+import { checkLatency, gate, MODES } from "../voice/gate.mjs";
 import { flowLabel, toolsFor } from "../qa/flows.mjs";
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -271,7 +271,7 @@ export function fromLocalPackage(report, { git } = {}) {
 
 const STAT_RANKS = ["p50", "p95"];
 
-/** One scripts/voice-qa.mjs receipt → passed counts, and latency ranks for a bench receipt. */
+/** One scripts/voice/qa.mjs receipt → passed counts, and latency ranks for a bench receipt. */
 export function fromVoiceReceipt(r) {
   if (!isObject(r) || !MODES.includes(r.mode)) bad("voice receipt", "mode is not quick, sweep or bench");
   if (!/^[0-9a-f]{40}$/.test(r.commit ?? "")) bad("voice receipt", "no full commit sha");
@@ -293,7 +293,7 @@ export function fromVoiceReceipt(r) {
   return out;
 }
 
-/** voice-gate.mjs result → its verdict as scores, at the commit it checked. */
+/** voice/gate.mjs result → its verdict as scores, at the commit it checked. */
 export function fromVoiceGate(result, { git, at = new Date().toISOString() } = {}) {
   if (!isObject(result) || typeof result.ok !== "boolean" || !Array.isArray(result.problems)) bad("voice gate result", "expected ok and problems");
   const s = builder({ git, at });

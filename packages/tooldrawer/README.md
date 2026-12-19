@@ -99,6 +99,7 @@ tooldrawer upscale photo.jpg -o enlarged.png --json
 - **Health check:** `npx -y tooldrawer doctor --json` checks Node, OS and CPU, a writable cache, free disk, verified model files per tool, the model host and whether `https://tooldrawer.app/api/status` pins the same models. It is read-only and never downloads models. `--offline` skips the two network checks, and `--site <url>` (or `TOOLDRAWER_SITE`) picks another site. Exit `0` means ready, even with warnings such as missing models. `4` means Node is too old, `1` that the cache can't be written, and `3` that the model host is unreachable while models are missing.
 - **Offline mode:** Every tool command accepts `--offline`. Model-backed commands fail immediately rather than downloading uncached weights, and `youtube` refuses URL lookups (pasted captions still work).
 - **Did you mean:** An unknown command such as `voice`, `remove-bg` or `speech-to-text` fails with exit `2` and a hint naming the right command (`error.details.suggestion` in `--json` mode). It never runs a tool.
+- **No silent overwrites:** A command refuses to replace a file that already exists at its output path (exit code `2`) unless you pass `--overwrite`. In MCP, pass `overwrite: true` with `outputPath`. No tool ever writes over its own input file, even with `--overwrite`, including through a symlink or hard link.
 
 ---
 
@@ -208,10 +209,9 @@ const web = await convertImage({ inputPath: "photo.jpg", format: "webp", width: 
 
 ## Contributing
 
-To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#maintaining-the-package). In short:
+To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#maintaining-the-package). It holds the package layout and the steps to add a tool. In short:
 
-- Add the tool in `src/tools/`, `src/catalog.mjs`, `src/cli.mjs`, `src/mcp-server.mjs`, `src/core/prepare.mjs` and `src/index.mjs`.
-- Never edit `src/shared/`. Run `node scripts/sync-cli-shared.mjs` from the repo root.
+- Never edit `src/shared/`. Its files are generated copies of the web app's sources, listed in `scripts/sync-cli-shared.mjs`; hand edits are overwritten and fail the drift check. Edit the source file, then run `node scripts/sync-cli-shared.mjs` from the repo root.
 - Run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`. The root `npm run check` does not run them.
 - Publishing to npm is a release. Only the owner may ask for it.
 

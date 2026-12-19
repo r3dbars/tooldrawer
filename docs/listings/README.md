@@ -11,7 +11,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 | Field | Text | Length |
 | --- | --- | --- |
-| Short, remote | Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device. | 92 |
+| Short, remote | On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs. | 93 |
 | Short, local stdio | Local media and document tools for coding agents: speech, transcripts, cutouts, OCR and redaction on your files. No API key. | 124 |
 | One sentence, 120 max | Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. | 97 |
 | One-liner | Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. Works in Claude, ChatGPT, your browser and the terminal. No account. | 166 |

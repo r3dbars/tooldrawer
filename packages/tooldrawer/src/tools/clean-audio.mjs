@@ -1,6 +1,6 @@
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
 import { decodeAudioToMono, writeMonoWav } from "../core/audio.mjs";
-import { ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { shortenPauses } from "../shared/pauses.js";
 
@@ -157,6 +157,7 @@ export async function cleanAudio({
   shortenPauses: doShorten = false,
   keepPauseMs = 450,
   minPauseMs = 900,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -170,6 +171,10 @@ export async function cleanAudio({
   }
 
   const absInput = await ensureReadableFile(inputPath);
+  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "wav", "-clean"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
 
   if (typeof onProgress === "function") {
     onProgress({
@@ -223,7 +228,6 @@ export async function cleanAudio({
   }
 
   const outputRmsDb = rmsDbfs(finalSamples);
-  const outPath = resolveOutputPath(absInput, outputPath, "wav", "-clean");
 
   if (typeof onProgress === "function") {
     onProgress({
@@ -233,7 +237,7 @@ export async function cleanAudio({
     });
   }
 
-  const wavInfo = await writeMonoWav(outPath, finalSamples, SAMPLE_RATE);
+  const wavInfo = await writeMonoWav(outPath, finalSamples, SAMPLE_RATE, { overwrite, inputPaths: [absInput] });
 
   if (typeof onProgress === "function") {
     onProgress({

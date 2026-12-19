@@ -187,13 +187,30 @@ export class SpeechQueue {
       this.playing=true;
       this.joined=0;
       for(const part of parts)this.schedule(part);
+      // Nothing left to play from here: drain now, as the last source would,
+      // so the caller can stall or finish instead of waiting on silence.
+      if(!this.sources.size)this.drainEmpty();
     }catch(error){
       this.playing=false;
       for(const node of this.sources){node.onended=null;try{node.stop();node.disconnect()}catch{}}
       this.sources.clear();
       report(error);
+      this.halt();
       throw error;
     }
+  }
+  drainEmpty(){
+    this.playing=false;
+    queueMicrotask(()=>{if(!this.playing&&!this.sources.size)this.onDrain()});
+  }
+  halt(){
+    this.playing=false;
+    for(const node of this.sources){
+      node.onended=null;
+      try{node.stop()}catch{}
+      try{node.disconnect()}catch{}
+    }
+    this.sources.clear();
   }
   append(part){
     try{

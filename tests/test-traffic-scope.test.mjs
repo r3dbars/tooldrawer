@@ -10,10 +10,10 @@ import {
   ADOPTION_SQL, ADOPTION_FILTERS, NOT_DEBUG_SQL, QA_WINDOWS, adoptionSql, adoptionFilters, outsideQa, qaWindow,
   isTestTraffic, isTestRow,
 } from "../scripts/posthog-scope.mjs";
-import * as voiceDashboard from "../scripts/voice-dashboard.mjs";
+import * as voiceDashboard from "../scripts/analytics/voice-dashboard.mjs";
 import { exportQuery } from "../scripts/analytics/export.mjs";
 import { health as appHealth } from "../scripts/app-health.mjs";
-import { health as voiceHealth } from "../scripts/voice-health.mjs";
+import { health as voiceHealth } from "../scripts/analytics/voice-health.mjs";
 import { funnelQuery } from "../scripts/analytics/funnel.mjs";
 import { channelsQuery } from "../scripts/analytics/channels.mjs";
 import { agentsQuery } from "../scripts/analytics/agents.mjs";
@@ -41,7 +41,7 @@ const ALLOWED = {
   // Matches Sentry receipts for audit probes and production separately.
   "scripts/analytics/sentry-receipts.mjs": ["local_js"],
   // Finds the probe's own audit events.
-  "scripts/voice-probe.mjs": ["local_js"],
+  "scripts/voice/probe.mjs": ["local_js"],
   // A lookup tool whose --release, --no-local and --debug flags select traffic by hand.
   "scripts/analytics/sessions.mjs": ["local_js", "debug_js"],
   // The live proof counts test traffic straight from PostHog with its own rule, so a change to the

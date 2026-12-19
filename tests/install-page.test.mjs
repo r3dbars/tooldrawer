@@ -5,13 +5,13 @@ import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
+import { read } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
-const read = (path) => readFileSync(new URL(path, PUBLIC), "utf8");
-const html = read("install.html");
-const js = read("install/install.js");
-const logic = read("install/logic.js");
-const css = read("install/install.css");
+const html = read("public/install.html");
+const js = read("public/install/install.js");
+const logic = read("public/install/logic.js");
+const css = read("public/install/install.css");
 
 const decode = (text) =>
   text

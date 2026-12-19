@@ -68,7 +68,8 @@ export const TOOLS_CATALOG = Object.freeze([
     tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine", "dictation", "meeting", "recording", "microphone"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
-  tool({
+  // The Claude directory bundle (src/edition.js) has no YouTube tool.
+  ...typeof __DIRECTORY_BUILD__ !== "undefined" ? [] : [tool({
     id: "youtube",
     mcpToolName: "youtube_transcript",
     name: "YouTube Transcript",
@@ -83,7 +84,7 @@ export const TOOLS_CATALOG = Object.freeze([
     description: "Paste a YouTube link to search public captions, jump to a timestamp or save the transcript as text.",
     tags: ["youtube", "youtube transcript", "youtube captions", "video link", "timestamps"],
     examplePrompt: "Get the transcript of this YouTube video",
-  }),
+  })],
   ...DRAWERS.map(tool),
 ]);
 

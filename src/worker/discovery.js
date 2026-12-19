@@ -21,7 +21,7 @@ const instructions = "Use `find_tool` with a generic task description. For priva
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // Published npm can trail the repository. Name the release a command needs.
-const CLI_SINCE = { upscale: "0.6.0" };
+const CLI_SINCE = { upscale: "0.6.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
 const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");

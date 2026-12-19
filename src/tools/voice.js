@@ -139,7 +139,7 @@ function computePcmPeaks(pcm, barCount) {
 export function createVoiceTool({
   container,
   appEl,
-  onStatusHtml,
+  onStatus,
   onBusyChange,
   onCacheChanged,
   onSendToHost,
@@ -426,7 +426,7 @@ export function createVoiceTool({
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     if (engine.ready) noteBackend(container.dataset.backend);
-    onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
+    onStatus?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
@@ -581,7 +581,7 @@ export function createVoiceTool({
       });
       device.reset();
 
-      onStatusHtml?.(phone ? "On this iPhone" : "Text to Speech unavailable");
+      onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
       if (!phone) altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
@@ -1397,7 +1397,7 @@ export function createVoiceTool({
       prepare(reportLoading, true).catch(error => {
         if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
         if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
-          onStatusHtml?.("Press Play to retry");
+          onStatus?.("Press Play to retry");
       });
     });
   }
@@ -1543,6 +1543,8 @@ export function createVoiceTool({
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
       ? new Forecast(sentences.map(s => s.length)) : null;
     if (native && queue instanceof SpeechQueue) {
+      // The native player replaces the Web Audio clock for good.
+      queue.ctx?.close().catch(() => {});
       queue = grokVoice.nativeQueue(audio, encodeWav, drained, () => {
         if (!stream) return;
         reportControl("interrupted");
@@ -1763,9 +1765,13 @@ export function createVoiceTool({
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
-      const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
-      if (job !== revision) return null;
       const segs = buildRealSegments(segMeta);
+      const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
+      // A newer request owns the player now. Release this take's object URL.
+      if (job !== revision) {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        return null;
+      }
 
       const take = {
         url,
@@ -2607,7 +2613,7 @@ export function createVoiceTool({
     get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
+        onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
         device.reset();
         return;
       }
@@ -2646,7 +2652,7 @@ export function createVoiceTool({
       clearTimeout(voicePress);
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      queue.ctx?.close();
+      queue.ctx?.close().catch(() => {});
       clearTimeout(warmTimer);
       clearTimeout(progressTimer);
       clearTimeout(releaseTimer);

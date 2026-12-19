@@ -15,7 +15,7 @@ export const NOT_DEBUG_SQL = "ifNull(toString(properties.debug), '') != 'true'";
 // Signed-in ChatGPT QA reached production analytics without an audit marker. Windows
 // come from docs/voice-verification.md and use half-open UTC seconds, like
 // scripts/analytics/voice.mjs. Historical only: do not add windows for new QA runs.
-// scripts/voice-dashboard.mjs can still add a one-off window with --qa-window FROM/TO.
+// scripts/analytics/voice-dashboard.mjs can still add a one-off window with --qa-window FROM/TO.
 export const QA_WINDOWS = Object.freeze([
   ["2026-12-14T20:13:00Z", "2026-12-14T20:14:30Z", "blocked panel"],
   ["2026-12-14T20:14:30Z", "2026-12-14T20:16:55Z", "Nova recipe"],

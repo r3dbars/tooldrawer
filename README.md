@@ -42,7 +42,7 @@ One hosted connector exposes 44 read-only tools with interactive panels. They sh
 - **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
 
-For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
+YouTube Transcript is on the full connector, the website and the CLI. The focused Claude directory edition leaves it out because it looks up captions on YouTube. For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
 
 **Without captions**, open the video in desktop Chrome or Edge. In the [YouTube Transcript tool](https://tooldrawer.app/youtube), choose **Record tab audio instead → Choose tab**. Select the video tab, enable **Share tab audio**, then play the part you have permission to record. Stop sharing to transcribe it on your device. The first use downloads about 50 MB for English speech recognition. Recording takes playback time and stops after 30 minutes. Times start at the beginning of the recording. The browser asks to share a tab, but ToolDrawer stops its video track immediately and records only audio. Use **Discard** to stop without transcribing. On phones, you can also select **Audio** to transcribe your own file.
 
@@ -189,7 +189,7 @@ Use `EDIT=1` to time a one-sentence revision after each Text to Speech run. Comp
 
 The eight newer panels use pinned upstream model revisions from Hugging Face. See [the image and document worker](src/tools/compact-worker.js) and [the sticker editor](src/tools/sticker.js). Run `npm run qa -- compact.spec everyday.spec` to exercise their sample flows. The R2 checks below cover the files listed in the mirror manifest.
 
-The public R2 Standard bucket `tooldrawer-models` keeps original model files and separate gzip copies where compression saves at least 32 KiB. The website deployment excludes the previous `public/models/` folder. Only public model data and license files belong in this bucket. Keep user data on device.
+The public R2 Standard bucket `tooldrawer-models` keeps original model files and separate gzip copies where compression saves at least 32 KiB. Only public model data and license files belong in this bucket. Keep user data on device.
 
 - `node scripts/models.mjs --verify` checks all object sizes, CORS and cache headers. The release preflight runs this check.
 - `npm run models` downloads the preferred representations (about 446 MB for 544 MB decoded) and checks SHA-256 for each file and each 4 MiB block against `src/tools/model-files.json`.
@@ -200,7 +200,7 @@ The app downloads only the selected model and voice. Inference workers retain ex
 - [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny.en/tree/79fb389fc764e7c395bd330e9531d9d32ada7049), [OR-MBG](https://huggingface.co/onnx-community/ormbg-ONNX/tree/034e2d884afbab897e10e78fc5bb566b29533fd6) and [English OCR data](https://www.npmjs.com/package/@tesseract.js-data/eng/v/1.0.0)
 - [Kokoro source](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) and [Apache 2.0 license](public/licenses/kokoro.txt)
 - [Moonshine Tiny source](https://huggingface.co/onnx-community/moonshine-tiny-ONNX/tree/a6da1241cd305dcd64eab1edbd615f2bb9aabb95) and [MIT license](public/licenses/moonshine.txt)
-- [MI-GAN source](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) for Erase, [TrOCR Small source](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) for Handwriting, and their [notices](public/licenses/compact.txt)
+- [MI-GAN source](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) for Erase, [TrOCR Small source](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) for Handwriting, [OPUS-MT Spanish to English source](https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480) for Translate Subtitles, [pyannote segmentation source](https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854) for Who Said What, and their [notices](public/licenses/compact.txt)
 
 ## Development
 
@@ -212,6 +212,20 @@ npm ci
 npm run dev
 ```
 
+### Repo map
+
+| Path | Ships? | What it holds |
+| --- | --- | --- |
+| `src/` | Yes | Worker, site pages, tool panels and in-browser model runners |
+| `public/` | Yes | Static assets served with the site: fonts, icons, examples, licenses |
+| `packages/tooldrawer/` | Yes, to npm | The `tooldrawer` CLI and local stdio MCP server |
+| `plugin/`, `server.json` | Yes, as listings | Plugin manifest and MCP Registry manifest |
+| `art/` | No | Icon sources. `node scripts/render-tool-icons.mjs` renders the WebPs that ship |
+| `scripts/` | No | Build, release, model, benchmark, QA and analytics tooling. `render-brand.mjs` regenerates the favicons and share card from `src/brand.js` |
+| `tests/` | No | Offline tests (`npm test`) and Playwright browser QA (`npm run qa`) |
+| `prototypes/components/` | No | Component gallery for `npm run components` |
+| `docs/` | No | Design, process and runtime guides |
+
 Run the smoke test suite against local dev or a live deployment:
 
 ```bash
@@ -221,7 +235,7 @@ node tests/mcp-smoke.mjs https://tooldrawer.app
 
 ## Release workflow
 
-Work on `dev` with Node, Bun, and Wrangler installed. Push as often as useful. The local preview uses Wrangler. This repository has no hosted build on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
+Work on `dev` with Node and the Bun version in `.bun-version` installed. Run `npm ci` once: it installs the pinned Wrangler that the preview, check and release scripts use. Push as often as useful. GitHub Actions runs `npm run check` on pushes and pull requests to `dev` and `main`. Nothing deploys on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
 
 1. Run `npm run check` to run the offline tests, build the UI, dry-run the Worker bundle and smoke-test a temporary local Worker.
 2. Commit and push the reviewed work to `origin/dev`. Run `npm run release` for a preflight. The legacy `npm run deploy` command also defaults to a check. Neither command publishes without a commit argument.

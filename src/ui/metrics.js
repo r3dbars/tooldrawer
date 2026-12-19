@@ -6,7 +6,7 @@ import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
   RUN_MARK_STAGES } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
@@ -611,7 +611,12 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) });
+    // Only a message we threw ourselves, marked with a fixed code, may leave the
+    // device. Browser, library and host messages can carry a filename or text.
+    // A worker ErrorEvent keeps the browser's message even when the caller adds
+    // a fixed code, so it never counts.
+    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
+    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && authored && err_msg && stage !== "host" ? { err_msg } : {}) });
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}

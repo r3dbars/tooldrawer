@@ -60,6 +60,7 @@ export async function recordedSpeech(voice, script, count, controller) {
     if (controller.signal.aborted) return;
     // Never cache a corrupt or incomplete response.
     for (const [url, response] of pending) cache.put(url, response).catch(error => report("storage", error));
+    pending.length = 0;
     return clips;
   } catch (error) {
     // Missing asset, offline or unsupported decoder. Use normal synthesis.
@@ -68,5 +69,7 @@ export async function recordedSpeech(voice, script, count, controller) {
     else if (!controller.signal.aborted) report(stage, error);
   } finally {
     clearTimeout(timeout);
+    // Release copies kept for the cache when this recording is not stored.
+    for (const [, response] of pending) response.body?.cancel().catch(() => {});
   }
 }

@@ -6,7 +6,10 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { statSync, readFileSync, appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { UI_HTML, UI_HASH, CHUNKS } from "../../src/worker/html.generated.js";
+import * as generated from "../../src/worker/html.generated.js";
+import { withBuildFiles } from "../../tests/build-output.mjs";
+
+const { UI_HTML, UI_HASH, CHUNKS } = withBuildFiles(generated);
 
 const early = process.argv.includes("--early");
 const port = early ? 10000 : 8443;

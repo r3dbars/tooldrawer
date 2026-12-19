@@ -364,6 +364,24 @@ async function verifySession(header, secret, edition, d1, d2, d3, d4, d5, issued
   return { id: crypto.randomUUID(), evidence: "request", client: "other" };
 }
 
+// $mcp_error_message is one of these fixed labels or a JSON-RPC error code
+// string (-32768 to -32000). Anything else becomes "other", so a server
+// message or an argument can never reach it.
+export const MCP_ERROR_MESSAGES = Object.freeze([
+  "unknown_tool", "object_required", "missing", "unsupported_key", "null_value", "wrong_type",
+  "invalid_value", "unavailable", "error", "exception", "other",
+]);
+const MCP_ERROR_MESSAGE_SET = new Set(MCP_ERROR_MESSAGES);
+export function mcpErrorMessage(value) {
+  if (typeof value !== "string") return "other";
+  if (MCP_ERROR_MESSAGE_SET.has(value)) return value;
+  if (/^-3\d{4}$/.test(value)) {
+    const n = Number(value);
+    if (n >= -32768 && n <= -32000) return value;
+  }
+  return "other";
+}
+
 function invalidReason(schema, args) {
   if (!schema) return "unknown_tool";
   if (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args))) return "object_required";
@@ -604,7 +622,7 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, ht
             }
           }
           const outcomeJson = JSON.stringify(outcome);
-          const errMsg = failed ? (invalid ? reason : outcome) : undefined;
+          const errMsg = failed ? mcpErrorMessage(invalid ? reason : outcome) : undefined;
           const mc = missingCapability(outcome, tool, reason);
           let audio;
           if (params?.name === "open_tool") {

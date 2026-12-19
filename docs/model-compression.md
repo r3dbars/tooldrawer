@@ -265,7 +265,7 @@ The compact file is served from `https://models.tooldrawer.app/v1/<compact.sha25
 4. On success it returns the bytes with the header `x-tooldrawer-decoded: <decoded sha>`. The model loader saves them in Cache Storage (`transformers-cache`) under the usual Hugging Face key, so the next visit doesn't download anything.
 5. On any failure it records why and falls through to the normal path: `.bin.gz`, then the original `.bin`, then Hugging Face.
 
-The reason goes in `stats.compact`. It is one of `used`, `cached` (the model came from browser storage, either an earlier decoded compact file or a saved original, so nothing downloaded), `guard`, `off`, `download`, `hash`, `decode`, `size` or `memory`. The allowed list is `COMPACT_OUTCOMES` in [`src/telemetry/vocab.js`](../src/telemetry/vocab.js), shared by the page and the collector, so add any new reason there. Reports carry it on the `model_load` `ready` event (including the one a chat card's voice frame relays), on `voice_load` `ready`, and on a Kokoro `run_finished`, including a warm run. `decode_ms` is recorded on success.
+The reason goes in `stats.compact`. It is one of `used`, `cached` (the model came from browser storage, either an earlier decoded compact file or a saved original, so nothing downloaded), `guard`, `off`, `download`, `hash`, `decode`, `size`, `memory` or `patch_stalled` (rebuilding the Q8 voice from a cached FP32 file stopped because the patch download or a cache read made no progress for 12 seconds). The allowed list is `COMPACT_OUTCOMES` in [`src/telemetry/vocab.js`](../src/telemetry/vocab.js), shared by the page and the collector, so add any new reason there. Reports carry it on the `model_load` `ready` event (including the one a chat card's voice frame relays), on `voice_load` `ready`, and on a Kokoro `run_finished`, including a warm run. `decode_ms` is recorded on success.
 
 Rules that live only in code comments or tests:
 
@@ -284,7 +284,7 @@ For a new model, add a guard like this for any host where the compact path is no
 
 ### Tests to copy
 
-- [`tests/kokoro-compact.test.mjs`](../tests/kokoro-compact.test.mjs): manifest shape, visible sizes, a real decode to the pinned hash (needs the `.tdk` files locally; set `KOKORO_COMPACT_DIR` or run `npm run models -- --cache`), fallback after a corrupted part, missing object, truncated object, decoder error, out of memory, wrong decoded size or hash, and the guard. It also checks that files without a compact entry never touch the compact path.
+- [`tests/kokoro-compact.test.mjs`](../tests/kokoro-compact.test.mjs): manifest shape, visible sizes, a real decode to the pinned hash (needs the `.tdk` files locally; set `KOKORO_COMPACT_DIR` or run `npm run models -- --cache`; without them these checks skip with a reason, and `REQUIRE_COMPACT=1` makes them fail instead), fallback after a corrupted part, missing object, truncated object, decoder error, out of memory, wrong decoded size or hash, and the guard. It also checks that files without a compact entry never touch the compact path.
 - [`tests/qa/kokoro-compact.spec.mjs`](../tests/qa/kokoro-compact.spec.mjs): in a real browser, the CPU voice downloads the compact object, decodes it and speaks, and exports a WAV. A corrupt compact object falls back to the original and still speaks. Needs `QA_MODEL_CACHE=1` and the compact file in `dist/qa-models`.
 
 ## 5. Results
@@ -331,7 +331,7 @@ These were measured, so don't retry them without a new idea (sources in `lab/*/N
 
 The encoder, judge and data are in a gitignored research folder on one machine: `dist/tensor/` of the `research/lossless-model-codec-1217` worktree. Only the browser decoder and delivery code are in the repo.
 
-**Decision: not copied into `scripts/compress/` yet.** The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
+**Decision: not in the repo yet.** The plan is a new `scripts/compress/` folder, which does not exist. The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
 
 - It reads data from six other lab folders: `O08/q8map.json`, `O16/harness/` (judge base and inputs), `O17/inputs.json` (calibration sentences), `O27/sens.json` (sensitivity), `O31` (GPTQ core) and the `kokoro/` folder.
 - It has hard-coded absolute paths and temporary scratch folders (`O31_SCRATCH`, `/private/tmp/...`) for the captured activations and the GPTQ cache.

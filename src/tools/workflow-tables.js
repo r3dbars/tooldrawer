@@ -1,5 +1,5 @@
 import { el, button, line, select, save } from "./controls.js";
-import { note, field } from "./workflow-kit.js";
+import { note, field, coded, editSession, markStage, reportStep } from "./workflow-kit.js";
 import { csv, receipt } from "./formats.js";
 import { scanFiles } from "./local-vision.js";
 import { control, reportError } from "../ui/metrics.js";
@@ -8,18 +8,10 @@ import { contactColumns, duplicate, simple } from "./contact-match.js";
 
 export { duplicate };
 
-// Telemetry carries a fixed reason with each table error. The message stays
-// the same for people; err.code only labels it for diagnostics.
-const coded = (message, code) => Object.assign(Error(message), { code });
-// Shared with studio.js, which skips errors already reported here.
-const REPORTED = Symbol.for("td.reported");
-function fail(ctx, stage, err) {
-  try {
-    if (!err || typeof err !== "object" || err[REPORTED] || ctx?.signal?.aborted) return;
-    Object.defineProperty(err, REPORTED, { value: true });
-    reportError(stage, err, { tool: ctx?.tool?.id });
-  } catch {}
-}
+// Telemetry carries a fixed reason (coded) with each table error. The message
+// stays the same for people; err.code only labels it for diagnostics.
+// Report once at the stage the error started; studio.js skips it afterwards.
+const fail = (ctx, stage, err) => reportStep(ctx, markStage(err, stage), stage);
 // Report the original error once with only the tool and stage, then rethrow so
 // the drawer shows the same message as before.
 async function reading(ctx, stage, work) {
@@ -109,12 +101,7 @@ export async function contacts(ctx, file) {
         b = rows[j][k];
       const input = field(h, a || b);
       // One edit event per field editing session, with lengths only.
-      let before = input.value;
-      input.addEventListener("focus", () => (before = input.value));
-      input.addEventListener("change", () => {
-        tap(ctx, "contacts_edit_field", { index: k, ...editShape(before, input.value) });
-        before = input.value;
-      });
+      editSession(input, (shape) => tap(ctx, "contacts_edit_field", { index: k, ...shape }));
       const card = el("section", "wf-card");
       card.append(el("strong", "", h), input);
       if (a !== b)
@@ -163,16 +150,33 @@ export async function contacts(ctx, file) {
   }
   draw();
 }
-const amount = (s) =>
-  /^[\s$€£+-]*\d[\d,]*(?:\.\d{1,2})?\s*$/.test(s) ? Math.round(Number(s.replace(/[^\d.]/g, "")) * 100) : NaN;
+// Signed cents. A leading minus or accounting parentheses mark a credit, so a
+// refund of -32.95 never equals a 32.95 charge.
+function amount(s) {
+  const m = /^\s*(\()?\s*([+-])?\s*[$€£]?\s*([+-])?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(\))?\s*$/.exec(s ?? "");
+  if (!m || !m[1] !== !m[5] || (m[2] && m[3])) return NaN;
+  const cents = Math.round(Number(m[4].replaceAll(",", "")) * 100);
+  return m[1] || (m[2] || m[3]) === "-" ? -cents : cents;
+}
 const currency = (s) =>
   s.match(/\b(USD|EUR|GBP|CAD|AUD)\b/i)?.[0].toUpperCase() ||
   (/[€]/.test(s) ? "EUR" : /£/.test(s) ? "GBP" : /\$/.test(s) ? "USD" : "");
-function dateKey(s) {
-  const a = s.trim().split(/[-/.]/);
-  if (a.length !== 3) return "";
-  const [year, month, day] = a[0].length === 4 ? a : [a[2], a[0], a[1]];
-  return [year, Number(month), Number(day)].join("/");
+// [year, a, b, yearFirst], with two-digit years read as 20xx (70-99 as 19xx).
+function dateParts(s) {
+  const a = (s || "").trim().split(/[-/.]/);
+  if (a.length !== 3 || !a.every((p) => /^\d{1,4}$/.test(p))) return null;
+  const yearFirst = a[0].length === 4;
+  let [year, x, y] = yearFirst ? a : [a[2], a[0], a[1]];
+  year = Number(year);
+  if ((yearFirst ? a[0] : a[2]).length === 2) year += year < 70 ? 2000 : 1900;
+  return [year, Number(x), Number(y), yearFirst];
+}
+// The date under one day/month order. A part over 12 settles the order itself.
+function dateKey(parts, dayFirst) {
+  if (!parts) return "";
+  let [year, x, y, yearFirst] = parts;
+  if (!yearFirst && (x > 12 || (y <= 12 && dayFirst))) [x, y] = [y, x];
+  return x >= 1 && x <= 12 && y >= 1 && y <= 31 ? year + "/" + x + "/" + y : "";
 }
 export function reconcile(headers, rows, receipts) {
   const [di, mi, ai, ci] = [/date/i, /merchant|description|vendor/i, /amount|total/i, /currency/i].map((re) =>
@@ -181,12 +185,28 @@ export function reconcile(headers, rows, receipts) {
   if (Math.min(di, mi, ai) < 0) throw coded("The CSV needs Date, Merchant and Amount columns.", "bad_format");
   const amounts = receipts.map((r) => amount(r[3])),
     uses = new Map();
+  // Credits are refunds or payments, not purchases that need a receipt.
   const matches = rows.map((row) => {
     const a = amount(row[ai]);
-    return receipts.filter((r, k) => a === amounts[k]);
+    return a < 0 ? [] : receipts.filter((r, k) => a === amounts[k]);
   });
   // How many rows could match each receipt.
   for (const m of matches) for (const r of m) uses.set(r, (uses.get(r) || 0) + 1);
+  // Day-first when some date reads 13/... ; month-first when some reads .../13/.
+  // With no such date, or both, either order stays possible.
+  const rowDates = rows.map((row) => dateParts(row[di])),
+    slipDates = new Map(receipts.map((r) => [r, dateParts(r[2])]));
+  const loose = [...rowDates, ...slipDates.values()].filter((p) => p && !p[3]);
+  const dayFirst = loose.some((p) => p[1] > 12 && p[2] <= 12),
+    monthFirst = loose.some((p) => p[2] > 12 && p[1] <= 12);
+  const orders = dayFirst === monthFirst ? [false, true] : [dayFirst];
+  // Dates agree only when they match under every order still possible, so an
+  // ambiguous pair goes to review instead of counting as a match.
+  const sameDate = (a, b) =>
+    orders.every((order) => {
+      const key = dateKey(a, order);
+      return key && key === dateKey(b, order);
+    });
   return rows.map((row, i) => {
     const hits = matches[i],
       r = hits[0],
@@ -196,10 +216,10 @@ export function reconcile(headers, rows, receipts) {
       uses.get(r) === 1 &&
       simple(row[mi]) &&
       simple(row[mi]) === simple(r[1]) &&
-      dateKey(row[di]) &&
-      dateKey(row[di]) === dateKey(r[2]) &&
+      sameDate(rowDates[i], slipDates.get(r)) &&
       (!unit || unit === r[4]);
-    return [clear ? "Matched" : hits.length ? "Review" : "Missing", ...row, hits.map((h) => h[0]).join(" / ")];
+    const status = clear ? "Matched" : hits.length || amount(row[ai]) < 0 ? "Review" : "Missing";
+    return [status, ...row, hits.map((h) => h[0]).join(" / ")];
   });
 }
 export async function receipts(ctx, files) {
@@ -232,7 +252,7 @@ export async function receipts(ctx, files) {
   }
   const head = ["Status", ...headers, "Possible receipts"];
   ctx.show(
-    note("Ambiguous or reused amounts need review. Check receipt details and currency."),
+    note("Ambiguous or reused amounts, unclear dates and credits need review. Check receipt details and currency."),
     ...slips.map((r) => note(r.join(" · "))),
     list,
     line(

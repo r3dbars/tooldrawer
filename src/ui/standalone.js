@@ -1,4 +1,4 @@
-import { boot } from "./app.js";
+import { boot } from "./boot.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
 let active;

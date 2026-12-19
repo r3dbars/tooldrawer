@@ -1,4 +1,5 @@
 import { modelBytes } from "./cached-model.js";
+import { verifiedImport } from "./verified-import.js";
 import { el, button, line, save } from "./controls.js";
 import { raster } from "./local-vision.js";
 import * as vision from "./local-vision.js";
@@ -136,11 +137,10 @@ async function landmarker(ctx) {
 async function expressions(ctx, file) {
   const { face, timer } = await landmarker(ctx);
   const video = el("video");
-  let stage = "input_decode";
+  let stage = "input_decode", src, c;
   try {
     ctx.signal.throwIfAborted();
     const movie = file.type.startsWith("video/") || /\.(mov|mp4|webm)$/i.test(file.name);
-    let src;
     if (movie) {
       video.muted = video.playsInline = true;
       video.preload = "auto";
@@ -149,12 +149,14 @@ async function expressions(ctx, file) {
         throw Object.assign(Error("Choose a saved clip with a known duration."), { code: "bad_format" });
       src = video;
     } else src = await raster(file);
-    const c = el("canvas"),
-      w = src.videoWidth || src.width,
-      h = src.videoHeight || src.height;
+    const w = movie ? src.videoWidth : src.width,
+      h = movie ? src.videoHeight : src.height;
+    if (!(w > 0 && h > 0))
+      throw Object.assign(Error(movie ? "This clip has no picture. Choose a clip with video." : "This image has no usable dimensions."), { code: "bad_format" });
+    c = el("canvas");
     const scale = Math.min(1, 640 / Math.max(w, h));
-    c.width = w * scale;
-    c.height = h * scale;
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
     const seq = [];
     for (let i = 0; i < (movie ? 24 : 1); i++) {
       ctx.status("Reading your expression…", i / 24);
@@ -187,6 +189,8 @@ async function expressions(ctx, file) {
     throw err;
   } finally {
     face.close();
+    vision.release(c);
+    if (src !== video) vision.release(src);
     video.removeAttribute("src");
     video.load();
   }
@@ -194,26 +198,31 @@ async function expressions(ctx, file) {
 // Encode the 24 drawn frames. Only the drawing enters the GIF.
 async function drawGif(ctx, seq) {
   const url = "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js";
-  const { GIFEncoder, quantize, applyPalette } = await import(url);
+  const { GIFEncoder, quantize, applyPalette } = await verifiedImport(url,
+    "217761244379253ba5815510d3048a4fb1f4c4dbe9fb51a5cfbfe26f34eec093");
   const gif = GIFEncoder(),
     c = el("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d", { willReadFrequently: true });
-  for (let i = 0; i < 24; i++) {
-    ctx.status("Drawing frame " + (i + 1) + " of 24", i / 24);
-    const s =
-      seq[i] ||
-      Object.fromEntries(
-        Object.entries(seq[0]).map(([key, v]) => [key, v * Math.sin((i * Math.PI) / 24) ** 2]),
-      );
-    frame(g, s, i);
-    const rgba = g.getImageData(0, 0, 256, 256).data;
-    const palette = quantize(rgba, 64);
-    gif.writeFrame(applyPalette(rgba, palette), 256, 256, { palette, delay: i % 3 ? 80 : 90, repeat: 0 });
-    await new Promise((r) => setTimeout(r, 0));
+  try {
+    c.width = c.height = 256;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    for (let i = 0; i < 24; i++) {
+      ctx.status("Drawing frame " + (i + 1) + " of 24", i / 24);
+      const s =
+        seq[i] ||
+        Object.fromEntries(
+          Object.entries(seq[0]).map(([key, v]) => [key, v * Math.sin((i * Math.PI) / 24) ** 2]),
+        );
+      frame(g, s, i);
+      const rgba = g.getImageData(0, 0, 256, 256).data;
+      const palette = quantize(rgba, 64);
+      gif.writeFrame(applyPalette(rgba, palette), 256, 256, { palette, delay: i % 3 ? 80 : 90, repeat: 0 });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    gif.finish();
+    return new Blob([gif.bytes()], { type: "image/gif" });
+  } finally {
+    vision.release(c);
   }
-  gif.finish();
-  return new Blob([gif.bytes()], { type: "image/gif" });
 }
 export async function sticker(ctx, file, example) {
   ctx.status(example ? "Preparing a sample…" : "Loading Face Landmarker…");

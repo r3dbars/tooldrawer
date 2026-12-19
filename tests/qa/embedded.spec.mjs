@@ -631,7 +631,8 @@ test("@mcp @transcribe @connectors Grok Bot transcribes the sample and a chosen 
 // does, a take is transcribed in plain JavaScript; where the card's policy
 // denies it, Record says so with a fixed code and Choose audio still works.
 // Chrome's fake microphone cannot reach this opaque card, so the "microphone"
-// plays the sample into the recorder.
+// plays the sample into the recorder. connect() serves the sample from
+// public/examples, and Stop waits until the sample has played to its end.
 test("@mcp @transcribe @connectors @mic Grok Bot records and transcribes in plain JavaScript", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 1280, height: 844 });
@@ -645,6 +646,8 @@ test("@mcp @transcribe @connectors @mic Grok Bot records and transcribes in plai
       source.buffer = await context.decodeAudioData(await response.arrayBuffer());
       const out = context.createMediaStreamDestination();
       source.connect(out);
+      window.micEnded = false;
+      source.onended = () => { window.micEnded = true; };
       source.start();
       return out.stream;
     };
@@ -652,7 +655,7 @@ test("@mcp @transcribe @connectors @mic Grok Bot records and transcribes in plai
   const record = panel.locator("#tx-recBtn");
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording", { timeout: 15_000 });
-  await page.waitForTimeout(12_000);
+  await expect.poll(() => panel.evaluate(() => window.micEnded), { timeout: 30_000 }).toBe(true);
   await record.click();
   await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 120_000 });
   await expect(panel.locator("#tx-err")).toBeHidden();
@@ -846,7 +849,7 @@ test("@mcp @transcribe @mic stopping a chat transcription keeps the recording fo
     await held;
     await route.fallback().catch(() => {});
   });
-  // The microphone take is the built-in speech sample.
+  // The microphone take is the built-in speech sample, served from public/examples.
   await panel.evaluate(async () => {
     const take = await (await fetch("https://tooldrawer.app/examples/jfk.wav")).blob();
     window.MediaRecorder = class {
@@ -2319,8 +2322,12 @@ test("@mcp home result opens the library in a simulated Codex host", async ({ pa
   }, "*"), result);
   const app = page.frameLocator("iframe");
   await expect(app.locator('main[data-panel="home"]')).toBeVisible();
+  // The status is built from text nodes: a bold label, then plain text.
+  await expect(app.locator("#statusText")).toHaveText("On device · Free");
+  await expect(app.locator("#statusText b")).toHaveText("On device");
   await app.getByText("Make a voiceover from a script", { exact: true }).click();
   await expect(app.locator("#v-playBtn")).toBeVisible();
+  await expect(app.locator("#statusText b")).toHaveCount(0);
 });
 
 for (const large of [false, true]) {

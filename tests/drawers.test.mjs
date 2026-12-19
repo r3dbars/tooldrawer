@@ -58,6 +58,19 @@ test("table columns allow phrases, numeric values, and formula-safe CSV output",
   assert.deepEqual(tableRows({ lines: [{ words }] }), [["Ice cream", "42"]]);
   assert.equal(csv([['A, "B"', "=1+1", "  @x", "+3"]]), `"A, ""B""","'=1+1","'  @x","'+3"`);
 });
+test("CSV output accepts numbers and blanks and keeps negative amounts numeric", () => {
+  assert.equal(csv([[12, undefined, null, 0, "-12.00", " -1,200.50", "-$4.25"]]), `"12","","","0","-12.00"," -1,200.50","-$4.25"`);
+  assert.equal(csv([["-1+2", "-A1", "-", "-12.00)"]]), `"'-1+2","'-A1","'-","'-12.00)"`);
+});
+test("plain-text tables keep thousands separators inside one amount", () => {
+  assert.deepEqual(tableRows({ text: "Item,Total\nRiver Market,1,200.00\nLake Books, 18.50\nNorth Mill,1,234,567.89,USD\nPens,4,50" }), [
+    ["Item", "Total"],
+    ["River Market", "1,200.00"],
+    ["Lake Books", "18.50"],
+    ["North Mill", "1,234,567.89", "USD"],
+    ["Pens", "4", "50"],
+  ]);
+});
 test("speech groups respect pauses and subtitle files carry milliseconds across hours", () => {
   const groups = phrases([
     { text: "one", start: 0, end: 0.45 },

@@ -142,7 +142,7 @@ async function traceSheet(ctx, file, step) {
       ctx.signal?.throwIfAborted?.();
       photo = fit(original, 512, 8);
     } finally {
-      original.width = original.height = 0;
+      vision.release(original);
     }
     const { width, height } = photo;
     step("model_infer");
@@ -442,8 +442,12 @@ export async function erase(ctx, file) {
     failed(ctx, "input_decode", err);
     throw err;
   }
-  const photo = fit(source, 1600);
-  source.width = 0;
+  let photo;
+  try {
+    photo = fit(source, 1600);
+  } finally {
+    vision.release(source);
+  }
   const { width, height } = photo;
   const preview = canvas(width, height),
     mask = canvas(width, height);
@@ -678,8 +682,8 @@ async function enlarge(ctx, file, step) {
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
       dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { photo.width = 0; baseDiff = null; });
+    ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
   } finally {
-    source.width = 0;
+    vision.release(source);
   }
 }

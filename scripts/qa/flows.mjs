@@ -24,6 +24,10 @@ export const GATES = [
   { name: "QA_TEXT_FILE", value: "listing-only.txt", show: "{text_file}" },
 ];
 
+// Specs the default config ignores (its testIgnore) because they run under their own config,
+// such as the opt-in tool latency pass. They are not listed as flows.
+export const OWN_CONFIG = { "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs" };
+
 // The harness itself: Chrome only, emulated viewports, a loopback Worker.
 export const HARNESS = {
   browser: "chrome",

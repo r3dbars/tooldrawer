@@ -110,7 +110,7 @@ docker run -i --rm -v "$PWD:/work" -w /work -e TD_SPEECH_DIR=/work \
 
 `tests/docker-image.test.mjs` checks the Dockerfile, `.dockerignore` and `glama.json` without Docker. If you change what the package publishes, update the `COPY` lines and `.dockerignore` together.
 
-`local/speech/` is a separate stdio proof for Text to Speech only (`text_to_speech`, `open_speech`, with the review player). See [its README](../local/speech/README.md). New CLI tools go in `packages/tooldrawer`, not there.
+New CLI tools go in `packages/tooldrawer`.
 
 ### Hosted server instead
 
@@ -152,6 +152,8 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
+No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
+
 Commands that use model files add two fields to their `--json` result, including `cache prepare`:
 
 - `source`: where the largest model file came from. `cache` (already verified on disk), `compact-cache` (a decoded compact file on disk), `compact` (the compact file just downloaded and decoded) or `network` (the full file just downloaded).
@@ -169,7 +171,7 @@ Every tool command accepts `--offline`. It stops model downloads. `clean-audio`,
 
 ## Local tools
 
-The 0.6.0 stdio server exposes ten tools including `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
+The published stdio server exposes ten tools including `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -441,14 +443,14 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
-| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before main moves or the site deploys (`tests/release-package.test.mjs`). |
+| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
 | `localCli` commands exist in the CLI | Nothing. Check by hand. |
 
 None of the package tests run in `npm run check`. Run them yourself before handoff.
 
 ### Versions and publishing
 
-- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.6.0` only if `package.json` cannot be read.
+- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
 - Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

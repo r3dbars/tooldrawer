@@ -5,7 +5,8 @@ import studio from "../src/telemetry/controls/studio.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 import { classifyError } from "../src/telemetry/vocab.js";
 import { control, diagnosticLog } from "../src/ui/metrics.js";
-import { editSession, parseCues } from "../src/tools/workflow-audio.js";
+import { parseCues } from "../src/tools/workflow-audio.js";
+import { editSession } from "../src/tools/workflow-kit.js";
 
 const sources = ["../src/tools/studio.js", "../src/tools/workflow-audio.js", "../src/tools/sound.js"].map(
   (p) => readFileSync(new URL(p, import.meta.url), "utf8"),

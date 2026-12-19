@@ -16,7 +16,8 @@ export function inventory() {
           : name.endsWith(".onnx")
             ? "Kokoro Q8"
             : "Kokoro voices and config"
-        : id === "trocr-small-handwritten" ? "handwriting" : id;
+        : { "trocr-small-handwritten": "handwriting", "opus-mt-es-en": "translate-subtitles",
+            "pyannote-segmentation-3.0": "speaker-turns" }[id] ?? id;
       const path = file.sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
       add(group, "https://models.tooldrawer.app/v1/" + path, file.sha256, name);
     }
@@ -42,6 +43,8 @@ export function inventory() {
     }
   }
   const workflows = source("workflow-models");
+  const workflowKeys = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
+    "speaker-turns": "pyannote-segmentation-3.0" };
   for (const [id, repo] of [
     ["handwriting", "Xenova/trocr-small-handwritten"],
     ["translate-subtitles", "Xenova/opus-mt-es-en"],
@@ -61,7 +64,7 @@ export function inventory() {
     if (id !== "translate-subtitles") files.push("preprocessor_config.json");
     for (const file of [...files, "config.json"]) {
       // Files on the mirror are already listed above.
-      if (id === "handwriting" && models["trocr-small-handwritten"]?.files[file]) continue;
+      if (models[workflowKeys[id]]?.files[file]) continue;
       add(id, "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file);
     }
   }

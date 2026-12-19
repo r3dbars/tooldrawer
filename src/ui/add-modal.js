@@ -87,7 +87,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         <div class="cli-row">
           <span class="cli-name">${escapeHtml(c.name)}</span>
           <code>${escapeHtml(c.cmd)}</code>
-          <button type="button" class="act" data-copy="${c.id}" aria-label="Copy ${escapeHtml(c.name)} command">
+          <button type="button" class="act" data-copy="${escapeHtml(c.id)}" aria-label="Copy ${escapeHtml(c.name)} command">
             ${COPY_ICON}<span class="l-idle">Copy</span><span class="l-done">Copied</span>
           </button>
         </div>`

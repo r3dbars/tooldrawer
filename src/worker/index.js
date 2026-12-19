@@ -8,11 +8,11 @@ import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } fro
 import { collect, flushPipelineCounts, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
-import { youtubeResponse } from "./youtube.js";
+import { youtubeRoute } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
-import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderSearchPage,
@@ -32,6 +32,9 @@ import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { SEARCH_PAGES } from "../search-pages.js";
 import { guides } from "../guides.js";
+import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
+import { VERSION } from "../version.js";
+import { bytesEtag, cachedPage, etagMatches } from "./etag.js";
 import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
 import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
 
@@ -40,7 +43,7 @@ const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
   title: serverCard.title,
-  version: "0.6.0",
+  version: VERSION,
   websiteUrl: serverCard.websiteUrl,
   icons: serverCard.icons,
 };
@@ -191,8 +194,17 @@ const WORKFLOW_LIMITS = {
   support_ticket: "The report is text only; check it before sharing.",
 };
 
+// Panels that accept text from chat through open_tool. Text to Speech (voice)
+// takes text too but is handled on its own. The open_tool text description
+// lists these by display name in this order.
+const TEXT_CAPABLE_TOOL_IDS = new Set(["audiobook", "redact", "compare", "client-check", "fit-thread", "cluster"]);
+const OPEN_TOOL_TEXT_NAMES = ["Text to Speech", ...[...TEXT_CAPABLE_TOOL_IDS].map(id => getToolById(id).name)];
+const OPEN_TOOL_TEXT_DESCRIPTION =
+  "Optional text already in chat for " + OPEN_TOOL_TEXT_NAMES.slice(0, -1).join(", ") + " or " + OPEN_TOOL_TEXT_NAMES.at(-1) +
+  ". Pick private files in the local panel.";
+
 const DRAWER_TOOLS = [
-  ...workflows.map(t => drawerTool(t.mcpToolName, [WORKFLOW_LEADS[t.mcpToolName] ?? t.tagline, WORKFLOW_STEPS[t.mcpToolName] ? panelStep(WORKFLOW_STEPS[t.mcpToolName]) : panelCall(t.inputs), WORKFLOW_LIMITS[t.mcpToolName] ?? guides[t.id].limit].join(" "))),
+  ...workflows.map(t => drawerTool(t.mcpToolName, [WORKFLOW_LEADS[t.mcpToolName] ?? [t.tagline, t.useInstead].filter(Boolean).join(" "), WORKFLOW_STEPS[t.mcpToolName] ? panelStep(WORKFLOW_STEPS[t.mcpToolName]) : panelCall(t.inputs), WORKFLOW_LIMITS[t.mcpToolName] ?? guides[t.id].limit].join(" "))),
   drawerTool(
     "redact",
     "Cover names, emails and numbers with solid boxes in an image, PDF or text, and save a flat copy. For aliases use private_copy. To blur faces use blur_faces. For a bug report use support_ticket. For a wrong client name use client_check. " + textCall("Pass text only if it is already in chat.", "adds files or text"),
@@ -332,11 +344,12 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
+          description: OPEN_TOOL_TEXT_DESCRIPTION,
         },
         voice: {
           type: "string",
-          description: "Optional voice ID or name for tool_id voice, such as af_heart. Other tools ignore it.",
+          enum: KOKORO_VOICES,
+          description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it.",
         },
       },
       required: ["tool_id"],
@@ -351,7 +364,6 @@ const directoryMeta = {
 };
 const DIRECTORY_ID_SET = new Set(directoryIds);
 const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
-const TEXT_CAPABLE_TOOL_IDS = new Set(["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"]);
 const ALL_CALL_NAMES = new Set(TOOLS.map(t => t.name));
 // outputSchema documents the structuredContent each call already returns, so a
 // host can validate it. Panel calls share one shape (tab, webUrl, note), plus the
@@ -506,6 +518,7 @@ const VOICE_PREFIX_RE = /^[ab][fm]_/;
 const OPENAI_UA_RE = /openai|chatgpt/i;
 const CLAUDE_UA_RE = /anthropic|claude/i;
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
 
 const MAX_ORIGINS = 16;
 function boundedSet(map, key, value, max = MAX_ORIGINS) {
@@ -536,15 +549,16 @@ let cachedDirectoryHtmlBytes = null;
 let cachedToolsListTailBytes = null;
 let cachedDirectoryToolsListTailBytes = null;
 
+// The build stores both chat resources already encoded as JSON strings.
 function getUiHtmlJsonBytes(focused) {
   if (focused) {
-    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(DIRECTORY_HTML)));
+    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(DIRECTORY_HTML_JSON));
   }
-  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(UI_HTML)));
+  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(UI_HTML_JSON));
 }
 
 function getDirectoryHtmlBytes() {
-  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(DIRECTORY_HTML));
+  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(JSON.parse(DIRECTORY_HTML_JSON)));
 }
 
 function getToolsListTailBytes(focused) {
@@ -567,31 +581,46 @@ const FULL_UI_META_PREFIX = FULL_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call"
 const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
 const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
 
-const INITIALIZE_TAIL_BYTES = new Map(
-  ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
-    protocolVersion,
-    UTF8_ENCODER.encode(
-      ',"result":' +
-        JSON.stringify({
-          protocolVersion,
-          capabilities: {
-            tools: {},
-            resources: {},
-            extensions: {
-              "io.modelcontextprotocol/ui": {
-                mimeTypes: [RESOURCE_MIME_TYPE],
+// The focused edition lists no caption, read_aloud or voice panel, so its
+// instructions must not route there.
+const INSTRUCTIONS_BASE =
+  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}.";
+const MCP_INSTRUCTIONS = {
+  full:
+    INSTRUCTIONS_BASE +
+    " Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
+  focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
+};
+
+function initializeTails(instructions) {
+  return new Map(
+    ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
+      protocolVersion,
+      UTF8_ENCODER.encode(
+        ',"result":' +
+          JSON.stringify({
+            protocolVersion,
+            capabilities: {
+              tools: {},
+              resources: {},
+              extensions: {
+                "io.modelcontextprotocol/ui": {
+                  mimeTypes: [RESOURCE_MIME_TYPE],
+                },
               },
             },
-          },
-          serverInfo: SERVER_INFO,
-          instructions:
-            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}. Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
-        }) +
-        "}"
-    ),
-  ])
-);
+            serverInfo: SERVER_INFO,
+            instructions,
+          }) +
+          "}"
+      ),
+    ])
+  );
+}
+const INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.full);
+const DIRECTORY_INITIALIZE_TAIL_BYTES = initializeTails(MCP_INSTRUCTIONS.focused);
 const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get("2025-06-18");
+const DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES = DIRECTORY_INITIALIZE_TAIL_BYTES.get("2025-06-18");
 const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
 const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
 const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
@@ -1056,21 +1085,23 @@ async function getResourceEntry(origin, pathname, host, focused) {
     listTailBytes: UTF8_ENCODER.encode(',"result":' + listResultJson + "}"),
     canonicalUri: uri,
     canonicalReadTailBytes: null,
+    legacyReadTailBytes: null,
   };
   return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
 }
+
+// The current panel URI and the shapes earlier builds published
+// (ui://tooldrawer/app-<hash>.html, ui://pocketgpu/app.html and
+// ui://pocketgpu/app-<hash>.html). A host that cached an older URI gets the
+// current HTML. Anything else is not a resource of this server.
+const LEGACY_UI_URI_RE = /^ui:\/\/(?:tooldrawer|pocketgpu)\/app(?:-[A-Za-z0-9]{1,64})?\.html$/;
 
 // The focused edition only serves its own panel. A host that cached tools/list
 // before a deploy rereads an older claude-<hash> URI and gets the current panel.
 const FOCUSED_UI_URI_RE = /^ui:\/\/tooldrawer\/claude-[0-9a-f]{1,64}\.html$/;
 
 function isSupportedUiUri(uri) {
-  if (!uri) return false;
-  const normalized = String(uri);
-  return (
-    normalized.startsWith("ui://tooldrawer/") ||
-    normalized.startsWith("ui://pocketgpu/")
-  );
+  return typeof uri === "string" && LEGACY_UI_URI_RE.test(uri);
 }
 
 const CORS_HEADER_OBJ = {
@@ -1193,6 +1224,53 @@ function jsonRpcError(id, code, message, reason) {
   return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), JSON_CORS_INIT), null, code, reason);
 }
 
+function invalidRequest() {
+  return jsonRpcError(null, -32600, "Invalid Request");
+}
+
+// A read_aloud or audiobook draft rides in one tools/call. Model output limits
+// keep a real draft far below this, even with every character escaped.
+const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MCP_MAX_BATCH = 50;
+const MCP_TOO_LARGE_INIT = Object.freeze({
+  status: 413,
+  headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
+});
+
+function tooLarge() {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }), MCP_TOO_LARGE_INIT);
+}
+
+// Read at most limit bytes. Returns null once the body runs past it, so a
+// chunked upload without a length cannot fill memory before the check.
+async function readCapped(request, limit) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(size);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}
+
+// Exceptions inside an MCP call that the RPC metrics already recorded.
+const observedRpcErrors = new WeakSet();
+
 function replyCachedLaunch(id, origin, focused, tool, callId) {
   const entry = getDefaultLaunchEntry(origin, focused, tool);
   if (!callId) {
@@ -1202,9 +1280,14 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
 }
 
 async function handleRpc(msg, origin, pathname, getHostHint, callId) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
-  if (id === undefined || id === null) {
+  // Only a missing id marks a notification. A null id is a malformed request.
+  if (id === undefined) {
     return new Response(null, CORS_202_INIT);
+  }
+  if ((typeof id !== "string" && typeof id !== "number") || msg.jsonrpc !== "2.0" || typeof method !== "string") {
+    return invalidRequest();
   }
 
   const focused = pathname === "/mcp/claude";
@@ -1212,7 +1295,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
   switch (method) {
     case "initialize": {
       const pv = params?.protocolVersion;
-      const tailBytes = (pv && INITIALIZE_TAIL_BYTES.get(pv)) || DEFAULT_INITIALIZE_TAIL_BYTES;
+      const tails = focused ? DIRECTORY_INITIALIZE_TAIL_BYTES : INITIALIZE_TAIL_BYTES;
+      const tailBytes = (pv && tails.get(pv)) || (focused ? DIRECTORY_DEFAULT_INITIALIZE_TAIL_BYTES : DEFAULT_INITIALIZE_TAIL_BYTES);
       return jsonRpcOkTail(id, tailBytes);
     }
 
@@ -1336,7 +1420,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
     case "resources/read": {
       const uri = params?.uri;
       if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
-        return jsonRpcError(id, -32602, `Unknown resource: ${uri}`);
+        return jsonRpcError(id, -32602, "Unknown resource.");
       }
       const host = focused ? "claude" : getHostHint();
       const entry = await getResourceEntry(origin, pathname, host, focused);
@@ -1354,16 +1438,21 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
         }
         return jsonRpcOkTail(id, entry.canonicalReadTailBytes);
       }
-      const tailBytes = concatBytes([
+      // An older URI echoes back as requested. Build the HTML and meta part once.
+      if (!entry.legacyReadTailBytes) {
+        entry.legacyReadTailBytes = concatBytes([
+          READ_MIME_TEXT_BYTES,
+          getUiHtmlJsonBytes(focused),
+          READ_META_KEY_BYTES,
+          entry.metaBytes,
+          READ_SUFFIX_BYTES,
+        ]);
+      }
+      return jsonRpcOkTail(id, concatBytes([
         READ_RESULT_PREFIX_BYTES,
         UTF8_ENCODER.encode(JSON.stringify(uri)),
-        READ_MIME_TEXT_BYTES,
-        getUiHtmlJsonBytes(focused),
-        READ_META_KEY_BYTES,
-        entry.metaBytes,
-        READ_SUFFIX_BYTES,
-      ]);
-      return jsonRpcOkTail(id, tailBytes);
+        entry.legacyReadTailBytes,
+      ]));
     }
 
     default:
@@ -1425,6 +1514,7 @@ const HTML_NO_STORE_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
 const HTML_CACHE_300_INIT = Object.freeze({
@@ -1432,6 +1522,7 @@ const HTML_CACHE_300_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "public, max-age=300",
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
 const HOME_HTML_INIT = Object.freeze({
@@ -1441,8 +1532,24 @@ const HOME_HTML_INIT = Object.freeze({
     "cache-control": "public, max-age=300",
     vary: "Accept",
     link: agentLinks("/"),
+    ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
+// Tool pages and the Claude directory pages change only with a deploy. Each
+// response carries an ETag, so a returning browser gets an empty 304 instead of
+// the page. It must revalidate every time: a page kept past a deploy would load
+// hashed chunks the new deploy no longer serves. COOP and COEP are response
+// headers, stored and revalidated with the page, so they need no no-store.
+const BUILD_HTML_CACHE = "no-cache";
+const CLAUDE_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": BUILD_HTML_CACHE,
+    ...SITE_HTML_SECURITY_HEADERS,
+  }),
+});
+const DIRECTORY_ETAG = '"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
 for (const tool of LIVE_TOOLS) {
   TOOL_HTML_INITS.set(
@@ -1451,11 +1558,12 @@ for (const tool of LIVE_TOOLS) {
       status: 200,
       headers: new Headers({
         "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
+        "cache-control": BUILD_HTML_CACHE,
         vary: "Accept",
         link: agentLinks(tool.path),
         "cross-origin-opener-policy": "same-origin",
         "cross-origin-embedder-policy": "require-corp",
+        ...SITE_HTML_SECURITY_HEADERS,
       }),
     })
   );
@@ -1482,6 +1590,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
+    ...BASE_SECURITY_HEADERS,
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
       "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
@@ -1489,67 +1598,44 @@ const VOICE_ENGINE_INIT = Object.freeze({
   }),
 });
 
-const CHUNK_JS_INIT = Object.freeze({
+// Hashed chunks are plain static files (public/_headers). Versioned scripts and
+// styles are files too, under public/static/<version>/, read through ASSETS:
+// the exact ?v= is cached for good, a bare address for five minutes with an ETag,
+// and any other version answers with today's file, which must not be cached
+// under that address.
+const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
+const STATIC_BARE = "public, max-age=300";
+const staticInit = (type, cacheControl, etag) => Object.freeze({
   headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
+    "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+    "cache-control": cacheControl,
+    ...(etag ? { etag } : {}),
   }),
 });
-const CHUNK_JS_CORS_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
-    "access-control-allow-origin": "*",
-  }),
-});
-const CHUNK_MAP = new Map();
-for (const path of Object.keys(CHUNKS)) {
-  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-") || path.startsWith("/moonshine-local-");
-  CHUNK_MAP.set(path, {
-    data: CHUNKS[path],
-    bytes: null,
-    init: cors ? CHUNK_JS_CORS_INIT : CHUNK_JS_INIT,
+const STATIC_ASSET_MAP = new Map();
+for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS || {})) {
+  const etag = '"' + version + '"';
+  STATIC_ASSET_MAP.set(assetPath, {
+    version,
+    exactQuery: "?v=" + version,
+    file,
+    etag,
+    immutableInit: staticInit(type, STATIC_IMMUTABLE, etag),
+    bareInit: staticInit(type, STATIC_BARE, etag),
+    staleInit: staticInit(type, "no-store"),
   });
 }
 
-const STATIC_JS_IMMUTABLE_INIT = CHUNK_JS_INIT;
-const STATIC_JS_NO_STORE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "no-store",
-  }),
-});
-const STATIC_CSS_IMMUTABLE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/css; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
-  }),
-});
-const STATIC_CSS_NO_STORE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/css; charset=utf-8",
-    "cache-control": "no-store",
-  }),
-});
-const STATIC_ASSET_MAP = new Map([
-  ["/tools.js", { version: JS_VERSION, exactQuery: "?v=" + JS_VERSION, data: TOOLS_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/tools.css", { version: CSS_VERSION, exactQuery: "?v=" + CSS_VERSION, data: TOOLS_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
-  ["/guides.js", { version: GUIDE_VERSION, exactQuery: "?v=" + GUIDE_VERSION, data: GUIDE_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/home.js", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: CLIENT_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/home.css", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: HOME_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
-]);
-if (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.assets) {
-  for (const [assetPath, entry] of Object.entries(build.DESIGN.assets)) {
-    const isCss = entry.type === "css";
-    STATIC_ASSET_MAP.set(assetPath, {
-      version: entry.version,
-      exactQuery: "?v=" + entry.version,
-      data: entry.data,
-      bytes: null,
-      immutableInit: isCss ? STATIC_CSS_IMMUTABLE_INIT : STATIC_JS_IMMUTABLE_INIT,
-      noStoreInit: isCss ? STATIC_CSS_NO_STORE_INIT : STATIC_JS_NO_STORE_INIT,
-    });
+async function staticAssetResponse(asset, url, request, env, isHead) {
+  const search = url.search;
+  const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
+  const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
+  if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
+    return new Response(null, { status: 304, headers: init.headers });
   }
+  const file = await env?.ASSETS?.fetch(new Request(new URL(asset.file, url), { method: isHead ? "HEAD" : "GET" }));
+  if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
+  return new Response(isHead ? null : file.body, init);
 }
 
 const TASK_PAGES_BY_TOOL = Map.groupBy(SEARCH_PAGES, page => page.tool);
@@ -1782,14 +1868,18 @@ const worker = {
   // Record a bounded category for an exception on any route, then let it
   // propagate exactly as before. A returned 5xx is recorded too, except on
   // YouTube, which reports its own unexpected failures and treats a blocked
-  // lookup as a known outcome. Reporting never changes the response.
+  // lookup as a known outcome. MCP call failures already recorded by the RPC
+  // metrics or mcp-analytics are not counted twice. Reporting never changes
+  // the response.
   async fetch(request, env, ctx) {
     let response;
     try {
       response = await route(request, env, ctx);
     } catch (err) {
       try {
-        observeServerError(reportingEnv(request, env), ctx, serverRoute(new URL(request.url).pathname), err, 500);
+        const kind = serverRoute(new URL(request.url).pathname);
+        const recorded = kind === "mcp" && !!err && typeof err === "object" && observedRpcErrors.has(err);
+        observeServerError(reportingEnv(request, env), ctx, kind, err, 500, "thrown", recorded);
       } catch {
         /* Reporting must never replace the original failure. */
       }
@@ -1810,12 +1900,14 @@ const worker = {
 
 async function route(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname === "www.tooldrawer.app") {
-      url.hostname = "tooldrawer.app";
-      return Response.redirect(url.toString(), 308);
-    }
     const pathname = url.pathname;
     const method = request.method;
+    if (url.hostname === "www.tooldrawer.app") {
+      url.hostname = "tooldrawer.app";
+      // Browsers follow a redirect for page loads. A preflight cannot follow
+      // one and a POST to /mcp would be lost, so serve those in place.
+      if (method === "GET" || method === "HEAD") return Response.redirect(url.toString(), 308);
+    }
     // Synthetic checks get the same routing, validation and rate limits. Keep
     // their traffic out of adoption dashboards. Never accept arbitrary labels.
     const probe = request.headers.get("X-ToolDrawer-Probe");
@@ -1853,9 +1945,13 @@ async function route(request, env, ctx) {
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
         const metricsOn = env?.MCP_METRICS === "on" && env.PROBE !== "smoke";
+        const declared = request.headers.get("content-length");
+        if (declared !== null && !(Number(declared) <= MCP_MAX_BODY_BYTES)) return tooLarge();
         let body;
         try {
-          body = await request.json();
+          const raw = await readCapped(request, MCP_MAX_BODY_BYTES);
+          if (raw === null) return tooLarge();
+          body = JSON.parse(UTF8_DECODER.decode(raw));
         } catch {
           const response = jsonRpcError(null, -32700, "Parse error");
           if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
@@ -1893,6 +1989,7 @@ async function route(request, env, ctx) {
             return response;
           } catch (err) {
             thrown = err;
+            if ((metricsOn || analytics) && err && typeof err === "object") observedRpcErrors.add(err);
             throw err;
           } finally {
             if (metricsOn || analytics) {
@@ -1904,6 +2001,7 @@ async function route(request, env, ctx) {
         }
         try {
           if (!Array.isArray(body)) return await measured(body);
+          if (body.length === 0 || body.length > MCP_MAX_BATCH) return invalidRequest();
           const chunks = [];
           let totalBytes = 2; // '[' and ']'
           for (let i = 0; i < body.length; i++) {
@@ -1915,6 +2013,8 @@ async function route(request, env, ctx) {
               chunks.push(chunk);
             }
           }
+          // A batch of notifications alone gets no body.
+          if (chunks.length === 0) return new Response(null, CORS_202_INIT);
           const out = new Uint8Array(totalBytes);
           out[0] = 91; // '['
           let pos = 1;
@@ -1940,26 +2040,16 @@ async function route(request, env, ctx) {
 
     if (pathname.startsWith("/api/youtube/")) {
       if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
-      return youtubeResponse(pathname.slice(13), fetch, env,
+      return youtubeRoute(pathname.slice(13), request, env,
         (err) => observeServerError(env, ctx, "youtube", err, 503));
     }
 
     if (method === "GET" || method === "HEAD") {
       const isHead = method === "HEAD";
 
-      // Hot static assets and hashed JS chunks: single O(1) Map lookup with pre-encoded UTF-8 bytes.
+      // Versioned site scripts and styles. Hashed chunks never reach the Worker.
       const asset = STATIC_ASSET_MAP.get(pathname);
-      if (asset !== undefined) {
-        const search = url.search;
-        const current = search === asset.exactQuery || (search.length > 0 && url.searchParams.get("v") === asset.version);
-        const body = isHead ? null : (asset.bytes ?? (asset.bytes = UTF8_ENCODER.encode(asset.data)));
-        return new Response(body, current ? asset.immutableInit : asset.noStoreInit);
-      }
-      const chunk = CHUNK_MAP.get(pathname);
-      if (chunk !== undefined) {
-        const body = isHead ? null : (chunk.bytes ?? (chunk.bytes = UTF8_ENCODER.encode(chunk.data)));
-        return new Response(body, chunk.init);
-      }
+      if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 
@@ -2084,12 +2174,10 @@ async function route(request, env, ctx) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }
-        return new Response(
-          isHead ? null : url.searchParams.get("comparison") === "1"
-            ? withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site))
-            : getToolHtmlBytes(site, pathname),
-          TOOL_HTML_INITS.get(pathname)
-        );
+        const page = url.searchParams.get("comparison") === "1"
+          ? UTF8_ENCODER.encode(withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site)))
+          : getToolHtmlBytes(site, pathname);
+        return cachedPage(request, isHead, page, await bytesEtag(page), TOOL_HTML_INITS.get(pathname));
       }
 
       const mdTool = LIVE_TOOL_BY_MD_PATH.get(pathname);
@@ -2099,7 +2187,7 @@ async function route(request, env, ctx) {
       }
 
       if (CLAUDE_ROUTE_SET.has(pathname)) {
-        return new Response(isHead ? null : getDirectoryHtmlBytes(), HTML_NO_STORE_INIT);
+        return cachedPage(request, isHead, isHead ? null : getDirectoryHtmlBytes(), DIRECTORY_ETAG, CLAUDE_HTML_INIT);
       }
 
       if (pathname.startsWith("/.well-known/agent-skills/")) {

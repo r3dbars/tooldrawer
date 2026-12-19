@@ -102,6 +102,12 @@ async function lexicon(signal) {
   }
 }
 
+// A voice file may be a view into a larger or unaligned buffer. Read only its bytes.
+export function floats(bytes) {
+  const aligned = bytes.byteOffset % 4 === 0;
+  return new Float32Array(aligned ? bytes.buffer : bytes.slice().buffer, aligned ? bytes.byteOffset : 0, bytes.byteLength >> 2);
+}
+
 // `report` is optional. When given, it receives bounded telemetry records
 // (see telemetry.js) for the page to forward. It never changes the result.
 export function createVoiceRuntime(synthesize, progress, signal, assets, report, parts = false, early = false) {
@@ -122,7 +128,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
     assets?.set(name, value);
     return value;
   }
-  let graph, vocab, dictionary, load, inferred = false;
+  let graph, vocab, dictionary, load, loading, inferred = false;
   const voices = new Map();
   if (report) setTelemetrySink(report);
   return async function run(input) {
@@ -190,53 +196,14 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
     }
     let voiceTask;
     if (!graph) {
-      // Start the largest asset first. Parse as soon as its verified bytes
-      // arrive, even if the dictionary is still waiting for its fallback CDN.
-      const started = performance.now();
-      let download_ms, init_ms, decoded;
-      load = loadRecorder("kokoro", {backend:"javascript"});
-      const timeline = load;
-      const weights = asset("onnx/model_quantized.onnx", progress, timeline).then(bytes => {
-        const loaded = performance.now();
-        download_ms = Math.round(loaded - started);
-        let parsed;
-        try {
-          parsed = parseModel(bytes);
-        } catch (error) {
-          throw tagError(error, "model_decode", "weights");
-        }
-        decoded = performance.now();
-        init_ms = Math.round(decoded - loaded);
-        timeline.mark("decode_done", {}, decoded - loaded);
-        return parsed;
-      });
+      // Requests that arrive during the load share it: one download, one parse.
+      // A failed load is forgotten so the next request can retry.
+      const loaded = loading ??= loadGraph().finally(() => { loading = null; });
       if (!input.prepare && input.voice && !voices.has(input.voice)) {
         voiceTask = asset("voices/" + input.voice + ".bin");
         voiceTask.catch(() => {});
       }
-      try {
-        const [model, tokens, dict] = await Promise.all([
-          weights,
-          asset("tokenizer.json"),
-          asset("dictionary"),
-        ]);
-        try {
-          vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
-        } catch (error) {
-          throw tagError(error, "model_decode", "tokenizer");
-        }
-        dictionary = dict;
-        graph = model;
-      } catch (error) {
-        timeline.fail(error, signal);
-        throw error;
-      }
-      // There is no separate session in this engine. This stage is the wait
-      // for the tokenizer and dictionary after the weights were parsed.
-      timeline.mark("session_created", {}, performance.now() - (decoded ?? started));
-      progress({ phase: "ready", mb:files["onnx/model_quantized.onnx"].bytes / 1e6,
-        download_ms, init_ms, load_ms:Math.round(performance.now() - started) });
-      timeline.mark("ready", {bytes_mb:files["onnx/model_quantized.onnx"].bytes / 1e6});
+      await loaded;
     }
     if (input.prepare) return {};
     const { text, voice } = input;
@@ -249,10 +216,56 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
     }
   };
 
+  async function loadGraph() {
+    // Start the largest asset first. Parse as soon as its verified bytes
+    // arrive, even if the dictionary is still waiting for its fallback CDN.
+    const started = performance.now();
+    let download_ms, init_ms, decoded;
+    load = loadRecorder("kokoro", {backend:"javascript"});
+    const timeline = load;
+    const weights = asset("onnx/model_quantized.onnx", progress, timeline).then(bytes => {
+      const loaded = performance.now();
+      download_ms = Math.round(loaded - started);
+      let parsed;
+      try {
+        parsed = parseModel(bytes);
+      } catch (error) {
+        throw tagError(error, "model_decode", "weights");
+      }
+      decoded = performance.now();
+      init_ms = Math.round(decoded - loaded);
+      timeline.mark("decode_done", {}, decoded - loaded);
+      return parsed;
+    });
+    try {
+      const [model, tokens, dict] = await Promise.all([
+        weights,
+        asset("tokenizer.json"),
+        asset("dictionary"),
+      ]);
+      try {
+        vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
+      } catch (error) {
+        throw tagError(error, "model_decode", "tokenizer");
+      }
+      dictionary = dict;
+      graph = model;
+    } catch (error) {
+      timeline.fail(error, signal);
+      throw error;
+    }
+    // There is no separate session in this engine. This stage is the wait
+    // for the tokenizer and dictionary after the weights were parsed.
+    timeline.mark("session_created", {}, performance.now() - (decoded ?? started));
+    progress({ phase: "ready", mb:files["onnx/model_quantized.onnx"].bytes / 1e6,
+      download_ms, init_ms, load_ms:Math.round(performance.now() - started) });
+    timeline.mark("ready", {bytes_mb:files["onnx/model_quantized.onnx"].bytes / 1e6});
+  }
+
   async function speak(text, voice, voiceTask, began, weightWait, compact) {
     if (!voices.has(voice)) {
       const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin"));
-      voices.set(voice, new Float32Array(voiceBytes.buffer));
+      voices.set(voice, floats(voiceBytes));
     }
     const styles = voices.get(voice);
     let parts;

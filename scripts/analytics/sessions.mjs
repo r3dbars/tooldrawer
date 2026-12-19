@@ -143,7 +143,7 @@ export function sessionsQuery(opts = {}) {
 
 // Cloudflare Analytics Engine SQL for the MCP side (dataset tooldrawer_mcp).
 // The dataset has no visit or call ID, so it can only be narrowed by time,
-// tool and release. Blob layout as documented in docs/telemetry.md.
+// tool and release. Blob layout as documented in docs/telemetry-reference.md.
 export function cfQuery(opts = {}) {
   const o = { since: DEFAULT_SINCE, limit: DEFAULT_LIMIT, ...opts };
   validate({ ...o, files: [], cf: true });

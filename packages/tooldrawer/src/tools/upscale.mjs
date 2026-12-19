@@ -3,7 +3,7 @@ import ort from "onnxruntime-node";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { upscaleTiles } from "../shared/upscale-tiles.js";
 
@@ -37,13 +37,14 @@ export async function enlargeBase({ rgb, width, height }) {
 }
 
 export async function upscale({
-  inputPath, outputPath, width, detail = 50, offline = false, signal, onProgress,
+  inputPath, outputPath, width, detail = 50, offline = false, overwrite = false, signal, onProgress,
 } = {}) {
   signal?.throwIfAborted();
   if (!Number.isInteger(detail) || detail < 0 || detail > 100) throw inputError("Detail must be an integer from 0 to 100.");
   const input = await ensureReadableFile(inputPath);
-  const path = resolveOutputPath(input, outputPath, "png", "-upscaled");
-  if (path === input || !/\.png$/i.test(path)) throw inputError("Choose a separate .png output file.");
+  const resolved = resolveOutputPath(input, outputPath, "png", "-upscaled");
+  if (resolved === input || !/\.png$/i.test(resolved)) throw inputError("Choose a separate .png output file.");
+  const path = await assertOutputPathAllowed(resolved, { overwrite, inputPaths: [input] });
   const source = await readImage(input);
   const w = source.width * 3, h = source.height * 3;
   if (width === undefined) width = w;
@@ -78,6 +79,6 @@ export async function upscale({
   if (width !== w) image.resize(width, height, { fit: "fill" });
   const png = await image.png().toBuffer();
   signal?.throwIfAborted();
-  await atomicWriteFile(path, png);
+  await writeOutputFile(path, png, { overwrite, inputPaths: [input] });
   return { tool: "upscale", inputPath: input, path, width, height, detail, bytes: png.length, sha256: sha256(png) };
 }

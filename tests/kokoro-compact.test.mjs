@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { installDelivery } from "../src/tools/delivery.js";
+import { withBuildFiles } from "./build-output.mjs";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
 import { cachedKokoroQ8 } from "../src/tools/kokoro-patch.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
@@ -36,6 +37,12 @@ function localCompact(file, researchName) {
 }
 const SKIP = "compact Kokoro files not found. Set KOKORO_COMPACT_DIR to a folder with v5.tdk and " +
   "q8small_v2.tdk (or <sha256>.bin), or run `npm run models -- --cache` after they are published";
+// Real-file checks skip with a reason by default. REQUIRE_COMPACT=1 turns a
+// missing input into a failure, so a run meant to cover them cannot pass empty.
+const REQUIRE = process.env.REQUIRE_COMPACT === "1";
+const skipUnless = (present, reason) =>
+  present || REQUIRE ? false : "SKIPPED, not tested: " + reason + " (REQUIRE_COMPACT=1 fails instead)";
+const need = (present, reason) => assert.ok(present, "REQUIRE_COMPACT=1 but " + reason);
 
 test("manifest pins both compact Kokoro objects and their decoded hashes", () => {
   for (const file of [fp, q8]) {
@@ -73,7 +80,8 @@ test("visible Kokoro sizes match what the compact downloads transfer", () => {
 
 for (const [label, file, researchName] of [["FP32", fp, "v5.tdk"], ["Q8", q8, "q8small_v2.tdk"]]) {
   const data = localCompact(file, researchName);
-  test(label + " compact file matches the manifest and decodes to the pinned graph", { skip: !data && SKIP }, async () => {
+  test(label + " compact file matches the manifest and decodes to the pinned graph", { skip: skipUnless(data, SKIP) }, async () => {
+    need(data, SKIP);
     assert.equal(data.length, file.compact.bytes);
     assert.equal(hex(data), file.compact.sha256);
     assert.deepEqual(partsOf(data), file.compact.parts);
@@ -85,8 +93,9 @@ for (const [label, file, researchName] of [["FP32", fp, "v5.tdk"], ["Q8", q8, "q
   });
 }
 
-test("Q8 delivery downloads the compact object, decodes, verifies and tags it", { skip: !localCompact(q8, "q8small_v2.tdk") && SKIP }, async () => {
+test("Q8 delivery downloads the compact object, decodes, verifies and tags it", { skip: skipUnless(localCompact(q8, "q8small_v2.tdk"), SKIP) }, async () => {
   const data = localCompact(q8, "q8small_v2.tdk");
+  need(data, SKIP);
   const calls = [], stats = {}, progress = [];
   const scope = {
     fetch: async (url, opts) => {
@@ -149,6 +158,8 @@ test("decoded compact bytes are verified and marked for the cache", async () => 
 const failures = {
   "a corrupted part": [{ serve: target => target.includes(hex(packed)) &&
     new Response(Buffer.concat([packed.subarray(0, STRIDE), Buffer.alloc(STRIDE), packed.subarray(2 * STRIDE)])) }, "hash"],
+  // The original file is the fallback, so a busy compact host is not retried.
+  "a busy compact host": [{ serve: target => target.includes(hex(packed)) && new Response("busy", { status: 503 }) }, "download"],
   "a missing object": [{ serve: target => target.includes(hex(packed)) && new Response("missing", { status: 404 }) }, "download"],
   "a truncated object": [{ serve: target => target.includes(hex(packed)) && new Response(packed.subarray(1)) }, "download"],
   "a decoder error": [{ decode: async () => { throw new Error("Unexpected compact model format"); } }, "decode"],
@@ -200,8 +211,9 @@ test("the Q8 rebuild skips a decoded FP32 entry without any request", async () =
 // functions it sees serialized by name. A pooled string in the decoder would
 // make every worker's compact decode fail (and silently fall back).
 const generated = new URL("../src/worker/html.generated.js", import.meta.url);
-test("built chat and speech-frame bundles keep the decoder source self-contained", { skip: !existsSync(generated) && "run npm run build:ui first" }, async () => {
-  const gen = await import(generated);
+test("built chat and speech-frame bundles keep the decoder source self-contained", { skip: skipUnless(existsSync(generated), "no built bundle; run npm run build:ui first") }, async () => {
+  need(existsSync(generated), "no built bundle; run npm run build:ui first");
+  const gen = withBuildFiles(await import(generated));
   for (const [name, code] of [["UI_HTML", gen.UI_HTML], ["voice engine", gen.CHUNKS[gen.ENGINE_PATH]]]) {
     assert.ok(code.includes('"Unexpected compact model record"'), name + " pooled the decoder's strings");
     assert.ok(code.includes('"x-tooldrawer-decoded"'), name);

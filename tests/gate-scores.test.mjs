@@ -14,7 +14,7 @@ import { GATES, gateFor, stepRunner, writeGateScores, failedScore } from "../scr
 import { fromBench, fromFleetSummary, fromLocalPackage, fromMcpPerf, fromVoiceReceipt, fromQaTests, qaTestsFromReport } from "../scripts/loop/collect.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 import { STEPS, runCheck } from "../scripts/check.mjs";
-import { main as voiceGateMain } from "../scripts/voice-gate.mjs";
+import { main as voiceGateMain } from "../scripts/voice/gate.mjs";
 import { requireScores } from "../scripts/release.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));

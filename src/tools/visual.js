@@ -89,6 +89,20 @@ function spawn(id) {
 export function prepareVisual(id) {
   prepare("visual:" + id, () => spawn(id), { id, source: sources[id], prepare: true });
 }
+// How long a job waits for the worker's next message. The weights download
+// sends no progress between fetch_start and fetch_done, so it gets a longer budget.
+export const WAIT_MS = 90000, DOWNLOAD_WAIT_MS = 600000;
+export const waitMs = (stage) => (stage === "fetch_start" ? DOWNLOAD_WAIT_MS : WAIT_MS);
+// Transfer the image to the worker. A failed post never transferred it, so
+// close it here instead of leaving the decoded pixels to garbage collection.
+export function post(worker, message, image) {
+  try {
+    worker.postMessage(message, [image]);
+  } catch (error) {
+    image.close?.();
+    throw error;
+  }
+}
 async function session(ctx, work) {
   const {
     signal,
@@ -126,15 +140,22 @@ async function session(ctx, work) {
           // Reported once by watchLoad; the drawer shows it without reporting again.
           const known = (error) => (loads.get(w)?.reported ? markReported(error) : error);
           abort = () => reject(signal.reason);
-          timeout = setTimeout(fail, 90000);
+          // Each load stage restarts the clock, so a first-use download is
+          // judged by its own budget rather than by the time to run one image.
+          const wait = (stage) => {
+            clearTimeout(timeout);
+            timeout = setTimeout(fail, waitMs(stage));
+          };
+          wait();
           signal.addEventListener("abort", abort, { once: true });
           w.onerror = fail;
           w.onmessage = ({ data }) => {
             // Load stages and failure details are telemetry for watchLoad, not results.
-            if (data.load || data.fail) return;
+            if (data.load) return wait(data.load);
+            if (data.fail) return;
             data.error ? reject(known(Error(data.error))) : resolve(data.result);
           };
-          w.postMessage({ image, id, source: sources[id], strokes, photo }, [image]);
+          post(w, { image, id, source: sources[id], strokes, photo }, image);
         });
       } finally {
         clearTimeout(timeout);

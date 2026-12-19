@@ -1,4 +1,5 @@
 import { tagline, wordmarkSvg } from "../brand.js";
+import { soundButton } from "../ui/components/header.js";
 
 const glyph = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="${path}"/></svg>`;
 const chevron = glyph("m9 6 6 6-6 6");
@@ -11,9 +12,7 @@ export const navigation = `
     <a href="#faq">Q&amp;A</a>
     <a class="tour" href="#story" aria-label="Take a tour">${glyph("M3.5 4v6h6 M3.7 10a8.6 8.6 0 1 1 1.8 7.5")} Tour</a>
   </div>
-  <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg>
-  </button>
+  ${soundButton({ title: "Turn on sound effects" })}
   <a class="skip" href="#drawer">Skip tour</a>
  </nav>
 </header>`;
