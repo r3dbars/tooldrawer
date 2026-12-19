@@ -55,6 +55,10 @@ export const BUDGETS = [
   // Importing the Worker in a fresh process: 45 ms median, but two runs of one commit under load
   // were 15 ms apart. Recorded as context, too noisy to be a hill-climb target.
   { check: "mcp-perf", metric: "module_init.median_ms", rel: 0.5, gate: "drift", why: "Module init moves a third with machine load" },
+  // Bench times come from the browser's performance.now(), which ticks in 0.1 ms. A tool that runs in
+  // 0.2 ms moved 0.2 to 0.3 ms between two runs of a pure-logic change (clean-contacts, Dec 18), past
+  // a 10% budget. Two ticks either way is the clock, not the code.
+  { check: "bench.*", metric: ["first_ms", "repeat_ms"], abs: 0.2, rel: 0.1, gate: "drift", why: "Browser timers tick in 0.1 ms; two ticks is clock noise" },
   // Costs: no more than 10% regression on time, bytes or memory.
   { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", why: "No more than 10% regression on the other costs or peak memory" },
   // Anything else must not move unless repeats show it is noise.

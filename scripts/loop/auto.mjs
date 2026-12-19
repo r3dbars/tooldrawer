@@ -31,7 +31,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { LABEL, SCORES_DIR, readScores } from "./contracts.mjs";
 import { budgetFor } from "./budgets.mjs";
 import { loopHome, storeDir } from "./history.mjs";
-import { DEFAULT_SCORES, GRACE_MS, MEASURE_PATHS, REPO, reproFromBrief } from "./fix.mjs";
+import { DEFAULT_SCORES, GRACE_MS, MEASURE_PATHS, MIN_TARGET_GAIN, REPO, reproFromBrief } from "./fix.mjs";
 import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writeJson } from "./runs.mjs";
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
 import { COMMAND, guidesFor } from "./triage.mjs";
@@ -276,7 +276,7 @@ export function renderTargetBrief(c) {
     "## Verification bar",
     "",
     "1. The runner records scores on the base commit and on your fix commit, then runs `npm run score -- compare <base> <head>`.",
-    `2. Must improve: \`${c.metric}\` moves ${dir} by more than its budget's noise tolerance, or the repro fails on the base and passes on your change.`,
+    `2. Must improve: \`${c.metric}\` moves ${dir} past the run-to-run spread of its repeats and by at least ${+(MIN_TARGET_GAIN * 100).toFixed(2)}% of its base value (loop:fix --target). The 10% budgets bound regressions on other keys, not this gain: a small, real move counts.`,
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
     "4. The repro command above passes on your change, and so does `npm run check:fast`.",
     "5. Improve the tool itself. Changing queries, fixtures, references, thresholds or budgets to move the number is not a fix.",
