@@ -1,4 +1,5 @@
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
+import { capture } from "./capture-metrics.mjs";
 
 // Simulated chat hosts only. A run in the panel ends, and the host receives a
 // content-free outcome through ui/update-model-context. What the person shares
@@ -77,6 +78,8 @@ async function connect(page, request, caps, preset) {
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.goto("/health");
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.abort());
+  // A ticketed card reports its diagnostics: answer them locally so nothing reaches a real collector.
+  if (preset) await capture(page);
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, caps }) => {
