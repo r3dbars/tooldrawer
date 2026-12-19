@@ -27,6 +27,9 @@ export const LATENCY_MIN_MS = 200;
 export const LATENCY_RISE = 1.25;
 export const LATENCY_MEDIUM = 1.5;
 export const LATENCY_FIELDS = Object.freeze(["ms", "first_ms", "load_ms"]);
+// Discovery misses are counts with no denominator: a category regresses only once it has at least this
+// many misses now and at least doubled. Below it a doubling is noise (1 to 3 on a clean audit control).
+export const DISCOVERY_MIN_REGRESSED = 5;
 // How many findings of one source become `next` lines, matching the report's earlier caps.
 const NEXT_CAPS = { regressions: 5, demand: 3 };
 const NEXT_MAX = 12;
@@ -216,7 +219,7 @@ function fromDemand(ctx, demand, before) {
   for (const r of demand.comparison) {
     if (r.total < MIN_COUNT) continue;
     const prior = base ? base.get(r.category) ?? 0 : null;
-    const direction = !prior ? "new" : r.total >= 2 * prior ? "regressed" : "persistent";
+    const direction = !prior ? "new" : r.total >= DISCOVERY_MIN_REGRESSED && r.total >= 2 * prior ? "regressed" : "persistent";
     build(ctx, {
       source: "demand", metric: "discovery_miss." + r.category, fields: {}, current: r.total, baseline: prior,
       n: r.total, severity: "low", direction,
