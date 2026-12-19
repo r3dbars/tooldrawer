@@ -21,8 +21,10 @@ const types = {
 // pick: optional file button label when the type's default does not fit.
 // minFiles/maxFiles: how many files one run takes (default 1 to 12), with
 // countHint as the message when a run gets a number outside that range.
+// noModel: the tool runs without a local model, so its runs send no model_load
+// (the telemetry coverage run reads this; docs/telemetry-reference.md#validation-and-limits).
 const specs = {};
-function workflow({ id, name, category, model, relatedTool, type, tagline, keywords, examplePrompt, useInstead, pick, minFiles = 1, maxFiles = 12, countHint }) {
+function workflow({ id, name, category, model, relatedTool, type, tagline, keywords, examplePrompt, useInstead, pick, minFiles = 1, maxFiles = 12, countHint, noModel = false }) {
   // inputs: plain phrase for MCP descriptions; formats stays a panel label.
   if (!types[type]) throw Error(`workflow ${id}: unknown type ${type}`);
   if (specs[id]) throw Error(`workflow ${id}: duplicate id`);
@@ -46,6 +48,7 @@ function workflow({ id, name, category, model, relatedTool, type, tagline, keywo
     multiple,
     pick: pick || defaultPick,
     workflow: true,
+    ...(noModel && { noModel: true }),
     status: "live",
     mcpToolName: id.replaceAll("-", "_"),
     path: "/" + id,
@@ -203,6 +206,7 @@ export const workflows = [
     tagline: "Merge duplicate contacts and choose which details to keep.",
     keywords: "duplicates deduplicate contacts merge address book email leads CRM",
     examplePrompt: "Find duplicate contacts in my CSV even if the company name is spelled differently.",
+    noModel: true,
   }),
   workflow({
     id: "feedback",
@@ -250,6 +254,7 @@ export const workflows = [
     tagline: "Reuse answers across fillable PDF forms.",
     keywords: "autofill fill pdf forms fields repeated answers paperwork",
     examplePrompt: "Fill the same details into these five PDF forms and let me review them.",
+    noModel: true,
   }),
   workflow({
     id: "find-screenshot",

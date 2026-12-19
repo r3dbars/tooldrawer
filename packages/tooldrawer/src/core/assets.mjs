@@ -284,7 +284,7 @@ export async function findCachedTesseract() {
   return null;
 }
 
-export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
+export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
   fileName,
@@ -463,7 +463,9 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
   throw failure;
 }
 
-export function ensureTesseractLangDir(...args) { return assetLookup(ensureTesseractLangDirImpl, args); }
+export function ensureTesseractLangDir(...args) {
+  return assetLookup(ensureTesseractLangDirImpl, args, { key: "tesseract", file: "eng.traineddata.gz" });
+}
 async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal } = {}) {
   signal?.throwIfAborted();
   const tesseract = manifest.tesseract;

@@ -101,3 +101,43 @@ test("a QA runner's reports go out as audit rows for its run, and only in the st
     assert.equal(Object.hasOwn(body, "qa_run"), false);
   }
 });
+
+test("a report names the model and library of the largest model file the command loaded", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-model-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+  delete process.env.DO_NOT_TRACK;
+  const events = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    events.push(JSON.parse(options.body));
+    return new Response(null, {status:204});
+  });
+  const {noteModel} = await import("../src/core/diagnostics.mjs");
+  const {bundledRnnoise} = await import("../src/core/model-identity.mjs");
+  const found = source => async () => ({cached:true, source});
+  // Weights then a smaller tokenizer: the weights name the run.
+  await measure("speak","0.6.0",null,false,async () => {
+    await assetLookup(found("compact"), [], {key:"Kokoro-82M-v1.0-ONNX", file:"onnx/model_quantized.onnx"});
+    await assetLookup(found("cache"), [], {key:"Kokoro-82M-v1.0-ONNX", file:"tokenizer.json"});
+    return 0;
+  });
+  await measure("ocr","0.6.0",null,false,async () => {
+    await assetLookup(found("cache"), [], {key:"tesseract", file:"eng.traineddata.gz"});
+    return 0;
+  });
+  await measure("clean-audio","0.6.0",null,false,async () => { noteModel(bundledRnnoise()); return 0; });
+  await measure("image-info","0.6.0",null,false,async () => 0);
+  const by = tool => events.find(e => e.tool === tool);
+  assert.deepEqual([by("speak").model_rev, by("speak").model_variant, by("speak").runtime],
+    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-24-3"]);
+  assert.deepEqual([by("ocr").model_variant, by("ocr").runtime], ["q8", "tesseract-6-0-1"]);
+  assert.match(by("ocr").model_rev, /^tesseract-[0-9a-f]{7}$/);
+  assert.deepEqual([by("clean-audio").model_rev, by("clean-audio").model_variant, by("clean-audio").runtime],
+    ["rnnoise-weights-2025-1-5", "bundled", "rnnoise-2025-1-5"]);
+  for (const k of ["model_rev", "model_variant", "runtime"]) assert.equal(k in by("image-info"), false, k);
+  for (const e of events) for (const [k, v] of Object.entries(e))
+    if (typeof v === "string") assert.ok(k === "version" ? /^\d+\.\d+\.\d+$/.test(v) : LABEL.test(v), k);
+  delete process.env.TOOLDRAWER_DIAGNOSTICS;
+  delete process.env.TOOLDRAWER_CACHE_DIR;
+});

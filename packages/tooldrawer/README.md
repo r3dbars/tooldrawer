@@ -246,7 +246,9 @@ https://tooldrawer.app/api/local-events. Remove the setting to stop.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
 package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell
-back to another path (such as `mirror_http_5xx`), elapsed time, asset cache
+back to another path (such as `mirror_http_5xx`), which pinned model file,
+weight variant and library version ran (fixed labels such as
+`kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-24-3`), elapsed time, asset cache
 hits, network attempts, downloaded bytes and download time, and a coarse
 return band (`first`, `same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
 UTC day number of the last reported run in a `report-day` file in the cache

@@ -80,6 +80,8 @@ export const TOOLS_CATALOG = Object.freeze([
     path: "/youtube",
     model: "Public captions",
     size: "No model needed",
+    // Runs no local model: no model_load events (docs/telemetry-reference.md#validation-and-limits).
+    noModel: true,
     tagline: "Get a transcript from a YouTube link.",
     description: "Paste a YouTube link to search public captions, jump to a timestamp or save the transcript as text.",
     tags: ["youtube", "youtube transcript", "youtube captions", "video link", "timestamps"],

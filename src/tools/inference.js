@@ -35,7 +35,9 @@ export const LABELS_OF = {
   erase: modelLabels("migan", "fp32", ORT),
 };
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
-// their caller (timeModel), and speech by its own tools.
+// their caller (timeModel), and speech by its own tools. The review tools
+// (What Changed?, Wrong Client Check, Fit This Thread) and Private Copy load
+// their embedding or name model here too.
 export const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster", "compare", "fit-thread", "client-check", "private-copy"]);
 // A delivered file's variant, from the worker's `compact` note.
 const variantOf = compact => compact === true ? { model_variant: "compact" } : {};
