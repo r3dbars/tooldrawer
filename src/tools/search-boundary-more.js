@@ -43,7 +43,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:pdfs?|documents?|contract|agreement|pages)\b/.test(q) &&
-      /\b(?:split (?:the |this |a |my )?(?:\w+ )?pdfs?|split (?:\w+ ){0,3}into (?:separate|individual|single) (?:files|pages|pdfs)|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|(?:add|insert|put) (?:\w+ ){0,2}page numbers?|number the pages|bates|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
+      /\b(?:split (?:the |this |a |my )?(?:\w+ )?pdfs?|split (?:\w+ ){0,5}into (?:separate|individual|single) (?:files|pages|pdfs)|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|(?:add|insert|put) (?:\w+ ){0,2}page numbers?|number the pages|bates|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
       !/\b(?:redact|black out|hide|mask|cover|blur|listen\w*|hear|aloud|audio|narrat\w*|wav|mp3|commute)\b/.test(q),
   },
   {
