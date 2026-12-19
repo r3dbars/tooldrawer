@@ -108,35 +108,79 @@ export function validateEntry(e) {
 
 // ---- Reading and migration ----
 
-// Bring any record an earlier ledger wrote to today's shape, or null when it is unusable.
-export function migrate(r) {
-  if (!r || r.v !== LEDGER_VERSION || !LABEL.test(r.id || "")) return null;
+// A reason the ledger prints for a line it cannot read: plain characters only, never the line itself.
+const reasonText = m => String(m).replace(/^Invalid ledger entry [^:]*: /, "").replace(/[^A-Za-z0-9 _.:,()/#=+@-]/g, " ")
+  .replace(/\s+/g, " ").trim().slice(0, 120) || "invalid";
+const asPr = v => typeof v === "string" && /^#?\d{1,9}$/.test(v) ? Number(v.replace("#", "")) : v;
+
+// Bring a record an earlier ledger wrote to today's shape. Returns { entry } or { reason }.
+// Known older shapes:
+//   - no `v` (the first triage ledger) or no `kind` (inferred: a score target has source "score",
+//     a target.* id or a target);
+//   - status fixed_pending_release (now merged, its fix_commit becoming merge_commit), also in history;
+//   - no `history` (one migrate item is made from the record's own times);
+//   - `target` as a bare catalog id string (loop:auto before the integrator): it becomes target_id,
+//     and sync reads check and metric from scripts/loop/targets.mjs;
+//   - a single `fix_run` and no `fix_runs`;
+//   - `pr` as "12" or "#12".
+export function migrateRecord(r) {
+  const why = reason => ({ reason });
+  if (!r || typeof r !== "object" || Array.isArray(r)) return why("not an object");
+  const v = r.v ?? LEDGER_VERSION;
+  if (v !== LEDGER_VERSION) return why(typeof v === "number" && v > LEDGER_VERSION ? `written by a newer ledger (v${v})` : "unknown ledger version");
+  if (!LABEL.test(r.id || "")) return why("id is not a label");
   const legacy = LEGACY[r.status];
   const status = legacy ?? r.status;
-  if (!STATUSES.includes(status)) return null;
-  const e = { ...r, status, kind: KINDS.includes(r.kind) ? r.kind : "finding" };
-  if (!Array.isArray(e.history)) {
-    const at = [r.marked, r.verified, r.reopened, r.last_seen, r.first_seen].find(isIso) ?? new Date(0).toISOString();
-    e.history = [{ status, at, ref: legacy ? "legacy:" + r.status : "legacy", by: "migrate" }];
+  if (!STATUSES.includes(status)) return why(typeof r.status === "string" && LABEL.test(r.status) ? "unknown status " + r.status : "no status");
+  const e = { ...r, v: LEDGER_VERSION, status };
+  if (typeof e.target === "string") {
+    if (LABEL.test(e.target)) e.target_id ??= e.target;
+    delete e.target;
   }
+  e.kind = KINDS.includes(r.kind) ? r.kind : r.source === "score" || r.id.startsWith("target.") || e.target_id || e.target ? "target" : "finding";
+  if (!Array.isArray(e.history)) {
+    const at = [r.marked, r.verified, r.reopened, r.last_seen, r.first_seen, r.updated].find(isIso) ?? new Date(0).toISOString();
+    e.history = [{ status, at, ref: legacy ? "legacy:" + r.status : "legacy", by: "migrate" }];
+  } else e.history = e.history.map(h => h && typeof h === "object" && LEGACY[h.status]
+    ? { ...h, status: LEGACY[h.status], ref: REF.test(h.ref || "") ? h.ref : "legacy:" + h.status } : h);
   if (legacy && r.fix_commit && !e.merge_commit) e.merge_commit = r.fix_commit;
-  if (r.fix_run && !Array.isArray(e.fix_runs)) e.fix_runs = [r.fix_run];
-  try { return validateEntry(e); } catch { return null; }
+  if (r.fix_run && typeof r.fix_run === "object" && !Array.isArray(e.fix_runs)) e.fix_runs = [r.fix_run];
+  e.pr = asPr(e.pr);
+  if (e.pr == null) delete e.pr;
+  try { return { entry: validateEntry(e) }; } catch (err) { return why(reasonText(err.message)); }
 }
 
-// Every entry by id. Lines are JSON records; when an id repeats (older append-only ledgers), the
-// last line wins. Corrupt lines and unknown statuses are skipped.
-export function readLedger(file) {
-  const byId = new Map();
-  if (!existsSync(file)) return byId;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
+// Today's shape, or null when the record cannot be read (see migrateRecord for why).
+export const migrate = r => migrateRecord(r).entry ?? null;
+
+// Read every line. Lines are JSON records; when an id repeats (older append-only ledgers), the last
+// readable line wins. A line that cannot be read (not JSON, or a shape no migration knows) is never
+// dropped: it comes back in `unreadable` as { line, id, reason, raw }, and updateLedger writes it back
+// verbatim. An unreadable line that a later readable line of the same id supersedes is history, like
+// any older duplicate.
+export function scanLedger(file) {
+  const entries = new Map(), unreadable = [], at = new Map();
+  if (!existsSync(file)) return { entries, unreadable, present: false };
+  readFileSync(file, "utf8").split("\n").forEach((raw, i) => {
+    if (!raw.trim()) return;
     let r;
-    try { r = JSON.parse(line); } catch { continue; }
-    const e = migrate(r);
-    if (e) byId.set(e.id, e);
-  }
-  return byId;
+    try { r = JSON.parse(raw); } catch { unreadable.push({ line: i + 1, id: null, reason: "not JSON", raw }); return; }
+    const m = migrateRecord(r);
+    const id = typeof r?.id === "string" && LABEL.test(r.id) ? r.id : null;
+    if (m.entry) { entries.set(m.entry.id, m.entry); at.set(m.entry.id, i + 1); }
+    else unreadable.push({ line: i + 1, id, reason: m.reason, raw });
+  });
+  const kept = unreadable.filter(u => !(u.id && at.get(u.id) > u.line));
+  return { entries, unreadable: kept, present: true };
+}
+
+// Every readable entry by id.
+export const readLedger = file => scanLedger(file).entries;
+
+// The error for an id with no readable entry, naming a kept line this version cannot read.
+export function noEntry(file, id) {
+  const u = scanLedger(file).unreadable.findLast(x => x.id === id);
+  return Error(u ? `${id} is kept on line ${u.line} but cannot be read (${u.reason}); it is left as it is` : "No ledger entry for " + id);
 }
 
 // ---- Locked, atomic writes ----
@@ -194,10 +238,12 @@ const clean = o => { for (const k of Object.keys(o)) if (o[k] === undefined) del
 export function updateLedger(file, fn, lockOpts) {
   const release = acquireLock(file, lockOpts);
   try {
-    const entries = readLedger(file);
+    const { entries, unreadable } = scanLedger(file);
     const out = fn(entries);
     const list = [...entries.values()].map(e => validateEntry(clean(e))).sort(byLifecycle);
-    writeAtomic(file, list.map(e => JSON.stringify(e)).join("\n") + (list.length ? "\n" : ""));
+    // Lines this version cannot read go back exactly as they were, after the entries.
+    const lines = [...list.map(e => JSON.stringify(e)), ...unreadable.map(u => u.raw)];
+    writeAtomic(file, lines.join("\n") + (lines.length ? "\n" : ""));
     return out;
   } finally { release(); }
 }
@@ -230,7 +276,7 @@ export function applyTransition(e, status, ref, { now = new Date(), by = "manual
 export function transition(file, id, status, ref, { from, ...opts } = {}) {
   return updateLedger(file, entries => {
     const e = entries.get(id);
-    if (!e) throw Error("No ledger entry for " + id);
+    if (!e) throw noEntry(file, id);
     if (from && ![from].flat().includes(e.status)) return null;
     const next = applyTransition(e, status, ref, opts);
     entries.set(id, next);
@@ -441,11 +487,18 @@ export function listEntries(ledger, { status, kind, now = new Date() } = {}) {
     .filter(e => (!status || e.status === status) && (!kind || e.kind === kind)).map(e => row(e, now));
 }
 
+// Lines the ledger keeps but cannot read, for list and loop:status: line number, id when it has one,
+// and the reason. Never the line itself.
+export function unreadableLines(ledger) {
+  return scanLedger(ledger).unreadable.map(({ line, id, reason }) => clean({ line, id: id ?? undefined, reason }));
+}
+
 const age = h => h == null ? "-" : h < 48 ? h + "h" : Math.round(h / 24) + "d";
-export function formatList(rows) {
-  if (!rows.length) return "No ledger entries.";
+export function formatList(rows, unreadable = []) {
+  if (!rows.length && !unreadable.length) return "No ledger entries.";
   const head = ["status", "id", "kind", "age", "waiting on", "pr", "ref"];
-  const cells = rows.map(r => [r.status, r.id, r.kind, age(r.age_hours), r.waiting_on ?? "done", r.pr ? "#" + r.pr : "-", r.ref ?? "-"]);
+  const cells = [...rows.map(r => [r.status, r.id, r.kind, age(r.age_hours), r.waiting_on ?? "done", r.pr ? "#" + r.pr : "-", r.ref ?? "-"]),
+    ...unreadable.map(u => ["unreadable", u.id ?? "line " + u.line, "-", "-", "kept as is", "-", `line ${u.line}: ${u.reason}`])];
   const w = head.map((h, i) => Math.max(h.length, ...cells.map(c => String(c[i]).length)));
   return [head, ...cells].map(c => c.map((x, i) => String(x).padEnd(w[i])).join("  ").trimEnd()).join("\n");
 }
@@ -519,12 +572,15 @@ export async function main(argv, { log = console.log, error = console.error, env
     if (o.cmd === "list") {
       if (o.status && !STATUSES.includes(o.status)) throw Error("--status must be one of " + STATUSES.join(", "));
       const rows = listEntries(ledger, { status: o.status, kind: o.kind, now });
-      log(o.json ? JSON.stringify({ v: LEDGER_VERSION, ledger, at: now.toISOString(), entries: rows }, null, 2) : formatList(rows));
+      // Unreadable lines are listed whatever the filter: they are kept, never dropped, and need a look.
+      const unreadable = unreadableLines(ledger);
+      log(o.json ? JSON.stringify({ v: LEDGER_VERSION, ledger, at: now.toISOString(), entries: rows, unreadable }, null, 2)
+        : formatList(rows, unreadable));
       return 0;
     }
     if (o.cmd === "show") {
       const e = readLedger(ledger).get(o.args[0]);
-      if (!e) throw Error("No ledger entry for " + o.args[0]);
+      if (!e) throw noEntry(ledger, o.args[0]);
       log(o.json ? JSON.stringify({ ...e, waiting_on: waitingOn(e) }, null, 2) : formatShow(e, now));
       return 0;
     }

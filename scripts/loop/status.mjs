@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
-import { LEGACY, STATUSES, migrate, waitingOn } from "./ledger.mjs";
+import { LEGACY, STATUSES, migrate, scanLedger, waitingOn } from "./ledger.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const APPROVAL_LABEL = "needs-owner-approval";
@@ -60,7 +60,7 @@ function list(dir) { try { return readdirSync(dir); } catch { return []; } }
 export function readLedger(file) {
   const entries = new Map(), runs = new Map();
   let bad = 0;
-  if (!existsSync(file)) return { entries, runs, bad, present: false };
+  if (!existsSync(file)) return { entries, runs, bad, unreadable: [], present: false };
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     let r;
@@ -74,7 +74,9 @@ export function readLedger(file) {
       runs.set(key, { ...runs.get(key), ...run, id });
     }
   }
-  return { entries, runs, bad, present: true };
+  // Lines ledger.mjs keeps but cannot read (not JSON, or a shape no migration knows), with the reason.
+  const unreadable = scanLedger(file).unreadable.map(({ line, id, reason }) => ({ line, id: label(id), reason: plain(reason) || "invalid" }));
+  return { entries, runs, bad, unreadable, present: true };
 }
 
 function entryView(id, e, now) {
@@ -372,14 +374,14 @@ export function collectStatus({ home, now = new Date(), gh = defaultGh, git = de
     ...worktrees.prunable.map(w => `Worktree ${w.name} is registered but its folder is gone (git worktree prune)`),
     ...runs.stalled.map(r => r.gone ? `Run ${r.run} stopped without a verdict: its process is gone (npm run loop:auto -- --reap cleans it)`
       : `Run ${r.run} has no summary and no activity for ${r.idle_min} min`),
-    ...(ledger.bad ? [`${ledger.bad} unreadable ledger lines`] : []),
+    ...ledger.unreadable.map(u => `Unreadable ledger line ${u.line}${u.id ? " (" + u.id + ")" : ""}: ${u.reason}. Kept as it is, not deleted`),
     ...[...new Set(open.filter(e => !e.known_status).map(e => e.status))].map(s => `Unknown status "${s}" in the ledger`),
   ];
   const health = {
     last_triage: lastTriage, last_auto: lastAuto && { run: lastAuto.run, status: lastAuto.status, at: lastAuto.at ?? lastAuto.last_activity,
       done: lastAuto.done, running: lastAuto.running, picks: lastAuto.picks, verdicts: lastAuto.verdicts },
     slots: locks.slots, locks: locks.others, worktrees_kept: worktrees.kept, worktrees_checked: worktrees.git_checked,
-    score_store: store, ledger: { present: ledger.present, entries: entries.size, closed: closed.length },
+    score_store: store, ledger: { present: ledger.present, entries: entries.size, closed: closed.length, unreadable: ledger.unreadable.length },
     schedule: schedule?.tasks?.length ? { tasks: schedule.tasks.map(label).filter(Boolean), at: time(schedule.at) } : null,
     github: ghResult.ok ? { ok: true, open_prs: prs.length } : { ok: false, note: plain(ghResult.note) || "gh unavailable" },
     issues,

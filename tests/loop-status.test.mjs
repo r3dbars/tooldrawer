@@ -239,6 +239,16 @@ test("ledger reader keeps unknown statuses and every fix run, and skips bad line
   assert.deepEqual([...l.runs.keys()], ["r1", "r2"]);
   assert.equal(l.runs.get("r1").step, "compare");
   assert.equal(l.bad, 2);
+  // Health names every line the ledger keeps but cannot read, with the reason and never the line.
+  assert.deepEqual(l.unreadable, [{ line: 2, id: null, reason: "not JSON" }, { line: 3, id: "a.b", reason: "unknown status something_new" },
+    { line: 4, id: null, reason: "id is not a label" }]);
+  const m = collectStatus({ home: h, now: NOW, gh: noGh, git: noGit });
+  assert.deepEqual(m.health.issues.filter(i => i.startsWith("Unreadable")), [
+    "Unreadable ledger line 2: not JSON. Kept as it is, not deleted",
+    "Unreadable ledger line 3 (a.b): unknown status something_new. Kept as it is, not deleted",
+    "Unreadable ledger line 4: id is not a label. Kept as it is, not deleted"]);
+  assert.equal(m.health.ledger.unreadable, 3);
+  assert.doesNotMatch(renderText(m) + renderHtml(m, { now: NOW }), /not json|Bad Id With Spaces/);
 });
 
 test("small helpers", () => {

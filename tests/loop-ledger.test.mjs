@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   STATUSES, TRANSITIONS, canMove, waitingOn, readLedger, migrate, updateLedger, transition, applyTransition, newEntry,
   recordFixRun, syncLedger, listEntries, formatList, formatShow, trackTarget, acquireLock, main, validateEntry,
+  scanLedger, migrateRecord, unreadableLines, recordScoreTarget,
 } from "../scripts/loop/ledger.mjs";
 import { score } from "../scripts/loop/contracts.mjs";
 
@@ -88,13 +89,103 @@ test("migration: old statuses keep working and fixed_pending_release becomes mer
   assert.equal(m.get("d-verified").history[0].at, "2026-12-12T00:00:00.000Z");
   assert.equal(migrate({ v: 1, id: "x", status: "open" }).kind, "finding");
 
-  // The next write rewrites the file in today's shape: one line per entry, lifecycle order.
+  // Lines no migration can read are reported with a reason, never dropped.
+  assert.deepEqual(scanLedger(ledger).unreadable.map(u => [u.line, u.id, u.reason]), [
+    [7, null, "not JSON"], [8, null, "id is not a label"], [9, "f-unknown", "unknown status pondering"],
+    [10, "g-future", "written by a newer ledger (v9)"]]);
+
+  // The next write rewrites the file in today's shape: one line per entry, lifecycle order, then the
+  // unreadable lines exactly as they were.
   transition(ledger, "b-brief", "fix_pr_open", "pr#9", { now: NOW, patch: { pr: 9 } });
-  const lines = readFileSync(ledger, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  const raw = readFileSync(ledger, "utf8").trim().split("\n");
+  assert.deepEqual(raw.slice(5), ["not json", old("Bad Id", "open"), old("f-unknown", "pondering"), JSON.stringify({ v: 9, id: "g-future", status: "open" })]);
+  const lines = raw.slice(0, 5).map(l => JSON.parse(l));
   assert.deepEqual(lines.map(l => l.id), ["a-open", "b-brief", "c-fixed", "d-verified", "e-wont"]);
   assert.deepEqual(lines.map(l => l.status), ["open", "fix_pr_open", "merged", "verified_in_field", "wont_fix"]);
   lines.forEach(validateEntry);
+  // A second write keeps them too.
+  transition(ledger, "a-open", "wont_fix", "manual", { now: NOW });
+  assert.equal(scanLedger(ledger).unreadable.length, 4);
   assert.ok(!readdirSync(join(ledger, "..")).some(f => f.includes(".tmp-") || f.endsWith(".lock")), "no temp file or lock left behind");
+});
+
+// The exact lines loop:auto wrote before the integrator changed target to an object: no kind, a bare
+// catalog id in target, a single fix_run, and the id repeated on every append.
+const OLD_TARGET = [
+  { v: 1, id: "target.discovery-holdout-top1", status: "brief_written", metric: "holdout_top1_rate", cohort: {}, severity: "medium",
+    first_seen: "2026-12-18T21:46:32.181Z", last_seen: "2026-12-18T21:46:32.181Z", source: "score", target: "discovery-holdout-top1",
+    brief: "dist/loop/briefs/target.discovery-holdout-top1.md" },
+  { v: 1, id: "target.discovery-holdout-top1", status: "brief_written", metric: "holdout_top1_rate", cohort: {}, severity: "medium",
+    first_seen: "2026-12-18T21:46:32.181Z", last_seen: "2026-12-18T22:03:55.129Z", brief: "dist/loop/briefs/target.discovery-holdout-top1.md",
+    fix_run: { at: "2026-12-18T21:46:32.750Z", run: "target-discovery-holdout-top1-20261218t214632z", verdict: "revert", step: "repro",
+      base: "558d924c5d24eb9cfcca664e8058b96a2ceb8f35", head: "6898d44d0af249ae075e769d12aeb0c4b35b8982", branch: "loop/fix-target-discovery-holdout-top1" },
+    source: "score", target: "discovery-holdout-top1" },
+].map(r => JSON.stringify(r));
+
+test("migration: a bare-string target, a single fix_run and no kind survive every write", async () => {
+  const { ledger } = home();
+  const first = JSON.stringify({ id: "voice-run-failed-phone", status: "fixed_pending_release", metric: "run_failed_rate", cohort: { tool: "voice" },
+    severity: "high", first_seen: "2026-12-01T00:00:00.000Z", fix_commit: "abc1234", pr: "#12" });
+  writeFileSync(ledger, [first, ...OLD_TARGET, "{\"v\":1,\"id\":\"half-a-line", "\u0000garbage\u0007"].join("\n") + "\n");
+  const t = readLedger(ledger).get("target.discovery-holdout-top1");
+  assert.equal(t.kind, "target");
+  assert.equal(t.target_id, "discovery-holdout-top1");
+  assert.equal(t.target, undefined, "a bare id is not a target object; sync reads check and metric from the catalog");
+  assert.equal(t.status, "brief_written");
+  assert.equal(t.fix_runs.length, 1);
+  assert.equal(t.fix_runs[0].verdict, "revert");
+  assert.equal(t.last_seen, "2026-12-18T22:03:55.129Z", "the last line wins");
+  assert.deepEqual(migrateRecord(JSON.parse(OLD_TARGET[0])).entry.history.map(h => h.by), ["migrate"]);
+  const f = readLedger(ledger).get("voice-run-failed-phone");
+  assert.equal(f.status, "merged", "an entry with no v is the first ledger's shape");
+  assert.equal(f.pr, 12);
+  assert.equal(f.merge_commit, "abc1234");
+
+  // The write that once deleted the bare-string target: a manual set on another entry.
+  assert.equal(await main(["set", "voice-run-failed-phone", "wont_fix", "--ref", "manual"], { env: { TOOLDRAWER_LOOP_HOME: join(ledger, "..") },
+    log: () => {}, error: () => {}, now: NOW }), 0);
+  const after = scanLedger(ledger);
+  assert.deepEqual([...after.entries.keys()].sort(), ["target.discovery-holdout-top1", "voice-run-failed-phone"]);
+  assert.deepEqual(after.unreadable.map(u => u.reason), ["not JSON", "not JSON"]);
+  assert.ok(readFileSync(ledger, "utf8").includes("\u0000garbage\u0007"), "the garbage line is kept byte for byte");
+
+  // loop:auto refreshes the migrated target into today's object shape, keeping its fix run.
+  const e = recordScoreTarget({ ledger, id: "target.discovery-holdout-top1", target_id: "discovery-holdout-top1",
+    target: { check: "discovery", metric: "holdout_top1_rate", better: "higher" }, now: NOW });
+  assert.deepEqual(e.target, { check: "discovery", metric: "holdout_top1_rate", better: "higher" });
+  assert.equal(readLedger(ledger).get("target.discovery-holdout-top1").fix_runs.length, 1);
+  assert.equal(scanLedger(ledger).unreadable.length, 2);
+});
+
+test("list shows unreadable lines with the reason; show and set name them instead of losing them", async () => {
+  const { dir, ledger } = home();
+  seed(ledger, finding());
+  writeFileSync(ledger, readFileSync(ledger, "utf8") + JSON.stringify({ v: 1, id: "kept-oddity", status: "pondering" }) + "\nnot json\n");
+  const out = [], err = [];
+  const run = argv => main(argv, { env: { TOOLDRAWER_LOOP_HOME: dir }, log: s => out.push(s), error: s => err.push(s), now: NOW });
+  assert.equal(await run(["list"]), 0);
+  assert.match(out.at(-1), /unreadable\s+kept-oddity .*line 2: unknown status pondering/);
+  assert.match(out.at(-1), /unreadable\s+line 3 .*line 3: not JSON/);
+  assert.doesNotMatch(out.at(-1), /not json/, "the line itself is never printed");
+  assert.equal(await run(["list", "--status", "open", "--json"]), 0);
+  assert.deepEqual(JSON.parse(out.at(-1)).unreadable, [{ line: 2, id: "kept-oddity", reason: "unknown status pondering" }, { line: 3, reason: "not JSON" }]);
+  assert.deepEqual(unreadableLines(ledger).map(u => u.line), [2, 3]);
+  assert.equal(await run(["show", "kept-oddity"]), 2);
+  assert.match(err.at(-1), /kept-oddity is kept on line 2 but cannot be read \(unknown status pondering\)/);
+  assert.equal(await run(["set", "kept-oddity", "wont_fix", "--ref", "manual"]), 2);
+  assert.match(err.at(-1), /cannot be read/);
+  assert.equal(unreadableLines(ledger).length, 2, "a refused set changes nothing");
+});
+
+// The ledger is only read: listing never writes it, takes its lock or leaves a temp file.
+test("list and show never write the ledger", async () => {
+  const { dir, ledger } = home();
+  writeFileSync(ledger, OLD_TARGET.join("\n") + "\nnot json\n");
+  const before = readFileSync(ledger, "utf8"), files = readdirSync(dir);
+  for (const argv of [["list"], ["list", "--json"], ["show", "target.discovery-holdout-top1"]])
+    assert.equal(await main(argv, { env: { TOOLDRAWER_LOOP_HOME: dir }, log: () => {}, error: () => {}, now: NOW }), 0);
+  assert.equal(readFileSync(ledger, "utf8"), before);
+  assert.deepEqual(readdirSync(dir), files);
 });
 
 test("parallel writers in separate processes never lose an update", async () => {
