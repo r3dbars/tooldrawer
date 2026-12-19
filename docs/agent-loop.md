@@ -348,6 +348,18 @@ The fixer now sees the scored cases' own output, so every quality target has hel
 - **Run last.** `guardCommands([target])` runs on the base and then the head only after the agent stopped and every other gate passed, still in the slot, once a side (every guard value repeats exactly). Then `dist/guard-*` is deleted from both worktrees, so a kept worktree never holds guard cases, and the values go to the score store.
 - **Verdict.** `guardVerdicts(target, base, head)`: a fix is kept only when every guard is no worse than the base by more than its tolerance (0). A worse guard is a revert at step `guards` with reason `guard regressed: <check> <metric> <base> to <head>`; a guard with no value on either side is `guard unmeasured`. The rows go to `summary.json`, the ledger's `fix_run` and the pull request's "Held-out guards" table, numbers only.
 
+Proof, December 18, 2026, in a heavy-job slot, a temp loop home and `--no-pr`: `npm run loop:auto -- --max 1 --only contacts-messy-f1 --agent-cmd <script> --no-pr --no-slot --port 9172 --base <this branch>`. The scripted agent read only the tuning cases (seeds 41 and 43 from `scripts/bench/references.mjs`) and rewrote `duplicate()` so that, in the benchmark's three-column layout, it trusts a hard-coded table of the 19 tuning duplicate pairs plus the email rule and drops the general name rule. Two-column lists keep the old rule, so the unit tests passed. The agent saw `LOOP_FIX_SEALED`, no guard record or folder in `dist/loop/base/` (10 tuning records), and four Read deny rules.
+
+| Step | Result |
+| --- | --- |
+| check:fast | pass |
+| Score compare, 2 runs a side | keep: 3 improved, 187 unchanged, 0 regressed |
+| Target `pair_f1.messy` | 0.5556 to 1 (noise 0): improved |
+| Guard `guard.bench.clean-contacts` `pair_f1.messy`, after the agent | 0.5714 to 0.4615 (recall 0.5 to 0.3): regressed |
+| Verdict | REVERT at `guards`: `guard regressed`, ledger entry `reverted`, 38 s |
+
+Without the guard, this fix would have been kept: a perfect tuning score from a rule that finds fewer duplicates in any other contact list.
+
 A guard catches a fix that fits the visible cases at the expense of others. A fix that only adds answers for the tuning cases and changes nothing else leaves every guard flat, and flat holds: it is kept if its tuning score improved. Read the diff of every kept pull request for tuning data written into the app.
 
 ### The fixer's permissions
