@@ -10,7 +10,7 @@
 const boundaryImage = "heic|heif|png|jpe?g|webp|bmp|tiff?|svg|avif|ico|gif";
 const boundaryMedia = "mp3|m4a|wav|ogg|opus|flac|aac|wma|aiff?|mp4|m4v|mov|avi|mkv|webm|wmv|flv|3gp";
 // A photo request that names a real job (cut out, enlarge, trace) is not a format change.
-const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|upscal\w*|enlarge|sharpen|line art|outline|colou?ring|tracing|stencil|faces?|text|words|ocr|searchable)\b/;
+const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|upscal\w*|enlarge|super ?res\w*|resolution|\d ?x|sharpen|line art|outline|colou?ring|tracing|stencil|faces?|text|words|ocr|searchable)\b/;
 // Text you can listen to is a narration request, even when it names an audio format.
 const boundaryTextSource = /\b(?:text|notes?|script|article|draft|email|words|pdf|md|markdown|txt|book|ebook|chapters?|essay|story|document|paragraph|sentences?|selfie|captions?|subtitles?|srt|vtt)\b/;
 
@@ -61,7 +61,8 @@ const boundaryRules = [
     instead: [],
     test: (q) => {
       const pair = q.match(new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`));
-      if (pair && pair[1] !== pair[2] && !boundaryTextSource.test(q)) return true;
+      // A named media file ("a.m4a to mp3") is the source even when a folder is called "notes".
+      if (pair && pair[1] !== pair[2] && (new RegExp(`^(?:${boundaryMedia})$`).test(pair[1]) || !boundaryTextSource.test(q))) return true;
       return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
     },
   },

@@ -4,11 +4,12 @@
 // a fixed id, a plain message that starts "ToolDrawer can't", related tools
 // in `instead`, and a test over the lowercased words of the request.
 // `sideJob: true` marks a rule that often names only a side request ("and
-// summarize it", "for a collage"): search-terms.js lets a strong sign of a
-// tool's own job win over it.
+// summarize it", "for a collage") or a phrasing a real job can share ("explain
+// these steps", "look up a line"): find_tool lets a strong sign of a tool's own
+// job win over it when the word model agrees (src/worker/find-tool-search.js).
 
 // Words that show a request is about a file or recording the person has.
-const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|this|these|my|our|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
+const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
 const boundaryVideo = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|film|movie|reels?|vlogs?)\b/;
 
 // What a tool in a rule's `instead` list makes, said so an agent reads it as a
@@ -33,7 +34,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) => {
       const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?|contacts?)){0,2} (?:(?:in)?to|as) (?:an? )?(${boundaryDataFile}|pdf)\b`));
-      return Boolean(pair && pair[1] !== pair[2]);
+      return Boolean(pair && pair[1] !== pair[2]) || /\b(?:cad|dwg|dxf|autocad)\b/.test(q);
     },
   },
   {
@@ -51,7 +52,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     instead: [],
     test: (q) =>
-      /\b(?:resiz\w*|crop|rotate|flip|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      /\b(?:resiz\w*|crop|rotate|flip|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
       !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
   },
@@ -69,7 +70,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't make or analyze music, clone or change voices, separate vocals or name a song.",
     instead: [],
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:remove|isolate|separate|extract) (?:the )?vocals|vocal remov\w*|karaoke (?:track|version)|instrumental|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model) of my voice|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:remove|isolate|separate|extract) (?:the )?vocals|vocal remov\w*|karaoke (?:track|version)|instrumental|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
@@ -85,8 +86,22 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't write, summarize or proofread text.",
     instead: [],
     test: (q) =>
-      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ )?summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
+      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
       !/\b(?:themes?|counts?|survey|feedback|reviews|responses|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
+  },
+  {
+    id: "file-repair",
+    message: "ToolDrawer can't repair or recover damaged files.",
+    instead: [],
+    test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
+  },
+  {
+    id: "subtitle-timing",
+    message: "ToolDrawer can't shift or retime existing subtitles.",
+    instead: [],
+    test: (q) =>
+      /\b(?:shift|offset|delay|retime|re ?sync|move|nudge) (?:\w+ ){0,4}(?:timestamps?|timings?|time ?codes?|cues?|subtitles?|captions?|subs)\b/.test(q) &&
+      /\b(?:forward|back|backward|later|earlier|by \d|seconds?|ms|milliseconds?)\b/.test(q),
   },
   {
     id: "metadata",
@@ -125,6 +140,7 @@ export const moreBoundaryRules = [
   },
   {
     id: "shopping",
+    sideJob: true,
     message: "ToolDrawer can't shop, book or compare prices online.",
     instead: [],
     test: (q) =>
@@ -133,10 +149,11 @@ export const moreBoundaryRules = [
   },
   {
     id: "question",
+    sideJob: true,
     message: "ToolDrawer can't answer general questions, explain topics or do math.",
     instead: [],
     test: (q) =>
-      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how does|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i)\b/.test(q) &&
+      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how does|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:trip|weekend|day|itinerary|meal|vacation|party)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q),
   },
   {
@@ -145,6 +162,6 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
-      !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket)\b/.test(q),
+      !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket|messages|chat|conversation|thread|context)\b/.test(q),
   },
 ];

@@ -10,12 +10,12 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { requestFeatures } from "../src/tools/search-terms.js";
 
-export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4"];
+export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6"];
 const OUT = new URL("../src/tools/search-model.generated.js", import.meta.url);
 
-export function buildModel() {
+export function buildModel(sets = TRAINING_SETS) {
   const counts = new Map();
-  for (const set of TRAINING_SETS) {
+  for (const set of sets) {
     const dir = new URL(`../tests/${set}/`, import.meta.url);
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
       const id = file.slice(0, -5);
@@ -26,15 +26,21 @@ export function buildModel() {
       }
     }
   }
+  // Sorted with the default string order: src/tools/search-model.js binary-searches it.
   const vocab = [...new Set([...counts.values()].flatMap((bag) => [...bag.keys()]))].sort();
   const index = new Map(vocab.map((f, i) => [f, i]));
   const classes = [...counts.keys()].sort().map((id) => {
-    const bag = counts.get(id);
-    // "index:count" pairs, sorted by index, for a compact module.
-    const pairs = [...bag].map(([f, n]) => [index.get(f), n]).sort((a, b) => a[0] - b[0]);
-    return [id, pairs.map(([i, n]) => (n === 1 ? i.toString(36) : i.toString(36) + ":" + n)).join(" ")];
+    // One flat list: the gap to each feature's index, then -count when above one.
+    const flat = [];
+    let prev = 0;
+    for (const [i, n] of [...counts.get(id)].map(([f, n]) => [index.get(f), n]).sort((a, b) => a[0] - b[0])) {
+      flat.push(i - prev);
+      if (n > 1) flat.push(-n);
+      prev = i;
+    }
+    return [id, flat];
   });
-  return { sets: TRAINING_SETS, vocab: vocab.join(" "), classes };
+  return { sets, vocab: vocab.join(" "), classes };
 }
 
 export function moduleText(model) {

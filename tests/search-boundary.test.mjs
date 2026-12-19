@@ -92,6 +92,10 @@ const unsupportedFindTool = {
   "buy new toner cartridges for the office printer": ["shopping", []],
   "explain how vaccines work for a 10 year old": ["question", []],
   "turn my outline into a 12 slide presentation": ["slides", []],
+  "repair a corrupted mp4 that won't play": ["file-repair", []],
+  "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
+  "convert this floor plan scan into a dwg": ["file-format", []],
+  "convert ./notes/a.m4a to mp3": ["media-format", []],
 };
 
 // A side job no tool does ("and summarize", "for a collage") does not hide the main job.
@@ -99,6 +103,8 @@ const sideJobs = {
   "make repro steps from my error screenshots and summarize the expected vs actual result": "support-ticket",
   "take one plant out of a photo of several plants so I can use it in a collage": "grab",
   "transcribe this interview and summarize it": "transcribe",
+  "look up a line in a youtube tutorial": "youtube",
+  "explain these steps to reproduce from my bug screenshots": "support-ticket",
 };
 
 for (const [query, id] of Object.entries(sideJobs)) {
@@ -197,7 +203,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4"]) {
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

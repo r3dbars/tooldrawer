@@ -9,21 +9,39 @@ import { requestFeatures } from "./search-terms.js";
 // Laplace smoothing for unseen words.
 const ALPHA = 0.5;
 
+// The model stores each class as one flat list of numbers, kept small and
+// cheap to read on a cold Worker: a feature's index as the gap from the
+// previous one, followed by -count when it was seen more than once.
 function load(model) {
   const vocab = model.vocab.split(" ");
-  const index = new Map(vocab.map((f, i) => [f, i]));
-  const classes = model.classes.map(([id, packed]) => {
-    const counts = new Map();
-    let total = 0;
-    for (const pair of packed.split(" ")) {
-      const [i, n = "1"] = pair.split(":");
-      const count = Number(n);
-      counts.set(parseInt(i, 36), count);
-      total += count;
+  const classes = model.classes.map(([id, flat]) => {
+    let n = 0;
+    for (const v of flat) if (v >= 0) n++;
+    const index = new Int32Array(n);
+    const counts = new Uint16Array(n);
+    let total = 0, at = -1, prev = 0;
+    for (const v of flat) {
+      if (v < 0) { counts[at] = -v; total += -v - 1; continue; }
+      prev += v;
+      index[++at] = prev;
+      counts[at] = 1;
+      total++;
     }
-    return { id, counts, denominator: Math.log(total + ALPHA * vocab.length) };
+    return { id, index, counts, denominator: Math.log(total + ALPHA * vocab.length) };
   });
-  return { index, classes };
+  return { vocab, classes };
+}
+
+// Position of `key` in a sorted array, or -1.
+function find(sorted, key) {
+  let lo = 0, hi = sorted.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] === key) return mid;
+    if (sorted[mid] < key) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
 }
 
 /**
@@ -34,15 +52,18 @@ function load(model) {
 export function modelRanker(model) {
   let table;
   return (query) => {
-  table ??= load(model);
-  const known = requestFeatures(query).map((f) => table.index.get(f)).filter((i) => i !== undefined);
-  if (!known.length) return [];
-  return table.classes
-    .map(({ id, counts, denominator }) => ({
-      id,
-      score: known.reduce((sum, i) => sum + Math.log((counts.get(i) ?? 0) + ALPHA) - denominator, 0),
-    }))
-    .sort((a, b) => b.score - a.score);
+    table ??= load(model);
+    const known = requestFeatures(query).map((f) => find(table.vocab, f)).filter((i) => i >= 0);
+    if (!known.length) return [];
+    return table.classes
+      .map(({ id, index, counts, denominator }) => ({
+        id,
+        score: known.reduce((sum, i) => {
+          const at = find(index, i);
+          return sum + Math.log((at < 0 ? 0 : counts[at]) + ALPHA) - denominator;
+        }, 0),
+      }))
+      .sort((a, b) => b.score - a.score);
   };
 }
 
