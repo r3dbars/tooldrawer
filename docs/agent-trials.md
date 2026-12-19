@@ -103,6 +103,10 @@ A batch of agent runs is a heavy job. Hold a slot (`AGENTS.md`), and keep to one
 npm run agents:trial                                  # Claude: remote, local MCP and CLI, all tasks
 npm run agents:trial -- --setups codex-local,codex-remote
 npm run agents:trial -- --setups claude-cli --cli-version 0.5.2
+npm run agents:trial -- --setups claude-cli --cli-version latest   # resolved and labeled, e.g. claude-cli-0.6.0
+npm run agents:trial -- --setups claude-local --local-mcp npx      # published package; labeled claude-local-npx
+npm run agents:trial -- --setups codex-local,codex-cli --repeat 3  # three runs in a row, each its own run id
+npm run agents:trial -- --summary                     # the rubric table from saved score records
 npm run agents:trial -- --setups claude-remote --mcp-url http://127.0.0.1:8787/mcp   # a local wrangler dev
 npm run agents:trial -- --only cutout-mug-transparent,x-essay --setups claude-local
 npm run agents:trial -- --sample 20 --seed 3          # 20 can-do and 7 can't-do per setup
@@ -111,6 +115,23 @@ npm run agents:trial -- --rescore dist/agent-trials/<run>   # re-score saved tra
 ```
 
 Each run writes `dist/agent-trials/<run>/`: `summary.json` (setups, CLI versions, models, rates), and per task `transcript.jsonl`, `stderr.txt` and `result.json`. These stay out of Git. Scratch folders are deleted after each task unless `--keep-work`.
+
+## The rubric table
+
+Agent runs vary, so one run is not enough to say a setup meets the targets. `--repeat N` runs each setup N times in a row, each as its own run with its own folder and score records. `--summary` reads the score records in `dist/scores` and prints one row per setup and variant:
+
+| Column | Meaning |
+| --- | --- |
+| `commit` | The newest commit with a full run of that setup; `--commit SHA` picks another. `+dirty` when a run came from an uncommitted tree |
+| `runs` | Full runs at that commit. A run with `--only` or `--sample` is not full and is left out |
+| `success mean`, `success min` | Across those runs |
+| `pick`, `outcome` | Means |
+| `false use max` | The worst run |
+| `verdict` | `pass` when the minimum success is at least 90% and the maximum false use at most 5%: every run must meet the targets, not the mean |
+
+A setup with no full run says `not run`, with the newest reason a run gave for skipping it (such as opencode's free usage limit, with the time). Cursor shows `not run: owner skipped (sign-in)` and is left out of pass and fail until the owner signs it in. `--json` prints the rows as JSON.
+
+The CLI setup packs the checkout's package once per commit (`cli-checkout-<commit>` under the work root), so a run at a new head never uses an older build.
 
 ## Score records
 

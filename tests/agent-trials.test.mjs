@@ -16,6 +16,8 @@ import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { validateScore } from "../scripts/loop/contracts.mjs";
+import { rubricRows, rubricTable } from "../scripts/agent-trials/summary.mjs";
+import { SETUPS } from "../scripts/agent-trials/agents.mjs";
 
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
@@ -210,4 +212,32 @@ test("text, subtitle and audio checks", () => {
   assert.equal(wav.sampleRate, 24000);
   assert.ok(Math.abs(wav.durationSec - 0.1) < 1e-9);
   assert.ok(Math.abs(wav.samples[10] - 0.25) < 1e-3);
+});
+
+test("the rubric summary reads full runs at the newest commit and judges the worst run", () => {
+  const sum = (success, falseUse, can = 60, cannot = 20) => ({ can, cannot, success_rate: success, pick_rate: success, outcome_rate: 1, false_use_rate: falseUse, per_tool: {} });
+  const git = c => ({ commit: c.padEnd(40, "0"), dirty: false, branch: "dev" });
+  const recs = [
+    ...scoreRecords("claude-local", sum(0.95, 0), { run_id: "r1", git: git("aaa"), at: "2026-12-18T01:00:00Z" }),
+    ...scoreRecords("claude-local", sum(0.88, 0.05), { run_id: "r2", git: git("bbb"), at: "2026-12-18T02:00:00Z" }),
+    ...scoreRecords("claude-local", sum(0.96, 0), { run_id: "r3", git: git("bbb"), at: "2026-12-18T03:00:00Z" }),
+    ...scoreRecords("claude-local", sum(1, 0, 5, 2), { run_id: "r4", git: git("bbb"), at: "2026-12-18T04:00:00Z" }),
+    ...scoreRecords("claude-cli-0.5.2", sum(0.92, 0), { run_id: "r5", git: git("bbb"), at: "2026-12-18T05:00:00Z" }),
+  ];
+  const rows = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, unavailable: { "opencode-remote": "provider: Free usage limit reached" } });
+  const local = rows.find(r => r.setup === "claude-local");
+  assert.equal(local.commit.slice(0, 3), "bbb", "the newest commit");
+  assert.equal(local.runs, 2, "a --sample or --only run is not a full run");
+  assert.ok(Math.abs(local.success_mean - 0.92) < 1e-9);
+  assert.equal(local.success_min, 0.88);
+  assert.equal(local.pass, false, "every run must pass, not the mean");
+  const v = rows.find(r => r.setup === "claude-cli-0.5.2");
+  assert.equal(v.pass, true);
+  assert.ok(rows.findIndex(r => r.setup === "claude-cli-0.5.2") === rows.findIndex(r => r.setup === "claude-cli") + 1, "variants sit under their setup");
+  assert.equal(rows.find(r => r.setup === "cursor-cli").note, "not run: owner skipped (sign-in)");
+  assert.match(rows.find(r => r.setup === "opencode-remote").note, /Free usage limit/);
+  assert.equal(rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit: "aaa".padEnd(40, "0") }).find(r => r.setup === "claude-local").runs, 1);
+  const table = rubricTable(rows);
+  assert.match(table, /claude-local\s+bbb0000\s+2\s+92\.0%\s+88\.0%/);
+  assert.match(table, /0 of 2 measured setups pass|1 of 2 measured setups pass/);
 });

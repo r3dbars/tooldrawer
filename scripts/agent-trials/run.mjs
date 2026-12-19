@@ -12,7 +12,8 @@ import { runProcess } from "./adapters/common.mjs";
 import { CLI, buildFixtures } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
 import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
-import { appendScores, gitState } from "../loop/contracts.mjs";
+import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
+import { rubricRows, rubricTable } from "./summary.mjs";
 
 const HELP = `Usage: npm run agents:trial -- [options]
 
@@ -25,7 +26,11 @@ const HELP = `Usage: npm run agents:trial -- [options]
   --timeout S         Seconds per task (default 300; opencode 600)
   --mcp-url URL       Hosted MCP for remote setups (default https://tooldrawer.app/mcp)
   --local-mcp KIND    checkout (default) or npx (published package)
-  --cli-version V     checkout (default, packed from packages/tooldrawer) or a published version such as 0.5.2
+  --cli-version V     checkout (default, packed from packages/tooldrawer), a published version such as 0.5.2,
+                      or latest (resolved to its version number, so the label names it)
+  --repeat N          Run each setup N times in a row, each its own run (default 1)
+  --summary           Print the rubric table from the saved score records and exit (no agents)
+  --commit SHA        With --summary: use runs at this commit instead of each setup's newest
   --model M           Model for every agent (default: each CLI's own default)
   --oracle            Run each local task's oracle CLI command instead of an agent (proves the checks)
   --rescore DIR       Re-score saved transcripts in DIR without running agents
@@ -41,6 +46,7 @@ const { values: opt } = parseArgs({
     "local-mcp": { type: "string", default: "checkout" }, "cli-version": { type: "string", default: "checkout" },
     model: { type: "string" }, oracle: { type: "boolean" }, rescore: { type: "string" }, "no-scores": { type: "boolean" },
     "keep-work": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    repeat: { type: "string", default: "1" }, summary: { type: "boolean" }, commit: { type: "string" },
   },
 });
 if (opt.help) { console.log(HELP); process.exit(0); }
@@ -49,6 +55,19 @@ const log = (...a) => console.error(...a);
 const TASK_DIR = join(ROOT, "tests/agent-trials");
 const loadSet = f => JSON.parse(readFileSync(join(TASK_DIR, f), "utf8")).tasks;
 export const SETS = { local: loadSet("tasks-local.json"), hosted: loadSet("tasks-hosted.json"), cannot: loadSet("tasks-cannot.json") };
+if (opt.summary) {
+  // The newest reason each setup could not run, from saved run summaries.
+  const unavailable = {}, runsDir = join(ROOT, "dist/agent-trials");
+  const dirs = existsSync(runsDir) ? readdirSync(runsDir).filter(d => /^\d{4}-/.test(d) && existsSync(join(runsDir, d, "summary.json"))).sort() : [];
+  for (const d of dirs) for (const s of (sum => sum.setups.map(x => ({ ...x, at: sum.at })))(JSON.parse(readFileSync(join(runsDir, d, "summary.json"), "utf8")))) {
+    if (s.unavailable) unavailable[s.label] = `${s.unavailable.slice(0, 160)} (${String(s.at).slice(0, 16)}Z)`;
+    else if (s.runs) delete unavailable[s.label];
+  }
+  const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, commit: opt.commit });
+  console.log(opt.json ? JSON.stringify(rows, null, 2) : rubricTable(rows));
+  process.exit(0);
+}
+
 const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean_audio"]);
 
 async function toolIdMap() {
@@ -61,6 +80,11 @@ function sample(list, n, seed) {
   const r = seeded(seed), copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; }
   return copy.slice(0, n);
+}
+
+if (opt["cli-version"] === "latest") {
+  opt["cli-version"] = execFileSync("npm", ["view", "tooldrawer@latest", "version"], { encoding: "utf8" }).trim();
+  log(`--cli-version latest is ${opt["cli-version"]}`);
 }
 
 function setupLabel(setup) {
@@ -84,8 +108,11 @@ function tasksFor(setup) {
 
 // The CLI setup needs `npx -y tooldrawer` to resolve to the build under test. npm finds a
 // package in node_modules of any parent folder, so work folders sit under a prefix that has it.
+// The checkout's package is packed per commit, so a later run never reuses an older build; a
+// dirty tree is packed fresh every run.
 function prepareCliPrefix(root, version) {
-  const prefix = join(root, `cli-${version}`);
+  const tag = version !== "checkout" ? version : `checkout-${git.commit.slice(0, 7)}${git.dirty ? "-dirty-" + stamp : ""}`;
+  const prefix = join(root, `cli-${tag}`);
   if (existsSync(join(prefix, "node_modules/.bin/tooldrawer"))) return prefix;
   mkdirSync(prefix, { recursive: true });
   writeFileSync(join(prefix, "package.json"), JSON.stringify({ name: "agent-trial-prefix", private: true }));
@@ -209,44 +236,52 @@ function table(setups) {
 }
 
 const git = gitState(ROOT);
-const runId = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
+const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
+const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
 const ctx = {
-  runId,
-  outDir: opt.rescore ? resolve(opt.rescore) : join(ROOT, "dist/agent-trials", (opt.oracle ? "oracle-" : "") + runId),
   workRoot: join(process.env.AGENT_TRIALS_WORK || join(tmpdir(), "tooldrawer-agent-trials")),
   cacheDir: resolve(process.env.TOOLDRAWER_CACHE_DIR || join(ROOT, "dist/agent-trials/cache")),
   fixtures: join(ROOT, "dist/agent-trials/fixtures"),
   toolIds: await toolIdMap(),
 };
 
-let setups;
-if (opt.rescore) {
-  setups = rescore(ctx.outDir);
-} else {
-  const ids = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
-  ids.forEach(parseSetup);
-  mkdirSync(ctx.outDir, { recursive: true });
+// One run: every setup once. With --repeat N each pass is its own run, with its own run id,
+// folder, summary and score records, so --summary can read the spread.
+async function runOnce(rep) {
+  const runId = stamp + (repeat > 1 ? `-r${rep}` : "");
+  Object.assign(ctx, { runId, outDir: opt.rescore ? resolve(opt.rescore) : join(ROOT, "dist/agent-trials", (opt.oracle ? "oracle-" : "") + runId) });
+  let setups;
+  if (opt.rescore) {
+    setups = rescore(ctx.outDir);
+  } else {
+    const ids = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
+    mkdirSync(ctx.outDir, { recursive: true });
+    log(`run ${runId}${repeat > 1 ? ` (${rep} of ${repeat})` : ""}: ${ids.join(", ")}; transcripts in ${ctx.outDir}`);
+    setups = [];
+    for (const id of ids) setups.push(await runSetup(id, ctx));
+  }
+  for (const s of setups) s.summary = summarize(s.results);
+  const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
+    setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
+  writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
+  if (!opt["no-scores"] && !opt.oracle) {
+    const records = setups.filter(s => !s.unavailable && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
+    const file = appendScores(records);
+    if (file) log(`scores: ${records.length} records in ${file}`);
+  }
+  if (opt.json) console.log(JSON.stringify(out, null, 2));
+  else console.log(table(out.setups));
+  return out.setups.filter(s => !s.unavailable && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
+}
+
+if (!opt.rescore) {
+  (opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS)).forEach(parseSetup);
   // Models once into a scratch cache, then the synthetic inputs.
   for (const t of ["speak", "transcribe", "cutout", "upscale", "ocr"]) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
-  log(`run ${runId}: ${ids.join(", ")}; transcripts in ${ctx.outDir}`);
-  setups = [];
-  for (const id of ids) setups.push(await runSetup(id, ctx));
 }
-
-for (const s of setups) s.summary = summarize(s.results);
-const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
-  setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
-writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
-
-if (!opt["no-scores"] && !opt.oracle) {
-  const records = setups.filter(s => !s.unavailable && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
-  const file = appendScores(records);
-  if (file) log(`scores: ${records.length} records in ${file}`);
-}
-if (opt.json) console.log(JSON.stringify(out, null, 2));
-else console.log(table(out.setups));
-const failing = out.setups.filter(s => !s.unavailable && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
-process.exitCode = failing.length ? 1 : 0;
+let failing = 0;
+for (let rep = 1; rep <= repeat; rep++) failing += (await runOnce(rep)).length;
+process.exitCode = failing ? 1 : 0;
