@@ -364,7 +364,7 @@ How `loop:fix` and `loop:auto` use it (wired where those scripts live):
 - **Never editable.** `protectedPaths(target)` lists the guard paths, the measuring stick of the target's checks (the bench's runner, fixtures, references and scorers, or the discovery bench and every query set) and `scripts/loop/targets.mjs`. Pass each as `--protect` (or add it to the gate paths). `scripts/bench/models.mjs` stays editable: making the bench call the app's shared code is a real fix.
 - **Gate.** After `score compare`, require `guardVerdicts(target, base, head).held`. Record the rows in the fix run.
 
-Tuning and guard values, measured December 18, 2026 at `74ff6030`, whose app code (`src/`) is `origin/dev` at `8d95037c`, and before that at `7cbd21d6` on `origin/dev` `3811ec19`. Two runs at each, each in one heavy-job slot; every value was identical in all four (spread 0). All runs are in the score store. Rows 8 and 9 of the baseline table above come from this measurement too: on that `dev`, the old discovery targets were already at 100% on their tuning queries, and Cutout's only misses were in sealed sets.
+Tuning and guard values, measured December 18, 2026 at `74ff6030`, whose app code (`src/`) is `origin/dev` at `1c3d59f7`, and before that at `7cbd21d6` on `origin/dev` `3811ec19`. Two runs at each, each in one heavy-job slot; every value was identical in all four (spread 0). All runs are in the score store. Rows 8 and 9 of the baseline table above come from this measurement too: on that `dev`, the old discovery targets were already at 100% on their tuning queries, and Cutout's only misses were in sealed sets.
 
 | Target | Tuning value | Guard | Guard value |
 | --- | ---: | --- | ---: |
