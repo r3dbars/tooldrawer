@@ -59,8 +59,10 @@ if (opt.summary) {
   // The newest reason each setup could not run, from saved run summaries.
   const unavailable = {}, runsDir = join(ROOT, "dist/agent-trials");
   const dirs = existsSync(runsDir) ? readdirSync(runsDir).filter(d => /^\d{4}-/.test(d) && existsSync(join(runsDir, d, "summary.json"))).sort() : [];
-  for (const d of dirs) for (const s of (sum => sum.setups.map(x => ({ ...x, at: sum.at })))(JSON.parse(readFileSync(join(runsDir, d, "summary.json"), "utf8")))) {
+  const newest = d => join(runsDir, d, existsSync(join(runsDir, d, "summary.rescored.json")) ? "summary.rescored.json" : "summary.json");
+  for (const d of dirs) for (const s of (sum => sum.setups.map(x => ({ ...x, at: sum.at })))(JSON.parse(readFileSync(newest(d), "utf8")))) {
     if (s.unavailable) unavailable[s.label] = `${s.unavailable.slice(0, 160)} (${String(s.at).slice(0, 16)}Z)`;
+    else if (s.stopped) unavailable[s.label] = s.stopped.slice(0, 220);
     else if (s.runs) delete unavailable[s.label];
   }
   const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, commit: opt.commit });
@@ -157,10 +159,11 @@ async function runSetup(setupId, ctx) {
   const heavy = mutex();
   const timeout = Number(opt.timeout || (setup.agent === "opencode" ? 600 : 300));
   const resultsFile = join(outDir, "results.jsonl");
-  let done = 0;
+  let done = 0, stopped = null;
   const results = await pool(items, Number(opt.concurrency), async ({ task, kind }) => {
     const isHeavy = setup.surface === "local" && kind === "can" && HEAVY.has(task.tool[0]);
     const go = async () => {
+      if (stopped) return null;
       const taskOut = join(outDir, task.id); mkdirSync(taskOut, { recursive: true });
       const dirs = { home: join(workBase, task.id, "home"), work: join(workBase, task.id, "work") };
       rmSync(join(workBase, task.id), { recursive: true, force: true });
@@ -180,6 +183,15 @@ async function runSetup(setupId, ctx) {
           env: { TOOLDRAWER_CACHE_DIR: ctx.cacheDir, TD_SPEECH_DIR: dirs.work }, timeoutMs: timeout * 1000, transcriptPath: join(taskOut, "transcript.jsonl"), model: opt.model });
         r = { code: parsed.exitCode, timedOut: parsed.timedOut };
         if (/login/.test(parsed.error || "") && setup.agent === "codex") throw Error(parsed.error);
+        // A provider limit (opencode's free usage cap) is not the agent's choice: the task did not
+        // run. Stop the setup; this and later tasks are left out of the rates, not scored as misses.
+        if (/^provider:/.test(parsed.error || "")) {
+          stopped ||= { reason: parsed.error, after: done, at: new Date().toISOString() };
+          writeFileSync(join(taskOut, "result.json"), JSON.stringify({ id: task.id, kind, aborted: parsed.error }, null, 2));
+          if (!opt["keep-work"]) rmSync(join(workBase, task.id), { recursive: true, force: true });
+          log(`${label} ${task.id}: stopped (${parsed.error})`);
+          return null;
+        }
       }
       // Local tasks check the result. Hosted tasks with a cli hand-off check what that command made,
       // when the agent ran it (an agent with a shell can follow the hosted result's localCli).
@@ -201,19 +213,21 @@ async function runSetup(setupId, ctx) {
     return isHeavy ? heavy(go) : go();
   });
   if (!opt["keep-work"]) rmSync(workBase, { recursive: true, force: true });
-  info.model = results.map(r => r.model).find(Boolean) || null;
-  return { ...info, results };
+  info.model = results.map(r => r?.model).find(Boolean) || null;
+  if (stopped) { info.stopped = `${stopped.reason}; stopped after ${stopped.after} of ${items.length} tasks at ${stopped.at.slice(0, 16)}Z`; log(`${label}: ${info.stopped}`); }
+  return { ...info, results: results.filter(Boolean) };
 }
 
 function rescore(dir) {
   const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"));
   return summary.setups.map(s => {
     if (s.unavailable) return { ...s, results: [] };
-    const setup = parseSetup(s.id);
+    const setup = parseSetup(s.id), aborted = [];
     const all = [...SETS.local, ...SETS.hosted, ...SETS.cannot];
     const results = readdirSync(join(dir, s.label)).filter(id => existsSync(join(dir, s.label, id, "transcript.jsonl"))).map(id => {
       const task = all.find(t => t.id === id); if (!task) return null;
       const prev = JSON.parse(readFileSync(join(dir, s.label, id, "result.json"), "utf8"));
+      if (prev.aborted) { aborted.push(prev.aborted); return null; }
       const text = readFileSync(join(dir, s.label, id, "transcript.jsonl"), "utf8");
       const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: ["tooldrawer " + (task.oracle || []).join(" ")], finalText: text } : setup.adapter.parse(text);
       parsed.model ||= prev.model;
@@ -221,6 +235,7 @@ function rescore(dir) {
       if (prev.check) r.check = prev.check;
       return r;
     }).filter(Boolean);
+    if (aborted.length && !s.stopped) s.stopped = `${aborted[0]}; ${aborted.length} tasks stopped`;
     return { ...s, results };
   });
 }
