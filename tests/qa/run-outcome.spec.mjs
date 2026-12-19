@@ -73,6 +73,8 @@ async function connect(page, request, caps, preset) {
   const headers = { "User-Agent": "Claude-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri }, headers);
+  // A second card in one test: the first card's routes would abort this navigation.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.goto("/health");
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.abort());
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
