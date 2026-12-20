@@ -173,7 +173,9 @@ export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionRea
 // download, `mixed` when one session loads files of two precisions (EdgeTAM:
 // FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
 // into the runtime package, so the package version is the only choice.
-const REVS = Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
+// The story shell only tracks navigation. Its embedded panel runs the
+// models in a separate bundle with the complete revision table.
+const REVS = typeof __STORY_SHELL__ !== "undefined" ? {} : Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
 export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
 export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
