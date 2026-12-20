@@ -90,7 +90,7 @@ function startPage(site) {
         <p>My goal is to find the best open models, make them small enough to run on everyday devices and build an interface around each one that anyone can use.</p>
         <p>I’m also bringing these tools to ChatGPT, Claude, Muse, Grok Bot, your favorite AI coding tools and as many other AI agents as I can.</p>
         <p>I want you to be able to use ToolDrawer wherever you’re already working.</p>
-        <p>And I love the idea that the phone or computer you own today could be more capable a year from now, simply because the models got better.</p>
+        <p>The next time you see something really cool on Hugging Face, I want you to be one click away from trying it.</p>
         <nav class="profiles" aria-label="Find Justin">
           <a href="https://x.com/betkerbuilds" rel="me">X @betkerbuilds</a>
           <a href="https://github.com/r3dbars" rel="me">GitHub @r3dbars</a>
