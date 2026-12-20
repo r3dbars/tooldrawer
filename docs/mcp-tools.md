@@ -8,7 +8,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 - Every live tool has one direct MCP call. Its name is the tool id with `-` changed to `_`. Seven of them are not listed: a close sibling's call opens them with an optional `mode` ([calls with a mode](#calls-with-a-mode)). Two more calls exist: `find_tool` returns text only, and `open_tool` opens any tool by `tool_id`.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
-- Today: 44 live tools and 39 listed calls on `/mcp`; 16 tools and 16 listed calls on `/mcp/claude`.
+- Today: 46 live tools and 41 listed calls on `/mcp`; 16 tools and 16 listed calls on `/mcp/claude`.
 
 ## Steps
 
@@ -88,7 +88,7 @@ Both chat resources (`UI_HTML` and `DIRECTORY_HTML`) must stay under 565,000 byt
 
 ## Calls with a mode
 
-Seven tools share a call with a close sibling, so `/mcp` lists 39 calls, not 46. The owner approved these merges in December 2026 to cut look-alike siblings: directory graders mark down a long list of tools that read alike. Each panel and web page stays as it was. Only the call that opens it changed.
+Seven tools share a call with a close sibling, so `/mcp` lists 41 calls for 46 tools plus two discovery calls. The owner approved these merges in December 2026 to cut look-alike siblings: directory graders mark down a long list of tools that read alike. Each panel and web page stays as it was. Only the call that opens it changed.
 
 | Listed call | `mode` (first is the default) | Opens |
 | --- | --- | --- |
