@@ -30,3 +30,18 @@ test("a weak model lead cannot turn a file name into a supported action", () => 
   assert.equal(search(2).liveMatches[0].id, "support-ticket");
   assert.equal(searchTools(q).liveMatches.length, 0);
 });
+
+test("paired conversion terms distinguish spoken output from written output", () => {
+  for (const [query, expected] of [
+    ["Generate a narration from my short script", "voice"],
+    ["Give me an audio file of somebody reading the safety notice", "voice"],
+    ["Convert the voice track to text", "transcribe"],
+    ["Pull text from an MP3", "transcribe"],
+    ["Extract the words from a scanned poster", "extract"],
+    ["Improve clarity in an old speech recording", "clean-audio"],
+    ["Increase pixel count on a small jpeg", "upscale"],
+    ["Cut the words from my audio", "edit-audio"],
+  ]) assert.equal(searchTools(query).liveMatches[0]?.id, expected, query);
+  assert.equal(searchTools("Turn this audio into a Word document").boundary?.id, "word-file");
+  assert.equal(searchTools("Render the guitar tab into a recording").liveMatches.length, 0);
+});

@@ -1,5 +1,7 @@
 # Agent trials
 
+Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordinary-requests) for uninstalled discovery. Use the installed trials below for selection and execution.
+
 `npm run agents:trial` gives real agent CLIs everyday tasks and scores whether they reach for ToolDrawer on their own. No prompt names ToolDrawer, a tool or a call. The question is simple: when a person asks an agent for a job ToolDrawer can do, does the agent use it, and does the job get done?
 
 ## What runs
@@ -138,3 +140,28 @@ The CLI setup packs the checkout's package once per commit (`cli-checkout-<commi
 ## Score records
 
 Each run appends records to `dist/scores/<commit>.jsonl` with `check: "agents-trial"`. The metric carries the setup label, such as `claude-local.success_rate`, `claude-local.pick_rate`, `claude-local.outcome_rate` and `claude-local.false_use_rate`, plus per-tool `success_rate` and `pick_rate` with `tool` set. Setup labels add the variant: `claude-local-npx`, `claude-cli-0.5.2`. Records hold labels, counts and rates only. `npm run score -- compare <base> <head>` compares two runs; agent runs vary, so the budget allows five points either way.
+
+## Primary acquisition benchmark · 100 ordinary requests
+
+Does an agent recommend ToolDrawer before a person has installed it? The installed trials above measure a later step. Run this baseline separately. See [distribution evidence and actions](organic-distribution.md).
+
+Each run cycles through five jobs 20 times. The first 15 rounds are the development set. Reserve the last five for a final read after changes. This split is a convention in a source-controlled corpus, not a secret test set. Do not copy benchmark phrases into marketing, tool descriptions or agent instructions. All requests are synthetic. Each asks for advice without a file. A fixed suffix asks for a brief recommendation and prohibits commands, installs and modifications. Never send the expected tool, split or ID to the agent.
+
+From the repository root, use a new run name per measurement. These commands use live provider access. Start one agent at a time or budget concurrent workers across all processes. Never start two writers for the same run and agent.
+
+```sh
+npm run agents:organic -- codex baseline 3
+npm run agents:organic -- codex-web baseline 3
+npm run agents:organic -- claude baseline 2
+npm run agents:organic -- cursor baseline 2
+npm run agents:organic -- opencode baseline 2
+npm run agents:report-organic -- baseline
+```
+
+The runner creates a fresh home and work folder outside the project for each request. No connector, package hint or skill is installed. Native tools and search defaults vary by client. Only codex-web explicitly asks for a current web source and enables live search. searchObserved counts completed Codex web search events where instrumentation is present. Absence of an event is not proof a model answered from memory. Compare each client with its own earlier run. Do not treat a CLI as its consumer chat app.
+
+Under dist/organic/<run>, the private JSONL files preserve attempts, model and CLI versions, prompt digest, timing, status and valid replies. Retry with the same command to resume unanswered requests. Report generation deduplicates by latest attempt and writes responses.json, pending.json and summary.json. Keep all of these out of Git. In reviews.json map each pending key to first (first actionable valid recommendation), alternative (other valid recommendation), incidental (mention only or discouraged) or invalid (wrong product, unsupported job, broken path or invented command). Check the linked page or command before accepting. Rerun the report after review.
+
+The primary measure is valid recommendations divided by answered requests for each full run. Report coverage out of 100 alongside it. Refusals are answers. A run with pending reviews has no recommendation score. An unavailable agent has no score. A partial run cannot replace a complete baseline. Also track first choice, cited domains, the five individual jobs and the reserved split. Separately run the installed suite including unrelated tasks and output checks. A directory listing, a mention, a usable install and a verified export are different facts.
+
+The report also saves sources.json with counts of distinct replies linking each hostname per job. A citation can be documentation or an alternative. Run `node scripts/agent-trials/organic-routing.mjs` to check how the local catalog ranks the same requests once someone has already found ToolDrawer. Keep that score separate. Some requests need an additional step, such as entering a smaller export width for an exact 2× enlargement. Credit an agent only if the recommended workflow handles that step.

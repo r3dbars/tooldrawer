@@ -11,7 +11,7 @@ const get = (path, init) => worker.fetch(new Request(origin + path, init), {});
 const attr = (html, re) => html.match(re)?.[1];
 
 test("each task page opens one of the six website tools under its own path", () => {
-  assert.ok(SEARCH_PAGES.length >= 4);
+  assert.deepEqual(new Set(SEARCH_PAGES.map(page => page.tool)), new Set(Object.keys(websiteApps)));
   assert.equal(new Set(SEARCH_PAGES.map(p => p.path)).size, SEARCH_PAGES.length);
   for (const page of SEARCH_PAGES) {
     assert.ok(Object.hasOwn(websiteApps, page.tool), `${page.path} opens a website tool`);
@@ -121,4 +121,14 @@ test("sitemap, llms.txt, tools.json and the tools page list the task pages", asy
 test("each tool guide links to its own task pages", () => {
   for (const page of SEARCH_PAGES) assert.ok(renderGuide(page.tool).includes(`<a href="${page.path}">`), page.path);
   assert.ok(!renderGuide("redact").includes('href="/free-'));
+});
+
+test("the small image page explains all three limits before the picker", async () => {
+  const page = SEARCH_PAGES.find(p => p.path === "/upscale-small-image");
+  assert.equal(page.tool, "upscale");
+  const html = await (await get(page.path)).text();
+  const hero = html.split('id="search-hero"')[1].split("</header>")[0];
+  for (const limit of ["600,000 pixels", "1,024 pixels per side", "12 MB"]) assert.ok(hero.includes(limit), limit);
+  assert.ok(html.includes("Save PNG"));
+  assert.ok(html.includes("Export width"));
 });

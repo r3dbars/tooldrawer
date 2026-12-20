@@ -39,7 +39,8 @@ export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model
   const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", mcpFile];
   if (model) args.push("--model", model);
   // Hosted is tried like a chat app: no shell or file tools, only the connector.
-  if (setup === "remote") args.push("--tools", "", "--allowedTools", `mcp__${HOSTED_SERVER}`);
+  if (setup === "organic") args.push("--tools", "WebSearch", "--allowedTools", "WebSearch");
+  else if (setup === "remote") args.push("--tools", "", "--allowedTools", `mcp__${HOSTED_SERVER}`);
   else args.push("--allowedTools", ...(setup === "local" ? [`mcp__${LOCAL_SERVER}`] : []), "Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill");
   const t = oauthToken();
   return { cmd: "claude", args, env: baseEnv({ CLAUDE_CONFIG_DIR: home, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...env, ...(t && { CLAUDE_CODE_OAUTH_TOKEN: t }) }), model };

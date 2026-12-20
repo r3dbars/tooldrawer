@@ -91,7 +91,7 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
   if (setup === "cli") installSkill(join(home, "skills"));
   const m = model || defaultModel();
   const addDirs = env.TOOLDRAWER_CACHE_DIR ? ["--add-dir", env.TOOLDRAWER_CACHE_DIR] : [];
-  const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", ...DISABLED_FEATURES.flatMap(f => ["--disable", f]),
+  const args = [...(setup === "organic-web" ? ["--search"] : []), "exec", "--json", "--skip-git-repo-check", "--ephemeral", ...DISABLED_FEATURES.flatMap(f => ["--disable", f]),
     "-s", "workspace-write", ...addDirs, "-C", cwd, ...(m ? ["-m", m] : []), prompt];
   return { cmd: "codex", args, env: baseEnv({ HOME: home, CODEX_HOME: home, TMPDIR: scratchTmp(home), ...env }), model: m };
 }
@@ -116,6 +116,7 @@ export function parse(text) {
   for (const ev of jsonLines(text)) {
     if (ev.type !== "item.completed" || !ev.item) continue;
     const it = ev.item;
+    if (it.type === "web_search") out.searched = true;
     if (it.type === "mcp_tool_call") out.toolCalls.push({ server: it.server, name: it.tool, args: it.arguments || {}, error: isError(it) });
     if (it.type === "command_execution" && it.command) out.shellCommands.push(it.command);
     if (it.type === "agent_message" && it.text) texts.push(it.text);

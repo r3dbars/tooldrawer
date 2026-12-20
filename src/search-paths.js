@@ -7,6 +7,7 @@ export const SEARCH_PATHS = Object.freeze({
   "/free-transcription": ["transcribe", "Transcribe without uploading"],
   "/remove-background": ["cutout", "Remove a background without uploading"],
   "/remove-background-noise": ["clean-audio", "Remove background noise from a recording"],
+  "/upscale-small-image": ["upscale", "Enlarge a small image up to 3×"],
   "/youtube-transcript": ["youtube", "Get a YouTube transcript with timestamps"],
 });
 

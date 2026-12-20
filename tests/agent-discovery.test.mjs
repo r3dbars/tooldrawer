@@ -213,3 +213,35 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   }
   assert.doesNotMatch(skill, /tooldrawer@\d/, "skill follows the latest release");
 });
+
+test("the five local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const json = await (await get("/tools.json")).json();
+  const index = await (await get("/llms.txt")).text();
+  const full = await (await get("/llms-full.txt")).text();
+  assert.ok(index.includes(`[Local stdio calls and output checks](${ORIGIN}/tools.json)`));
+  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale" };
+  const recipes = json.tools.filter(entry => entry.localRecipe);
+  assert.deepEqual(Object.fromEntries(recipes.map(entry => [entry.id, entry.localRecipe.call.name])), expected);
+  for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {
+    const { call, check } = localRecipe;
+    const tool = LOCAL_TOOLS.find(t => t.mcpName === call.name);
+    assert.equal(cliCommands(cliCommand)[0][0], tool.cliName);
+    const schema = tool.jsonSchema.input;
+    const args = call.arguments;
+    assert.ok(args.outputPath && args.outputPath !== args.inputPath);
+    assert.ok(id === "voice" ? args.text : args.inputPath);
+    assert.equal(args.overwrite, undefined);
+    for (const key of schema.required ?? []) assert.ok(key in args, id + " requires " + key);
+    for (const [key, value] of Object.entries(args)) {
+      const field = schema.properties[key];
+      assert.equal(typeof value, field?.type, id + "." + key);
+      if (field.enum) assert.ok(field.enum.includes(value));
+    }
+    const guide = await (await get(new URL(guideUrl).pathname)).text();
+    for (const text of [guide, full]) {
+      assert.ok(text.includes(JSON.stringify(call)), id);
+      assert.ok(text.includes(check), id);
+      assert.ok(text.includes(cliCommand), id);
+    }
+  }
+});

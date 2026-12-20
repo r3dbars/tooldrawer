@@ -36,6 +36,30 @@ const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
 const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
 
+// Only stdio reads local files. Hosted calls open panels with different arguments.
+export const localRecipes = {
+  voice: {
+    call: { name: "speak", arguments: { text: "The red kite sailed over the dunes.", outputPath: "voiceover.wav" } },
+    check: "Play the WAV and check the last word and the pronunciation of names.",
+  },
+  transcribe: {
+    call: { name: "transcribe", arguments: { inputPath: "./recording.wav", format: "text", outputPath: "transcript.txt" } },
+    check: "Compare the saved text with the original English speech, especially names and numbers.",
+  },
+  cutout: {
+    call: { name: "cutout", arguments: { inputPath: "./photo.png", outputPath: "cutout.png" } },
+    check: "Inspect the transparent PNG on light and dark backgrounds for missing edges.",
+  },
+  "clean-audio": {
+    call: { name: "clean_audio", arguments: { inputPath: "./noisy.wav", outputPath: "clean.wav" } },
+    check: "Compare the same passage in both WAV files for quieter noise and clear speech.",
+  },
+  upscale: {
+    call: { name: "upscale", arguments: { inputPath: "./photo.png", outputPath: "enlarged.png" } },
+    check: "Check that each PNG dimension tripled and inspect fine edges at full size.",
+  },
+};
+
 // The first screen an agent reads: what it is, the three ways in, and which call does the common jobs.
 const QUICK_JOBS = [
   ["voice", "Voiceover or read text aloud, saved as WAV"],
@@ -61,6 +85,8 @@ const quickStart = site => `## Three ways to use it
 1. **Hosted MCP, for chat apps.** Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files, which stay on their device. In a host without panels, each call returns a browser link.
 2. **Local CLI and stdio MCP, for files on this computer.** \`npx -y tooldrawer mcp\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.10 or later. Models download once.
 3. **Browser link, nothing to install.** Send the person to a tool page such as ${site}/voice.
+
+[Local stdio calls and output checks](${site}/tools.json). Use \`localRecipe.call\` where provided as example parameters for \`tools/call\` on the local server only.
 
 ## Which tool to call
 
@@ -257,6 +283,19 @@ function renderToolMarkdown(tool, site, level) {
           : ""
       }\n`
     : "";
+  const recipe = localRecipes[id];
+  const stdioSection = recipe
+    ? `\n${level}# Local stdio MCP example${CLI_SINCE[id] ? ` (v${CLI_SINCE[id]} or later)` : ""}
+
+Use these \`tools/call\` parameters only on the local server. Replace the example input and use a new output path on the machine running the server.
+
+\`\`\`json
+${JSON.stringify(recipe.call)}
+\`\`\`
+
+${recipe.check}
+`
+    : "";
   const link = toolLinks[id];
   const linkBlock = link ? `\n${level}# Open from a link, with nothing installed\n\n${link(site)}\n` : "";
   return `${level} ${name} | ${g.linkText}
@@ -282,7 +321,7 @@ ${g.answer}
 ${level}# Use in chat
 
 ${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
-${linkBlock}${localSection}
+${linkBlock}${localSection}${stdioSection}
 ${level}# Related tools
 
 ${related}

@@ -179,14 +179,20 @@ const signal = {
 // [pattern, weight]. A pattern is a regular expression source, a fact name or
 // a signal name. Negative weights only reorder tools that already match.
 const terms = {
-  voice: [[String.raw`spoken narration|read (?:\w+ ){1,4}to me|audio version of (?:\w+ ){0,3}(?:instructions|script|message|announcement)`, 10],
+  // A source and a destination identify the conversion even when the
+  // request also mentions unrelated tools. Keep the direction explicit.
+  voice: [
+    [String.raw`(?:narrate|narrating) (?:\w+ ){0,3}(?:script|draft|text)|(?:narrat\w*|voice track|voice ?over) (?:\w+ ){0,4}from (?:\w+ ){0,2}(?:script|draft|text)|(?:script|draft|text) (?:\w+ ){0,3}(?:into|as|to) (?:\w+ ){0,2}(?:narration|voice track)|(?:wav|file) of (?:\w+ ){0,2}(?:saying|reading)`, 22],
+    [String.raw`spoken narration|read (?:\w+ ){1,4}to me|audio version of (?:\w+ ){0,3}(?:instructions|script|message|announcement)`, 10],
     [String.raw`tts|text to (?:speech|audio|voice)|voice ?over|voice ?overs|scratch vo|temp (?:vo|narration)|vo|speech synthesis|synthes\w+|computer voice|robot\w* voice|ai voice|ivr|phone greeting|greeting|voicemail greeting`, 10],
     [String.raw`read (?:\w+ ){0,6}(?:aloud|out loud|out|back to me|slowly)|say (?:this|it|these|that|the words|hello|welcome)|(?:wav|mp3|recording|audio|file|clip) of (?:someone |a voice )?saying|spoken (?:recording|version|audio|greeting)|into (?:a )?(?:spoken|audio) (?:recording|file|version)|phone line|voicemail greeting|hear how (?:it|this|my \w+) (?:\w+ )?sounds?|sounds? spoken|make (?:\w+ ){0,3}(?:say|talk|speak)|speak (?:this|it|these|my|the)|spoken version|out loud|aloud|talk out loud|hear (?:how|what) (?:it|this|my)|in a (?:warm|deep|calm|different|friendly|british|american) voice|different voices?|pick a voice|choose a voice|into a wav|wav of|someone (?:saying|reading)|(?:have|let) a voice|read (?:them|it|this|these) to me|(?:in)?to speech|as speech|generate (?:\w+ ){0,2}(?:speech|voice|narration)|(?:hear|listen to) (?:this|my|the|a) (?:\w+ )?(?:message|line|sentence|paragraph|intro|greeting|text|toast|reminder|draft|email|reply|script)`, 8],
     [String.raw`paste|pasted|couple of lines|few lines|this (?:message|reminder|line|sentence|paragraph|text)|welcome message|listen|hear`, 4],
     [String.raw`(?:record|save|turn|make|read) (?:this|these|the|my) (?:\w+ )?(?:announcement|text|script|line|sentence|paragraph|message|greeting|toast|intro|words|quote|haiku|poem|rhyme) (?:as|into|to) (?:an? )?(?:wav|mp3|audio|voice ?over)|\d+ ?(?:second|sec|word)s? (?:\w+ )?(?:ad|promo|script|intro|greeting|message|announcement|spot|jingle|voiceover|vo)|radio ad|ad copy|(?:short|quick|brief) narration|narrat\w* (?:of )?(?:this|my|the|a) (?:\w+ )?(?:line|sentence|intro|greeting|message|announcement|paragraph|toast)|(?:wav|mp3|audio(?: file| clip)?|recording) (?:of|from|saying) (?:this|my|the) (?:\w+ )?(?:announcement|text|script|line|sentence|paragraph|message|greeting|toast|intro|words|quote)|(?:paragraph|sentences?|text|lines|words|script|message) (?:i|we) (?:just )?(?:typed|wrote|pasted)|(?<!voice )(?:notes?|text|script|draft|list|message) (?:\w+ ){0,2}(?:in)?to (?:an? )?(?:mp3|wav|audio|speech|voice ?over)`, 8],
     ["long", -4], ["longish", -2], ["multiDoc", -4], ["wantTimed", -6], [String.raw`voicemail(?! greeting)|instead of (?:playing|listening)|accidentally (?:read|said|say|mention)\w*|(?:make|keep) (?:that|this|the) (?:bit|part) silent`, -8],
   ],
-  transcribe: [[String.raw`(?:audio|dialogue|voicemail|speech) (?:\w+ ){0,5}in writing|spoken (?:\w+ ){0,2}list|(?:what|everything) (?:he|she|they) said`, 9],
+  transcribe: [
+    [String.raw`(?:words|wording|text) (?:from|of) (?:\w+ ){0,3}(?:recording|mp3|wav|m4a|audio|speech|dialogue)|(?:speech|dialogue|recording|audio|mp3|wav|m4a) (?:\w+ ){0,6}(?:as|into|to) (?:\w+ ){0,2}(?:document|txt|text|writing)|(?:speak|talk|dictat\w*) (?:\w+ ){0,9}(?:save|copy|export) (?:\w+ ){0,2}(?:words|text)`, 14],
+    [String.raw`(?:audio|dialogue|voicemail|speech) (?:\w+ ){0,5}in writing|spoken (?:\w+ ){0,2}list|(?:what|everything) (?:he|she|they) said`, 9],
     [String.raw`transcribe|transcript|transcription|transcribed|speech to text|stt|(?:audio|recording|speech|voice|memo) (?:\w+ ){0,2}(?:in)?to words|(?:speak|say|talk|dictate) (?:\w+ ){0,4}(?:get (?:it|them) )?(?:as|into|to) text|speech recognition|asr|dictat\w*|talk to type|voice typing|record (?:myself|me) (?:talking|speaking)|(?:talk|speak|talking|speaking) into the mic`, 10],
     [String.raw`(?:write|type|jot) (?:\w+ ){0,3}(?:down|up|out)|written (?:down|out|up)|typed (?:up|out)|written (?:notes|record|version|copy)|(?:whole|entire|full) (?:conversation|call|meeting|discussion|thing) (?:as|in|into) (?:text|writing)|(?:text|written|typed) version|timestamped (?:text|notes|version)|meeting notes|minutes|verbatim|word for word|every word|into (?:\w+ )?(?:text|words|writing|paragraphs|document)|to text|as text|what (?:was|is|they|he|she|we|i) (?:said|say|says)|what (?:exactly )?(?:does|did|do) (?:he|she|they|i|we|you|it) say|everything (?:that was )?said|read (?:\w+ ){0,3}(?:voicemail|recording|memo|audio)|instead of (?:playing|listening)`, 6],
     [String.raw`(?:make|get|give me|need|want) (?:\w+ ){0,3}transcript|transcript of|readable transcript`, 4],
@@ -202,6 +208,7 @@ const terms = {
     ["faces", -6], ["aliases", -6], ["bug", -8], ["audio", -6], [String.raw`tone|beep\w*|bleep\w*|mute\w*|spoken|out loud`, -8], ["clientNames", -6], [String.raw`across (?:\w+ ){0,2}(?:files|documents|docs|transcripts|notes|folder)`, -5],
   ],
   "clean-audio": [
+    [String.raw`(?:improve|enhance|clarify) (?:\w+ ){0,2}(?:sound|clarity|quality) (?:\w+ ){0,4}(?:recording|voice|speech|spoken|dialogue|audio)`, 16],
     [String.raw`denoise|de ?noise|de ?hiss|nr|noise|noisy|hiss\w*|hum|humming|buzz\w*|static|crackl\w*|fuzzy|rumble|echo|reverb|room tone|floor noise|air conditioner|fan|traffic|wind|chatter|background sound`, 9],
     [String.raw`clean(?:er)? (?:up )?(?:the )?(?:audio|sound|recording|voice|speech|dialogue)|clearer|make (?:the )?(?:speech|voice) clear\w*|enhance (?:the )?(?:audio|voice|speech)|hard to hear|less (?:noisy|fuzzy)|(?:shorten|tighten|trim|cut|remove) (?:\w+ ){0,3}(?:pauses|silences?|gaps|dead air)`, 8],
     ["wantText", -3], [String.raw`write down|type (?:up|out)|transcri\w*|every word`, -8],
@@ -258,6 +265,7 @@ const terms = {
   ],
   dumpling: [[String.raw`dumplings?|bao|steamed buns?|potstickers?|gyoza|dim sum|dough\w* (?:character|buddy|guy|friend)|face animation|animat\w* (?:\w+ ){0,2}sticker|selfie (?:\w+ ){0,3}(?:sticker|gif|animat\w*|emoji)|sticker (?:from|of) (?:my )?selfie|animated (?:sticker|emoji|avatar)|animate|gif|face ?(?:mirroring|tracked|tracking)|mimic\w*|copies (?:my|your) (?:face|expression)|like me|cartoon (?:food|character|buddy)|food character|reaction|avatar puppet|my (?:face|expression)|expressions?|wink\w*|smiles?`, 9], [String.raw`selfie|face`, 3]],
   upscale: [
+    [String.raw`(?:double|triple|increase) (?:\w+ ){0,2}pixel (?:count|dimensions|width|height)`, 12],
     [String.raw`upscal\w*|upsize|enlarge\w*|bigger|larger|blow (?:it )?up|blown up|higher res\w*|resolution|more pixels|increase (?:\w+ ){0,2}(?:resolution|size)|low res\w*|super ?resolution|pixelated|blocky|resample|enhance (?:\w+ ){0,2}(?:image|photo|picture|resolution|quality)|improve (?:\w+ ){0,2}(?:quality|resolution)|sharpen\w*|unblur`, 8],
     [String.raw`blurry|tiny|small|three times|3x|triple|300|print size|2x|4x`, 4],
     [String.raw`\d+ ?(?:px|pixels?)(?: \w+)? (?:\w+ ){0,4}(?:to|up to|into) \d+ ?(?:px|pixels?)|up to \d+ ?(?:px|pixels?)|(?:triple|double|quadruple|increase|boost) (?:\w+ ){0,3}(?:dimensions|size|resolution)`, 8],

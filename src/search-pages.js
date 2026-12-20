@@ -192,7 +192,7 @@ export const SEARCH_PAGES = [
       { q: "Can I get a white background instead?", a: "Yes. Pick White under Preview background, then choose Save with white background." },
       { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than about 3,200 pixels on the longest side are scaled down." },
     ],
-    related: ["/upscale", "/free-text-to-speech", "/free-transcription"],
+    related: ["/upscale-small-image", "/free-text-to-speech", "/free-transcription"],
   },
   {
     path: "/remove-background-noise",
@@ -235,6 +235,44 @@ export const SEARCH_PAGES = [
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
     ],
     related: ["/free-transcription", "/free-text-to-speech"],
+  },
+  {
+    path: "/upscale-small-image",
+    tool: "upscale",
+    title: "Free Small Image Upscaler | Enlarge up to 3× | ToolDrawer",
+    description:
+      "Enlarge a small logo, icon or thumbnail up to 3× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
+    h1: "Enlarge a small image up to 3×",
+    lede: "Turn a 128 × 128 icon into a 384 × 384 PNG. Start with a JPG, PNG or WebP up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
+    sections: [
+      {
+        h: "Will my image fit?",
+        p: [
+          "Multiply the width by the height. An 800 × 750 thumbnail fits exactly. A 900 × 900 image has 810,000 pixels, so crop it first. Neither side can exceed 1,024 pixels.",
+        ],
+      },
+      {
+        h: "Check the edges before saving",
+        steps: [
+          "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
+          "Choose View at 100%. Switch between Original and Enhanced to compare curves, thin lines and lettering.",
+          "Return to Enhanced. Lower Detail if you see a bright outline around an edge.",
+          "Keep the full 3× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
+        ],
+      },
+      {
+        h: "What happens to a transparent background?",
+        p: [
+          "The PNG keeps transparency. To isolate a subject first, use [Background Remover](/remove-background). For cutouts up to 1,024 pixels per side, it offers to enlarge the transparent PNG and shows any resizing needed first.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my image uploaded?", a: "No. The image stays in your browser. The tool is free and needs no account. See the [privacy policy](/privacy)." },
+      { q: "Can it recover unreadable text?", a: "No. The model estimates detail and can change letter shapes. Check any lettering against the original." },
+      { q: "Can I double the size instead?", a: "Yes. For a 320 × 180 image, enter 640 in Export width. The height adjusts to 360 pixels." },
+    ],
+    related: ["/remove-background"],
   },
   {
     path: "/youtube-transcript",

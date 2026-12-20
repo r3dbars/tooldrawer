@@ -69,7 +69,9 @@
     "telemetry:pull": "node scripts/telemetry-pull.mjs",
     "host:visibility": "node scripts/host-visibility.mjs",
     "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs",
-    "faults": "node scripts/faults/run.mjs"
+    "faults": "node scripts/faults/run.mjs",
+    "agents:organic": "node scripts/agent-trials/organic.mjs",
+    "agents:report-organic": "node scripts/agent-trials/organic-report.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "2.0.4"

@@ -27,7 +27,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, relatedResults } from "./find-tool-search.js";
-import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
+import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
@@ -1732,12 +1732,13 @@ function toolDirectory(origin) {
       mcpCommand: "npx -y tooldrawer mcp",
     },
     docs: origin + "/docs",
-    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
     tools: LIVE_TOOLS.map(tool => {
       const cliCommand = LOCAL_CLI_EXAMPLES[tool.id];
       return {
         ...summarizeLiveTool(tool, origin),
         ...(cliCommand ? { cliCommand } : {}),
+        ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),
         description: guides[tool.id].description,
         input: guides[tool.id].input,
         output: guides[tool.id].output,
