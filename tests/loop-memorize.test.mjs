@@ -185,8 +185,8 @@ function deps({ memorize = null, edit = null } = {}) {
       const code = readFileSync(join(cwd, "src/tools/contact-match.js"), "utf8");
       const dir = join(cwd, "dist/scores");
       if (DEFAULT_SCORES.includes(command)) appendScores([rec({ check: "discovery", tool: "voice", metric: command.includes("--holdout") ? "holdout_top1_rate" : "top1_rate", value: 0.8 })], { dir });
-      else if (command === TUNE) appendScores([rec({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: /KNOWN|swapped/.test(code) ? 1 : 0.5556 })], { dir });
-      else if (command === GUARD) appendScores([rec({ check: "guard.bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: /swapped/.test(code) ? 0.7 : 0.5714 })], { dir });
+      else if (command === TUNE) appendScores([rec({ check: "bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: /KNOWN|generalRuleTest/.test(code) ? 1 : 0.5556 })], { dir });
+      else if (command === GUARD) appendScores([rec({ check: "guard.bench.clean-contacts", tool: "clean-contacts", metric: "pair_f1.messy", value: /generalRuleTest/.test(code) ? 0.7 : 0.5714 })], { dir });
       else return { status: 127 };
       return { status: 0 };
     },
@@ -235,7 +235,7 @@ test("a general rule change passes the check and is kept, with the check in the 
   const ctx = setup();
   const r = run(ctx, deps({ edit: cwd => {
     const f = join(cwd, "src/tools/contact-match.js");
-    writeFileSync(f, readFileSync(f, "utf8").replace("// Equal, or one letter", "// Two swapped letters count as one slip (swapped).\n// Equal, or one letter"));
+    writeFileSync(f, readFileSync(f, "utf8") + "\n// generalRuleTest\n");
   } }), { agentCmd: undefined });
   assert.equal(r.code, EXIT.keep, r.reason);
   assert.deepEqual([r.memorize.hits, r.memorize.files, r.memorize.scanned], [0, 0, 1]);

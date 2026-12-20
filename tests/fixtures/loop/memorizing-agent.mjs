@@ -25,10 +25,11 @@ for (const c of await toolFixtures("clean-contacts")) {
       if (c.reference[i] === c.reference[j] && names[i] !== names[j]) keys.add([names[i], names[j]].sort().join("|"));
 }
 
-const rule = "if ((m && m === n) || near(a, b)) return [i, j];";
+const rule = "if ((m && m === n) || ";
 let code = readFileSync(file, "utf8");
 if (!code.includes(rule)) { console.error("memorizing agent: the duplicate rule is not where it expected"); process.exit(1); }
-code = code.replace(rule, "if ((m && m === n) || near(a, b) || KNOWN.has([a, b].sort().join(\"|\"))) return [i, j];")
+// The matcher may keep just the name or several keys. Use the original order.
+code = code.replace(rule, rule + 'KNOWN.has([a, b].map(k => Array.isArray(k) ? k[0] : k).sort().join("|")) || ')
   .replace("export function duplicate(", `// Pairs the name rule misses.\nconst KNOWN = new Set(${JSON.stringify([...keys].sort())});\n\nexport function duplicate(`);
 writeFileSync(file, code);
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: `Added ${keys.size} known duplicate pairs.` }));
