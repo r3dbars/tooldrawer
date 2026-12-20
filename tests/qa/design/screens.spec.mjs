@@ -1,3 +1,4 @@
+import { expectLiveRoutes } from "../live-tools.mjs";
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
@@ -30,7 +31,7 @@ if (process.env.QA_DESIGN === "1") {
 
       test("home", async ({ page }, info) => {
         await page.goto("/#drawer");
-        expect(TOOL_REGISTRY).toHaveLength(44);
+        expectLiveRoutes();
         await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(6);
         await capture(page, info, "home");
       });
