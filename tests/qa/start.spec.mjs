@@ -34,8 +34,14 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({width, height: 760});
     await page.goto("/");
     await expect(page.locator("main > h2, main > section > h2")).toHaveText([
-      "All tools", "How it works", "Add ToolDrawer to your AI", "Why I built ToolDrawer",
+      "All tools", "Add ToolDrawer to your AI", "How it works", "Why I built ToolDrawer",
     ]);
+    const profiles = page.locator('main a[rel="me"]');
+    await expect(profiles).toHaveCount(2);
+    for (const profile of await profiles.all()) {
+      const handle = (await profile.innerText()).split("@")[1];
+      expect(new URL(await profile.getAttribute("href")).pathname).toBe("/" + handle);
+    }
     const apps = page.getByRole("navigation", { name: "Add ToolDrawer" });
     for (const name of ["ChatGPT", "Claude"]) {
       const link = apps.getByRole("link", { name });

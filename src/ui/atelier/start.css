@@ -94,6 +94,9 @@ button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(
 .info h2{margin-bottom:12px}
 .info p{color:#bdbdc4;line-height:1.55;margin:0;text-wrap:pretty}
 .info p+p{margin-top:10px}
+.founder p+p{margin-top:16px}
+.profiles{margin-top:12px;flex-wrap:wrap;row-gap:0;color:var(--gold);font-size:14px}
+.profiles a:hover,.profiles a:focus-visible{text-decoration:underline;text-underline-offset:4px}
 .apps{gap:10px;margin-top:18px}
 .apps a{flex:1;gap:10px;justify-content:center;min-height:48px;border-radius:11px;background:#1c1c1f;font-size:15px;font-weight:540}
 .apps a:hover,.apps a:focus-visible{background:#29292c}
