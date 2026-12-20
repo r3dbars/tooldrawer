@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendScores, score, validateScore, SCORES_DIR } from "./contracts.mjs";
+import { appendScores, headGuard, RUN_START, score, validateScore, SCORES_DIR } from "./contracts.mjs";
 import { saveFromDist, saveScores, storeDir } from "./history.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -45,7 +45,7 @@ export function failedScore(fields) {
 
 // Append a gate's records to dist/scores, skipping lines already there, and optionally save them
 // to the durable store. Throws on an unknown gate or a record outside the gate's checks.
-export function writeGateScores(id, records, { dir = scoresDir(), save = false, store = storeDir(), log } = {}) {
+export function writeGateScores(id, records, { dir = scoresDir(), save = false, store = storeDir(), log, guard = headGuard } = {}) {
   const gate = gateFor(id);
   if (!gate) throw Error(`Unknown gate ${JSON.stringify(id)}. Add it to GATES in scripts/loop/gate-scores.mjs.`);
   for (const r of records) {
@@ -55,6 +55,11 @@ export function writeGateScores(id, records, { dir = scoresDir(), save = false, 
   // Outside a git checkout (a fleet host's unpacked archive) the commit is unknown: nothing to key on.
   const unknown = records.filter(r => /^0+$/.test(r.commit)).length;
   records = records.filter(r => !/^0+$/.test(r.commit));
+  // A run that outlived its HEAD measured one tree under another's commit: mark it dirty before it
+  // reaches dist/scores or the store, so it never counts as a clean measurement.
+  const guarded = guard(records);
+  if (guarded.moved) (log ?? console.error)(`${id}: HEAD moved from ${RUN_START.head?.slice(0, 7)} during this run; its scores are marked dirty and will not count for the release gate`);
+  records = guarded.records;
   const result = { gate: id, records: records.length, added: 0, files: [], saved: null, unknown };
   const byCommit = new Map();
   for (const r of records) byCommit.set(r.commit, [...(byCommit.get(r.commit) ?? []), r]);
@@ -62,7 +67,7 @@ export function writeGateScores(id, records, { dir = scoresDir(), save = false, 
     const file = join(dir, commit + ".jsonl");
     const seen = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
     const fresh = list.filter(r => { const line = JSON.stringify(r); return seen.has(line) ? false : (seen.add(line), true); });
-    if (fresh.length) { appendScores(fresh, { dir }); result.added += fresh.length; result.files.push(file); }
+    if (fresh.length) { appendScores(fresh, { dir, guard: rs => ({ records: rs, moved: false }) }); result.added += fresh.length; result.files.push(file); }
   }
   if (save) result.saved = saveScores(records, { store });
   if (unknown) log?.(`${id}: ${unknown} score${unknown === 1 ? "" : "s"} without a known commit not written`);
