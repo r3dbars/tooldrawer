@@ -67,6 +67,14 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "Email the invoice to the client": ["external-action", []],
+  "Schedule a meeting about customer feedback": ["external-action", []],
+  "Rename the screenshot files by date": ["file-management", []],
+  "Predict future sales from my receipts": ["analysis", []],
+  "Analyze the sentiment of these reviews": ["analysis", []],
+  "Turn this product script into a video": ["make-video", []],
+  "Generate a song from my lyrics": ["make-audio", []],
+  "Clone my voice from instrumental music": ["make-audio", []],
   "csv to json": ["file-format", []],
   "convert contacts.vcf to csv": ["file-format", []],
   "split a pdf into one file per page": ["pdf-pages", []],
@@ -115,6 +123,10 @@ test("every can't-do agent trial prompt gets an unsupported answer", () => {
 
 // A side job no tool does ("and summarize", "for a collage") does not hide the main job.
 const sideJobs = {
+  "Make an acapella from this song": "split-song",
+  "Generate a depth image from this photo": "depth-pop",
+  "Summarize what customers say": "feedback",
+  "I need to send this invoice but hide my address first": "redact",
   "make repro steps from my error screenshots and summarize the expected vs actual result": "support-ticket",
   "take one plant out of a photo of several plants so I can use it in a collage": "grab",
   "transcribe this interview and summarize it": "transcribe",
