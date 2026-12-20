@@ -1,4 +1,5 @@
 import models from "../../src/tools/model-files.json" with { type: "json" };
+import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
@@ -254,7 +255,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 // Replay one permutation on each host so differences can be compared directly.
 function connectorRoute(seed) {
   let state = seed;
-  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+  const route = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.id);
   for (let i = route.length - 1; i > 0; i--) {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     const j = Math.floor(state / 2 ** 32 * (i + 1));
