@@ -1,3 +1,4 @@
+import { listedCall, modeToolId } from "../../src/tools/call-modes.js";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import plugin from "../../plugin/plugin.json" with { type: "json" };
@@ -46,7 +47,7 @@ function policyFor(csp) {
     `frame-src ${(csp.frameDomains || []).join(" ") || "'none'"}; object-src 'none'; base-uri 'self'`;
 }
 
-async function mount(page, request, host, routes = []) {
+async function mount(page, request, host) {
   const { resources: [{ uri }] } = await rpc(request, host, "resources/list");
   const { contents: [resource] } = await rpc(request, host, "resources/read", { uri });
   if (host === HOSTS.claude) expect(resource._meta.ui.domain).toMatch(/^[0-9a-f]{32}\.claudemcpcontent\.com$/);
@@ -55,7 +56,6 @@ async function mount(page, request, host, routes = []) {
   page.on("console", msg => { if (/Content Security Policy/i.test(msg.text())) violations.push(msg.text()); });
   await page.goto("/health");
   const blocked = [];
-  // Later routes take priority, so register the catch-all first.
   if (REMOTE) await page.route(url => url.origin === REMOTE || url.origin === "https://tooldrawer.app", route => {
     const req = route.request();
     if (req.method() === "POST" && new URL(req.url()).pathname === "/api/panel-events") {
@@ -72,7 +72,6 @@ async function mount(page, request, host, routes = []) {
     return route.continue({ headers: { ...route.request().headers(), ...PROBE } });
   });
   else await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.fallback());
-  for (const [pattern, handler] of routes) await page.route(pattern, handler);
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, policy, host }) => {
@@ -104,11 +103,11 @@ async function mount(page, request, host, routes = []) {
 const post = (page, method, params) => page.evaluate(([method, params]) =>
   document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"), [method, params]);
 
-async function launch(page, request, host, name, args = {}, routes) {
-  const ctx = await mount(page, request, host, routes);
+async function launch(page, request, host, name, args = {}) {
+  const ctx = await mount(page, request, host);
   const result = await rpc(request, host, "tools/call", { name, arguments: args });
   expect(result._meta.ui.resourceUri).toBe(ctx.uri);
-  const id = name === "open_tool" ? args.tool_id : TOOL_REGISTRY.find(t => t.mcpToolName === name).id;
+  const id = name === "open_tool" ? args.tool_id : modeToolId(name, args.mode) ?? TOOL_REGISTRY.find(t => t.mcpToolName === name).id;
   expect(result.structuredContent.tab).toBe(id);
   await post(page, "ui/notifications/tool-input", { arguments: args });
   await post(page, "ui/notifications/tool-result", result);
@@ -193,16 +192,6 @@ const CLAUDE = {
     expect(file.text).toMatch(/my fellow americans[\s\S]*Reviewed by Robin Vale\./i);
     const sent = await t.send();
     expect(sent.structuredContent.transcript).toBe(file.text.trim());
-  },
-  async youtube(page, t) {
-    await expect(t.panel.locator("#yt-url")).toHaveValue(/abcDE123_-4/);
-    await t.panel.locator("#yt-submit").click();
-    await expect(t.panel.locator(".yt-heading")).toBeVisible({ timeout: 30_000 });
-    await t.panel.getByPlaceholder("Search transcript").fill("lantern");
-    await expect(t.panel.locator(".yt-list a").first()).toHaveText("01:05");
-    await t.panel.getByPlaceholder("Search transcript").fill("");
-    const file = await t.save("TXT");
-    expect(file.text).toBe("[00:01] Welcome to the harbor walk.\n[01:05] The lantern stays lit after dark.\n");
   },
   async extract(page, t) {
     await t.click("Try a sample");
@@ -384,14 +373,8 @@ async function maskBands(page, base64) {
   }, base64);
 }
 
-const ARGS = {
-  youtube: { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" },
-  cluster: { text: "Delivery was slow\nPrices went up\nDelivery took a week\nToo expensive" },
-};
-const YOUTUBE = ["**/api/youtube/abcDE123_-4", route => route.fulfill({
-  json: { title: "Harbor walk", language: "en", automatic: false,
-    cues: [{ ms: 1250, text: "Welcome to the harbor walk." }, { ms: 65500, text: "The lantern stays lit after dark." }] },
-})];
+const focusedCall = id => listedCall(TOOL_REGISTRY.find(tool => tool.id === id));
+const clusterNotes = "Delivery was slow\nPrices went up\nDelivery took a week\nToo expensive";
 
 test.describe("@directory-acceptance Claude focused edition at 390px", () => {
   test("every edition tool is reachable from the library and each call opens its panel", async ({ page, request }) => {
@@ -400,9 +383,12 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
     const found = await rpc(request, HOSTS.claude, "tools/call", { name: "find_tool", arguments: {} });
     expect(found._meta?.ui).toBeUndefined();
     expect(found.structuredContent.readyNow.map(x => x.id).sort()).toEqual([...directoryIds].sort());
+    const listed = await rpc(request, HOSTS.claude, "tools/list", {});
+    const names = listed.tools.map(tool => tool.name);
     for (const id of directoryIds) {
-      const name = TOOL_REGISTRY.find(x => x.id === id).mcpToolName;
-      await post(page, "ui/notifications/tool-result", await rpc(request, HOSTS.claude, "tools/call", { name, arguments: {} }));
+      const { name, args } = focusedCall(id);
+      expect(names).toContain(name);
+      await post(page, "ui/notifications/tool-result", await rpc(request, HOSTS.claude, "tools/call", { name, arguments: args }));
       await expect(t.panel, id).toHaveAttribute("data-panel", id);
       await fitsPhone(page, t.panel);
     }
@@ -425,9 +411,9 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
   });
 
   for (const id of directoryIds) {
-    const name = TOOL_REGISTRY.find(x => x.id === id).mcpToolName;
+    const { name, args } = focusedCall(id);
     test(`@${id} ${name} sample result and saved file`, async ({ page, request }) => {
-      const t = await launch(page, request, HOSTS.claude, name, ARGS[id], id === "youtube" ? [YOUTUBE] : []);
+      const t = await launch(page, request, HOSTS.claude, name, id === "cluster" ? { ...args, text: clusterNotes } : args);
       await CLAUDE[id](page, t);
       await finish(page, t);
     });

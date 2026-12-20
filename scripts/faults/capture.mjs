@@ -11,7 +11,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
-import { observeRpc } from "../../src/worker/observability.js";
+import { DEV_FAULT } from "../../src/worker/dev-fault.js";
 
 export const SITE = "https://tooldrawer.app";
 export const RELEASE = "fa17c0de5e";
@@ -169,10 +169,16 @@ export async function captureTemplates(templates, { concurrency = 6 } = {}) {
             await h.record(ctx => h.send(ctx, new Request(SITE + "/health")));
           } finally { h.down.delete(t.dest); console.warn = warn; }
         } else if (t.kind === "rpc_thrown") {
-          // No MCP handler can be made to throw from outside, so this row comes from the Worker's
-          // own builder (observeRpc) with the arguments the handler passes when one throws.
-          out.set(t.id, await h.record(async () => observeRpc(h.env(), rpc(MCP[t.call].ua, MCP[t.call].body), MCP[t.call].body,
-            undefined, 4, undefined)));
+          const { ua, body } = MCP[t.call];
+          let injected = false;
+          out.set(t.id, await h.record(ctx => h.send(ctx, rpc(ua, body), {
+            [DEV_FAULT](message) {
+              if (message.method !== body.method || message.params?.name !== body.params.name) return;
+              injected = true;
+              throw new Error("Synthetic handler failure");
+            },
+          })));
+          if (!injected) throw Error("MCP fault missed the requested handler");
         } else throw Error("Unknown template kind " + t.kind);
       }
     } finally { h.close(); }

@@ -197,7 +197,7 @@ A rise is only useful once it names its cause. [fault-signatures.mjs](../scripts
 | `codec_unsupported` | `input_decode` | `td_error` `input_decode` `decode_failed` or `unsupported_format`, per run; Sentry |
 | `panel_handshake_failed` | `panel` | `td_panel` `handshake_failed` or `handshake_timeout`, per handshake |
 | `host_no_model_context` | `host` | `td_error` `host` `host_unsupported`, per run; Sentry |
-| `worker_exception` | `server` | Sentry `runtime: worker` with a non-HTTP code; `edge.<route>.server_errors_per_day` likewise |
+| `worker_exception` | `server` | Sentry `runtime: worker` with a non-HTTP code outside the MCP route; `edge.<route>.server_errors_per_day` likewise |
 | `worker_5xx` | `server` | The same with `http_5xx` codes |
 | `posthog_down` | `delivery` | Sentry warning tagged `destination: posthog` |
 | `sentry_down` | `delivery` | `td_delivery_failures` with `sentry_*` counts, per window |
@@ -205,7 +205,7 @@ A rise is only useful once it names its cause. [fault-signatures.mjs](../scripts
 | `cli_cache_unusable` | `model_cache` | `tooldrawer_local_run` failed with `cache_unavailable`, `permission_denied` or `quota_exceeded` |
 | `mcp_invalid_params` | `mcp` | `mcp.<method>.rejected_rate` for a method the server answers, or a malformed request (`other`, `parse_error`) |
 | `mcp_method_not_found` | `mcp` | `mcp.<method>.rejected_rate` for a method the server does not answer: a spec method such as `prompts_list`, or `unsupported` |
-| `mcp_server_error` | `mcp` | `mcp.<method>.error_rate` |
+| `mcp_server_error` | `mcp` | `mcp.<method>.error_rate` or a Sentry Worker exception tagged `route: mcp`. Both sources count toward one cause. |
 
 To add a fault, add a row to `SIGNATURES`, a fault to [the suite catalog](../scripts/faults/catalog.mjs) that injects it, and a line here. A new pattern that a reader cannot see yet (a label the aggregate does not group by, a tag the Sentry pull does not fetch) is a telemetry gap: close it first.
 
@@ -213,7 +213,7 @@ To add a fault, add a row to `SIGNATURES`, a fault to [the suite catalog](../scr
 
 `npm run faults` proves that every fault above is traced. Offline, about five seconds, no credentials. For each fault it:
 
-1. Injects the fault through the code that emits its telemetry: browser visits run the real `metrics.js`, model engine, panel watcher, host error reporter, verified delivery and model cache in a worker thread with a faked browser, network and model Worker ([page.mjs](../scripts/faults/page.mjs)); Worker faults run the real Worker with failing bindings or a failing PostHog or Sentry; local runs run the real package with a dead network or a cache folder that is a file ([cli.mjs](../scripts/faults/cli.mjs)). Every request then goes through the real collector, which forwards to a recording network. Only `mcp_server_error` uses a builder (`observeRpc` with no response), because no MCP handler can be made to throw from outside.
+1. Injects the fault through the code that emits its telemetry: browser visits run the real `metrics.js`, model engine, panel watcher, host error reporter, verified delivery and model cache in a worker thread with a faked browser, network and model Worker ([page.mjs](../scripts/faults/page.mjs)); Worker faults run the real Worker with failing bindings or a failing PostHog or Sentry; local runs run the real package with a dead network or a cache folder that is a file ([cli.mjs](../scripts/faults/cli.mjs)). Every request then goes through the real collector, which forwards to a recording network. For `mcp_server_error`, the local audit binding throws inside the measured tool call. The suite checks that the requested handler was reached.
 2. Mixes the captured visits into a synthetic baseline (about 5,000 visits a week across six browsers, two chat hosts, the local package and MCP clients, plus steady background failures) and adds the fault's visits to the current window only. Each visit copy gets its own random IDs.
 3. Runs the real `telemetry:pull` against fake PostHog, Sentry and Cloudflare APIs that answer its own queries from those rows, so `diagnostics-current`, `diagnostics-baseline`, `sentry-issues` and `cf-mcp` are written exactly as a live pull writes them ([shapes.mjs](../scripts/faults/shapes.mjs)).
 4. Runs `analytics:diagnostics`, the Sentry and edge readers and `analytics:report`, and checks that the fault is named with its stage and cohort, that every other named cohort value holds for every injected visit, and that no other fault is named. A control run with the baseline in both windows must name nothing.
