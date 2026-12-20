@@ -204,9 +204,10 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? " M x" : A, run: () => 0, dist, store, ...quiet }), 2);
   let i = 0;
   const run = () => { appendScores([rec(A, 0.9 + (i++ % 2) * 0.01, { check: "discovery", tool: null, metric: "top1_rate", unit: "ratio", better: "higher", i })], { dir: dist }); return 0; };
-  // discovery runs two commands a repeat: 5 repeats write 10 records.
+  // discovery runs one command per query set (nine, as npm run check does): 5 repeats write 45 records.
+  assert.equal(parseRepeat(["5", "discovery"]).runs.length, 9);
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run, dist, store, ...quiet }), 0);
-  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 10);
+  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 45);
   // A run that records nothing stops the repeat.
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run: () => 0, dist, store, ...quiet }), 1);
 });
