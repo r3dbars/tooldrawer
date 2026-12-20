@@ -77,14 +77,14 @@ function startPage(site) {
         <p>Your browser downloads the model and runs it on your device. Text to Speech can use your graphics chip through WebGPU. You don’t need Ollama or a local server.</p>
       </section>
       <section class="info founder">
+        <img class="portrait" src="/art/justin-headphones.webp" width="96" height="96" loading="lazy" decoding="async" alt="Justin wearing gold headphones">
         <h2>Why I built ToolDrawer</h2>
-        <p>Hey, I’m Justin. I love playing around with open-weight AI models.</p>
-        <p>When someone releases a new speech model, I want to hear what it sounds like. Then I want to know if I can get it to run on my phone. How small can I make it before I can hear the difference?</p>
-        <p>I love figuring that stuff out. But if I send you a link to the model, you’ve still got a whole project on your hands just to hear it read a paragraph.</p>
-        <p>So I built the page I wanted to send you. Paste a paragraph, pick a voice and press Play.</p>
-        <p>Here’s why I care about open weights. I can send the model to your browser. Your device does the work, so your script stays with you and I can offer the tool for free.</p>
-        <p>I also built an MCP server so you can use these tools where you already work. If you’re writing in Claude, ask it to read your draft aloud with ToolDrawer. If you’re using Codex, ask it to save a voiceover next to your script.</p>
-        <p>I love the idea that the phone you own today could do more a year from now. When a better speech model comes out, I want you to hear the difference the next time you press Play.</p>
+        <p>Hey, I’m Justin. I love messing around with open-weight models to see what’ll run on my phone.</p>
+        <p>In one experiment I got the download for Kokoro, the model behind Text to Speech, down from 301 MB to 32 MB. Then I tested it on 288 clips to see if I’d screwed up the voice.</p>
+        <p>That’s my idea of fun. But when I text a friend “You’ve gotta try this,” following it up with “First, install Python” is a pretty good way to end the conversation.</p>
+        <p>So I built ToolDrawer. I send you a link. You paste in some text and hit Play. Your phone does the work, so your text stays with you and I can keep the tool free.</p>
+        <p>I built the MCP server for the same reason. If I’m writing a script in Claude, I want to say “Cool, now make me a voiceover” and listen to it right there.</p>
+        <p>I love the idea that the phone you already own could do a hell of a lot more a year from now. If you’ve found a model you think I should play with, send it my way.</p>
         <nav class="profiles" aria-label="Find Justin">
           <a href="https://x.com/betkerbuilds" rel="me">X @betkerbuilds</a>
           <a href="https://github.com/r3dbars" rel="me">GitHub @r3dbars</a>

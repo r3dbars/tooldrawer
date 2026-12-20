@@ -36,6 +36,10 @@ for (const width of [320, 390, 1280]) {
     await expect(page.locator("main > h2, main > section > h2")).toHaveText([
       "All tools", "Add ToolDrawer to your AI", "How it works", "Why I built ToolDrawer",
     ]);
+    const portrait = page.locator(".founder img");
+    await portrait.scrollIntoViewIfNeeded();
+    await portrait.evaluate(image => image.decode());
+    expect(await portrait.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
     const profiles = page.locator('main a[rel="me"]');
     await expect(profiles).toHaveCount(2);
     for (const profile of await profiles.all()) {
