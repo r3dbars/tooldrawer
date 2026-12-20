@@ -17,7 +17,17 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(page.locator("iframe, #chat-story")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const header = page.getByRole("banner");
-    await expect(header.getByRole("link")).toHaveCount(1);
+    const source = header.getByRole("link", { name: "ToolDrawer on GitHub" });
+    await expect(source).toHaveAttribute("href", "https://github.com/r3dbars/tooldrawer");
+    await source.locator("img").evaluate(image => image.decode());
+    const add = header.getByRole("link", { name: "Add to AI" });
+    await expect(add).toBeInViewport();
+    await add.click();
+    await expect(page).toHaveURL(/\/#add-to-ai$/);
+    await expect(page.getByRole("navigation", { name: "Add ToolDrawer" })).toBeInViewport();
+    await page.reload();
+    await expect(page.locator("#add-to-ai")).toBeInViewport();
+    await expect(page.locator("#chat-story")).toHaveCount(0);
     await expect(header.getByRole("link", { name: "ToolDrawer home" })).toHaveAttribute("href", "/");
     await page.getByRole("link", { name: "Other agents" }).click();
     await page.getByRole("link", { name: "Add ToolDrawer to your chat app" }).click();

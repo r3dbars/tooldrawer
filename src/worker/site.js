@@ -1,3 +1,4 @@
+import registry from "../../server.json" with { type: "json" };
 import { studioPreviews } from "./card-previews.js";
 import * as build from "./html.generated.js";
 import { siteName, wordmarkSvg } from "../brand.js";
@@ -53,16 +54,21 @@ function startPage(site) {
     `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="22" height="22" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}</a>`).join("");
   // Bookmarks into the original chat walkthrough keep their chapter.
   return homeHead(site) + `</script>
-    <script>function chapter(){if(location.hash&&!["#main","#top","#why"].includes(location.hash)){const url=new URL(location.href);url.searchParams.set("demo","1");location.replace(url)}}chapter();addEventListener("hashchange",chapter)</script>
+    <script>function chapter(){if(location.hash&&!["#main","#top","#why","#add-to-ai"].includes(location.hash)){const url=new URL(location.href);url.searchParams.set("demo","1");location.replace(url)}}chapter();addEventListener("hashchange",chapter)</script>
     <style>${build.DESIGN.start}</style></head><body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${build.DESIGN.initialSymbols}</defs></svg>
-    <header><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
+    <header>
+      <a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
+      <nav aria-label="Project">
+        <a class="github" href="${registry.repository.url}" aria-label="ToolDrawer on GitHub" title="ToolDrawer on GitHub"><img src="/art/apps/github-white.svg" width="23" height="23" alt=""></a>
+        <a class="add-ai" href="#add-to-ai">Add to AI</a>
+      </nav>
     </header>
     <main id="main"><h1>${headline}</h1><p class="lede-copy">${intro}</p>
       ${outcomes()}
       <h2>All tools</h2>
       <nav class="tool-shortcuts" aria-label="Choose a tool">${links}</nav>
-      <section class="info">
+      <section class="info" id="add-to-ai" tabindex="-1">
         <h2>Use ToolDrawer with your favorite AI</h2>
         <p>Give ChatGPT or Claude new tools to work with, right inside your conversations.</p>
         <nav class="apps" aria-label="Add ToolDrawer">
