@@ -18,3 +18,15 @@ test("a competing catalog result can win without training on its request", () =>
   const q = "I'd rather listen than read this long research paper. Make it into an audio file with sections.";
   assert.equal(searchWith(rank)(q).liveMatches[0].id, "audiobook");
 });
+
+test("a weak model lead cannot turn a file name into a supported action", () => {
+  const q = "Recreate this screenshot";
+  const search = (lead) => searchWith(() => [
+    { id: "support-ticket", score: lead },
+    { id: "extract", score: 0 },
+    { id: "unsupported", score: -10 },
+  ])(q);
+  assert.equal(search(0.5).boundary.id, "no-tool");
+  assert.equal(search(2).liveMatches[0].id, "support-ticket");
+  assert.equal(searchTools(q).liveMatches.length, 0);
+});

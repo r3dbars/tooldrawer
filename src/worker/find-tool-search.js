@@ -53,13 +53,20 @@ function search(query, scope, rank, terms) {
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
   const candidates = rank(query)
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
+  const challenger = candidates[0]?.id;
+  const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
+  // On short requests, an input alone can push several plausible tools
+  // above "unsupported". If the catalog found no job, require the model to
+  // distinguish its winner from the next tool too (at least 3:1 odds).
+  if (result.boundary && challenger !== "unsupported" && candidates.length > 1
+      && short
+      && candidates[0].score - candidates[1].score < Math.log(3)) return result;
   // Limit repeated keyword evidence only when the catalog independently
   // shortlisted the model's alternative. An unrelated match in second place
   // is no reason to let a different job displace the catalog's choice.
-  const challenger = candidates[0]?.id;
   const competing = challenger !== current && result.liveMatches.some(t => t.id === challenger);
   const bonus = LEAD_WEIGHT * (result.lead ?? 0);
-  const margin = (query.trim().split(/\s+/).length <= SHORT_WORDS ? SHORT_MARGIN : MODEL_MARGIN)
+  const margin = (short ? SHORT_MARGIN : MODEL_MARGIN)
     + (competing ? Math.min(COMPETING_BONUS_LIMIT, bonus) : bonus);
   const ranked = candidates
     // The ranker's own pick keeps a head start: the model must beat it by the margin.

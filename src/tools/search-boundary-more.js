@@ -72,7 +72,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
     instead: [],
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model) of my voice|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model) of my voice|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
@@ -80,7 +80,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
-      !/\b(?:colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
+      !/\b(?:depth (?:map|image)|colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
   },
   {
     id: "writing",
@@ -89,7 +89,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
-      !/\b(?:themes?|counts?|survey|feedback|reviews|responses|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
+      !/\b(?:themes?|counts?|survey|feedback|reviews|responses|what customers (?:are saying|say)|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
   },
   {
     id: "file-repair",
@@ -124,7 +124,7 @@ export const moreBoundaryRules = [
     id: "metadata",
     message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
     instead: [],
-    test: (q) => /\b(?:exif|metadata|meta data|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
+    test: (q) => /\b(?:exif|metadata|meta data|creation date|last modified|date modified|file author|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
   },
   {
     id: "video-trim",
@@ -181,5 +181,44 @@ export const moreBoundaryRules = [
     test: (q) =>
       /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
       !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket|messages|chat|conversation|thread|context)\b/.test(q),
+  },
+  {
+    id: "make-video",
+    message: "ToolDrawer can't turn scripts into videos or assemble slideshows.",
+    instead: [],
+    test: (q) =>
+      /\b(?:generate|create|make|produce|render) (?:\w+ ){0,3}(?:slideshows?|videos? (?:from|using|based on) (?:\w+ ){0,3}(?:script|text|prompt))\b/.test(q) ||
+      /\b(?:turn|convert) (?:\w+ ){0,5}(?:script|text|prompt|slides?) (?:in)?to (?:\w+ ){0,3}(?:videos?|slideshows?)\b/.test(q),
+  },
+  // An input noun alone can look like a perfect match. Check the requested
+  // action first, without treating a later destination as the job itself.
+  {
+    id: "external-action",
+    message: "ToolDrawer can't send, schedule, publish or manage files in other services.",
+    instead: [],
+    test: (q) =>
+      /^ (?:(?:please|can you|could you|would you|help me) ){0,2}(?:(?:schedule|reschedule|cancel|pay|subscribe|notify|remind|invite|sync|crawl)\b|back up (?:\w+ ){1,6}(?:to|onto|on|in) (?:\w+ ){0,3}(?:cloud|drive|folder|server|storage|disk)\b|scrape (?!.*\b(?:cc|captions?|subtitles?|transcript)\b)|(?:send|email|upload|publish|post) (?:\w+ ){1,5}(?:to|on|into) )/.test(q) &&
+      !/\b(?:but|before|first|so i can|so we can)\b/.test(q),
+  },
+  {
+    id: "file-management",
+    message: "ToolDrawer can't rename, move, archive or delete files on your device.",
+    instead: [],
+    test: (q) =>
+      /\b(?:rename|move|delete|zip|unzip|archive|organize|organise|sort) (?:\w+ ){0,4}(?:files|folders|directories|into folders|by (?:date|size|extension))\b/.test(q),
+  },
+  {
+    id: "document-statistics",
+    message: "ToolDrawer can't count words or characters in a file.",
+    instead: [],
+    test: (q) => /\b(?:count (?:all |the )?(?:words|characters) in|(?:word|character) count (?:of|for)|how many (?:words|characters) are in)\b/.test(q),
+  },
+  {
+    id: "analysis",
+    message: "ToolDrawer can't predict outcomes, identify people or perform statistical analysis.",
+    instead: [],
+    test: (q) =>
+      /\b(?:forecast|predict|project|estimate) (?:\w+ ){0,3}(?:sales|revenue|prices?|demand|profits?|expenses|weather|traffic|attendance|growth|budget|costs?)\b/.test(q) ||
+      /\b(?:sentiment (?:analysis|scores?|of|for|in)|analy[sz]e (?:\w+ ){0,3}sentiment|classify (?:\w+ ){0,3}by sentiment|linear regression|correlation (?:between|matrix)|standard deviation|confidence intervals?|facial recognition|face recognition|identify (?:\w+ ){0,2}(?:people|person|species|breed|plant|bird|landmark)|who is (?:this|in this) (?:photo|picture|image))\b/.test(q),
   },
 ];
