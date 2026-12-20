@@ -29,7 +29,7 @@
 <main id="main">
   <section class="intro" aria-labelledby="title">
     <h1 id="title">Run ToolDrawer from your terminal or agent</h1>
-    <p class="lede">Create voiceovers, transcribe recordings, remove backgrounds, clean up audio, enlarge photos or get YouTube captions. Your files stay on your computer.</p>
+    <p class="lede">Start with a voiceover. Pick your app below, run the command or copy the settings, then play <code>hello.wav</code>.</p>
     <ul class="facts" aria-label="Release facts">
       <li><strong>tooldrawer 0.6.0</strong></li>
       <li>Node.js 20.10 or newer</li>
@@ -42,7 +42,7 @@
   <section id="setup" class="step" aria-labelledby="step-1">
     <h2 id="step-1"><span class="num" aria-hidden="true">1</span>Add ToolDrawer to your agent</h2>
 
-    <p class="note">Run <code>npx -y tooldrawer --version</code> once to finish the first download before connecting your app.</p>
+    <p class="note">First, run <code>npx -y tooldrawer --version</code> in your terminal. When you see the version number, choose your app.</p>
     <div class="tabs" role="tablist" aria-label="Agent or editor" hidden>
       <button type="button" role="tab" id="tab-claude-code" aria-controls="claude-code">Claude Code</button>
       <button type="button" role="tab" id="tab-claude-desktop" aria-controls="claude-desktop">Claude Desktop</button>
@@ -65,7 +65,7 @@
 
     <section class="panel" id="claude-desktop" data-client="Claude Desktop" aria-labelledby="h-claude-desktop">
       <h3 id="h-claude-desktop">Claude Desktop</h3>
-      <p>In Claude Desktop, open Settings, then Developer, then Edit Config. Add this to <code>claude_desktop_config.json</code> and restart Claude. Merge it into <code>mcpServers</code> if the file already has servers.</p>
+      <p>In Claude Desktop, open Settings → Developer → Edit Config. Add this to <code>claude_desktop_config.json</code> and restart Claude. Merge it into <code>mcpServers</code> if the file already has servers.</p>
       <div class="code"><pre id="cmd-claude-desktop"><code>{
   "mcpServers": {
     "tooldrawer-local": {
@@ -150,10 +150,10 @@
 
     <section class="panel" id="cli" data-client="Terminal" aria-labelledby="h-cli">
       <h3 id="h-cli">Terminal, scripts and other agents</h3>
-      <p>Try YouTube Transcript with a pasted caption. This works offline after installation.</p>
+      <p>Try this caption in your terminal. After installation, this example works offline.</p>
       <div class="code"><pre id="cmd-cli"><code>npx -y tooldrawer youtube --paste "0:00 The train arrives at nine." --format text</code></pre></div>
       <p class="check">Look for <samp>[00:00] The train arrives at nine.</samp></p>
-      <p>For any other MCP client, register this stdio command:</p>
+      <p>If your app asks for a local MCP server command, use this for stdio.</p>
       <div class="code"><pre id="cmd-stdio"><code>npx -y tooldrawer mcp</code></pre></div>
       <p class="tested">Image Upscaler requires tooldrawer 0.6.0 or later.</p>
     </section>
@@ -161,9 +161,9 @@
 
   <section class="step" aria-labelledby="step-2">
     <h2 id="step-2"><span class="num" aria-hidden="true">2</span>Get your first result</h2>
-    <p>Restart your agent if it was open. Then ask it:</p>
+    <p>Restart your agent if it was open. Ask it to make a test recording.</p>
     <div class="code"><pre id="ask-speak"><code>Use ToolDrawer to say "Hello from ToolDrawer." and save it as hello.wav.</code></pre></div>
-    <p class="check">The first run downloads the 35 MB voice model once and checks its SHA-256. Play <code>hello.wav</code> to hear it.</p>
+    <p class="check">The first run downloads the 35 MB voice model and checks its SHA-256. Play <code>hello.wav</code>. You should hear “Hello from ToolDrawer.”</p>
   </section>
 
   <section class="step" aria-labelledby="step-3">
@@ -188,7 +188,7 @@
 
   <section class="step" id="chat-apps" aria-labelledby="chat-title">
     <h2 id="chat-title">Using Claude or ChatGPT instead</h2>
-    <p>Add ToolDrawer as a connector. There is nothing to install and no account or API key. Paste this URL when the app asks for one:</p>
+    <p>Skip the terminal. Copy this URL and follow the steps for your chat app. You won’t need a ToolDrawer account or API key.</p>
     <div class="code"><pre id="mcp-url"><code>https://tooldrawer.app/mcp</code></pre></div>
     <div class="hosts">
       <div class="host">
@@ -198,16 +198,16 @@
           <li>Choose Continue. Keep No sign-in, then choose Add.</li>
           <li>In a chat, select + → Connectors and turn on ToolDrawer.</li>
         </ol>
-        <p>On a phone, add it once on claude.ai or in the desktop app. It then appears in the Claude app for iPhone and Android under + → Connectors.</p>
+        <p>On a phone, add ToolDrawer on claude.ai first. Then open + → Connectors in the Claude app for iPhone and Android.</p>
       </div>
       <div class="host">
         <h3 id="h-chatgpt-app">ChatGPT on the web and iPhone</h3>
         <ol>
           <li>In <a href="https://chatgpt.com/plugins" rel="noopener">Plugins</a> on chatgpt.com, choose + → Add custom MCP server.</li>
-          <li>Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install.</li>
+          <li>Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install.</li>
           <li>In a new chat, type @ and select ToolDrawer.</li>
         </ol>
-        <p>On a phone, the ChatGPT app can’t add custom servers. Add it on chatgpt.com in a browser.</p>
+        <p>On a phone, use chatgpt.com in your browser. The ChatGPT app can’t add custom servers.</p>
       </div>
     </div>
     <p class="check"><strong>Keep files private.</strong> Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.</p>

@@ -713,14 +713,14 @@ export const renderDocsPage = makeOriginPageRenderer({
     `
     <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
-    <p class="lead">Open a tool in your browser, ask Claude or ChatGPT to open it in chat, or give a coding agent tools that work on files on your computer. No ToolDrawer account or API key.</p>
+    <p class="lead">Try <a href="/voice">Text to Speech</a>. Press Play to hear the sample, then paste your own words. Save the take you like as a WAV. No ToolDrawer account or API key.</p>
     <div class="cta-row">
       <a class="btn" href="/#add-claude">Add to Claude</a>
       <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
     </div>
 
     <h2 id="connect">Connect Claude or ChatGPT</h2>
-    <p>Chat apps use ToolDrawer’s hosted MCP server. Paste this URL when the app asks for one. Choose no authentication.</p>
+    <p>Choose your chat app above. If it asks for a server URL, copy this one. Choose no authentication.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
     ${setupSteps("claude")}
@@ -732,7 +732,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
 
     <div class="callout">
-      <p><strong>Working with private files?</strong> Ask to open the tool first. Your chat provider receives anything you put in chat. ToolDrawer’s remote server receives tool arguments, including any text your assistant sends. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
+      <p><strong>Working with private files?</strong> Ask to open the tool first. Choose the file inside the tool. Your chat provider sees what you put in chat. ToolDrawer’s server gets the details your assistant sends to the tool, including any text. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
     </div>
 
     <h2 id="tools">MCP tools and example prompts</h2>
@@ -752,8 +752,8 @@ export const renderDocsPage = makeOriginPageRenderer({
       ${DOCS_CARDS_HTML}
     </div>
 
-    <h2>How local model caching works</h2>
-    <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
+    <h2>Why the first run takes longer</h2>
+    <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
     <h2 id="coding-agents">Coding agents: files on your computer</h2>
     <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
@@ -795,43 +795,27 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "Free local AI on your device, always. ToolDrawer Pro adds hosted GPUs for AI models too large to run on your device, until they shrink into the free tier.",
+  description: "ToolDrawer runs free on your device. Pro is a planned paid option for models that need a larger GPU.",
   pathname: "/pro",
   activeNav: "pro",
   bodyParts: [
     `<p class="eyebrow">ToolDrawer Pro</p>
     <h1>ToolDrawer Pro is coming soon.</h1>
-    <p class="lead">ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device, giving you tomorrow's quality today on the exact same phone or laptop screen.</p>
+    <p class="lead">I’m working on a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
 
-    <div class="callout">
-      <strong>Our promise:</strong> Today's Pro models will shrink into tomorrow's free local tier. As open-weight models get smaller and faster, we graduate them down to run free on your device automatically.
-    </div>
+    <h2 id="free-commitment">What stays free?</h2>
+    <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
 
-    <div class="grid">
-      <div class="card">
-        <span class="tag">Always free · On your device</span>
-        <h3>Free Local</h3>
-        <p>100% free, no account, and your files never leave your device. Every free tool ships today's best open-weight model that fits inside your phone or laptop's memory, and upgrades automatically whenever a smaller, better model drops.</p>
-      </div>
-      <div class="card">
-        <span class="tag">Coming soon · Hosted GPUs</span>
-        <h3>ToolDrawer Pro</h3>
-        <p>For open-weight models that are still too big for a browser or phone. Run studio-grade audio, image, 3D and video models on our GPUs from the exact same tools, with zero file retention after your job finishes.</p>
-      </div>
-    </div>
+    <h2 id="how-pro-works">Where would my file go?</h2>
+    <p>With Pro, you’d pay to run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends.</p>
 
-    <h2 id="free-commitment">The free commitment</h2>
-    <p>Every local tool in ToolDrawer is free forever, with no account and no paywall. We do not artificially cripple free tools to push an upgrade. The only boundary between Free and Pro is physics: what fits in your device's RAM today versus what still needs a dedicated GPU.</p>
-
-    <h2 id="how-pro-works">What Pro changes (and what it does not)</h2>
-    <p>Pro keeps the exact same clean tools, web panels, chat connectors and CLI commands. Only the runner changes when you choose a larger model. Before you send anything to a Pro model, the tool clearly tells you it runs on ToolDrawer's server, and we never log or keep your inputs or results once the job completes.</p>
-
-    <h2 id="why-open">Why we are building this way</h2>
-    <p>Open-weight AI moves fast. Models that needed a server room a year ago already run in a browser tab today. By building the tools now and upgrading the weights underneath as they shrink, you get useful, private tools right away and a front-row seat as local AI catches up to the cloud.</p>
+    <h2 id="why-open">Why open weights?</h2>
+    <p>When someone publishes a model’s weights, I can try running it on a phone. I can make the download smaller and check what that costs in quality. For a speech model, that means listening to the same lines before and after.</p>
+    <p>If I can get the same job done well on your device, I’ll move it to the free tools.</p>
 
     <div class="cta-row">
       <a class="btn" href="/#drawer">Explore the free tools</a>
-      <a class="btn secondary" href="/privacy">Read our privacy promise</a>
+      <a class="btn secondary" href="/privacy">How ToolDrawer handles files</a>
     </div>`,
   ],
 });
@@ -846,7 +830,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device, browser or chat app and the step that failed. Keep recordings, private documents and account details out of your message.</p>
     <h2 id="start">Get started in chat</h2>
     <p><a href="/docs#connect">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
-    <h2 id="connector">The chat connector does not respond</h2>
+    <h2 id="connector">ToolDrawer won’t open in chat</h2>
     <ol>
       <li>Check the URL is exactly <code>${escapeHtml(HOSTED_MCP_URL)}</code> with no authentication.</li>
       <li>Turn ToolDrawer on for the chat. In Claude, select + → Connectors. In ChatGPT, type @ and select ToolDrawer.</li>
@@ -855,7 +839,7 @@ export const renderSupportPage = makeOriginPageRenderer({
       <li>If the chat can’t show the panel, open the link it returns in your browser.</li>
     </ol>
     <h2 id="downloads">A model download stalls or fails</h2>
-    <p>First use downloads a model, so keep the panel open until it finishes. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
+    <p>Keep the tool open while it downloads the model. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
     <p>If it fails again, check free storage. On a work or school network, ask for the <a href="/privacy#downloads">model and library hosts</a> to be allowed. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
     <h2 id="iphone">On iPhone or iPad</h2>
     <p>Claude: add the connector once on claude.ai or in the desktop app. It then appears in the Claude app under + → Connectors. ChatGPT: the app can’t add custom servers, so add it on chatgpt.com in a browser first.</p>
@@ -863,7 +847,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <h2 id="coding-agents">Coding agents and the terminal</h2>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.10 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
     <h2 id="save">I cannot save or share a result</h2>
-    <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
+    <p>If your chat app blocks a download, try Copy. If you see Send to chat, check the result first. Your assistant can read what you send even if no new message appears.</p>
     <h2 id="device">Check your device</h2>
     <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
   ],
@@ -879,7 +863,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     `
     <p class="eyebrow">Privacy Policy</p>
     <h1>What stays on your device?</h1>
-    <p class="lead">Effective December 18, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
+    <p class="lead">Effective December 18, 2026. Files you choose inside a tool stay on your device. Your chat provider receives what you put in chat. ToolDrawer’s server receives what your assistant sends in a tool call.</p>
 
     <div class="callout">
       <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>

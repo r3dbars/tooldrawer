@@ -11,7 +11,10 @@ test("website install link, client instructions and copy on small screens", asyn
   await page.goto("/install#codex");
   await expect(page.locator("#codex")).toBeVisible();
   const tabs = page.getByRole("tab");
-  await expect(tabs).toHaveCount(8);
+  await expect(tabs).toHaveText([
+    "Claude Code", "Claude Desktop", "Codex", "Gemini CLI", "VS Code",
+    "Cursor", "Windsurf", "OpenClaw", "Terminal",
+  ]);
   for (const width of [360, 1440]) {
     await page.setViewportSize({width, height:840});
     for (const tab of await tabs.all()) {

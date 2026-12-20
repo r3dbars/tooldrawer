@@ -32,11 +32,11 @@ export const SETUP = {
     href: CLAUDE_CONNECTORS_URL,
     action: "Connect Claude",
     steps: [
-      "Sign in to Claude. The Add custom connector form opens with ToolDrawer’s name and URL filled in. If it doesn’t, open Customize → Connectors, choose Add → Add custom connector and paste the URL.",
+      "Sign in to Claude. Check that the form says ToolDrawer. If it doesn’t open, go to Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste the URL above.",
       "Choose Continue. Keep No sign-in, then choose Add.",
       "In a chat, select + → Connectors and turn on ToolDrawer.",
     ],
-    phone: "On a phone, add it once on claude.ai or in the desktop app. It then appears in the Claude app for iPhone and Android under + → Connectors.",
+    phone: "On a phone, add ToolDrawer on claude.ai first. Then open + → Connectors in the Claude app for iPhone and Android.",
     limits: "Claude Free allows one custom connector. On Team and Enterprise plans, an Owner adds it under Organization settings → Connectors.",
   },
   chatgpt: listed("chatgpt") ? {
@@ -53,10 +53,10 @@ export const SETUP = {
     action: "Open ChatGPT",
     steps: [
       "In Plugins on chatgpt.com, choose + → Add custom MCP server.",
-      "Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install.",
+      "Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install.",
       "In a new chat, type @ and select ToolDrawer.",
     ],
-    phone: "On a phone, the ChatGPT app can’t add custom servers. Add it on chatgpt.com in a browser.",
+    phone: "On a phone, use chatgpt.com in your browser. The ChatGPT app can’t add custom servers.",
     limits: "Custom servers depend on your plan. In a work or school workspace, an admin may need to allow them.",
   },
 };

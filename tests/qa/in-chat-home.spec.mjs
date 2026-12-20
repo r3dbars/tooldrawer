@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 const TITLE = "Free AI tools for audio and images.";
-const LEDE = "Open a tool here or in chat. Your files stay on your device. No account needed.";
+const LEDE = "Your files stay on your device. No account needed.";
 // The story's own record of what happened when (public/in-chat/page.js, window.tdStory).
 const story = page => page.evaluate(() => window.tdStory.state());
 const events = page => page.evaluate(() => window.tdStory.log.events);
@@ -107,7 +107,7 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
   await expect(page.locator(".lede")).not.toContainText("No ToolDrawer account needed");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", TITLE + " " + LEDE);
   await expect(page.locator(".lede a[href='/tools']")).toHaveCount(0);
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to ChatGPT or Claude" })).toHaveAttribute("href", "#add");
+  await expect(page.locator('a[href="#add"]')).toHaveCount(1);
   // A tool to start right away, on the first screen.
   const start = page.getByRole("navigation", { name: "Start with one" });
   await expect(start.getByRole("link")).toHaveCount(6);
@@ -861,10 +861,8 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
-  // The shortcuts precede the two actions, then the rail.
+  // The shortcuts precede search, then the rail.
   await page.locator(".lede .tool-shortcuts a").last().focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator(".lede .cta a")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator(".lede .search-btn")).toBeFocused();
   await page.keyboard.press("Tab");
@@ -1158,7 +1156,9 @@ for (const width of [390, 1440]) {
     await faq.locator("summary").last().click();
     await expect(faq.locator("details").last().locator("p")).toBeVisible();
     await page.locator("footer.foot").scrollIntoViewIfNeeded();
-    await expect(page.locator("main blockquote, .founder")).toHaveCount(0);
+    await expect(faq.getByRole("heading", { name: "Why I built ToolDrawer" })).toBeVisible();
+    await expect(faq.locator(".founder").first()).toContainText("speech model");
+    await expect(page.locator("main blockquote, .founder:not(#faq .founder)")).toHaveCount(0);
     const gap = await page.evaluate(() => document.querySelector("footer.foot").getBoundingClientRect().top -
       document.querySelector("#faq .qa").getBoundingClientRect().bottom);
     expect(gap).toBeGreaterThanOrEqual(0);
@@ -1242,10 +1242,23 @@ test("@site @connect the last panel leads directly into setup and denied clipboa
   expect(gap).toBeLessThan(230);
 });
 
+test("@site @mobile a first visit opens straight to all six tools", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
+  await expect(page.locator("svg.td-opening")).toHaveCount(0);
+  const tools = page.locator(".tool-shortcuts a");
+  await expect(tools).toHaveCount(6);
+  for (const tool of await tools.all()) await expect(tool).toBeInViewport({ ratio: 1 });
+  await tools.first().click();
+  await expect(page).toHaveURL(/\/voice$/);
+});
+
 for (const variant of ["default", "drift", "cascade"]) {
   test(`@site @motion Tumble ${variant} lands on the header and supports replay and skip`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.goto(variant === "default" ? "/" : "/?opening=" + variant, { waitUntil: "domcontentloaded" });
+    await page.goto("/?opening=" + variant, { waitUntil: "domcontentloaded" });
     const opening = page.locator("body > svg.td-opening");
     const brand = page.locator("button.brand");
     await expect(opening).toBeVisible();

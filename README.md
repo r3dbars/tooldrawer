@@ -1,18 +1,16 @@
 # ToolDrawer
 
-**Make a voiceover and remove a photo background with one free MCP server.**
+[Make a voiceover](https://tooldrawer.app/voice), [transcribe a recording](https://tooldrawer.app/transcribe) or [remove a photo background](https://tooldrawer.app/cutout). Open a sample or use your own file. The tools run on your device for free, with no account.
 
-ToolDrawer runs speech and image models on your device. Use the same tools in a [browser](https://tooldrawer.app), in a [compatible chat](https://tooldrawer.app/install) or from the terminal. No ToolDrawer account or API key is required.
+[All six browser tools](https://tooldrawer.app/tools) · [Connect a chat app](#connect-tooldrawer) · [Use the CLI](docs/agent-cli.md)
 
 [![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
 
+I built ToolDrawer because downloading a model and getting it to do something useful are two different jobs. If you want to hear your draft, you should be able to paste it on your phone and press Play. I’ll take care of getting the model to run.
+
 Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
-## Try a complete job
-
-**Prepare a product photo and voiceover.** [Remove the photo background](https://tooldrawer.app/remove-background), check the edges against **Dark**, then switch back to **Transparent** and choose **Save transparent PNG**. For a small cutout, choose **Upscale transparent PNG** and check the enlarged image at 100% before saving. [Make a voiceover](https://tooldrawer.app/ai-voiceover) from your script, listen to the take and save the WAV. Bring the PNG and WAV into your video editor.
-
-**Turn a noisy interview into notes.** [Clean up the recording](https://tooldrawer.app/remove-background-noise) even if speech starts right away. Switch between **Original** and **Cleaned** to check the quiet words. Choose **Save clean WAV** to keep the audio. Under **More options**, select **Transcribe** to get the English transcript. Replay names and numbers before you save the text.
+## Choose a tool
 
 | Open in a browser | Full hosted MCP call | What you can keep |
 | --- | --- | --- |
@@ -21,8 +19,18 @@ Choose private files inside the panel. Chat text and tool arguments can reach th
 | [Image upscaler](https://tooldrawer.app/upscale) | `upscale` | [PNG up to 3× the original dimensions](https://tooldrawer.app/upscale-small-image) |
 | [Audio enhancer](https://tooldrawer.app/clean-audio) | `clean_audio` | 48 kHz mono WAV |
 | [Speech to text](https://tooldrawer.app/transcribe) | `transcribe_audio` | [English transcript as TXT](https://tooldrawer.app/free-transcription) |
+| [YouTube Transcript](https://tooldrawer.app/youtube) | Browser, CLI and local MCP only | Transcript with timestamps |
 
-Connect to `https://tooldrawer.app/mcp` for all five. The focused Claude directory connector has a smaller selection. A hosted call opens a panel or gives you a link. Choose your file in the panel and save the result there. For a script that needs to read and write files unattended, use the [local CLI](docs/agent-cli.md).
+Connect to `https://tooldrawer.app/mcp` for the five hosted tools. The focused Claude directory connector has a smaller selection. A hosted call opens a panel or gives you a link. Choose your file in the panel and save the result there. For a script that needs to read and write files unattended, use the [local CLI](docs/agent-cli.md).
+
+<details>
+<summary>Two walkthroughs for product videos and interview notes</summary>
+
+**Prepare a product photo and voiceover.** [Remove the photo background](https://tooldrawer.app/remove-background), check the edges against **Dark**, then switch back to **Transparent** and choose **Save transparent PNG**. For a small cutout, choose **Upscale transparent PNG** and check the enlarged image at 100% before saving. [Make a voiceover](https://tooldrawer.app/ai-voiceover) from your script, listen to the take and save the WAV. Bring the PNG and WAV into your video editor.
+
+**Turn a noisy interview into notes.** [Clean up the recording](https://tooldrawer.app/remove-background-noise) even if speech starts right away. Switch between **Original** and **Cleaned** to check the quiet words. Choose **Save clean WAV** to keep the audio. Under **More options**, select **Transcribe** to get the English transcript. Replay names and numbers before you save the text.
+
+</details>
 
 ## Quick start
 
@@ -32,24 +40,19 @@ Connect to `https://tooldrawer.app/mcp` for all five. The focused Claude directo
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 
-**Or add the hosted MCP server anywhere else.** No sign-in or API key:
-
-```
-https://tooldrawer.app/mcp
-```
-
-**Or run ten tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
+**Run ten tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
 
 ```sh
 npx -y tooldrawer speak "Deployment finished." -o done.wav   # one command
 npx -y tooldrawer mcp                                          # local stdio MCP server
 ```
 
-**Or skip setup** and open [tooldrawer.app](https://tooldrawer.app) in a browser. Commands for Claude, ChatGPT and other clients are under [Connect ToolDrawer](#connect-tooldrawer) and on the [install page](https://tooldrawer.app/install).
-
 ## Supported Tools
 
-Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
+The [website](https://tooldrawer.app/tools) has six tools for speech, images and YouTube captions. Search there for a task like “remove background noise.” For document and spreadsheet tasks, use the full MCP connector.
+
+<details>
+<summary>Hosted tools, file formats and limits</summary>
 
 The full hosted connector has 45 panels available through 38 tool calls and two more calls for discovery and routing, `find_tool` and `open_tool`.
 
@@ -110,6 +113,8 @@ For these file tools, replace hyphens in the ID with underscores to get the dire
 Printed-text recognition uses English Tesseract. PDF text is extracted directly when available. Redact renders each PDF page before OCR to avoid retaining the original text layer. The tools run in browser memory. Large media, long recordings and complex scans can exceed phone memory. The sample audio and video use locally synthesized Kokoro narration. The noise sample adds synthetic pink noise.
 
 Run `npm run qa` for real browser and simulated MCP host tests. See [browser QA](docs/browser-qa.md) for individual reproduction commands, downloadable output verification, screenshots and traces.
+
+</details>
 
 ## Connect ToolDrawer
 

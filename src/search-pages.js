@@ -14,7 +14,7 @@ export const SEARCH_PAGES = [
     description:
       "Paste text, pick one of 12 natural English voices and download the speech as a WAV file. Free, no account, and your text stays in your browser.",
     h1: "Free text to speech with WAV download",
-    lede: "Paste any text, choose a voice and press Play. Save it as a WAV file. No sign-up, and your text stays on this device.",
+    lede: "Paste your text, pick a voice and press Play. Save the audio as a WAV. Your text stays on this device.",
     sections: [
       {
         h: "Check a one-word change in a voiceover",
@@ -72,7 +72,7 @@ export const SEARCH_PAGES = [
     description:
       "Turn a video script into a natural AI voiceover and download a WAV for your editor. 12 English voices, no sign-up, and the script stays in your browser.",
     h1: "Free AI voiceover for your videos",
-    lede: "Paste your script, listen to the voices and save the narration as a WAV you can drop into any video editor.",
+    lede: "Paste your script and try a few voices. Save the take you like as a WAV for your video editor.",
     sections: [
       {
         h: "From script to voiceover",
@@ -123,7 +123,7 @@ export const SEARCH_PAGES = [
     description:
       "Transcribe English speech from MP3, M4A, WAV or video for free in your browser. Replay the original to check a quote, then copy the words or save a TXT file.",
     h1: "Free transcription that never uploads your file",
-    lede: "Choose an English voice memo, interview or video. Check the words against the recording and save a TXT file. No account or upload needed.",
+    lede: "Choose a recording in English. Replay names and numbers to check the transcript, then copy it or save a TXT file.",
     sections: [
       {
         h: "Check a quote from a podcast",
@@ -183,7 +183,7 @@ export const SEARCH_PAGES = [
     description:
       "Remove a photo background for free in your browser and save a transparent PNG. No sign-up, and the photo never leaves your device.",
     h1: "Remove a photo background for free",
-    lede: "Choose a photo and save a transparent PNG. The photo is processed in your browser and never uploaded.",
+    lede: "Choose a photo. Check the edges against a dark background, then switch back to Transparent and save the PNG. Your photo stays in your browser.",
     sections: [
       {
         h: "How to check a cutout before using it on a product page",
@@ -226,7 +226,7 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a voice memo, interview or video up to 10 minutes long. You can start even if someone speaks from the first second. No upload or account needed.",
+    lede: "Choose a recording up to 10 minutes long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
     sections: [
       {
         h: "How to check a voice recording for fan noise",
@@ -270,7 +270,7 @@ export const SEARCH_PAGES = [
     description:
       "Enlarge a small logo, icon or thumbnail up to 3× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
     h1: "Enlarge a small image up to 3×",
-    lede: "Turn a 128 × 128 icon into a 384 × 384 PNG. Start with a JPG, PNG or WebP up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
+    lede: "Try a small JPG, PNG or WebP. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
         h: "Enlarge a 240 × 160 photo for a slide",
@@ -316,7 +316,7 @@ export const SEARCH_PAGES = [
     description:
       "Paste a YouTube link to read the video’s transcript with timestamps. Search it, jump to any moment and save a TXT file. Free, no account and no extension.",
     h1: "Get a YouTube transcript for free",
-    lede: "Paste a video link to read its captions with timestamps. Search for a phrase, jump to that moment, then copy the text or save a TXT file.",
+    lede: "Paste a YouTube link. Search the captions and click a timestamp to hear the words in context. Copy the text or save a TXT file.",
     sections: [
       {
         h: "How it works",

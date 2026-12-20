@@ -548,13 +548,19 @@
     slow.onclick = () => { speed = .25; play(); };
     document.body.append(dock);
   }
-  let seen = false;
-  try {
-    seen = sessionStorage.getItem("td:opening") === "1";
-    sessionStorage.setItem("td:opening", "1");
-  } catch {}
-  const fresh = !seen && !location.hash && scrollY === 0 &&
-    performance.getEntriesByType("navigation")[0]?.type !== "back_forward";
-  if ((fresh || review) && !reduce.matches && !document.hidden) play();
-  else finish();
+  // Ordinary visits go straight to the tools. Keep the animation on the logo
+  // and on explicit motion previews without marking a normal visit as seen.
+  if (!params.has("opening") && !review) {
+    finish();
+  } else {
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem("td:opening") === "1";
+      sessionStorage.setItem("td:opening", "1");
+    } catch {}
+    const fresh = !seen && !location.hash && scrollY === 0 &&
+      performance.getEntriesByType("navigation")[0]?.type !== "back_forward";
+    if ((fresh || review) && !reduce.matches && !document.hidden) play();
+    else finish();
+  }
 }

@@ -14,15 +14,14 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
   assert.equal(h1, "Free AI tools for audio and images.");
   assert.equal(HOME_DESCRIPTION, h1 + " " + lede);
-  assert.equal(HOME_DESCRIPTION, "Free AI tools for audio and images. Open a tool here or in chat. Your files stay on your device. No account needed.");
+  assert.equal(HOME_DESCRIPTION, "Free AI tools for audio and images. Your files stay on your device. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
   assert.equal(html.includes(DESCRIPTION), false, "the tour's description is not on the homepage");
   const hero = html.slice(html.indexOf('<div class="lede">'), html.indexOf('<nav class="rail"'));
-  assert.ok(hero.indexOf("data-tool-card") < hero.indexOf('href="#add"'));
-  assert.ok(!hero.includes('href="/tools"'));
-  assert.ok(hero.includes('href="#add"') && hero.includes("Add to ChatGPT or Claude"));
+  assert.ok(!hero.includes('href="#add"'));
+  assert.equal(html.match(/href="#add"/g)?.length, 1);
   assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
     ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);

@@ -369,7 +369,7 @@ args = ["-y", "tooldrawer", "mcp"]
 
 **Remote** · checked against docs
 
-In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install. In a new chat, type @ and select ToolDrawer.
+In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install. In a new chat, type @ and select ToolDrawer.
 
 Open: https://chatgpt.com/plugins
 

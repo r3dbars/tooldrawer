@@ -13,7 +13,7 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 ).join("");
 
 // The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
-export const HOME_DESCRIPTION = "Free AI tools for audio and images. Open a tool here or in chat. Your files stay on your device. No account needed.";
+export const HOME_DESCRIPTION = "Free AI tools for audio and images. Your files stay on your device. No account needed.";
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 
@@ -29,7 +29,7 @@ export function homepage(site, year, atelier = false) {
     const page = chat.replace("<!--cards-->", () => links)
       .replace("<!--setup-->", () => setupNoScript)
       .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-    return homeHead(site) + `</script><script>${OPENING_FLAG}</script>` + page;
+    return homeHead(site) + "</script>" + page;
   }
   const { home, body, client } = build.DESIGN;
   const content = body.replace("<!--cards-->", () => cards)
