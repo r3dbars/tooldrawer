@@ -28,10 +28,6 @@ export const keyOf = r => `${r.check}|${r.tool ?? "-"}|${r.metric}`;
 export const NO_RUNS = {
   fleet: { why: "Runs suites on the tailnet test machines, which this Mac cannot reach today; its records are the same qa.<flow> results under fleet.<host>.",
     measure: "npm run score:repeat -- 5 -- npm run qa:fleet -- <suite> <host>" },
-  "voice-qa": { why: "Written by the voice sweeps inside qa:voice:loop; no stored run on this machine yet.",
-    measure: "npm run score:repeat -- 5 voice-loop" },
-  "voice-gate": { why: "Written by the voice gate inside qa:voice:loop; no stored run on this machine yet.",
-    measure: "npm run score:repeat -- 5 voice-loop" },
 };
 
 // Keys a gate writes that are not measured from repeats, each with the kind and the reason.
@@ -43,14 +39,6 @@ export const EXEMPT = [
   { gate: "release", check: "release", kind: "derived",
     why: "Counts from score compare over stored records (compared, missing, regressed, required_missing, score_gate). The same records give the same counts, and a repeat is a production release.",
     measure: "Re-run the score gate on stored records: npm run score -- compare <base> <head> --json" },
-  // Its step records are the other gates' runs (check, three qa:voice passes, the voice gate). Those
-  // qa:voice passes write qa.<flow> records for every spec with a voice test, filtered by --grep, at
-  // the loop's commit; noise build pools every record of a key at one commit, so five loops at the
-  // commit of the full-spec QA repeats would mix two populations. Measure it at a commit of its own,
-  // before the next full QA repeats (so theirs stay the newest), in one slot of about 1.5 hours.
-  { gate: "voice-loop", check: "voice-loop", kind: "blocked",
-    why: "Each repeat runs npm run check and three qa:voice passes, whose grep-filtered qa.<flow> records would pool with the full-spec QA repeats at one commit. Needs a commit of its own, ahead of the next QA repeats.",
-    measure: "QA_PORT=<port> npm run score:repeat -- 5 voice-loop (at its own commit, then repeat the QA specs at a later one)" },
 ];
 const KINDS = ["derived", "blocked", "paid"];
 
@@ -160,7 +148,7 @@ export function fillFor(gate, check) {
     const name = check.slice(6), task = Object.keys(SHIPPED).filter(t => name === t || name.startsWith(t + ".")).sort((a, b) => b.length - a.length)[0] ?? name;
     return `QA_PORT=<port> npm run bench:models -- --run ${task} --repeat ${MIN_REPEATS}${name === task ? " --shipped" : " --candidates"}`;
   }
-  if (gate === "voice-qa" || gate === "voice-gate") return NO_RUNS[gate].measure;
+  if (gate === "voice-qa" || gate === "voice-gate") return `QA_PORT=<port> npm run score:repeat -- ${MIN_REPEATS} voice-loop`;
   if (gate === "fleet") return NO_RUNS.fleet.measure;
   if (gate === "qa") {
     const flow = check.slice(3), file = [...specFiles()].find(f => flowLabel(f) === flow) ?? flow.replace(/:/g, "/") + ".spec.mjs";
