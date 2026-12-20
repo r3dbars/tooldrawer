@@ -220,6 +220,7 @@ async function cardDetailed(frame, toolName) {
   await box.check();
   await expect(box).toBeChecked();
   await frame.locator("#toolSwitch").click();
+  await frame.locator("#drawerSearch").fill(toolName);
   await frame.locator('.dr-item[data-tool="' + toolName + '"]').click();
 }
 
@@ -628,14 +629,26 @@ function playbackBasics(events, tool, actions) {
 // Caption's native player: tap a time to listen, pause, seek and play to the end.
 async function captionPlayback(s) {
   const video = s.panel.locator("video").first();
-  await s.panel.locator(".quotes button").nth(1).click();
-  await expect.poll(() => video.evaluate(v => !v.paused && v.currentTime > 0)).toBe(true);
+  // Wait for `playing` so watchPlayback marks playback live before we pause;
+  // seeking to a cue sets currentTime > 0 before playback actually starts.
+  const arm = () => video.evaluate(v => {
+    v.__tdPlaying = new Promise(resolve => {
+      const done = () => resolve(!v.paused && !v.ended);
+      v.addEventListener("playing", done, { once: true });
+      v.addEventListener("ended", done, { once: true });
+    });
+  });
+  await arm();
+  await s.panel.locator(".quotes button").nth(0).click();
+  expect(await video.evaluate(v => v.__tdPlaying)).toBe(true);
   await video.evaluate(v => v.pause());
+  await expect.poll(() => video.evaluate(v => v.paused && !v.ended)).toBe(true);
   await video.evaluate(v => { v.currentTime = Math.max(0, v.currentTime - 0.8); });
+  await arm();
   await s.panel.locator(".quotes button").nth(1).click();
-  await expect.poll(() => video.evaluate(v => !v.paused)).toBe(true);
+  await video.evaluate(v => v.__tdPlaying);
   // A recorded WebM can report no duration until it has played through. Then it plays to the end.
-  await video.evaluate(v => { if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.4); });
+  await video.evaluate(v => { if (!v.ended && Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.4); });
   await expect.poll(() => video.evaluate(v => v.ended), { timeout: 20_000 }).toBe(true);
 }
 

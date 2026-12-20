@@ -77,7 +77,7 @@ const unsupportedFindTool = {
   "speed up this lecture recording to 1.5x": ["media-edit", []],
   "turn this clip into an animated gif": ["media-edit", []],
   "clone my voice from a sample": ["make-audio", []],
-  "remove vocals from a song for karaoke": ["make-audio", []],
+  "make my voice sound deeper by three semitones": ["make-audio", []],
   "generate an image of a lighthouse at night": ["make-image", []],
   "design a logo for a bakery": ["make-image", []],
   "summarize this pdf into bullet points": ["writing", []],

@@ -2568,7 +2568,8 @@ export function createVoiceTool({
       } else if (e.key === "Escape") {
         e.preventDefault();
         exitEdit();
-        if (chat) reader.focus({preventScroll:true});
+        // Keep keyboard focus in the panel: the hidden editor would drop it to the page top.
+        (chat ? reader : editBtn).focus({preventScroll:true});
       }
       return;
     }

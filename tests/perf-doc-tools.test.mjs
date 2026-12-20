@@ -6,10 +6,14 @@ import assert from "node:assert/strict";
 import { groupNotes } from "../src/tools/notes.js";
 import { compareRows, passages, rankedLines } from "../src/tools/review.js";
 import { documentTool } from "../src/tools/documents.js";
-import { mask, maskPattern, maskedLines } from "../src/tools/formats.js";
+import { addressStart, mask, maskPattern, maskedLines } from "../src/tools/formats.js";
 
-// Previous formats.js behavior.
-const refMask = (text) => text.replace(maskPattern(text), "[redacted]");
+// Previous formats.js behavior: the patterns, with each address trimmed after a
+// sentence break ("London. alex@") as the fast path does.
+const refMask = (text) => text.replace(maskPattern(text), (m, at) => {
+  const cut = addressStart(text, at, at + m.length) - at;
+  return m.slice(0, cut) + "[redacted]";
+});
 function refMaskedLines(lines) {
   let text = "";
   const spans = lines.map((line) => {
@@ -22,7 +26,8 @@ function refMaskedLines(lines) {
   const found = new Set();
   let offset = 0;
   for (const match of text.matchAll(maskPattern(text))) {
-    while (offset < spans.length && spans[offset].end <= match.index) offset++;
+    const start = addressStart(text, match.index, match.index + match[0].length);
+    while (offset < spans.length && spans[offset].end <= start) offset++;
     for (let i = offset; i < spans.length && spans[i].start < match.index + match[0].length; i++)
       found.add(spans[i].line);
   }
@@ -182,7 +187,9 @@ test("a long OCR token next to an email is masked in linear time", (t) => {
   // The previous pattern takes seconds here, so only the new path runs.
   const huge = "OCR_7X.-".repeat(65536) + " ana@example.org";
   const start = performance.now();
-  assert.equal(mask(huge), "OCR_7X.-".repeat(65536) + " [redacted]");
+  // The token ends in a hyphen, so it joins the address as an OCR split would.
+  assert.equal(mask(huge), "[redacted]");
+  assert.equal(mask(huge.replace(" ana", "Q ana")), "OCR_7X.-".repeat(65536) + "Q [redacted]");
   t.diagnostic(`mask, 512 KB token and an email: new ${(performance.now() - start).toFixed(1)} ms`);
 });
 

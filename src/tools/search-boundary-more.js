@@ -51,10 +51,10 @@ export const moreBoundaryRules = [
   },
   {
     id: "make-audio",
-    message: "ToolDrawer can't make music, clone or change voices, separate vocals or name a song.",
+    message: "ToolDrawer can't make music, clone or change voices or name a song.",
     instead: [],
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:remove|isolate|separate|extract) (?:the )?vocals|vocal remov\w*|karaoke (?:track|version)|instrumental|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song)\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song)\b/.test(q),
   },
   {
     id: "make-image",

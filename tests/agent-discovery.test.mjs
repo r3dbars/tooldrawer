@@ -25,7 +25,7 @@ const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 46, "/mcp/claude": 18, local: 10 };
+const COUNTS = { "/mcp": 48, "/mcp/claude": 18, local: 10 };
 
 const env = {
   ASSETS: {

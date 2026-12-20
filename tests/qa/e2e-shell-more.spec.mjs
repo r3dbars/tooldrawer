@@ -94,10 +94,10 @@ test("@e2e website: featured tools and rail follow the current chapter", async (
 test("@e2e website: composer routes a request and opens a text file in the reader", async ({ page }) => {
   const reported = await open(page, "/#drawer");
   await expect(page.locator("#composer")).toHaveClass(/\bopen\b/);
-  const ask = "bleep the swearing in my podcast";
+  const ask = "transcribe this YouTube video";
   await page.locator("#cIn").fill(ask);
   await page.locator("#cIn").press("Enter");
-  await expect(page.locator('.moment.opened[data-tool="bleep"] .bubble')).toHaveText(ask);
+  await expect(page.locator('.moment.opened[data-tool="youtube"] .bubble')).toHaveText(ask);
   const script = "The ferry horn sounded twice before noon.";
   await page.locator("#cFile").setInputFiles({ name: "harbor-notes.txt", mimeType: "text/plain", buffer: Buffer.from(script) });
   await expect(page.frameLocator('.moment.opened[data-tool="voice"] iframe').locator("#v-reader")).toHaveText(script);

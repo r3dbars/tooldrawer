@@ -56,6 +56,7 @@ Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. Th
 
 | Doc | Use it for |
 | --- | --- |
+| [Open-model strategy](open-model-strategy.md) | The Free Local vs. Pro thesis and how Pro models graduate to free on-device |
 | [Local outcomes](local-outcomes.md) | What people should be able to finish in chat |
 | [First ten experiences](first-ten.md) | Proposed review order for the first ten tools |
 | [Search measurement](search-measurement.md) | Measuring whether people find tools without knowing their names |

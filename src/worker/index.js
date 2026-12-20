@@ -259,6 +259,14 @@ const DRAWER_TOOLS = [
   drawerTool("client_check", "Check a draft for leftover names of the wrong client before sending it. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
   drawerTool("fit_thread", "Rank a long chat's messages by relevance to a question and keep those that fit a character budget, to give a new chat context. For documents use find_source. To group notes use cluster. " + textCall("Pass the conversation as text only if it is in chat.", "enters the question and budget") + " Budgets are 500, 1,500 or 4,000 characters.", "Optional conversation already in chat, one message per line with a speaker label, such as Sam: Can we move the call? Up to 300 lines and 60,000 characters. Omit for private work: the user pastes it or picks a file in the panel."),
   drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. Use it for a fun chat sticker, not for photo edits. For a coloring sheet use trace. To cut a subject out use cutout. " + panelCall("a photo or short video with one clear face") + " Poor light can hide expressions."),
+  drawerTool(
+    "depth_pop",
+    "Estimate depth in a photo for a tilting 3D view, tap-to-focus portrait blur or depth map, saved as a clip or PNG. For a transparent cutout use cutout. To blur faces for privacy use blur_faces. " + panelCall("a photo") + " Glass and reflections can warp when tilted far."
+  ),
+  drawerTool(
+    "split_song",
+    "Split a song into vocals, drums, bass and other tracks to make a karaoke mix or solo a stem, saved as WAV. To reduce speech noise use clean_audio. To cut spoken words use clip or edit_audio. " + panelCall("a song up to 4 minutes") + " Dense mixes can leave slight bleed."
+  ),
 ];
 
 const TOOLS = [

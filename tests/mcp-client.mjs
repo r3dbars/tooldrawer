@@ -43,9 +43,13 @@ const tabs = {
   handwriting: "handwriting",
   listening_queue: "listening-queue",
   find_sound: "find-sound",
+  depth_pop: "depth-pop",
+  split_song: "split-song",
 };
 // These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
 const prompts = {
+  "split-song": "Split a song into vocals, drums and bass",
+  "depth-pop": "Turn my photo into a 3D tilting view",
   "find-source": "Which of these PDFs says installation is included? Show me the page.",
   "private-copy": "Hide client names and contact details across these files but keep the same aliases throughout.",
   "clip-proof": "Find where we promised Friday in this call and give me the audio with a few seconds of context.",

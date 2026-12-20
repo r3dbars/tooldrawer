@@ -21,7 +21,7 @@ test("@youtube @transcribe search, jump, export full captions and return to loca
   await expect(page.locator("#yt-url")).toHaveValue("https://www.youtube.com/watch?v=" + id);
   expect(lookups).toBe(0);
   await page.locator("#yt-submit").click();
-  await expect(page.locator(".yt-heading")).toContainText("Auto captions");
+  await expect(page.locator(".yt-heading")).toContainText("English · Auto captions");
   expect(lookups).toBe(1);
   await expect(page.locator(".yt-list b")).toHaveCount(0);
   await page.getByPlaceholder("Search transcript").fill("LEMON");
@@ -56,9 +56,11 @@ test("@youtube invalid links, missing captions, cancelled lookup and file fallba
   await input.press("Enter");
   await expect(page.locator("#tx-err")).toContainText("HTTPS link");
   expect(hits).toBe(0);
-  await input.fill("https://youtu.be/" + id + "?si=private");
+  // A link typed without https:// still finds the video.
+  await input.fill("youtu.be/" + id + "?si=private");
   await input.press("Enter");
   await expect(page.locator("#yt-issue")).toContainText("No public captions");
+  await expect(input).toHaveValue("https://www.youtube.com/watch?v=" + id);
   await page.locator("#yt-submit").click();
   await expect.poll(() => hits).toBe(2);
   await page.locator("#tx-cancel").click();

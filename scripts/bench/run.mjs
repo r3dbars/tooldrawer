@@ -33,6 +33,8 @@ const groups = {
   "speaker-turns": ["pyannote"],
   "clean-contacts": ["rules"],
   "find-screenshot": ["bge-micro"],
+  "depth-pop": ["depth-anything-v2-small"],
+  "split-song": ["htdemucs-fp16"],
 };
 // Tasks with no model to download: zero cold bytes is a complete count, not a lost one.
 const OFFLINE = new Set(["clean-contacts"]);
