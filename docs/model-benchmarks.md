@@ -323,7 +323,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | client-check | client-check | client-check:easy, **client-check:hard** | 3 | ettin | review-rules.js | 5 | Meets the bar |
 | fit-thread | fit-thread | **fit-thread:long-reversals**, fit-thread:short | 3 | granite | review-rules.js | 5 | Meets the bar |
 | dumpling | dumpling | **dumpling:front**, **dumpling:held-out**, dumpling:small-dim-tilted | 5 | face-landmarker | sticker-face.js | 5 | Meets the bar |
-| upscale | upscale | upscale:shapes, **upscale:text** | 2 | espcn | photo-detail.js | 5 | Meets the bar |
+| upscale | upscale | upscale:shapes, **upscale:text** | 2 | realesrgan | photo-detail.js | 5 | Meets the bar |
 | cluster | cluster | **cluster:distinct**, cluster:overlapping | 4 | bge-micro | note-groups.js | 5 | Meets the bar |
 | depth-pop | depth-pop | depth-pop:foreground-card, **depth-pop:two-planes** | 2 | depth-anything-v2-small | depth-map.js | 5 | Meets the bar |
 | split-song | split-song | **split-song:crowded**, **split-song:synthetic-groove** | 12 | htdemucs-fp16 | split-song.js | 5 | Meets the bar |

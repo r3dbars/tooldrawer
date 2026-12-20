@@ -22,7 +22,7 @@ export const ARCHIVE_PATHS = Object.freeze([
   "src",
   "public",
   "plugin/plugin.json",
-  "packages/tooldrawer/src/catalog.mjs",
+  "packages/tooldrawer/src",
   "scripts/agent-report.mjs",
   "scripts/analytics",
   "scripts/bench",

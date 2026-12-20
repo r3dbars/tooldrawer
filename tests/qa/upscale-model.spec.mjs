@@ -10,15 +10,12 @@ import { test, expect, download } from "./fixture.mjs";
 // The compact model's files, on the mirror and at their source.
 const COMPACT = /realesr-general-x4v3|7b10e80021ec3e0ff35017ae5022791879d93a799b2e201e1010a37510202266|19e86172c2f4345a40ac5b3467bcaa6702623d24f3defdf9feceb7a070f28288/;
 
-// A small synthetic screenshot: lettering, a gradient, hard color edges and a
-// fully transparent corner. Hard alpha only, so canvas and sharp read the same colors.
-// The CLI's own image library, from its package.
-const sharp = createRequire(new URL("../../packages/tooldrawer/package.json", import.meta.url))("sharp");
-
 // A phone or a computer without WebGPU: the page sees no navigator.gpu.
 const cpuOnly = page => page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
 
+// Load the CLI dependency only when running these comparisons.
 async function sample(width = 180, height = 120) {
+  const sharp = createRequire(new URL("../../packages/tooldrawer/package.json", import.meta.url))("sharp");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#f4d35e"/><stop offset="1" stop-color="#0d3b66"/></linearGradient></defs>
     <rect width="${width}" height="${height}" fill="url(#g)"/>
