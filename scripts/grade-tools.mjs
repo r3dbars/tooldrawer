@@ -6,7 +6,7 @@
 //   npm run tools:grade -- --server /mcp      one server (/mcp, /mcp/claude or local)
 //   npm run tools:grade -- --url https://tooldrawer.app/mcp   a live endpoint
 //   npm run tools:grade -- --check            exit 1 below --min (4.5) or on any overlap
-//   npm run tools:grade -- --judge            also ask `claude -p`, median of 3 runs (heavy job: take a slot)
+//   npm run tools:grade -- --judge            also ask `claude -p`, median of 3 runs, 5 for a tool whose runs straddle the bar (heavy job: take a slot)
 //   npm run tools:grade -- --judge --offline  report cached judge runs only, with no new calls
 import { parseArgs } from "node:util";
 import { DIMENSIONS, SHORT, gradeServer, round1, tier } from "./tool-grade/rubric.mjs";
@@ -22,6 +22,7 @@ const { values: opts } = parseArgs({
     min: { type: "string", default: "4.5" },
     judge: { type: "boolean" },
     runs: { type: "string", default: "3" },
+    settle: { type: "string", default: "5" },
     offline: { type: "boolean" },
     model: { type: "string", default: "sonnet" },
     concurrency: { type: "string", default: "4" },
@@ -51,7 +52,7 @@ for (const [label, load] of targets) {
   report.server = label;
   if (opts.judge) {
     const { judgeServer, judgeCoherence } = await import("./tool-grade/judge.mjs");
-    const judged = await judgeServer(tools, { model: opts.model, concurrency: Number(opts.concurrency), runs: Number(opts.runs), offline: opts.offline, log: (m) => !opts.json && console.error(m) });
+    const judged = await judgeServer(tools, { model: opts.model, concurrency: Number(opts.concurrency), runs: Number(opts.runs), settle: Number(opts.settle), bar: min, offline: opts.offline, log: (m) => !opts.json && console.error(m) });
     judgeCalls += judged.calls;
     const byName = new Map(judged.results.map((r) => [r.name, r]));
     for (const tool of report.tools) tool.judge = byName.get(tool.name) ?? null;
@@ -65,7 +66,7 @@ for (const [label, load] of targets) {
     const overall = round1(7 * Math.round(quality * 10) + 3 * Math.round(coh.score * 10), 100);
     const spreads = judged.results.map((r) => r.spread);
     report.judge = {
-      model: opts.model, runs: Number(opts.runs), judged: judged.results.length,
+      model: opts.model, runs: Number(opts.runs), settle: Number(opts.settle), settled: judged.settled, judged: judged.results.length,
       atBar: judged.results.filter((r) => r.tdqs >= min).length,
       meanSpread: Math.round((spreads.reduce((a, b) => a + b, 0) / spreads.length) * 100) / 100,
       maxSpread: Math.max(...spreads), meanTdqs: round1(sum, 10 * tenths.length), minTdqs: lowest / 10,
@@ -88,7 +89,8 @@ for (const [label, load] of targets) {
     `Overlapping pairs: ${overlaps.length} of ${report.pairs.length} near pairs.`);
   if (report.judge) {
     const j = report.judge;
-    console.log(`Judge (${j.model}, median of ${j.runs} runs, ${j.judged} tools judged, ${j.atBar} at or above ${min}): ` +
+    const settled = j.settle > j.runs ? `, ${j.settled} straddling ${min} settled on ${j.settle}` : "";
+    console.log(`Judge (${j.model}, median of ${j.runs} runs${settled}, ${j.judged} tools judged, ${j.atBar} at or above ${min}): ` +
       `spread mean ${j.meanSpread}, max ${j.maxSpread}; mean ${fmt(j.meanTdqs)}, min ${fmt(j.minTdqs)}, tool quality ${fmt(j.descriptionQuality)}, ` +
       `coherence ${fmt(j.coherence.score)} (${Object.entries(j.coherence.scores).map(([k, v]) => `${k} ${v}`).join(", ")}), overall ${fmt(j.overall)} ${j.overallTier}.` +
       (j.contradictions.length ? ` Annotation contradictions: ${j.contradictions.join(", ")}.` : ""));

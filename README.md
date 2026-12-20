@@ -37,7 +37,7 @@ npx -y tooldrawer mcp                                          # local stdio MCP
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes 44 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes 44 read-only tools with interactive panels through 37 calls. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
@@ -52,7 +52,7 @@ For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The libra
 
 ### File tools
 
-For these file tools, replace hyphens in the ID with underscores to get the direct MCP call. For example, `fit-thread` uses `fit_thread`. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
+For these file tools, replace hyphens in the ID with underscores to get the direct MCP call. For example, `fit-thread` uses `fit_thread`. Seven open through a sibling call with a `mode` instead: `clip-proof` is `clip` with `{"mode":"context"}`, `grab` is `cutout` with `object`, `handwriting` is `extract` with `handwriting`, `compare-estimates` is `compare` with `estimates`, `feedback` is `cluster` with `feedback`, `find-screenshot` is `find_source` with `screenshots` and `bleep` is `edit_audio` with `mute`. Their old call names still work. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
 
 | ID | Input and output |
 | --- | --- |

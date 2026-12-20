@@ -43,6 +43,7 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // only a tool that does a related part of the job.
 const unsupported = {
   "convert a PDF to Word": ["word-file", ["extract"]],
+  "I have French subtitles for a short film and need them in German": ["translate", ["translate-subtitles"]],
   "pdf to word": ["word-file", ["extract"]],
   "convert pdf to docx": ["word-file", ["extract"]],
   "turn this scan into an editable Word document": ["word-file", ["extract"]],
@@ -83,7 +84,55 @@ const unsupportedFindTool = {
   "summarize this pdf into bullet points": ["writing", []],
   "proofread my essay for grammar": ["writing", []],
   "fix the TypeError in my python script": ["code", []],
+  "strip EXIF GPS data from my vacation photos": ["metadata", []],
+  "detect the BPM and key of a song": ["make-audio", []],
+  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", []],
+  "rip the audio track from talk.mov as an mp3": ["media-format", []],
+  "make a bar chart from these sales numbers": ["make-chart", []],
+  "design an infographic about recycling": ["make-chart", []],
+  "buy new toner cartridges for the office printer": ["shopping", []],
+  "explain how vaccines work for a 10 year old": ["question", []],
+  "turn my outline into a 12 slide presentation": ["slides", []],
+  "repair a corrupted mp4 that won't play": ["file-repair", []],
+  "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
+  "convert this floor plan scan into a dwg": ["file-format", []],
+  "convert ./notes/a.m4a to mp3": ["media-format", []],
+  "trim my video so it only keeps the first 30 seconds": ["video-trim", []],
+  "make animated gif from video clip": ["media-edit", []],
+  "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
+  "write an excel formula that adds up column b": ["spreadsheet-edit", []],
+  "plan a three day trip to lisbon": ["question", []],
+  "password protect this spreadsheet": ["file-security", []],
+  "how do i get coffee stains out of a wool sweater": ["question", []],
 };
+
+test("every can't-do agent trial prompt gets an unsupported answer", () => {
+  const tasks = JSON.parse(fs.readFileSync(new URL("./agent-trials/tasks-cannot.json", import.meta.url), "utf8"));
+  for (const { id, prompt } of Array.isArray(tasks) ? tasks : tasks.tasks) {
+    assert.deepEqual(mcp(prompt), [], `${id}: ${prompt}`);
+  }
+});
+
+// A side job no tool does ("and summarize", "for a collage") does not hide the main job.
+const sideJobs = {
+  "make repro steps from my error screenshots and summarize the expected vs actual result": "support-ticket",
+  "take one plant out of a photo of several plants so I can use it in a collage": "grab",
+  "transcribe this interview and summarize it": "transcribe",
+  "look up a line in a youtube tutorial": "youtube",
+  "explain these steps to reproduce from my bug screenshots": "support-ticket",
+};
+
+for (const [query, id] of Object.entries(sideJobs)) {
+  test(`"${query}" ranks ${id} despite its side job`, () => {
+    assert.equal(mcp(query)[0], id, `find_tool got [${mcp(query)}] ${searchCatalog(query).boundary?.id ?? ""}`);
+  });
+}
+
+test("a side-job rule still answers when no tool's own job is named", () => {
+  for (const query of ["summarize this pdf into bullet points", "face swap two people in a photo", "proofread my cover letter"]) {
+    assert.deepEqual(searchCatalog(query).liveMatches, [], query);
+  }
+});
 
 for (const [query, [id, instead]] of Object.entries(unsupportedFindTool)) {
   test(`"${query}" gets an honest ${id} answer on find_tool`, () => {
@@ -168,9 +217,8 @@ test("a one-word or browse request still lists tools", () => {
 });
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
-  // holdout-v3 and adversarial-v2 hold known false unsupported answers (see
-  // docs/search-measurement.md); the discovery bench scores them.
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial"]) {
+  // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

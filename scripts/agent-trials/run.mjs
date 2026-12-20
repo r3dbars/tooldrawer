@@ -11,8 +11,9 @@ import { DEFAULT_SETUPS, ROOT, SETUPS, localMcpCommand, parseSetup } from "./age
 import { runProcess } from "./adapters/common.mjs";
 import { CLI, buildFixtures } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
-import { TARGETS, scoreRecords, scoreTask, summarize } from "./score.mjs";
-import { appendScores, gitState } from "../loop/contracts.mjs";
+import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
+import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
+import { rubricRows, rubricTable } from "./summary.mjs";
 
 const HELP = `Usage: npm run agents:trial -- [options]
 
@@ -25,7 +26,11 @@ const HELP = `Usage: npm run agents:trial -- [options]
   --timeout S         Seconds per task (default 300; opencode 600)
   --mcp-url URL       Hosted MCP for remote setups (default https://tooldrawer.app/mcp)
   --local-mcp KIND    checkout (default) or npx (published package)
-  --cli-version V     checkout (default, packed from packages/tooldrawer) or a published version such as 0.5.2
+  --cli-version V     checkout (default, packed from packages/tooldrawer), a published version such as 0.5.2,
+                      or latest (resolved to its version number, so the label names it)
+  --repeat N          Run each setup N times in a row, each its own run (default 1)
+  --summary           Print the rubric table from the saved score records and exit (no agents)
+  --commit SHA        With --summary: use runs at this commit instead of each setup's newest
   --model M           Model for every agent (default: each CLI's own default)
   --oracle            Run each local task's oracle CLI command instead of an agent (proves the checks)
   --rescore DIR       Re-score saved transcripts in DIR without running agents
@@ -41,6 +46,7 @@ const { values: opt } = parseArgs({
     "local-mcp": { type: "string", default: "checkout" }, "cli-version": { type: "string", default: "checkout" },
     model: { type: "string" }, oracle: { type: "boolean" }, rescore: { type: "string" }, "no-scores": { type: "boolean" },
     "keep-work": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    repeat: { type: "string", default: "1" }, summary: { type: "boolean" }, commit: { type: "string" },
   },
 });
 if (opt.help) { console.log(HELP); process.exit(0); }
@@ -49,6 +55,25 @@ const log = (...a) => console.error(...a);
 const TASK_DIR = join(ROOT, "tests/agent-trials");
 const loadSet = f => JSON.parse(readFileSync(join(TASK_DIR, f), "utf8")).tasks;
 export const SETS = { local: loadSet("tasks-local.json"), hosted: loadSet("tasks-hosted.json"), cannot: loadSet("tasks-cannot.json") };
+if (opt.summary) {
+  // The newest reason each setup could not run, from saved run summaries.
+  const unavailable = {}, stopped = new Set(), runsDir = join(ROOT, "dist/agent-trials");
+  const dirs = existsSync(runsDir) ? readdirSync(runsDir).filter(d => /^\d{4}-/.test(d) && existsSync(join(runsDir, d, "summary.json"))).sort() : [];
+  const newest = d => join(runsDir, d, existsSync(join(runsDir, d, "summary.rescored.json")) ? "summary.rescored.json" : "summary.json");
+  for (const d of dirs) for (const s of (sum => sum.setups.map(x => ({ ...x, at: sum.at })))(JSON.parse(readFileSync(newest(d), "utf8")))) {
+    if (s.unavailable) unavailable[s.label] = `${s.unavailable.slice(0, 160)} (${String(s.at).slice(0, 16)}Z)`;
+    else if (s.stopped) {
+      // A replay may invalidate scores already written by an older runner.
+      stopped.add(s.label + "/" + d);
+      unavailable[s.label] = s.stopped.slice(0, 220);
+    }
+    else if (s.runs) delete unavailable[s.label];
+  }
+  const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, stopped, commit: opt.commit });
+  console.log(opt.json ? JSON.stringify(rows, null, 2) : rubricTable(rows));
+  process.exit(0);
+}
+
 const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean_audio"]);
 
 async function toolIdMap() {
@@ -61,6 +86,11 @@ function sample(list, n, seed) {
   const r = seeded(seed), copy = [...list];
   for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; }
   return copy.slice(0, n);
+}
+
+if (opt["cli-version"] === "latest") {
+  opt["cli-version"] = execFileSync("npm", ["view", "tooldrawer@latest", "version"], { encoding: "utf8" }).trim();
+  log(`--cli-version latest is ${opt["cli-version"]}`);
 }
 
 function setupLabel(setup) {
@@ -84,8 +114,11 @@ function tasksFor(setup) {
 
 // The CLI setup needs `npx -y tooldrawer` to resolve to the build under test. npm finds a
 // package in node_modules of any parent folder, so work folders sit under a prefix that has it.
+// The checkout's package is packed per commit, so a later run never reuses an older build; a
+// dirty tree is packed fresh every run.
 function prepareCliPrefix(root, version) {
-  const prefix = join(root, `cli-${version}`);
+  const tag = version !== "checkout" ? version : `checkout-${git.commit.slice(0, 7)}${git.dirty ? "-dirty-" + stamp : ""}`;
+  const prefix = join(root, `cli-${tag}`);
   if (existsSync(join(prefix, "node_modules/.bin/tooldrawer"))) return prefix;
   mkdirSync(prefix, { recursive: true });
   writeFileSync(join(prefix, "package.json"), JSON.stringify({ name: "agent-trial-prefix", private: true }));
@@ -124,15 +157,17 @@ async function runSetup(setupId, ctx) {
     const pf = await setup.adapter.available();
     if (!pf.ok) { log(`${label}: unavailable: ${pf.reason}`); return { ...info, unavailable: pf.reason, results: [] }; }
   }
-  let workBase = join(ctx.workRoot, label);
+  // Scratch folders are per run, so two runs at once (another thread's, or a repeat) never share them.
+  let workBase = join(ctx.workRoot, ctx.runId, label);
   if (setup.kind === "cli" && !opt.oracle) workBase = join(prepareCliPrefix(ctx.workRoot, opt["cli-version"]), ctx.runId + "-" + label);
   const heavy = mutex();
   const timeout = Number(opt.timeout || (setup.agent === "opencode" ? 600 : 300));
   const resultsFile = join(outDir, "results.jsonl");
-  let done = 0;
+  let done = 0, stopped = null;
   const results = await pool(items, Number(opt.concurrency), async ({ task, kind }) => {
     const isHeavy = setup.surface === "local" && kind === "can" && HEAVY.has(task.tool[0]);
     const go = async () => {
+      if (stopped) return null;
       const taskOut = join(outDir, task.id); mkdirSync(taskOut, { recursive: true });
       const dirs = { home: join(workBase, task.id, "home"), work: join(workBase, task.id, "work") };
       rmSync(join(workBase, task.id), { recursive: true, force: true });
@@ -152,11 +187,24 @@ async function runSetup(setupId, ctx) {
           env: { TOOLDRAWER_CACHE_DIR: ctx.cacheDir, TD_SPEECH_DIR: dirs.work }, timeoutMs: timeout * 1000, transcriptPath: join(taskOut, "transcript.jsonl"), model: opt.model });
         r = { code: parsed.exitCode, timedOut: parsed.timedOut };
         if (/login/.test(parsed.error || "") && setup.agent === "codex") throw Error(parsed.error);
+        // A provider limit (opencode's free usage cap) is not the agent's choice: the task did not
+        // run. Stop the setup; this and later tasks are left out of the rates, not scored as misses.
+        if (/^provider:/.test(parsed.error || "")) {
+          stopped ||= { reason: parsed.error, after: done, at: new Date().toISOString() };
+          writeFileSync(join(taskOut, "result.json"), JSON.stringify({ id: task.id, kind, aborted: parsed.error }, null, 2));
+          if (!opt["keep-work"]) rmSync(join(workBase, task.id), { recursive: true, force: true });
+          log(`${label} ${task.id}: stopped (${parsed.error})`);
+          return null;
+        }
       }
-      const check = kind === "can" && setup.surface === "local"
-        ? await runCheck(task, { work: dirs.work, before, answer: parsed.finalText, fixtures: ctx.fixtures, cacheDir: ctx.cacheDir }).catch(e => ({ passed: false, detail: { reason: "check_error" } }))
+      // Local tasks check the result. Hosted tasks with a cli hand-off check what that command made,
+      // when the agent ran it (an agent with a shell can follow the hosted result's localCli).
+      const checkSpec = kind !== "can" ? null : setup.surface === "local" ? task.check
+        : task.cli && toolDrawerActions(parsed).some(a => a.via === "cli" && a.name === task.cli.tool) ? task.cli.check : null;
+      const check = checkSpec
+        ? await runCheck({ ...task, check: checkSpec }, { work: dirs.work, before, answer: parsed.finalText, fixtures: ctx.fixtures, cacheDir: ctx.cacheDir }).catch(e => ({ passed: false, detail: { reason: "check_error" } }))
         : undefined;
-      const result = { ...scoreTask({ task, kind, surface: setup.surface, parsed, check, toolIds: ctx.toolIds, exit: r }), ms: Date.now() - t0 };
+      const result = { ...scoreTask({ task, kind, surface: setup.surface, parsed, check, toolIds: ctx.toolIds, origins: ctx.origins, exit: r }), ms: Date.now() - t0 };
       if (check) result.check = check;
       writeFileSync(join(taskOut, "result.json"), JSON.stringify(result, null, 2));
       appendFileSync(resultsFile, JSON.stringify(result) + "\n");
@@ -168,26 +216,32 @@ async function runSetup(setupId, ctx) {
     };
     return isHeavy ? heavy(go) : go();
   });
-  info.model = results.map(r => r.model).find(Boolean) || null;
-  return { ...info, results };
+  if (!opt["keep-work"]) rmSync(workBase, { recursive: true, force: true });
+  info.model = results.map(r => r?.model).find(Boolean) || null;
+  if (stopped) { info.stopped = `${stopped.reason}; stopped after ${stopped.after} of ${items.length} tasks at ${stopped.at.slice(0, 16)}Z`; log(`${label}: ${info.stopped}`); }
+  return { ...info, results: results.filter(Boolean) };
 }
 
 function rescore(dir) {
   const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"));
   return summary.setups.map(s => {
     if (s.unavailable) return { ...s, results: [] };
-    const setup = parseSetup(s.id);
+    const setup = parseSetup(s.id), aborted = [];
     const all = [...SETS.local, ...SETS.hosted, ...SETS.cannot];
     const results = readdirSync(join(dir, s.label)).filter(id => existsSync(join(dir, s.label, id, "transcript.jsonl"))).map(id => {
-      const task = all.find(t => t.id === id); if (!task) return null;
       const prev = JSON.parse(readFileSync(join(dir, s.label, id, "result.json"), "utf8"));
+      if (prev.aborted) { aborted.push(prev.aborted); return null; }
       const text = readFileSync(join(dir, s.label, id, "transcript.jsonl"), "utf8");
       const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: ["tooldrawer " + (task.oracle || []).join(" ")], finalText: text } : setup.adapter.parse(text);
+      if (parsed.error?.startsWith("provider:")) { aborted.push(parsed.error); return null; }
+      const task = all.find(t => t.id === id);
+      if (!task) return null;
       parsed.model ||= prev.model;
-      const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
+      const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, origins: ctx.origins, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
       if (prev.check) r.check = prev.check;
       return r;
     }).filter(Boolean);
+    if (aborted.length && !s.stopped) s.stopped = `${aborted[0]}; ${aborted.length} tasks stopped`;
     return { ...s, results };
   });
 }
@@ -197,6 +251,7 @@ function table(setups) {
   const rows = [["setup", "can", "success", "pick", "outcome", "cannot", "false use", "agent", "model"]];
   for (const s of setups) {
     if (s.unavailable) { rows.push([s.label, "–", "–", "–", "–", "–", "–", s.version || "–", "unavailable: " + s.unavailable]); continue; }
+    if (s.stopped) { rows.push([s.label, "–", "–", "–", "–", "–", "–", s.version || "–", s.stopped]); continue; }
     const m = s.summary;
     rows.push([s.label, String(m.can), pct(m.success_rate), pct(m.pick_rate), pct(m.outcome_rate), String(m.cannot), pct(m.false_use_rate), s.version || "–", s.model || "–"]);
   }
@@ -205,44 +260,55 @@ function table(setups) {
 }
 
 const git = gitState(ROOT);
-const runId = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
+const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + git.commit.slice(0, 7);
+const repeat = opt.rescore || opt.oracle ? 1 : Math.max(1, Number(opt.repeat) || 1);
 const ctx = {
-  runId,
-  outDir: opt.rescore ? resolve(opt.rescore) : join(ROOT, "dist/agent-trials", (opt.oracle ? "oracle-" : "") + runId),
   workRoot: join(process.env.AGENT_TRIALS_WORK || join(tmpdir(), "tooldrawer-agent-trials")),
   cacheDir: resolve(process.env.TOOLDRAWER_CACHE_DIR || join(ROOT, "dist/agent-trials/cache")),
   fixtures: join(ROOT, "dist/agent-trials/fixtures"),
   toolIds: await toolIdMap(),
+  // A remote setup's panel links point at the MCP server's own origin.
+  origins: [new URL(opt["mcp-url"]).origin],
 };
 
-let setups;
-if (opt.rescore) {
-  setups = rescore(ctx.outDir);
-} else {
-  const ids = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
-  ids.forEach(parseSetup);
-  mkdirSync(ctx.outDir, { recursive: true });
+// One run: every setup once. With --repeat N each pass is its own run, with its own run id,
+// folder, summary and score records, so --summary can read the spread.
+async function runOnce(rep) {
+  const runId = stamp + (repeat > 1 ? `-r${rep}` : "");
+  Object.assign(ctx, { runId, outDir: opt.rescore ? resolve(opt.rescore) : join(ROOT, "dist/agent-trials", (opt.oracle ? "oracle-" : "") + runId) });
+  let setups;
+  if (opt.rescore) {
+    setups = rescore(ctx.outDir);
+  } else {
+    const ids = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
+    mkdirSync(ctx.outDir, { recursive: true });
+    log(`run ${runId}${repeat > 1 ? ` (${rep} of ${repeat})` : ""}: ${ids.join(", ")}; transcripts in ${ctx.outDir}`);
+    setups = [];
+    for (const id of ids) setups.push(await runSetup(id, ctx));
+  }
+  if (!opt["keep-work"] && !opt.rescore) rmSync(join(ctx.workRoot, runId), { recursive: true, force: true });
+  for (const s of setups) s.summary = summarize(s.results);
+  const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
+    setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
+  writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
+  if (!opt["no-scores"] && !opt.oracle) {
+    const records = setups.filter(s => !s.unavailable && !s.stopped && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
+    const file = appendScores(records);
+    if (file) log(`scores: ${records.length} records in ${file}`);
+  }
+  if (opt.json) console.log(JSON.stringify(out, null, 2));
+  else console.log(table(out.setups));
+  return out.setups.filter(s => !s.unavailable && !s.stopped && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
+}
+
+if (!opt.rescore) {
+  (opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS)).forEach(parseSetup);
   // Models once into a scratch cache, then the synthetic inputs.
   for (const t of ["speak", "transcribe", "cutout", "upscale", "ocr"]) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
-  log(`run ${runId}: ${ids.join(", ")}; transcripts in ${ctx.outDir}`);
-  setups = [];
-  for (const id of ids) setups.push(await runSetup(id, ctx));
 }
-
-for (const s of setups) s.summary = summarize(s.results);
-const out = { v: 1, run_id: runId, commit: git.commit, dirty: git.dirty, at: new Date().toISOString(), mcp_url: opt["mcp-url"], oracle: Boolean(opt.oracle), targets: TARGETS,
-  setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
-writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
-
-if (!opt["no-scores"] && !opt.oracle) {
-  const records = setups.filter(s => !s.unavailable && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
-  const file = appendScores(records);
-  if (file) log(`scores: ${records.length} records in ${file}`);
-}
-if (opt.json) console.log(JSON.stringify(out, null, 2));
-else console.log(table(out.setups));
-const failing = out.setups.filter(s => !s.unavailable && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
-process.exitCode = failing.length ? 1 : 0;
+let failing = 0;
+for (let rep = 1; rep <= repeat; rep++) failing += (await runOnce(rep)).length;
+process.exitCode = failing ? 1 : 0;

@@ -98,3 +98,20 @@ test("the judge prompt fills every placeholder, including ones that contain brac
   assert.match(message, /None provided/, "no output schema says so");
   assert.match(message, /Call with \{\} to open/, "braces inside the description stay");
 });
+
+test("a judge answer is cached per sibling list, since the judge sees the siblings", async () => {
+  const { definitionHash } = await import("../scripts/tool-grade/judge.mjs");
+  const t = tool("redact", "Cover names with solid boxes. For aliases use private_copy.");
+  const full = definitionHash(t, ["redact", "private_copy", "blur_faces", "erase"]);
+  assert.notEqual(full, definitionHash(t, ["redact", "private_copy"]), "/mcp and /mcp/claude ask different questions");
+  assert.equal(full, definitionHash(t, ["erase", "blur_faces", "private_copy"]), "order and the tool itself do not matter");
+});
+
+test("only a tool whose runs straddle the bar gets more judge runs", async () => {
+  const { straddles } = await import("../scripts/tool-grade/judge.mjs");
+  const runs = (...xs) => xs.map((tdqs) => ({ tdqs }));
+  assert.equal(straddles(runs(4.6, 4.2, 4.6), 4.5), true);
+  assert.equal(straddles(runs(4.5, 4.4, 4.4), 4.5), true, "4.5 itself passes");
+  assert.equal(straddles(runs(4.6, 4.6, 4.8), 4.5), false, "all pass: settled already");
+  assert.equal(straddles(runs(4.2, 4.3, 4.0), 4.5), false, "all fail: settled already");
+});

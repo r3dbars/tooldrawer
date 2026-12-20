@@ -1,11 +1,21 @@
 import models from "../../src/tools/model-files.json" with { type: "json" };
+import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
+import { listedCall } from "../../src/tools/call-modes.js";
 import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
+
+// Each workflow by the call tools/list offers for it: find_source with mode screenshots for find-screenshot.
+const workflowCalls = workflows.map(t => {
+  const { name, args } = listedCall(t);
+  return [name, t.id, t.name, t.pick, Object.keys(args).length ? args : undefined];
+});
+// open_tool takes a tool id, never a mode.
+const withoutMode = ({ mode, ...args } = {}) => args;
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -28,7 +38,7 @@ const calls = [
   ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
   ["attention", "attention", "Attention Heatmap", "Choose a design"],
   ["charts", "charts", "Pull the Charts", "Choose a PDF"],
-  ["grab", "grab", "Grab Anything", "Choose a photo"],
+  ["cutout", "grab", "Grab Anything", "Choose a photo", { mode: "object" }],
   ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
   ["takes", "takes", "Keep That Take", "Choose a video"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
@@ -187,9 +197,9 @@ for (const [profile, { defaultBrowserType, ...options }] of [
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
-      for (const [name, id, label, action, args = {}] of [...calls, ...workflows.map(t=>[t.mcpToolName,t.id,t.name,t.pick])]) {
-        await test.step(name, async () => {
-          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
+      for (const [name, id, label, action, args = {}] of [...calls, ...workflowCalls]) {
+        await test.step(name + " " + id, async () => {
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...withoutMode(args) } } : { name, arguments: args };
           if (routed) {
             await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
               jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
@@ -245,7 +255,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 // Replay one permutation on each host so differences can be compared directly.
 function connectorRoute(seed) {
   let state = seed;
-  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+  const route = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.id);
   for (let i = route.length - 1; i > 0; i--) {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     const j = Math.floor(state / 2 ** 32 * (i + 1));
@@ -292,7 +302,7 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
+for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflowCalls]) {
   test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);

@@ -1,0 +1,12 @@
+[
+  "group 90 customer survey responses into themes with counts and supporting quotes ./survey/nps_q4.csv",
+  "survey verbatims theme frequency and supporting quotes",
+  "thematic analysis of open-ended feedback, need how many mentioned each theme plus verbatims",
+  "Analyze the 64 responses in ./research/exit-poll.csv and tell me how many people gave each reason for leaving, with examples in their own words.",
+  "summarize what customers said in app store reviews export txt by theme w/ counts, offline",
+  "What complaints keep coming up in these customer reviews? Need counts per issue and the actual comments to back them up.",
+  "voice of customer report from support feedback csv, themes, frequency, original quotes for each",
+  "local qualitative coding for 35 open ended NPS replies, no upload, retain verbatims by category",
+  "code qualitative survey answers into categories with tallies for stakeholder deck, private",
+  "Build a voice of customer breakdown from ./support/comments.md showing recurring pain points, mention counts and representative excerpts."
+]
