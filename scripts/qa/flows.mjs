@@ -22,6 +22,8 @@ export const GATES = [
   { name: "QA_DESIGN", value: "1", show: "1" },
   { name: "QA_WEBGPU", value: "1", show: "1" },
   { name: "QA_TEXT_FILE", value: "listing-only.txt", show: "{text_file}" },
+  // `npm run parity` writes a run folder with plan.json and inputs; without one the spec lists every case.
+  { name: "PARITY_DIR", value: "listing-only", show: "{parity_dir}" },
 ];
 
 // Specs the default config ignores (its testIgnore) because they run under their own config,

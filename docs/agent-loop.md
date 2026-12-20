@@ -23,7 +23,7 @@ Two scores measure the same thing when `scoreKey()` matches: check, tool, metric
 
 Every gate writes its own score records when its run ends, pass or fail, through `writeGateScores()` in [`scripts/loop/gate-scores.mjs`](../scripts/loop/gate-scores.mjs). `GATES` there is the one list of gates. `tests/gate-scores.test.mjs` walks it and fails when a gate's entry point stops calling the writer with its id, or when a gate has no proof that it writes records (a real run for the cheap gates, injected runners or the gate's adapter on a fixture report for the heavy ones). To add a gate, add it to `GATES` and give it a proof there.
 
-Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_DIR` overrides it). A step or flow that did not run is `skip`, never `pass`. A run that broke before it could measure is `fail` with no value. `npm run check` also saves the commit's scores to the durable store when it finishes (see [score history](#score-history-and-baselines)).
+Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_DIR` overrides it). A step or flow that did not run is `skip`, never `pass`. A run that broke before it could measure is `fail` with no value. A bench task that finished but left a gated metric without a value (a case it did not produce, or not a number) records that gate as `fail`; its other gates are not excused by it. `npm run check` also saves the commit's scores to the durable store when it finishes (see [score history](#score-history-and-baselines)).
 
 | Gate and what writes the records | `check` | `tool` | Metrics (`unit`, `better`) | Threshold |
 | --- | --- | --- | --- | --- |
@@ -40,10 +40,9 @@ Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_
 | `npm run qa:voice:gate` · `scripts/voice/gate.mjs` | `voice-gate` | `voice` | `ok` (bool), `problems` (count) at HEAD | `ok == 1` |
 | `npm run qa:voice:loop` · `scripts/voice/loop.mjs` | `voice-loop` | null | the step records of `check`, for steps `check`, `quick`, `sweep`, `bench`, `gate` | as `check` |
 | `npm run release` · `scripts/release.mjs` | `release` | null | `score_gate`, `allow_regression`, `published` (bool); `baseline_records`, `required_missing`, `compared`, `regressed`, `missing` (count) | `score_gate == 1`, `required_missing <= 0` |
+| `npm run parity` · `scripts/parity/run.mjs` ([surface parity](parity.md)) | `parity.<tool>`, and `parity` for the run | tool id; null for the run | `<a>:<b>.match` (bool) per surface pair, `<a>:<b>.<field>` such as `pcm_mae`, `pixel_mae`, `alpha_iou`, `wer`, `heard_wer`, `hash_equal`; `surfaces_ran` (count); run: `pairs_matched`, `pairs_mismatched`, `pairs_failed` (count) | `match == 1`; same-runtime pairs exact; cross-runtime fields within `TOLERANCES` in `scripts/parity/compare.mjs` |
 | `tests/discovery-bench.mjs --set <set>` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, prefixed by set (`holdout_`, `holdout_v2_`, `adversarial_`, `adversarial_dev_`, `dev2_`, …; none for `queries`); `<prefix>unsupported_rate` for requests no tool can do (ratio, higher) | per set: `DISCOVERY_SETS` in the bench ([search measurement](search-measurement.md)) |
-| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
-| `tests/discovery-bench.mjs --scores` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, `holdout_` prefix for `--holdout` (ratio, higher) | all tools: ≥ 0.90 and ≥ 0.95 |
-| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>`, and for the text tools `change_f1.<case>`, `name_recall.<case>`, `span_recall.<case>`, `leaked.<case>`, `excerpt_recall.<case>`, `ari.<case>`, `quotes_verbatim.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
+| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>`, and for the text tools `change_f1.<case>`, `name_recall.<case>`, `span_recall.<case>`, `leaked.<case>`, `excerpt_recall.<case>`, `ari.<case>`, `quotes_verbatim.<case>`, for the image, document and audio tools such as `psnr_db.<case>`, `field_accuracy.<case>`, `left_out_f1.<case>`, `mask_recall.<case>`, `cue_match.<case>`, `quote_found.<case>`, `clip_edge_ms.<case>` and `join_error_ms.<case>`; a gated metric a finished run left without a value records `fail` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
 | `mcp-perf` · `dist/mcp-perf/<sha>.json` | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
 | `fleet` · `dist/fleet/<id>/summary.json`, or `hosts/*/report.json` | `fleet.<suite>` | null; `env.host` is the target, `env.os/arch/node` the host's own, `seed` per run, `run_id` the fleet id | `host_passed` (bool); `passed`, `failed`, `missing` (count); `duration_ms` | `host_passed == 1`, `passed >= total`, `failed`/`missing <= 0` |
 | `local-package` · `dist/local-package/report-<os>-<arch>.json` | `local-package` | package tool name (`speak`, `transcribe`, …), null for `cli`, `mcp`, `npm` | each perf key as reported, such as `speak.cli` (ms) or `speak.rtf` (x, lower); `checks_passed`, `checks_failed`, `checks_skipped` | each step's budget (`<=`), `checks_failed <= 0` |
@@ -123,7 +122,8 @@ Measure repeats, inside one heavy-job slot, at a clean commit:
 | `score:history -- list` | Stored commits and record counts |
 | `score:history -- save-merge [<ref>]` | Saves a merged commit's scores (default HEAD). With none measured there, copies the clean records of a stored commit with the identical tree, with the commit set to the merge. Exits 1 when neither exists |
 | `score:history -- install-hook` | Adds a `post-merge` hook that runs `save-merge` after a merge or pull into `dev`. Refuses to replace another hook |
-| `score:seed -- (--baseline \| <ref>) --port <QA_PORT>` | Runs the release's required checks at a commit in a temporary worktree and saves them. See [release gate](#release-gate) |
+| `score:candidate [-- --port <QA_PORT>]` | Runs every required check the release gate finds missing at HEAD, in one heavy-job slot, and saves the records. See [release gate](#release-gate) |
+| `score:seed -- (--baseline \| <ref>) --port <QA_PORT>` | Runs a commit's own `check`, `verify-local-package`, bench and parity in a temporary worktree and saves the records. See [release gate](#release-gate) |
 
 Each takes `--json`. It never fetches, so run `git fetch --tags` first when the newest release matters. Scripts read a commit's scores with `loadScores(commit)` from `scripts/loop/history.mjs`, which merges `dist/scores` and the store and accepts short or full shas.
 
@@ -135,26 +135,61 @@ History saves itself at these points:
 
 Save by hand (`score:history -- save`) after any other gate run you may want to compare against later.
 
+### Score page
+
+`npm run score:page` writes one private page to `dist/score-page/index.html` that the owner can read in a minute: what is red, what moved and since when. It reads the store and `dist/scores` along the first-parent line of `--ref` (default `origin/dev`) and never fetches, so run `git fetch origin --tags` first. A commit with no scores of its own borrows the clean records of a stored commit with the identical tree, as `save-merge` does. Records from a dirty tree and lines that fail `validateScore()` are left out and counted in the footer.
+
+- **Summary strip:** red tool metrics and red gates now, regressions since the last `live-*` release, gated metrics never measured, and when the newest record was written.
+- **Tools:** one group per `TOOL_METRICS` tool, worst first, with a row per gated metric in `thresholds` (easy and hard tiers). Each row has a sparkline over the newest commits with scores (`--window`, default 40), the threshold as a dashed line, release tags as dotted lines, the median of repeats with its spread (1.4826 × MAD) and run count, its status, the commit it went red at, and a link to the tool's `reference` file on GitHub at the commit it was last measured. A metric with no value is **Not measured**, never a pass. `same:` tools say which tool covers them; `PENDING` tools are listed as having no metric yet.
+- **Regressions since the last release:** the keys the [release gate](#release-gate) checks, newest value on the line against the newest stored value at or before the release, with `score compare`'s budgets and noise rule. Quality and pass/fail keys come first; timings and sizes sit in a closed list below them. When the release has no stored scores the page says so; with nothing stored before it, it shows "No baseline", not zero.
+- **Gate health:** the latest stored run of `check`, `check:fast`, discovery, each `qa.e2e-*` family, other browser flows, the voice gate and QA, `local-package`, `mcp-perf`, fleet, parity and the release gate, plus any other check found, with a run strip on the same commits as the trends.
+
+The page is one HTML file with inline CSS, no scripts and a content security policy that blocks every request. It shows labels, numbers, commit ids and times only; the GitHub fixture links are its only URLs. Light and dark follow `prefers-color-scheme`, and below 720 px each tool becomes a card. Share it only as a private artifact. `--json` prints the summary; `--out`, `--window` and `--scan` (first-parent commits to read, default 1000) change the rest. `tests/score-page.test.mjs` checks red and missing keys, a row for every tool and that no other record field reaches the page.
+
 ## Release gate
 
 `npm run release` runs `npm run check`, then compares the candidate's stored scores with the last release's before it can publish (`scripts/loop/release-scores.mjs`). The baseline is the newest `live-*` tag reachable from HEAD, as `score:history -- baseline` picks it. Only records from a clean tree count. It refuses when:
 
-- the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, and bench quality for every tool in `TOOL_METRICS` with its own metric. The release itself runs `check` and `local-package`; run the bench at the candidate before releasing, or `npm run score:seed -- <sha> --port <QA_PORT>` in a heavy-job slot;
+- the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, `parity` (the run totals of `npm run parity`, [surface parity](parity.md)) and bench quality for every tool in `TOOL_METRICS` with its own metric.
 - the baseline has no stored scores. A missing baseline is never a pass;
 - a key of those checks regressed or went missing (`score compare` statuses). Candidate adapters (`bench.<task>.<adapter>`) and other gates stay in history but do not hold a release.
 
 The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
+
+### Candidate scores: one command
+
+The release runs `check` (including discovery) and `local-package` itself. Parity and the bench need a heavy-job slot. Fill in missing scores on a clean checkout of the exact commit before releasing.
+
+```sh
+npm run score:candidate                 # QA_PORT from the environment, else a free port
+npm run score:candidate -- --dry-run    # what is missing and the commands it would run
+```
+
+The command runs missing checks in order. It starts with `check`, skips any discovery sets that check already recorded, then runs any remaining discovery sets, `verify:local-package`, full parity and a single bench invocation for all missing tasks. Parity and the bench use the same port in sequence. It takes one heavy-job slot itself and looks again every 25 seconds while all three are taken (`--in-slot` when you already hold one, `--owner <name>` for the slot's owner line, `--wait <minutes>`, default 45). When it ends it saves the commit's records to the durable store and prints the steps, their durations, the records saved and anything still missing. It exits 0 only when nothing required is missing.
+
+It refuses a tree with uncommitted changes, whose every record would be marked dirty. It checks HEAD and the tree before each step and after the last one; when HEAD moved it stops, saves nothing and exits 2. Records a step wrote across the move are already marked dirty by the head guard in `contracts.mjs`, so they never count. Before taking a slot it checks that the checkout has the pinned `wrangler`, `packages/tooldrawer/node_modules` and the model cache (`dist/qa-models`), and fails in seconds with the fix (`scripts/loop/preflight.mjs`).
+
+`npm run release` (check mode) refuses in seconds, before its own long checks, when the candidate lacks a score only `score:candidate` makes, and prints `npm run score:candidate`. When the gate later finds any required check missing it prints the same command.
+
+### Seeding a baseline
 
 Seed a baseline once per release that has none, in a heavy-job slot:
 
 ```sh
 git fetch --tags origin
 npm run score:history -- baseline              # which release, and whether it has scores
-npm run score:seed -- --baseline --port 9341   # check, local-package and every required bench task
+npm run score:seed -- --baseline --port 9341   # check, local-package, every required bench task and parity
 npm run score:history -- baseline              # now exits 0
 ```
 
-`score:seed` checks the commit out in a temporary worktree with this checkout's `node_modules`, runs this checkout's `check` runner there, the commit's own `verify-local-package` and `bench:models -- --run <task>` for each required task, converts their reports with the current adapters and saves the records to the store. A task the old commit does not have is listed as failed and left out; the comparison then shows it as new. `--only check,local-package,bench`, `--tasks a,b`, `--keep` and `--dry-run` narrow or show the plan.
+`score:seed` checks the commit out in a temporary worktree and measures what that release shipped, with its own scripts: its own `npm run check`, its own `verify-local-package` (with `--report` only when its script takes it) and its own `bench:models -- --run <task>` for each required task its bench has. The commit's writers put records in the worktree's `dist/scores` (`TOOLDRAWER_SCORES_DIR`), never straight in the store; the seed then saves every record through this checkout's gate writer and contract:
+
+- `check`: the commit's own step records and the discovery records its check wrote. A release older than step scores (before PR #37) writes none, so the seed records the whole run as `check` records: `passed` (1 or 0, `n` 1), `failed` and `duration_ms`. These are keys the current check also writes, so a candidate never shows them missing.
+- `local-package` and the bench: the commit's own records when its scripts write them, else its report converted with the current adapters. A task its bench does not have is listed as left out and never run; the comparison then shows it as new.
+- The seed runs the commit’s own `npm run parity` when available. For releases that predate parity, it skips this step and the gate treats parity totals as new.
+- A record the current contract rejects is counted and left out. Older scripts call a tree dirty for any untracked file, such as the links the seed makes; when no tracked file changed, the seed records the tree as clean.
+
+The worktree links `node_modules`, `packages/tooldrawer/node_modules` and `dist/qa-models` from this checkout (or the repository's main worktree when this one has none). Before anything runs it checks the pinned `wrangler` (an exact pin must match), the package's modules and the model cache, and fails in seconds with the fix. `--install` runs `npm ci` for the commit's own dependencies in the worktree instead of linking, for a release that pins a different `wrangler`. `--only check,local-package,bench,parity`, `--tasks a,b`, `--keep` and `--dry-run` narrow or show the plan.
 
 ## Fast check
 
