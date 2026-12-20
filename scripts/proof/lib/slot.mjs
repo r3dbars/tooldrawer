@@ -7,7 +7,9 @@ import { join } from "node:path";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function takeSlot(label, { env = process.env, waitMs = 45 * 60000, log = console.error } = {}) {
+// pollMs: how often to look again while all three are taken (the goal rules ask 20 to 30 s of
+// long-running jobs such as `npm run score:candidate`).
+export async function takeSlot(label, { env = process.env, waitMs = 45 * 60000, pollMs = 3000, log = console.error } = {}) {
   const dir = env.TOOLDRAWER_SLOT_DIR || join(env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop"), "locks");
   mkdirSync(dir, { recursive: true });
   const end = Date.now() + waitMs;
@@ -23,6 +25,6 @@ export async function takeSlot(label, { env = process.env, waitMs = 45 * 60000, 
     }
     if (Date.now() > end) throw Error("No heavy-job slot free after " + Math.round(waitMs / 60000) + " minutes");
     if (!told) { log("waiting for a heavy-job slot in " + dir); told = true; }
-    await delay(3000);
+    await delay(pollMs);
   }
 }

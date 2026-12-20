@@ -40,6 +40,11 @@ export function requirements({ metrics = TOOL_METRICS, shipped = SHIPPED, releas
   const seen = new Set(out.map(r => r.check));
   for (const c of release) {
     if (c.check.startsWith("bench.") && seen.has(c.check)) continue;
+    // Noise entries have no run identity. Require every summary key separately.
+    if (c.totals) {
+      for (const metric of c.totals) out.push({ id: c.id + "|" + metric, check: c.check, tool: null, metric, fill: c.run });
+      continue;
+    }
     out.push({ id: c.id, check: c.check, tool: c.tool ?? undefined, has: e => c.has({ ...e, value: e.median }), fill: FILL[c.id] ?? c.run });
   }
   return out;

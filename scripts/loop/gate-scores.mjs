@@ -30,6 +30,7 @@ export const GATES = [
   { id: "mcp-perf", entry: "scripts/bench/mcp-perf.mjs", checks: ["mcp-perf"], command: "node scripts/bench/mcp-perf.mjs" },
   { id: "bench", entry: "scripts/bench/run.mjs", checks: ["bench.*", "guard.bench.*"], command: "npm run bench:models -- --run <task>" },
   { id: "release", entry: "scripts/release.mjs", checks: ["release"], command: "npm run release" },
+  { id: "parity", entry: "scripts/parity/run.mjs", checks: ["parity", "parity.*"], command: "npm run parity -- --port <QA_PORT>" },
 ];
 
 const matches = (pattern, check) => pattern.endsWith("*") ? check.startsWith(pattern.slice(0, -1)) && check.length > pattern.length - 1 : check === pattern;

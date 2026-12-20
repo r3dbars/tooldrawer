@@ -278,3 +278,10 @@ test("directory timing keys survive a noise table round trip", async () => {
   writeFileSync(file, text);
   assert.equal(loadNoise(file).entries[key].metric, metric);
 });
+
+test("parity noise requires every total even without per-run metadata", async () => {
+  const release = (await releaseRequired()).filter(c => c.check === "parity");
+  const reqs = requirements({ metrics: {}, release });
+  const entries = { matched: { check: "parity", tool: null, metric: "pairs_matched", n: 5 } };
+  assert.deepEqual(missingNoise({ entries }, reqs).map(r => r.metric), ["pairs_mismatched", "pairs_failed"]);
+});
