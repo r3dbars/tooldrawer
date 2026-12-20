@@ -11,7 +11,7 @@ import { modelLabels } from "../telemetry/vocab.js";
 // Desktop runs 4-stem HTDemucs v4; phones/low-RAM devices run 2-stem Open-Unmix
 // UMX-HQ (35.6 MB, ~586 MB peak RSS vs 3.83 GB) so iOS Safari never OOM-reloads.
 const DEMUCS_REPO = "kreiners/htdemucs-fp16-web-onnx";
-const DEMUCS_CFG = {
+export const DEMUCS_CFG = {
   mode: "4stem",
   url: "https://huggingface.co/kreiners/htdemucs-fp16-web-onnx/resolve/6e6f405b2f5801ded610f4d8d7818f7efb9a17f8/htdemucs_fp16.onnx",
   sha256: "a7c23067a532b30946d9f2a94b8a2c7e1c0f10d82dc1d9b05d3b5d3876c24077",
@@ -102,7 +102,7 @@ export function mixStems(stems, activeIds) {
 }
 
 // Self-contained worker serialized via toString(): no imports or outer references.
-function stemWorker() {
+export function stemWorker() {
   let session, sessionMode, loading, step, ran = false;
   const cdn = "https://cdn.jsdelivr.net/npm/";
   const FFT = 4096;

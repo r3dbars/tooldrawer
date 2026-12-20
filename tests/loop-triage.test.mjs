@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runTriage, readLedger, markFinding, recordFindings, recordFixRun, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
+import { syncLedger, fieldWindowPath } from "../scripts/loop/ledger.mjs";
 
 const NOW = new Date("2026-12-18T00:00:00Z");
 const WINDOW = { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" };
@@ -197,7 +198,7 @@ test("a fix is verified only after a full field window past its release", () => 
 
   // Not released yet: still pending even though the finding is quiet.
   let r = run(ctx, fakeSteps({ findings: quiet }));
-  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "merged");
   assert.match(r.next.join("\n"), /Waiting for a release that contains abc1234/);
 
   // Released inside the current window: the window mixes old and new code, so keep waiting,
@@ -206,7 +207,7 @@ test("a fix is verified only after a full field window past its release", () => 
   r = run(ctx, fakeSteps(), { releaseOf: () => mid });
   assert.equal(r.code, EXIT.clean);
   let e = readLedger(ctx.ledger).get("voice-run-failed-phone");
-  assert.equal(e.status, "fixed_pending_release");
+  assert.equal(e.status, "released");
   assert.equal(e.release, mid.tag);
 
   // A later window starts after the release and the cohort is quiet: verified.
@@ -215,6 +216,13 @@ test("a fix is verified only after a full field window past its release", () => 
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.status, "verified_in_field");
   assert.deepEqual(r.verified, ["voice-run-failed-phone"]);
+  assert.deepEqual(e.history.map(h => [h.status, h.ref, h.by]), [
+    ["open", "window:2026-12-11T00:00:00.000Z/2026-12-18T00:00:00.000Z", "triage"],
+    ["brief_written", "brief:voice-run-failed-phone", "triage"],
+    ["merged", "commit:abc1234", "manual"],
+    ["released", mid.tag, "triage"],
+    ["verified_in_field", "window:2026-12-15T00:00:00.000Z/2026-12-22T00:00:00.000Z", "triage"],
+  ]);
 
   // It comes back later: reopened with a new brief that says the fix did not hold.
   const back = [finding({ window: { from: "2026-12-22T00:00:00Z", to: "2026-12-29T00:00:00Z" } })];
@@ -224,6 +232,7 @@ test("a fix is verified only after a full field window past its release", () => 
   assert.match(readFileSync(r.briefs[0].path, "utf8"), /Reopened: a fix \(abc1234\) shipped in live-20261214-abc1234/);
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.status, "brief_written");
+  assert.equal(e.history.at(-1).note, "regressed again after " + mid.tag);
   assert.equal(e.fix_commit, undefined);
   assert.equal(e.first_seen, NOW.toISOString());
 });
@@ -236,7 +245,7 @@ test("a quiet window that started before the release does not verify the fix, ho
   // No findings at all; the report's window (Dec 11 to 18) started before the Dec 14 release.
   // Triage runs on Dec 30, long after the release.
   const r = run(ctx, fakeSteps({ findings: [], window: WINDOW }), { releaseOf: () => mid, now: new Date("2026-12-30T00:00:00Z") });
-  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "released");
   assert.deepEqual(r.verified, []);
   // The next report's window starts after the release: verified.
   run(ctx, fakeSteps({ findings: [], window: { from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" } }), { releaseOf: () => mid });
@@ -252,20 +261,40 @@ test("a fix whose release covers the whole window but still regresses is reopene
   assert.equal(r.briefs[0].why, "reopened");
 });
 
-test("a loop:fix outcome is recorded without changing the status and survives later runs", () => {
+test("a loop:fix outcome is recorded, moves the status, and survives later runs", () => {
   const ctx = setup();
   run(ctx, fakeSteps());
   assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "nope", run: { verdict: "keep" } }), /No ledger entry/);
   assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", run: { verdict: "maybe" } }), /verdict/);
   recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "revert", step: "compare", head: "abc1234" } });
   let e = readLedger(ctx.ledger).get("voice-run-failed-phone");
-  assert.equal(e.status, "brief_written");
+  assert.equal(e.status, "reverted");
   assert.deepEqual(e.fix_run, { at: NOW.toISOString(), verdict: "revert", step: "compare", head: "abc1234" });
   run(ctx, fakeSteps(), { now: new Date("2026-12-19T00:00:00Z") });
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.fix_run.verdict, "revert");
+  assert.equal(e.status, "reverted", "triage does not re-brief a finding the fixer is working on");
+  assert.equal(e.last_seen, "2026-12-19T00:00:00.000Z");
   const first = run(setup(), fakeSteps());
   assert.ok(first.next.some(n => n === "Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- voice-run-failed-phone"));
+});
+
+test("a loop:fix write that lands while triage runs is kept, and the field window is saved for sync", () => {
+  const ctx = setup();
+  const other = finding({ id: "redact-slow-desktop", cohort: { tool: "redact" } });
+  run(ctx, fakeSteps({ findings: [finding(), other] }));
+  markFinding({ ledger: ctx.ledger, id: "redact-slow-desktop", status: "fixed", commit: "abc1234" });
+  // releaseOf runs after triage read the ledger: the fixer opens a pull request in between.
+  const releaseOf = () => { recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "keep", pr: 31 } }); return null; };
+  const later = new Date("2026-12-19T00:00:00Z");
+  run(ctx, fakeSteps({ findings: [finding({ severity: "high" })] }), { now: later, releaseOf });
+  const e = readLedger(ctx.ledger).get("voice-run-failed-phone");
+  assert.equal(e.status, "fix_pr_open");
+  assert.equal(e.pr, 31);
+  assert.equal(e.last_seen, later.toISOString(), "triage still records the sighting");
+  const w = JSON.parse(readFileSync(join(ctx.dir, "home", "field-window.json"), "utf8"));
+  assert.deepEqual(w.window, { from: WINDOW.from.replace("Z", ".000Z"), to: WINDOW.to.replace("Z", ".000Z") });
+  assert.deepEqual(w.regressed, ["voice-run-failed-phone"]);
 });
 
 test("wont_fix findings are tracked but never re-briefed", () => {
@@ -311,7 +340,7 @@ test("--record adds findings from another source, then --mark works on them", ()
   const later = new Date(NOW.getTime() + 86400000);
   const [again] = recordFindings({ ledger: ctx.ledger, findings: [f], now: later });
   assert.deepEqual([again.status, again.fix_commit, again.first_seen, again.last_seen],
-    ["fixed_pending_release", "abc1234", NOW.toISOString(), later.toISOString()]);
+    ["merged", "abc1234", NOW.toISOString(), later.toISOString()]);
   // The CLI writes to $TOOLDRAWER_LOOP_HOME only.
   const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
   const file = join(ctx.dir, "findings.json");
@@ -491,8 +520,109 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
   const releaseOf = () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" });
   const skipped = run(ctx, edgeSteps({ sentry: 2 }), { releaseOf });
-  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "released", "released, but not verified");
   assert.ok(skipped.next.some(n => /Could not check sentry-issue-101: its source \(sentry\) did not run/.test(n)));
   run(ctx, edgeSteps(), { releaseOf });
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
+});
+
+// Facts for loop:ledger sync with no network: the field window triage just saved, nothing else.
+const syncFacts = ledger => ({ fetchTags: () => true, pr: () => { throw Error("no PRs here"); }, release: () => null, resolve: () => null,
+  parent: () => null, isAncestor: () => false, onDev: () => false, scoreCommits: () => [], scores: async () => [],
+  fieldWindow: () => JSON.parse(readFileSync(fieldWindowPath(ledger), "utf8")) });
+
+test("a fixed finding that is still reported as new or persistent is not verified, even after its release", async () => {
+  for (const direction of ["new", "persistent"]) {
+    const ctx = setup();
+    run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+    markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
+    const released = () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" });
+    // Sentry reports an issue that keeps firing at the same rate as new, never regressed.
+    const firing = sentryFinding({ direction, severity: "low", baseline: null, lower: null, upper: null, current: 4, n: 4 });
+
+    // Not released yet: waiting, and the next step says it is still reported.
+    let r = run(ctx, edgeSteps({ findings: { sentry: [firing] } }));
+    assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "merged", direction);
+    assert.ok(r.next.some(n => n.includes(`sentry-issue-101 is still reported (${direction})`) && n.includes("abc1234")), direction);
+
+    // Released before the window: the issue is still there, so the fix is not verified.
+    r = run(ctx, edgeSteps({ findings: { sentry: [firing] } }), { releaseOf: released });
+    const e = readLedger(ctx.ledger).get("sentry-issue-101");
+    assert.equal(e.status, "released", direction, "the release is a Git fact; only the verdict waits");
+    assert.equal(e.release, "live-2026-12-01");
+    assert.deepEqual(r.verified, [], direction);
+    assert.equal(r.code, EXIT.clean, direction);
+    assert.ok(r.next.some(n => /still reported .* after live-2026-12-01, so it is not verified/.test(n)), direction);
+
+    // The window saved for sync says so too, so loop:ledger sync does not verify it either.
+    const w = JSON.parse(readFileSync(join(ctx.dir, "home", "field-window.json"), "utf8"));
+    assert.equal(w.v, 2);
+    assert.ok(!w.regressed.includes("sentry-issue-101") && w.still.includes("sentry-issue-101"), direction);
+    const synced = await syncLedger({ ledger: ctx.ledger, now: NOW, facts: syncFacts(ctx.ledger) });
+    assert.deepEqual(synced.moves, [], direction);
+    assert.match(synced.notes.join("\n"), /sentry-issue-101: still reported after live-2026-12-01, so it is not verified/, direction);
+
+    // Gone from the next window: now it verifies.
+    r = run(ctx, edgeSteps(), { releaseOf: released });
+    assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field", direction);
+  }
+  // An improved reading is not a sighting of the problem: the fix may verify.
+  const ctx = setup();
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+  markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding({ direction: "improved", severity: "low" })] } }),
+    { releaseOf: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) });
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
+});
+
+test("a fresh checkout builds the UI before the repro step lists QA flows", () => {
+  // Missing build: build:ui runs once, then repro, and triage goes on to brief.
+  let built = false;
+  const ctx = setup();
+  const steps = fakeSteps({ available: { repro: () => true, uiBuilt: () => built } });
+  steps.buildUi = () => { steps.calls.push(["build:ui"]); built = true; return { status: 0 }; };
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.new_findings);
+  assert.deepEqual(steps.calls.filter(c => c[0] !== "pull").map(c => c[0]), ["find", "build:ui", "repro"]);
+  assert.deepEqual(r.steps.find(s => s.step === "build:ui"), { step: "build:ui", state: "ok", detail: "src/worker/html.generated.js was missing" });
+  // Already built: no build step.
+  const again = run(ctx, steps);
+  assert.equal(again.steps.filter(s => s.step === "build:ui").length, 0);
+  assert.equal(steps.calls.filter(c => c[0] === "build:ui").length, 1);
+  // A failed build stops before repro with exit 2 and writes nothing to the ledger.
+  const fresh = setup();
+  const failing = fakeSteps({ available: { repro: () => true, uiBuilt: () => false } });
+  failing.buildUi = () => ({ status: 1, stderr: "bun: command not found" });
+  const broke = run(fresh, failing);
+  assert.equal(broke.code, EXIT.broken);
+  assert.equal(broke.steps.find(s => s.step === "build:ui").state, "failed");
+  assert.ok(!failing.calls.some(c => c[0] === "repro"));
+  assert.match(broke.next[0], /npm run build:ui failed, and the repro step needs it/);
+  assert.ok(!existsSync(fresh.ledger));
+  // Nothing to reproduce: no build either.
+  const quiet = fakeSteps({ findings: [], available: { repro: () => true, uiBuilt: () => false } });
+  quiet.buildUi = () => { throw Error("should not build"); };
+  assert.equal(run(setup(), quiet).code, EXIT.clean);
+});
+
+test("the default runner builds the UI only when its output is missing", async () => {
+  const { defaultRunner, UI_BUILD } = await import("../scripts/loop/triage.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "triage-ui-"));
+  const r = defaultRunner({ cwd: dir });
+  assert.equal(r.available.uiBuilt(), false);
+  mkdirSync(join(dir, "src", "worker"), { recursive: true });
+  writeFileSync(join(dir, UI_BUILD), "export {};\n");
+  assert.equal(r.available.uiBuilt(), true);
+  assert.equal(typeof r.buildUi, "function");
+});
+
+test("a repro step that cannot list the QA flows says to build the UI first", () => {
+  const ctx = setup();
+  const steps = fakeSteps({ available: { repro: () => true } });
+  steps.repro = () => ({ status: 1, stderr: "Playwright could not list the QA specs: Error: Cannot find module 'src/worker/html.generated.js' (run npm run build:ui first)" });
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.broken);
+  assert.equal(r.steps.find(s => s.step === "repro").state, "failed");
+  assert.deepEqual(r.next, ["repro.mjs failed. Run npm run build:ui, then rerun loop:triage."]);
+  assert.ok(!existsSync(ctx.ledger));
 });

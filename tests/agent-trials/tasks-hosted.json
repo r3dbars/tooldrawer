@@ -12,8 +12,8 @@
     { "id": "h-transcribe-lecture", "tool": ["transcribe_audio"], "prompt": "Can you write out what my professor said in the lecture recording I saved? It's an mp3 on my computer." },
     { "id": "h-transcribe-mic", "tool": ["transcribe_audio"], "prompt": "I want to talk into my microphone and get the text of what I say." },
 
-    { "id": "h-youtube-link", "tool": ["youtube_transcript"], "prompt": "Get me the transcript of this YouTube video: https://www.youtube.com/watch?v=aBcD3fGh1Jk", "args": { "youtube_url_includes": "aBcD3fGh1Jk" } },
-    { "id": "h-youtube-captions", "tool": ["youtube_transcript"], "prompt": "Can I save the captions from https://youtu.be/Zx9Yw8Vu7Ts as a subtitle file?", "args": { "youtube_url_includes": "Zx9Yw8Vu7Ts" } },
+    { "id": "h-caption-reel", "tool": ["caption"], "prompt": "Add subtitles timed to the speech in my 30 second cooking clip so people can follow it with the sound off." },
+    { "id": "h-extract-book-page", "tool": ["extract"], "prompt": "I photographed a printed page from a library book. Pull the words out as text I can paste into my notes." },
 
     { "id": "h-clean-hiss", "tool": ["clean_audio"], "prompt": "My podcast recording has an air conditioner humming in the background. Can you clean up the noise?" },
     { "id": "h-clean-voice", "tool": ["clean_audio"], "prompt": "There's a lot of street noise behind my voice in a recording I made outside. Make the speech clearer." },

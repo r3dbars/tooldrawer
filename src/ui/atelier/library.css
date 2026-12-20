@@ -18,8 +18,11 @@
     background: var(--field);
     box-shadow: none;
   }
+  /* Square, so the active tab's underline stays straight under a short label
+     like "All". The shared control radius would curl it into an arc. */
   .standalone .library .lib-filters button {
     font-weight: 500;
+    border-radius: 0;
   }
   .standalone .library .lib-open {
     gap: 10px;

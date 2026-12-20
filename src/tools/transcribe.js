@@ -5,6 +5,7 @@ import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { readPastedCaptions } from "./pasted-captions.js";
+import { fmtPad, captionTranscript } from "./caption-transcript.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -46,11 +47,6 @@ function safeBase(name) {
   return base || "transcript";
 }
 
-function fmtPad(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
 
 async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
@@ -112,7 +108,7 @@ export function createTranscribeTool({
   // The Claude directory edition has no YouTube panel (src/edition.js). Test
   // the build flag here, not directoryBuild, so the bundler folds this to
   // false and drops the caption lookup and tab audio paths from that bundle.
-  const youtube = typeof __DIRECTORY_BUILD__ === "undefined" && container.dataset.panel === "youtube";
+  const youtube = typeof __CHAT_RESOURCE__ === "undefined" && container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
   const toolId = youtube ? "youtube" : "transcribe";
   // The video a chat request filled in, to tell a prefilled lookup from a typed one.
@@ -237,6 +233,25 @@ export function createTranscribeTool({
   }
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
+  // Each paragraph's time plays the original from there, so a name or number
+  // can be checked by ear. The text, Copy and TXT stay the same.
+  function showTranscript(text) {
+    outputEl.replaceChildren(...text.split(/^(\[\d{2,}:\d{2}\])/m).map(part => {
+      const at = /^\[(\d+):(\d{2})\]$/.exec(part);
+      if (!at) return part;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tx-at";
+      button.textContent = part;
+      button.setAttribute("aria-label", "Play from " + part.slice(1, -1));
+      button.onclick = () => {
+        audio.currentTime = Number(at[1]) * 60 + Number(at[2]);
+        replay?.("seek");
+        if (audio.paused) $("#tx-play").click();
+      };
+      return button;
+    }));
+  }
   const edit = $("#tx-edit"), editor = $("#tx-editor");
   const cancelEdit = $("#tx-edit-cancel");
   function editing(on) {
@@ -262,7 +277,7 @@ export function createTranscribeTool({
     // One event per editing session, with sizes only.
     tdControl("transcribe.edit_save", { tool: toolId, ...editShape(lastTranscript, editor.value) });
     if (editor.value !== lastTranscript) {
-      lastTranscript = outputEl.textContent = editor.value;
+      showTranscript(lastTranscript = editor.value);
       for (const btn of exportButtons) btn.classList.remove("done");
       review.refresh();
     }
@@ -530,7 +545,7 @@ export function createTranscribeTool({
     importer.open = false;
     issue.hidden = true;
     showError("");
-    for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
+    const transcript = captionTranscript(data.cues);
     const view = captionView(id, data, browserLink);
     clearAudio();
     video = videoUrl(id);
@@ -540,7 +555,7 @@ export function createTranscribeTool({
     resultId = id;
     lastFilename = id;
     hasTranscript = true;
-    lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
+    lastTranscript = transcript;
     outputEl.textContent = lastTranscript;
     outputEl.hidden = true;
     $(".yt-view")?.remove();
@@ -923,7 +938,7 @@ export function createTranscribeTool({
       if (!words) metaEl.textContent = label;
       if (simple) $(".tx-deck-acts").hidden = !words;
       edit.hidden = simple || !words;
-      outputEl.textContent = lastTranscript || "No speech detected. Try another file or recording.";
+      showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
       review.hidden = !words;
       review.refresh();

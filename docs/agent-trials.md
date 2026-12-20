@@ -9,7 +9,7 @@
 | File | Tasks | What they are |
 | --- | --- | --- |
 | `tasks-local.json` | 60 | Jobs for the ten local tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), each with a file check and an `oracle` CLI command |
-| `tasks-hosted.json` | 60 | Jobs for the 44 hosted tools behind `/mcp`. The file stays on the person's device, so no file is given |
+| `tasks-hosted.json` | 60 | Jobs for the 43 hosted panels behind `/mcp` (YouTube Transcript is not on it). The file stays on the person's device, so no file is given |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp, text files with fictional names and example domains. Nothing large is committed.

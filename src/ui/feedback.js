@@ -86,7 +86,8 @@ export function createAuditions(assetBase, pause, showError) {
     cue(stopping ? "stop" : "hear");
     if (stopping) return;
     pause();
-    const clip = new Audio(assetBase + "/examples/voices/names/" + v.name.toLowerCase() + "-name.mp3");
+    const slug = v.sample || v.name.toLowerCase();
+    const clip = new Audio(assetBase + "/examples/voices/names/" + slug + "-name.mp3");
     sampleAudio = clip;
     listening = button;
     clip.onplaying = () => {

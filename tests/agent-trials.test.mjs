@@ -13,12 +13,14 @@ import { subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-tria
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { hostedMcpOmits } from "../src/edition.js";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
 const LOCAL_TOOLS = ["speak", "transcribe", "cutout", "clean_audio", "upscale", "ocr", "redact", "youtube_transcript", "convert_image", "image_info"];
-const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolName);
+// The hosted endpoint omits some website tools (src/edition.js hostedMcpOmits).
+const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
 const TOOL_IDS = Object.fromEntries(TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 const GIT = { commit: "abcdef1234567", dirty: false };

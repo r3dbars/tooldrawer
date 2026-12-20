@@ -90,11 +90,11 @@ test("drawer descriptions lead with the result, not panel steps", () => {
   }
 });
 
-// open_tool and transcribe_audio take no URL. Only youtube_transcript fetches a
-// destination it is given (docs/connector-submission.md, annotation table).
+// No hosted call takes a destination to fetch. YouTube Transcript, the one tool
+// that did, is off both endpoints (src/edition.js hostedMcpOmits).
 test("only tools that take a destination to fetch declare an open world", () => {
   const open = (tools) => tools.filter((t) => t.annotations.openWorldHint).map((t) => t.name).sort();
-  assert.deepEqual(open(full), ["youtube_transcript"]);
+  assert.deepEqual(open(full), []);
   assert.deepEqual(open(focused), []);
 });
 
@@ -104,4 +104,40 @@ test("listings share one canonical server description", () => {
   assert.ok(server.description.length <= 100);
   for (const word of ["transcripts", "voiceovers", "photos", "PDFs", "OCR", "redaction"])
     assert.ok(server.description.includes(word), word);
+});
+
+// YouTube Transcript is off the hosted endpoints (src/edition.js hostedMcpOmits).
+// The catalog bench (tests/discovery-bench.mjs) still ranks it first for these
+// phrases, because the website and CLI keep it. On /mcp, find_tool must never
+// offer it, and a request it would have won gets the browser link instead of a
+// panel that cannot take a video link.
+test("YouTube requests on /mcp route to the browser link, never a hosted call", async () => {
+  const { DISCOVERY_SETS, loadFixtures } = await import("./discovery-bench.mjs");
+  const find = async (path, query) => {
+    const request = new Request("https://tooldrawer.app" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_tool", arguments: { query } } }),
+    });
+    const res = await worker.fetch(request, {}, { waitUntil() {}, passThroughOnException() {} });
+    return (await res.json()).result.structuredContent;
+  };
+  let total = 0, routed = 0;
+  for (const set of Object.keys(DISCOVERY_SETS)) {
+    for (const query of loadFixtures(set).fixtures.get("youtube")) {
+      total++;
+      for (const path of ["/mcp", "/mcp/claude"]) {
+        const result = await find(path, query);
+        assert.ok(!JSON.stringify(result.readyNow).includes("youtube"), `${path} offered YouTube for ${JSON.stringify(query)}`);
+        if (path === "/mcp" && result.unsupported === "youtube") {
+          routed++;
+          assert.deepEqual(result.readyNow, [], query);
+          assert.match(result.note, /https:\/\/tooldrawer\.app\/youtube\b/, query);
+        }
+      }
+    }
+  }
+  assert.ok(total >= 80, `only ${total} YouTube phrases`);
+  assert.ok(routed / total >= 0.95, `${routed}/${total} YouTube phrases got the browser link`);
+  console.log(`YouTube phrases on /mcp routed to the browser link: ${routed}/${total}`);
 });

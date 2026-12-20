@@ -193,6 +193,18 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   }
 
   async function run({ kind, gpu, input }, progress, current, note) {
+    if (kind === "voice" && input?.phonon) {
+      if (!model) {
+        const began = now();
+        // Compact delivery remains disabled pending mirror approval and device QA.
+        model = await compact(true, note).phonon(progress);
+        progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began), compact: model.compact });
+      }
+      if (input.prepare || !current()) return {};
+      const pcm = await model(input.text, input.voice, current);
+      if (!pcm) return {};
+      return pack(pcm, model.sampleRate || 24000);
+    }
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
@@ -263,16 +275,22 @@ function serve(run) {
 let defaultBlob;
 const compactBlobs = new WeakMap();
 
+// The module worker program for Kokoro and Moonshine. The quality benchmark
+// runs this same program (scripts/bench/run.mjs, tests/tool-quality-legacy.test.mjs).
+export function engineScript(compact) {
+  // Pass the compact decoder, or the reason this page keeps the original
+  // files. Name each serialized function directly so the chat build leaves
+  // its source intact (see scripts/compact-chat.mjs).
+  return `const files = ${JSON.stringify(modelFiles)};
+    const stats = {};
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
+}
+
 export function makeWorker(compact) {
   let blob = compact ? compactBlobs.get(compact) : defaultBlob;
   if (!blob) {
-    // Pass the compact decoder, or the reason this page keeps the original
-    // files. Name each serialized function directly so the chat build leaves
-    // its source intact (see scripts/compact-chat.mjs).
-    blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
-    const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
+    blob = new Blob([engineScript(compact)], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
   const url = URL.createObjectURL(blob);

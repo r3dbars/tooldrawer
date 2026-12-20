@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runFix, defaultDeps, reproFromBrief, parseArgs, fixerSettings, fixerPrompt, agentResult, prBody, scoresTable, failedUnitTests, sameDependencies,
-  EXIT, APPROVAL_LABEL, DEFAULT_SCORES, GATE_PATHS } from "../scripts/loop/fix.mjs";
+  EXIT, APPROVAL_LABEL, DEFAULT_SCORES, GATE_PATHS, RUN_ENV, commandEnv } from "../scripts/loop/fix.mjs";
 import { readLedger, renderBrief, plansById } from "../scripts/loop/triage.mjs";
 import { plan as reproPlan, DISCOVERY_COMMAND } from "../scripts/loop/repro.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
@@ -119,7 +119,10 @@ test("KEEP: an improving fix is committed, pushed and opened as a pull request a
   assert.equal(a.model, "claude-opus-5-5");
 
   const e = readLedger(ctx.ledger).get(ID);
-  assert.equal(e.status, "brief_written", "a pull request is not a fix on dev yet");
+  assert.equal(e.status, "fix_pr_open", "a kept fix waits on the owner's review, not yet merged");
+  assert.equal(e.pr, 7);
+  assert.equal(e.base_commit, r.base);
+  assert.deepEqual(e.history.at(-1), { status: "fix_pr_open", at: e.history.at(-1).at, ref: "pr#7", by: "fix" });
   assert.equal(e.fix_run.verdict, "keep");
   assert.equal(e.fix_run.pr, 7);
   assert.equal(e.fix_run.head, r.head);
@@ -144,6 +147,9 @@ test("REVERT: a regressing fix opens no pull request, keeps its worktree and rec
   assert.equal(e.fix_run.verdict, "revert");
   assert.equal(e.fix_run.step, "compare");
   assert.equal(e.fix_run.counts.regressed, 1);
+  assert.equal(e.status, "reverted");
+  assert.equal(e.history.at(-1).ref, "revert:compare");
+  assert.equal(e.history.at(-1).note, "1 regressed, 0 missing");
   assert.equal(JSON.parse(readFileSync(join(r.run_dir, "summary.json"), "utf8")).verdict, "revert");
 
   // A second run picks a fresh branch name instead of reusing the kept one.
@@ -224,6 +230,7 @@ test("broken steps exit 2, keep the worktree and record broken", () => {
     assert.equal(r.step, step);
     assert.ok(existsSync(r.worktree), step);
     assert.equal(readLedger(ctx.ledger).get(ID).fix_run.verdict, "broken");
+    assert.equal(readLedger(ctx.ledger).get(ID).status, "brief_written", "a broken run leaves the status alone");
   }
   const ctx = setup();
   const noScores = fakeDeps();
@@ -318,4 +325,26 @@ test("the CLI prints usage and exits 2 on bad arguments", () => {
   const r = spawnSync(process.execPath, [script], { encoding: "utf8" });
   assert.equal(r.status, EXIT.broken);
   assert.match(r.stderr, /Usage: npm run loop:fix/);
+});
+
+// A gate's own tests start loop:fix and loop:auto. Had they inherited the run's worker variables, a
+// nested loop:fix would skip its supervisor and its signal tests would fail inside every real gate.
+test("commands a run starts do not inherit the run's own process variables", () => {
+  const leaked = { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x", KEEP_ME: "yes" };
+  const env = commandEnv({ QA_PORT: "9190" }, leaked);
+  for (const k of RUN_ENV) assert.equal(env[k], undefined, k);
+  assert.equal(env.KEEP_ME, "yes");
+  assert.equal(env.QA_PORT, "9190");
+  const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
+  const saved = Object.fromEntries(RUN_ENV.map(k => [k, process.env[k]]));
+  Object.assign(process.env, { LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "11", LOOP_FIX_PARENT: "12", LOOP_AUTO_RUN: "auto-x" });
+  try {
+    const log = join(dir, "env.log");
+    assert.equal(defaultDeps().sh("env", { cwd: dir, env: { QA_PORT: "9190" }, log }).status, 0);
+    const seen = readFileSync(log, "utf8");
+    assert.match(seen, /^QA_PORT=9190$/m);
+    for (const k of RUN_ENV) assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });
