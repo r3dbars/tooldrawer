@@ -314,6 +314,9 @@ export function mountDrawer(tool, options) {
       options.onCacheChanged?.();
     } catch (e) {
       if (!signal.aborted) {
+        // A quick failure can beat the delayed preload. Let Retry start the
+        // next load instead of failing again behind the error message.
+        clearTimeout(warmTimer);
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
         const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
           reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
