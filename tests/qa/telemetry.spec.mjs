@@ -160,7 +160,7 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
     localStorage.setItem("td-metrics-v1", "on");
     sessionStorage.setItem("td-metrics-v1", "malformed");
   });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const find = page.locator("dialog#find");
   const search = find.getByRole("searchbox", { name: "Search tools" });
   const results = find.locator("#results a");

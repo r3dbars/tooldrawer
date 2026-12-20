@@ -518,3 +518,11 @@ td {
     transform: none;
   }
 }
+
+/* A chat link opens only the chat instructions. The CLI link restores setup. */
+main:has(#chat-apps:target) > :not(#chat-apps),
+main:not(:has(#chat-apps:target)) > #chat-apps {display:none}
+#chat-apps:target {margin-top:0;border:0;scroll-margin-top:72px}
+.top {justify-content:space-between}
+.top .cli-link {font-size:14px;min-height:44px;align-items:center;display:none}
+body:has(#chat-apps:target) .cli-link {display:flex}

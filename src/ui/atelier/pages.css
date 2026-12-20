@@ -485,3 +485,10 @@ p code {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+/* Keep the help index short. Native disclosures also open on fragment links. */
+.topic {border-bottom:1px solid var(--line)}
+.topic summary {cursor:pointer;padding:18px 0;font-size:17px;line-height:1.4;font-weight:540;letter-spacing:-.02em}
+.topic summary::marker {color:var(--gold)}
+.topic[open] {padding-bottom:18px}
+.topic summary:focus-visible {outline:2px solid var(--gold)}

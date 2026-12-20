@@ -18,7 +18,7 @@ const phrases = {
 
 test("@site search returns the same top match on home, all tools and the switcher", async ({ page }) => {
   const tops = {};
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Search tools" }).click();
   const home = page.locator("dialog#find");
   for (const phrase in phrases) {

@@ -500,10 +500,10 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.deepEqual(emptyBatch, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 });
 
-test("a warm landing page shows the new year after New Year's Eve", async () => {
+test("a warm chat demo shows the new year after New Year's Eve", async () => {
   const realNow = Date.now;
   const year = async () => {
-    const res = await worker.fetch(new Request("https://year.example/"), {});
+    const res = await worker.fetch(new Request("https://year.example/?demo=1"), {});
     return /© (\d{4}) ToolDrawer/.exec(await res.text())?.[1];
   };
   try {

@@ -1,5 +1,5 @@
 import * as build from "./html.generated.js";
-import { siteName } from "../brand.js";
+import { siteName, wordmarkSvg } from "../brand.js";
 import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { hostedMcpOmits } from "../edition.js";
@@ -13,7 +13,9 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 ).join("");
 
 // The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
-export const HOME_DESCRIPTION = "Free AI tools for audio and images. Your files stay on your device. No account needed.";
+const headline = "Free AI tools that run on your device.";
+const intro = "I built these so you can use open models without setting them up. No account needed.";
+export const HOME_DESCRIPTION = headline + " " + intro;
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 
@@ -21,7 +23,32 @@ const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPT
 // scene never covers content that has already flashed into view.
 const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
-export function homepage(site, year, atelier = false) {
+const outputs = {
+  voice: "WAV", transcribe: "TXT", cutout: "Transparent PNG",
+  "clean-audio": "WAV", upscale: "PNG", youtube: "TXT",
+};
+
+function startPage(site) {
+  const links = Object.entries(websiteApps).map(([id, label]) =>
+    `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="22" height="22" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}<small>${outputs[id]}</small></a>`).join("");
+  // Bookmarks into the original chat walkthrough keep their chapter.
+  return homeHead(site) + `</script>
+    <script>function chapter(){if(location.hash&&!["#main","#top"].includes(location.hash)){const url=new URL(location.href);url.searchParams.set("demo","1");location.replace(url)}}chapter();addEventListener("hashchange",chapter)</script>
+    <style>${build.DESIGN.start}</style></head><body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${build.DESIGN.initialSymbols}</defs></svg>
+    <header><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
+      <nav aria-label="Setup"><a href="/install#chat-apps">Use in chat</a><a href="/install">Install CLI</a></nav>
+    </header>
+    <main id="main"><h1>${headline}</h1><p class="lede-copy">${intro}</p>
+      <nav class="tool-shortcuts" aria-label="Choose a tool">${links}</nav>
+    </main>
+    <footer><a href="/?demo=1">See the chat demo</a>
+      <nav aria-label="Help"><a href="/docs">Docs</a><a href="/support">Help</a><a href="/privacy">Privacy</a></nav>
+    </footer><script type="module" src="/pages.js?v=${build.DESIGN.pagesJsVersion}"></script></body></html>`;
+}
+
+export function homepage(site, year, atelier = false, demo = false) {
+  if (!atelier && !demo) return startPage(site);
   if (!atelier) {
     const { chat } = build.DESIGN;
     const links = Object.entries(websiteApps).map(([id, label]) =>
@@ -29,7 +56,7 @@ export function homepage(site, year, atelier = false) {
     const page = chat.replace("<!--cards-->", () => links)
       .replace("<!--setup-->", () => setupNoScript)
       .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-    return homeHead(site) + "</script>" + page;
+    return landingHead(site).replaceAll(DESCRIPTION, "Free AI tools for audio and images. Your files stay on your device. No account needed.") + "</script>" + page;
   }
   const { home, body, client } = build.DESIGN;
   const content = body.replace("<!--cards-->", () => cards)
@@ -42,15 +69,14 @@ export function homepage(site, year, atelier = false) {
 
 export function stylePage(page, path) {
   if (!build.DESIGN) return page;
-  const { signature, directory, pages, pagesJsVersion, pagesClient } = build.DESIGN;
+  const { directory, pages, pagesJsVersion, pagesClient } = build.DESIGN;
   const tools = path === "/tools";
   const scriptTag = pagesJsVersion
     ? `<script type="module" src="/pages.js?v=${pagesJsVersion}"></script>`
     : `<script type="module">${pagesClient}</script>`;
   return page
     .replace("</head>", () => `<style>${tools ? directory : pages}</style></head>`)
-    .replace("</body>", () => `${scriptTag}</body>`)
-    .replace("</footer>", () => tools ? "</footer>" + signature : signature + "</footer>");
+    .replace("</body>", () => `${scriptTag}</body>`);
 }
 
 export function withDemoSettings(html) {

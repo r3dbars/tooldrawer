@@ -1781,12 +1781,12 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getLandingHtmlBytes(site, tour, atelier) {
-  const key = (tour ? "tour:" : atelier ? "atelier:" : "site:") + site;
+function getLandingHtmlBytes(site, tour, atelier, demo) {
+  const key = (tour ? "tour:" : atelier ? "atelier:" : demo ? "demo:" : "site:") + site;
   const year = new Date(Date.now()).getUTCFullYear();
   const cached = landingHtmlCache.get(key);
   if (cached?.year === year) return cached.bytes;
-  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier);
+  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier, demo);
   return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
 }
 
@@ -2151,7 +2151,8 @@ async function route(request, env, ctx) {
             if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
-          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1"), siteInit(site, HOME_HTML_INIT));
+          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1",
+            url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble"), siteInit(site, HOME_HTML_INIT));
 
         case "/compare-apps":
           return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);

@@ -30,7 +30,7 @@ const ids = (html) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m
 const section = (html, id) => {
   const start = html.indexOf(`id="${id}"`);
   assert.ok(start > 0, `section #${id}`);
-  const next = html.indexOf("<h2", start + 1);
+  const next = html.indexOf(html.startsWith("<summary ", start - 9) ? "</details>" : "<h2", start + 1);
   return html.slice(start, next < 0 ? undefined : next);
 };
 

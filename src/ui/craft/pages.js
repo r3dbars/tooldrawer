@@ -3,10 +3,12 @@ import { installSkip } from "./skip.js";
 import { installFeedback } from "./feedback.js";
 
 installSkip();
-installDirectory();
-installFeedback(document.querySelector("footer .foot-links") || document.querySelector("footer"));
+if (location.pathname !== "/") {
+  installDirectory();
+  installFeedback(document.querySelector("footer .foot-links") || document.querySelector("footer"));
+}
 
-import { metric, startMetrics } from "../metrics.js";
+import { control, metric, startMetrics } from "../metrics.js";
 const page = location.pathname.slice(1).replace(/\/$/, "");
 if (["tools","docs","support","terms","privacy","pro","compare-apps"].includes(page)) {
   startMetrics(page);
@@ -26,5 +28,16 @@ if (["tools","docs","support","terms","privacy","pro","compare-apps"].includes(p
   }
   if (page === "docs") document.addEventListener("docs-copy", e => {
     metric("action_taken",e.detail ? "copied" : "copy_failed", {target:e.target.matches(".command") ? "code" : "mcp"});
+  });
+}
+
+if (page === "") {
+  startMetrics("home");
+  const list = document.querySelector(".tool-shortcuts");
+  list?.addEventListener("click", event => {
+    const card = event.target.closest("a[data-tool-card]");
+    if (event.isTrusted && card) {
+      control("atelier.featured_tool", { tool: card.dataset.tool, index: [...list.children].indexOf(card) + 1 });
+    }
   });
 }

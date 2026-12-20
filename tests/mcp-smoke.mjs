@@ -250,10 +250,12 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
-for (const cli of AGENT_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should run the local package");
+const demo = await getRoute("/?demo=1");
+assert(landing.text.includes('href="/?demo=1"') && !landing.text.includes('id="chat-story"'));
+for (const cli of AGENT_COMMANDS) assert(demo.text.includes(cli.cmd), cli.name + " should run the local package");
 assert(landing.text.includes('href="/install"'), "/ landing page should link coding agents to /install");
 for (const scheme of ["lmstudio:"]) {
-  const href = landing.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
+  const href = demo.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
   assert(href, "Missing installer " + scheme);
   const config = Buffer.from(new URL(scheme + href).searchParams.get("config"), "base64").toString();
   assert(JSON.parse(config).url === "https://tooldrawer.app/mcp", scheme + " must match Copy URL");
@@ -264,7 +266,7 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 const atelier = await getRoute("/?atelier=1");
 assert(atelier.status === 200 && atelier.text.includes('id="chooser"') && atelier.text.includes("data-signature"), "Missing previous homepage demos");
 for (const token of ['id="find"', 'id="chat-story"', 'id="pegCanvas"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
-  assert(landing.text.includes(token), "Missing homepage feature " + token);
+  assert(demo.text.includes(token), "Missing homepage feature " + token);
 }
 const tour = await getRoute("/?tour=1");
 assert(tour.text.includes('id="toolSearch"'), "Missing tour catalog controls");
@@ -280,7 +282,7 @@ for (const asset of [
   "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
   ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  assert(landing.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
+  assert(landing.text.includes(asset) || demo.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);

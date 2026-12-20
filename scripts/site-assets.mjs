@@ -164,7 +164,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   };
 
   return {
-    body, signature, name, chat, search: await bundle("chat-search.js"),
+    start: css("start"), initialSymbols, body, name, chat, search: await bundle("chat-search.js"),
     // The /tools page runs rank() as a classic script: inline its one import first.
     rank: (await minify(
       fs.readFileSync(path.join(root, "src/tools/search-boundary.js"), "utf8").replace("export function", "function") +

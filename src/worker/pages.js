@@ -521,12 +521,8 @@ export function renderSearchPage(html, pathname, origin) {
 // screens, where the brand and footer already link to them.
 const NAV_ITEMS = [
   { href: "/", label: "Home", key: "home" },
-  { href: "/voice", label: websiteApps.voice, key: "voice" },
-  { href: "/transcribe", label: websiteApps.transcribe, key: "transcribe" },
-  { href: "/tools", label: "All tools", key: "tools" },
+  { href: "/install", label: "Install", key: "install" },
   { href: "/docs", label: "Docs", key: "docs" },
-  { href: "/privacy", label: "Privacy", key: "privacy" },
-  { href: "/terms", label: "Terms", key: "terms" },
 ];
 
 function buildNavLinks(activeNav) {
@@ -560,7 +556,7 @@ const SHELL_AFTER_BODY = `
       <a href="/pro">Pro</a>
       <a href="/support">Support</a>
       <a href="/terms">Terms</a>
-      <a href="/llms.txt">llms.txt</a>
+
     </div>
   </div>
 </footer>
@@ -608,9 +604,12 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   `;
 
-  const s3 = midPrefix + bodyParts[0] + (bodyParts.length === 1 ? SHELL_AFTER_BODY : "");
-  const s4 = bodyParts.length >= 2 ? bodyParts[1] + (bodyParts.length === 2 ? SHELL_AFTER_BODY : "") : "";
-  const s5 = bodyParts.length >= 3 ? bodyParts[2] + SHELL_AFTER_BODY : "";
+  const footer = activeNav === "privacy" || activeNav === "terms"
+    ? SHELL_AFTER_BODY.replace(`href="${pathname}"`, `href="${pathname}" aria-current="page"`)
+    : SHELL_AFTER_BODY;
+  const s3 = midPrefix + bodyParts[0] + (bodyParts.length === 1 ? footer : "");
+  const s4 = bodyParts.length >= 2 ? bodyParts[1] + (bodyParts.length === 2 ? footer : "") : "";
+  const s5 = bodyParts.length >= 3 ? bodyParts[2] + footer : "";
   const partCount = bodyParts.length;
 
   let curr = new Map();
@@ -711,16 +710,15 @@ export const renderDocsPage = makeOriginPageRenderer({
   activeNav: "docs",
   bodyParts: [
     `
-    <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
     <p class="lead">Try <a href="/voice">Text to Speech</a>. Press Play to hear the sample, then paste your own words. Save the take you like as a WAV. No ToolDrawer account or API key.</p>
     <div class="cta-row">
-      <a class="btn" href="/#add-claude">Add to Claude</a>
-      <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
+      <a class="btn" href="/install#chat-apps">Use in chat</a>
+      <a class="btn secondary" href="/install">Install CLI</a>
     </div>
 
-    <h2 id="connect">Connect Claude or ChatGPT</h2>
-    <p>Choose your chat app above. If it asks for a server URL, copy this one. Choose no authentication.</p>
+    <details class="topic"><summary id="connect">Connect Claude or ChatGPT</summary>
+    <p>If your app asks for a server URL, copy this one. Choose no authentication.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
     ${setupSteps("claude")}
@@ -735,7 +733,8 @@ export const renderDocsPage = makeOriginPageRenderer({
       <p><strong>Working with private files?</strong> Ask to open the tool first. Choose the file inside the tool. Your chat provider sees what you put in chat. ToolDrawer’s server gets the details your assistant sends to the tool, including any text. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
     </div>
 
-    <h2 id="tools">MCP tools and example prompts</h2>
+    </details>
+    <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
     <p>Ask for a tool by name, or use these two shortcuts.</p>
     <div class="grid">
@@ -752,19 +751,24 @@ export const renderDocsPage = makeOriginPageRenderer({
       ${DOCS_CARDS_HTML}
     </div>
 
-    <h2>Why the first run takes longer</h2>
+    </details>
+    <details class="topic"><summary>Why the first run takes longer</summary>
     <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
-    <h2 id="coding-agents">Coding agents: files on your computer</h2>
+    </details>
+    <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
     <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
     ${DOCS_AGENT_HTML}
     <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
 
-    <h2 id="hosted-clients">Hosted server in other clients</h2>
+    </details>
+    <details class="topic"><summary id="hosted-clients">Connect another app</summary>
     <p>To open interactive panels in an editor or app, add <code>${escapeHtml(HOSTED_MCP_URL)}</code> with Streamable HTTP and no authentication. Tool calls go to ToolDrawer’s server. Files are still chosen and processed in the panel. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
 
-    <h2 id="listings">Registry and listings</h2>
+    </details>
+    <details class="topic"><summary id="listings">Registry and listings</summary>
     <p>ToolDrawer is <code>${escapeHtml(registry.name)}</code> in the official MCP Registry. See the <a href="/mcp/server-card">server card</a>, the <a href="${escapeHtml(GLAMA_LISTING_URL)}">Glama listing</a> and the <a href="${escapeHtml(registry.repository.url)}">source on GitHub</a>.</p>
+    </details>
     <script>
       for (const button of document.querySelectorAll(".copy")) {
         const code = button.previousElementSibling;
@@ -828,9 +832,10 @@ export const renderSupportPage = makeOriginPageRenderer({
   bodyParts: [
     `<h1>ToolDrawer support</h1>
     <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device, browser or chat app and the step that failed. Keep recordings, private documents and account details out of your message.</p>
-    <h2 id="start">Get started in chat</h2>
+    <details class="topic"><summary id="start">Get started in chat</summary>
     <p><a href="/docs#connect">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
-    <h2 id="connector">ToolDrawer won’t open in chat</h2>
+    </details>
+    <details class="topic"><summary id="connector">ToolDrawer won’t open in chat</summary>
     <ol>
       <li>Check the URL is exactly <code>${escapeHtml(HOSTED_MCP_URL)}</code> with no authentication.</li>
       <li>Turn ToolDrawer on for the chat. In Claude, select + → Connectors. In ChatGPT, type @ and select ToolDrawer.</li>
@@ -838,18 +843,25 @@ export const renderSupportPage = makeOriginPageRenderer({
       <li>In a work or school workspace, an admin may need to allow custom connectors.</li>
       <li>If the chat can’t show the panel, open the link it returns in your browser.</li>
     </ol>
-    <h2 id="downloads">A model download stalls or fails</h2>
+    </details>
+    <details class="topic"><summary id="downloads">A model download stalls or fails</summary>
     <p>Keep the tool open while it downloads the model. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
     <p>If it fails again, check free storage. On a work or school network, ask for the <a href="/privacy#downloads">model and library hosts</a> to be allowed. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
-    <h2 id="iphone">On iPhone or iPad</h2>
+    </details>
+    <details class="topic"><summary id="iphone">On iPhone or iPad</summary>
     <p>Claude: add the connector once on claude.ai or in the desktop app. It then appears in the Claude app under + → Connectors. ChatGPT: the app can’t add custom servers, so add it on chatgpt.com in a browser first.</p>
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
-    <h2 id="coding-agents">Coding agents and the terminal</h2>
+    </details>
+    <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.10 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
-    <h2 id="save">I cannot save or share a result</h2>
+    </details>
+    <details class="topic"><summary id="save">I cannot save or share a result</summary>
     <p>If your chat app blocks a download, try Copy. If you see Send to chat, check the result first. Your assistant can read what you send even if no new message appears.</p>
-    <h2 id="device">Check your device</h2>
-    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
+    </details>
+    <details class="topic"><summary id="device">Check your device</summary>
+    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>
+    </details>
+`,
   ],
 });
 

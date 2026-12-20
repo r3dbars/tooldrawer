@@ -23,7 +23,7 @@ async function expectDirectory(page, query, leaks) {
 test("@site home search carries its filter to the directory", async ({ page }) => {
   const query = "remove background";
   const leaks = watchRequests(page, query);
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Search tools" }).click();
   const find = page.locator("dialog#find");
   await find.getByRole("searchbox", { name: "Search tools" }).fill(query);

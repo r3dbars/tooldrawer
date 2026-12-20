@@ -216,7 +216,7 @@ test("@youtube one paste requests only the public ID and exports the whole video
 });
 
 test("@youtube homepage search opens a separate tool and switching keeps the draft", { tag: "@lab" }, async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Search tools" }).click();
   const search = page.locator("dialog#find");
   await search.getByRole("searchbox", { name: "Search tools" }).fill("YouTube Transcript");
