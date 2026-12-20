@@ -147,7 +147,7 @@ test("@mcp directory browser fallback filters deep links and switcher", async ({
 
 test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {
   test.setTimeout(200000);
-  await page.goto("/cutout");
+  await page.goto("/cutout#example");
   const main = page.getByRole("main").filter({ visible: true });
   await main.getByRole("button", { name: "Cut out the daisy sample" }).click();
   const next = main.getByRole("button", { name: "Upscale transparent PNG", exact: true });
