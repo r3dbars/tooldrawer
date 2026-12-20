@@ -90,8 +90,19 @@ button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(
 .split svg{position:absolute;top:50%;transform:translate(-50%,-50%);width:40px;background:white;color:black;border-radius:50%;padding:7px}
 .comparison input{margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
 .zoom{top:12px;bottom:auto;right:12px;min-height:44px;display:flex;align-items:center;gap:6px}
-.local{padding:40px 0 24px;border-bottom:1px solid var(--rule)}
-.local p{color:#bdbdc4;line-height:1.6;margin:12px 0;text-wrap:pretty}
+.info{padding:clamp(28px,5vw,40px) 0;border-bottom:1px solid var(--rule)}
+.info h2{margin-bottom:12px}
+.info p{color:#bdbdc4;line-height:1.55;margin:0;text-wrap:pretty}
+.info p+p{margin-top:10px}
+.apps{gap:10px;margin-top:18px}
+.apps a{flex:1;gap:10px;justify-content:center;min-height:48px;border-radius:11px;background:#1c1c1f;font-size:15px;font-weight:540}
+.apps a:hover,.apps a:focus-visible{background:#29292c}
+.apps img{filter:brightness(0) invert(1)}
+@media(max-width:550px){
+ .info p{font-size:15px}
+ .apps{display:grid;grid-template-columns:1fr 1fr}
+ .apps a:last-child{grid-column:1/-1}
+}
 .outcomes:not([data-previews]){display:none}
 @media(min-width:621px) and (max-width:755px){
  .outcomes{margin-inline:22px}

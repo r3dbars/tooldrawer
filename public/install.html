@@ -189,10 +189,10 @@
 
   <section class="step" id="chat-apps" aria-labelledby="chat-title">
     <h2 id="chat-title">Use ToolDrawer in chat</h2>
-    <p>Skip the terminal. Copy this URL and follow the steps for your chat app. You won’t need a ToolDrawer account or API key.</p>
+    <p>Follow the steps below. If your app asks for a server URL, copy this one.</p>
     <div class="code"><pre id="mcp-url"><code>https://tooldrawer.app/mcp</code></pre></div>
     <div class="hosts">
-      <div class="host">
+      <div class="host" id="claude">
         <h3 id="h-claude-app">Claude on desktop, web and iPhone</h3>
         <ol>
           <li>On claude.ai or in Claude Desktop, <a href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" rel="noopener">open the connector form</a>. ToolDrawer’s name and URL are filled in.</li>
@@ -201,7 +201,7 @@
         </ol>
         <p>On a phone, add ToolDrawer on claude.ai first. Then open + → Connectors in the Claude app for iPhone and Android.</p>
       </div>
-      <div class="host">
+      <div class="host" id="chatgpt">
         <h3 id="h-chatgpt-app">ChatGPT on the web and iPhone</h3>
         <ol>
           <li>In <a href="https://chatgpt.com/plugins" rel="noopener">Plugins</a> on chatgpt.com, choose + → Add custom MCP server.</li>

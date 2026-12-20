@@ -63,13 +63,24 @@ function startPage(site) {
       ${outcomes()}
       <h2>All tools</h2>
       <nav class="tool-shortcuts" aria-label="Choose a tool">${links}</nav>
-      <section class="local">
+      <section class="info">
+        <h2>How it works</h2>
+        <p>Pick a tool, add your text or file, then check and save the result.</p>
+        <p>Your browser downloads the model and runs it on your device. Text to Speech can use your graphics chip through WebGPU. You don’t need Ollama or a local server.</p>
+      </section>
+      <section class="info">
+        <h2>Add ToolDrawer to your AI</h2>
+        <p>Connect once, then ask “Use ToolDrawer to read my draft aloud.”</p>
+        <nav class="apps" aria-label="Add ToolDrawer">
+          <a href="/install#chatgpt"><img src="/art/apps/openai.svg" width="20" height="20" alt="">ChatGPT</a>
+          <a href="/install#claude"><img src="/art/apps/claude-color.svg" width="20" height="20" alt="">Claude</a>
+          <a href="/install"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Other agents</a>
+        </nav>
+      </section>
+      <section class="info">
         <h2>Why I built ToolDrawer</h2>
         <p>I want the phone you own today to do more a year from now.</p>
-        <p>What frustrates me about open AI models is how much work it takes to use one. Say you want to hear a draft read aloud. Why should you have to pick a model, install software and figure out if your computer can run it?</p>
-        <p>I built ToolDrawer to do that work once for everyone. I test models and shrink them to fit on everyday devices. You paste your draft and press Play.</p>
-        <p>When a better speech model comes out, I want you to hear the difference the next time you press Play.</p>
-        <p>Your browser runs the model locally. Text to Speech can use your graphics chip through WebGPU or run on the CPU. You don’t need to install Ollama or start a server.</p>
+        <p>I test open models and shrink them to fit on everyday devices. When a better speech model comes out, I want you to hear the difference the next time you press Play.</p>
       </section>
     </main>
     <footer><a href="/?demo=1">See the chat demo</a>

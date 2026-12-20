@@ -25,6 +25,31 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   });
 }
 
+for (const width of [320, 390, 1280]) {
+  test(`@site setup links open the selected app at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({width, height: 760});
+    await page.goto("/");
+    await expect(page.locator("main > h2, main > section > h2")).toHaveText([
+      "All tools", "How it works", "Add ToolDrawer to your AI", "Why I built ToolDrawer",
+    ]);
+    const apps = page.getByRole("navigation", { name: "Add ToolDrawer" });
+    for (const name of ["ChatGPT", "Claude"]) {
+      const link = apps.getByRole("link", { name });
+      expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await link.click();
+      await expect(page.locator("#chat-title")).toBeInViewport();
+      await expect(page.locator("#mcp-url")).toBeInViewport();
+      await expect(page.locator(".host:visible h3")).toHaveText([new RegExp("^" + name)]);
+      await expect(page.locator("#setup")).toBeHidden();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.goBack();
+    }
+    await apps.getByRole("link", { name: "Other agents" }).click();
+    await expect(page.getByRole("tab", { name: "Codex" })).toBeVisible();
+    await expect(page.locator("#chat-apps")).toBeHidden();
+  });
+}
+
 test("@site @mobile the Try it button stays in reach across all five cards", async ({ page }) => {
   await page.goto("/");
   const group = page.locator(".outcomes");
