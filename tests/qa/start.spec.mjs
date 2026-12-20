@@ -160,7 +160,11 @@ for (const width of [320, 390, 1280]) {
     for (const id of ["", "tools", ...Object.keys(websiteApps)]) {
       await page.goto("/" + id);
       const header = page.locator("#topbar, body > header").first();
-      await expect(header.locator(".feedback-link")).toHaveAttribute("href","mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback");
+      if (!id) await expect(header.getByText("Feedback")).toHaveCount(0);
+      const feedback = page.getByRole("link", { name: "Feedback", exact: true });
+      await expect(feedback).toHaveCount(1);
+      await expect(page.locator(id ? "#topbar, body > header" : "footer").getByText("Feedback")).toBeVisible();
+      await expect(feedback).toHaveAttribute("href","mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback");
       await expect(header.locator(".github")).toHaveAttribute("href","https://github.com/r3dbars/tooldrawer");
       await expect(header.getByText("Add to AI",{exact:true})).toBeVisible();
       await page.evaluate(() => document.fonts.ready);

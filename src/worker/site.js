@@ -1,4 +1,4 @@
-import { projectLinks } from "../ui/project-links.js";
+import { feedbackHref, githubLink } from "../ui/project-links.js";
 import * as build from "./html.generated.js";
 import { siteName, wordmarkSvg } from "../brand.js";
 import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
@@ -47,7 +47,7 @@ function startPage(site) {
     <header>
       <a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
       <nav aria-label="Project">
-        ${projectLinks}
+        ${githubLink}
         <a class="add-ai" href="#add-to-ai">Add to AI</a>
       </nav>
     </header>
@@ -115,7 +115,7 @@ function startPage(site) {
       </section>
     </main>
     <footer>
-      <nav aria-label="Help"><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a></nav>
+      <nav aria-label="Help"><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a><a href="${feedbackHref}">Feedback</a></nav>
     </footer><script type="module" src="/pages.js?v=${build.DESIGN.pagesJsVersion}"></script></body></html>`;
 }
 

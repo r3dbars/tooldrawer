@@ -31,6 +31,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   const footer = html.split("<footer>")[1].split("</footer>")[0];
   assert.deepEqual([...footer.matchAll(/href="([^"]+)">([^<]+)/g)].map(m => m.slice(1)), [
     ["/support", "Help"], ["/support#privacy", "Privacy"], ["/support#terms", "Terms"],
+    ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
   assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
     ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
