@@ -70,7 +70,8 @@ export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOV
   "scripts/bench/mcp-perf-app.mjs", "scripts/bench/mcp-perf-serve.mjs", "scripts/bench/mcp-perf-voice.mjs"];
 // The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
 export const SEALED_ENV = "LOOP_FIX_SEALED";
-export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
+const TEXT_OUTPUT_TEST = "tests/loop-text-output.test.mjs";
+export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", ...MEASURE_PATHS];
 
 // ---- The fixer's permission set ----
@@ -446,6 +447,11 @@ export function runFix(opts, deps = defaultDeps()) {
   if (opts.guard && !guardTarget) throw Error(`--guard ${opts.guard} is not a hill-climb target in scripts/loop/targets.mjs`);
   const guards = guardTarget ? guardsOf(guardTarget) : [];
   const sealed = guards.length ? guardPaths(guardTarget) : [];
+  // Include generic bench thresholds and field briefs, not only named hill climbs.
+  const textTarget = [guardTarget?.tool, entryOf.target?.tool, entryOf.cohort?.tool].some(
+    tool => tool === "transcribe" || tool === "translate-subtitles"
+  ) || /^bench\.(transcribe(-hard)?|translate-subtitles)\//.test(target ?? "");
+  if (textTarget) sealed.push(TEXT_OUTPUT_TEST);
   const protect = guardTarget ? protectedPaths(guardTarget) : [];
   const gatePaths = [...new Set([...GATE_PATHS, ...protect])];
   const isGuard = r => isGuardRecord(r, targets);
@@ -577,6 +583,16 @@ export function runFix(opts, deps = defaultDeps()) {
   const gate = changed.filter(f => gatePaths.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
+
+  // Check the actual panel output even if check:fast would select only the adapter tests.
+  if (textTarget || changed.some(file => /^src\/tools\/(transcribe(-chunks)?|subtitle-cues|workflow-audio)\.js$/.test(file))) {
+    stage("text-output");
+    const result = deps.sh("node --test " + TEXT_OUTPUT_TEST, { cwd: headDir, env, timeout, log: logs("text-output") });
+    if (result.timedOut || result.error || ![0, 1].includes(result.status))
+      return broken("text-output", "the text preservation checks could not run");
+    summary.gates.text_output = result.status === 0 ? "pass" : "fail";
+    if (result.status !== 0) return revert("text-output", "the transcript or subtitle output failed preservation checks");
+  }
 
   // 4b. Memorization: did the fix write its target's tuning cases into app code? Guards cannot see
   // it (a lookup of the visible answers leaves them flat), so it is refused here, before any
