@@ -16,6 +16,7 @@ const MODEL_MARGIN = 3;
 const SHORT_WORDS = 6;
 const SHORT_MARGIN = 5;
 const LEAD_WEIGHT = 0.2;
+const COMPETING_BONUS_LIMIT = 2;
 const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
 const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
 
@@ -50,10 +51,17 @@ function search(query, scope, rank, terms) {
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
-  // A ranker pick far ahead of its runner-up came from a strong rule; trust it more.
-  const margin = (query.trim().split(/\s+/).length <= SHORT_WORDS ? SHORT_MARGIN : MODEL_MARGIN) + LEAD_WEIGHT * (result.lead ?? 0);
-  const ranked = rank(query)
-    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+  const candidates = rank(query)
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
+  // Limit repeated keyword evidence only when the catalog independently
+  // shortlisted the model's alternative. An unrelated match in second place
+  // is no reason to let a different job displace the catalog's choice.
+  const challenger = candidates[0]?.id;
+  const competing = challenger !== current && result.liveMatches.some(t => t.id === challenger);
+  const bonus = LEAD_WEIGHT * (result.lead ?? 0);
+  const margin = (query.trim().split(/\s+/).length <= SHORT_WORDS ? SHORT_MARGIN : MODEL_MARGIN)
+    + (competing ? Math.min(COMPETING_BONUS_LIMIT, bonus) : bonus);
+  const ranked = candidates
     // The ranker's own pick keeps a head start: the model must beat it by the margin.
     .map((r) => ({ id: r.id, score: r.id === current ? r.score + margin : r.score }))
     .sort((a, b) => b.score - a.score);
