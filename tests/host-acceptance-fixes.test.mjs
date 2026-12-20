@@ -169,7 +169,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === "mock:verified-import-fb") {
-      return { shortCircuit: true, format: "module", source: "export const verifiedImport = (url) => import(url);" };
+      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model) => import(model.npm);" };
     }
     if (url === "mock:rnnoise-fallback") {
       return {

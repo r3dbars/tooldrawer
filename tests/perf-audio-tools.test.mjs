@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { encodeWav } from "../src/tools/encode-wav.js";
 
-// sound.js loads RNNoise from a CDN. Replace it with a deterministic stand-in,
+// sound.js loads RNNoise through the model mirror. Replace it with a deterministic stand-in,
 // imported directly rather than through the pinned hash check.
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -16,7 +16,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === "mock:verified-import")
-      return { shortCircuit: true, format: "module", source: "export const verifiedImport = (url) => import(url);" };
+      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model) => import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]);" };
     if (url === "mock:rnnoise")
       return {
         shortCircuit: true,

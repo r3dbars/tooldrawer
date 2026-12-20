@@ -1,4 +1,5 @@
 import { test, expect, rpc, localMedia } from "../fixture.mjs";
+import { RNNOISE_URLS } from "../rnnoise-stand-in.mjs";
 
 test("@mcp @embedded @clean-audio without downloadFile offers a browser link and keeps the WAV local", async ({ page, request }) => {
   const tool = await rpc(request, "tools/call", { name: "clean_audio", arguments: {} });
@@ -9,8 +10,7 @@ test("@mcp @embedded @clean-audio without downloadFile offers a browser link and
   page.on("popup", () => transfers.push("popup"));
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
-    if (url.href === "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js")
-      return route.continue();
+    if (RNNOISE_URLS.includes(url.href)) return route.continue();
     const media = localMedia(route, { examples: true });
     if (media) return media;
     transfers.push(route.request().url());

@@ -16,6 +16,7 @@ import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { COMPACT_OUTCOMES } from "../../src/telemetry/vocab.js";
+import { FALLBACK_REASONS } from "../../src/telemetry/fallback.js";
 
 const PROD = process.env.E2E_PROD === "1";
 // The QA run id (set by tests/qa/playwright.config.mjs) rides on every audit request.
@@ -138,9 +139,11 @@ test.afterEach(async ({}, info) => {
   await appendFile(process.env.E2E_AUDIT_LOG, rows.join("\n") + "\n");
 });
 
-// Nothing the person typed, chose or saved leaves the page.
+// Nothing the person typed, chose or saved leaves the page. A fixed fallback
+// label such as "mirror_http_4xx" is not a leaked address.
 function noLeaks(bodies, extra = []) {
-  const sent = bodies.join("\n").toLowerCase();
+  let sent = bodies.join("\n").toLowerCase();
+  for (const label of FALLBACK_REASONS) for (const q of ['"', '\\"']) sent = sent.replaceAll(q + label + q, q + q);
   for (const word of [...LEAKS, ...extra]) expect(sent, "report contains " + word).not.toContain(word.toLowerCase());
 }
 

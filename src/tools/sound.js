@@ -9,7 +9,7 @@ import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
 import { ctl, editSession, markReported as reported } from "./workflow-kit.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
-import { infer } from "./inference.js";
+import { infer, fallbackFields } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
@@ -20,7 +20,7 @@ import { control, firstValue, outcome, reportError, modelTimer, setBackend } fro
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
-import { verifiedImport } from "./verified-import.js";
+import { deliveredImport } from "./verified-import.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -397,19 +397,22 @@ let noiseModel, firstDenoise = false;
 // The RNNoise weights are compiled into the pinned package's Wasm.
 const DENOISE_LABELS = modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled", "@shiguredo/rnnoise-wasm@2025.1.5");
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
+// The module is pinned in model-files.json ("rnnoise") and comes from the model
+// mirror, with its pinned jsDelivr URL as the fallback.
 async function loadNoiseModel() {
-  const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
   const timer = modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS });
+  const net = {};
   let stage = "model_fetch";
   try {
     timer.mark("start", { tool: CLEAN });
     timer.mark("fetch_start");
-    const { Rnnoise } = await verifiedImport(url, "e6958293a0118bf9860cb2753332f7562531cc987c914552c426cd7d7180a63e");
+    const { models } = await import("./model-manifest.js");
+    const { Rnnoise } = await deliveredImport(models.rnnoise, net);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await Rnnoise.load();
     timer.mark("session_created");
-    timer.done();
+    timer.done(net.mirror_fallback ? fallbackFields(net.fallback_reason ?? "other") : undefined);
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
