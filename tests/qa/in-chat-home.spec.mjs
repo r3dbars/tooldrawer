@@ -551,10 +551,8 @@ test("@site @mobile @motion on a phone the chat starts where the window pins, an
   // The whole question is in the composer before the page has scrolled one screen, not counting
   // the featured tools in the hero (a visitor who wants a tool now starts there instead).
   const typed = beat(s, 0, "type", 1);
-  const featured = await page.evaluate(() => {
-    const label = document.querySelector(".start-h"), tools = document.querySelector(".lede .tool-shortcuts");
-    return tools.getBoundingClientRect().bottom - label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).marginTop);
-  });
+  const featured = await page.locator(".lede .tool-shortcuts").evaluate(tools =>
+    tools.getBoundingClientRect().height + parseFloat(getComputedStyle(tools).marginBottom));
   expect(featured).toBeLessThan(200);
   expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos)) - featured).toBeLessThan(844);
   await scrub(page, typed + 2, 600);
