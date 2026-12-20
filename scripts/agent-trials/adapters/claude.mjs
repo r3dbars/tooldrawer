@@ -1,9 +1,9 @@
 // Claude Code adapter: `claude -p --output-format stream-json`, isolated by a throwaway
 // CLAUDE_CONFIG_DIR, --strict-mcp-config and a clean environment.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, SKILL_FILE, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
 
 export const cli = "claude";
 
@@ -34,11 +34,8 @@ export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model
   mkdirSync(home, { recursive: true });
   const mcpFile = join(home, "mcp.json");
   writeFileSync(mcpFile, JSON.stringify({ mcpServers: servers }));
-  if (setup === "cli") {
-    // Installed the way a person would: a user skill in Claude's config folder.
-    mkdirSync(join(home, "skills/tooldrawer"), { recursive: true });
-    writeFileSync(join(home, "skills/tooldrawer/SKILL.md"), readFileSync(SKILL_FILE));
-  }
+  // Installed the way a person would: a user skill in Claude's config folder (~/.claude/skills).
+  if (setup === "cli") installSkill(join(home, "skills"));
   const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", mcpFile];
   if (model) args.push("--model", model);
   // Hosted is tried like a chat app: no shell or file tools, only the connector.
@@ -53,6 +50,9 @@ export function parse(text) {
   const texts = [], byId = new Map();
   for (const ev of jsonLines(text)) {
     if (ev.type === "system" && ev.subtype === "init") out.model = ev.model || null;
+    // A rate-limited turn can still end with subtype "success". Only trust
+    // the structured provider error, never a phrase in the user's task.
+    if (ev.type === "assistant" && ev.error === "rate_limit") out.error = "provider: rate limit reached";
     if (ev.type === "assistant") {
       for (const c of ev.message?.content || []) {
         if (c.type === "text") texts.push(c.text);

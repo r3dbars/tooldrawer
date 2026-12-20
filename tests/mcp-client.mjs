@@ -47,6 +47,13 @@ const tabs = {
   split_song: "split-song",
 };
 // These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
+// Absorbed calls (src/tools/call-modes.js): tools/list offers the call and mode, and
+// the old name still opens the same panel.
+const modes = {
+  clip_proof: ["clip", "context"], grab: ["cutout", "object"], handwriting: ["extract", "handwriting"],
+  compare_estimates: ["compare", "estimates"], feedback: ["cluster", "feedback"],
+  find_screenshot: ["find_source", "screenshots"], bleep: ["edit_audio", "mute"],
+};
 const prompts = {
   "split-song": "Split a song into vocals, drums and bass",
   "depth-pop": "Turn my photo into a 3D tilting view",
@@ -103,7 +110,9 @@ const inputs = {
 try {
   await client.connect(new StreamableHTTPClientTransport(endpoint));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(t => t.name).sort(), [...Object.keys(tabs), "find_tool", "open_tool"].sort());
+  const listed = [...new Set(Object.keys(tabs).map(name => modes[name]?.[0] ?? name))];
+  assert.equal(listed.length, Object.keys(tabs).length - Object.keys(modes).length);
+  assert.deepEqual(tools.map(t => t.name).sort(), [...listed, "find_tool", "open_tool"].sort());
   const { resources } = await client.listResources();
   assert.equal(resources.length, 1);
   const [{ uri }] = resources;
@@ -111,7 +120,7 @@ try {
   assert.equal(app.mimeType, "text/html;profile=mcp-app");
   assert.equal(uri, "ui://tooldrawer/app-" + createHash("sha256").update(app.text).digest("hex").slice(0, 8) + ".html");
 
-  async function call(name, args) {
+  async function callTool(name, args) {
     const result = await client.callTool({ name, arguments: args });
     assert.ok(!result.isError, name);
     assert.deepEqual(result.structuredContent, JSON.parse(result.content[0].text));
@@ -122,8 +131,8 @@ try {
     }
     return result.structuredContent;
   }
-  const catalog = await call("find_tool", {});
-  const requested = await call("find_tool", { query: "Which ToolDrawer tools are ready?" });
+  const catalog = await callTool("find_tool", {});
+  const requested = await callTool("find_tool", { query: "Which ToolDrawer tools are ready?" });
   assert.deepEqual(requested.readyNow.map(t => t.id).sort(), Object.values(tabs).sort());
   const directory = await (await fetch(new URL("/tools.json", endpoint))).json();
   assert.equal(directory.mcpUrl, "https://tooldrawer.app/mcp");
@@ -133,22 +142,28 @@ try {
   assert.ok(!browserOnly[0].mcpToolName && !browserOnly[0].openArgs && !browserOnly[0].inputSchema && browserOnly[0].cliCommand);
   assert.deepEqual(directory.tools.filter(t => t.hostedMcp !== false).map(t => t.id).sort(), Object.values(tabs).sort());
   assert.deepEqual(catalog.readyNow.map(t => t.id).sort(), Object.values(tabs).sort());
+  let calls = 0;
   for (const [name, tab] of Object.entries(tabs)) {
+    const [call, mode] = modes[name] ?? [name];
     const args = inputs[name] || {};
-    const { readyNow: [entry] } = await call("find_tool", { query: prompts[tab] });
+    const { readyNow: [entry] } = await callTool("find_tool", { query: prompts[tab] });
     assert.equal(entry?.id, tab, prompts[tab]);
     assert.deepEqual(entry, catalog.readyNow.find(t => t.id === tab));
-    assert.equal(entry.mcpToolName, name);
+    assert.equal(entry.mcpToolName, call);
+    assert.deepEqual(entry.mcpArgs, mode ? { mode } : undefined);
     assert.deepEqual(entry.openArgs, { tool_id: tab });
     const published = directory.tools.find(t => t.id === tab);
-    assert.equal(published.mcpToolName, name);
+    assert.equal(published.mcpToolName, call);
+    assert.deepEqual(published.mcpArgs, entry.mcpArgs);
     assert.equal(published.webUrl, entry.webUrl);
     assert.deepEqual(published.openArgs, entry.openArgs);
-    assert.deepEqual(published.inputSchema, tools.find(t => t.name === name).inputSchema);
+    assert.deepEqual(published.inputSchema, tools.find(t => t.name === call).inputSchema);
     assert.ok(published.examplePrompt && published.description);
     assert.equal(entry.webUrl, endpoint.origin + "/" + tab);
-    for (const method of [entry.mcpToolName, "open_tool"]) {
-      const output = await call(method, method === name ? args : { ...entry.openArgs, ...args });
+    const launches = [[call, { ...args, ...entry.mcpArgs }], ["open_tool", { ...entry.openArgs, ...args }], ...(mode ? [[name, {}]] : [])];
+    for (const [method, input] of launches) {
+      calls++;
+      const output = await callTool(method, input);
       assert.equal(output.tab, tab);
       assert.match(output.note, /press Play|sample|Review text|Set up chapters|Continue/, method);
       const fallback = new URL(output.webUrl);
@@ -156,7 +171,8 @@ try {
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log(`SDK verified discovery, all ${Object.keys(tabs).length} direct and routed calls, and`, uri);
+  assert.equal(calls, 2 * Object.keys(tabs).length + Object.keys(modes).length);
+  console.log(`SDK verified discovery and ${calls} panel calls: ${listed.length} listed calls, ${Object.keys(modes).length} modes, their old names, and every tool through open_tool, and`, uri);
 } finally {
   await client.close();
 }

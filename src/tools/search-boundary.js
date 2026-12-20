@@ -10,7 +10,7 @@
 const boundaryImage = "heic|heif|png|jpe?g|webp|bmp|tiff?|svg|avif|ico|gif";
 const boundaryMedia = "mp3|m4a|wav|ogg|opus|flac|aac|wma|aiff?|mp4|m4v|mov|avi|mkv|webm|wmv|flv|3gp";
 // A photo request that names a real job (cut out, enlarge, trace) is not a format change.
-const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|upscal\w*|enlarge|sharpen|line art|outline|colou?ring|tracing|stencil|faces?|text|words|ocr|searchable)\b/;
+const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|upscal\w*|enlarge|super ?res\w*|resolution|\d ?x|sharpen|line art|outline|colou?ring|tracing|stencil|faces?|text|words|ocr|searchable)\b/;
 // Text you can listen to is a narration request, even when it names an audio format.
 const boundaryTextSource = /\b(?:text|notes?|script|article|draft|email|words|pdf|md|markdown|txt|book|ebook|chapters?|essay|story|document|paragraph|sentences?|selfie|captions?|subtitles?|srt|vtt)\b/;
 
@@ -22,7 +22,7 @@ const boundaryRules = [
     message: "ToolDrawer can't make Word files. It can copy editable text from a PDF or scan for you to paste into one.",
     instead: ["extract"],
     test: (q) =>
-      (/(?<!how )\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) ||
+      (/(?<!how |paste (?:it |them |this )?)\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) ||
         /\b(?:docx?|word doc\w*) (?:version|file|copy|format)\b/.test(q)) &&
       /\b(?:convert\w*|turn|change|export|save|make|transform|switch|pdfs?|scan\w*|images?|photos?|pictures?|files?|documents?|jpe?g|png|text|txt|screenshots?)\b/.test(q),
   },
@@ -40,7 +40,7 @@ const boundaryRules = [
     test: (q) =>
       /\b(?:pptx?|powerpoint|keynote) (?:in)?to\b/.test(q) ||
       (/\b(?:convert\w*|turn|change|export|save|make|create|build|transform)\b/.test(q) &&
-        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)) ||
+        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:\d+ ?slides? )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)) ||
       /\b(?:generate|make|create|build) (?:me )?(?:an? )?(?:slide ?deck|slides|powerpoint)\b/.test(q),
   },
   {
@@ -61,7 +61,8 @@ const boundaryRules = [
     instead: [],
     test: (q) => {
       const pair = q.match(new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`));
-      if (pair && pair[1] !== pair[2] && !boundaryTextSource.test(q)) return true;
+      // A named media file ("a.m4a to mp3") is the source even when a folder is called "notes".
+      if (pair && pair[1] !== pair[2] && (new RegExp(`^(?:${boundaryMedia})$`).test(pair[1]) || !boundaryTextSource.test(q))) return true;
       return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
     },
   },
@@ -78,9 +79,11 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents or text. It can translate Spanish subtitles into English.",
     instead: ["translate-subtitles"],
-    test: (q) => /\btranslat\w*\b/.test(q) && (!/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q) ||
+    test: (q) => (/\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) && (!/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q) ||
       // Subtitles in any pair but Spanish to English.
-      boundaryOtherLanguage.test(q) || /\benglish\b.*\b(?:in)?to spanish\b/.test(q)),
+      boundaryOtherLanguage.test(q) || /\benglish\b.*\b(?:in)?to spanish\b/.test(q))) ||
+      // "French subtitles ... in German", without the word translate.
+      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && boundaryOtherLanguage.test(q) && /\b(?:in|into|to) (?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish)\b/.test(q)),
   },
 ];
 

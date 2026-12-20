@@ -58,49 +58,52 @@ async function getRoute(pathname) {
 
 // Independent release contract. MCP names, payload tabs and web paths can differ.
 const FILE_DRAWERS = [
-  { name: "find_source", tab: "find-source" },
+  { name: "find_source", tab: "find-source", fields: ["mode"] },
   { name: "private_copy", tab: "private-copy" },
-  { name: "clip_proof", tab: "clip-proof" },
   { name: "missing_receipts", tab: "missing-receipts" },
   { name: "blur_faces", tab: "blur-faces" },
   { name: "support_ticket", tab: "support-ticket" },
-  { name: "compare_estimates", tab: "compare-estimates" },
   { name: "speaker_turns", tab: "speaker-turns" },
   { name: "product_photos", tab: "product-photos" },
   { name: "searchable_pdf", tab: "searchable-pdf" },
-  { name: "bleep", tab: "bleep" },
   { name: "clean_contacts", tab: "clean-contacts" },
-  { name: "feedback", tab: "feedback" },
   { name: "translate_subtitles", tab: "translate-subtitles" },
-  { name: "edit_audio", tab: "edit-audio" },
+  { name: "edit_audio", tab: "edit-audio", fields: ["mode"] },
   { name: "fill_forms", tab: "fill-forms" },
-  { name: "find_screenshot", tab: "find-screenshot" },
-  { name: "handwriting", tab: "handwriting" },
   { name: "listening_queue", tab: "listening-queue" },
   { name: "find_sound", tab: "find-sound" },
   { name: "redact", tab: "redact", fields: ["text"] },
   { name: "clean_audio", tab: "clean-audio" },
-  { name: "cutout", tab: "cutout" },
-  { name: "extract", tab: "extract" },
+  { name: "cutout", tab: "cutout", fields: ["mode"] },
+  { name: "extract", tab: "extract", fields: ["mode"] },
   { name: "spreadsheet", tab: "spreadsheet" },
   { name: "caption", tab: "caption" },
   { name: "audiobook", tab: "audiobook", fields: ["text"] },
-  { name: "clip", tab: "clip" },
+  { name: "clip", tab: "clip", fields: ["mode"] },
   { name: "trace", tab: "trace" },
   { name: "erase", tab: "erase" },
-  { name: "compare", tab: "compare", fields: ["text"] },
+  { name: "compare", tab: "compare", fields: ["text", "mode"] },
   { name: "client_check", tab: "client-check", fields: ["text"] },
   { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
-  { name: "cluster", tab: "cluster", fields: ["text"] },
+  { name: "cluster", tab: "cluster", fields: ["text", "mode"] },
   { name: "attention", tab: "attention" },
   { name: "charts", tab: "charts" },
-  { name: "grab", tab: "grab" },
   { name: "whiteboard", tab: "whiteboard" },
   { name: "takes", tab: "takes" },
   { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
   { name: "depth_pop", tab: "depth-pop" },
   { name: "split_song", tab: "split-song" },
+];
+// Absorbed calls: unlisted, still callable, and opened by a listed call's mode (src/tools/call-modes.js).
+const ALIASES = [
+  { name: "clip_proof", tab: "clip-proof", call: "clip", mode: "context" },
+  { name: "grab", tab: "grab", call: "cutout", mode: "object" },
+  { name: "handwriting", tab: "handwriting", call: "extract", mode: "handwriting" },
+  { name: "compare_estimates", tab: "compare-estimates", call: "compare", mode: "estimates" },
+  { name: "feedback", tab: "feedback", call: "cluster", mode: "feedback" },
+  { name: "find_screenshot", tab: "find-screenshot", call: "find_source", mode: "screenshots" },
+  { name: "bleep", tab: "bleep", call: "edit_audio", mode: "mute" },
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
@@ -113,7 +116,7 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
-const TABS = DRAWERS.map(({ tab }) => tab);
+const TABS = [...DRAWERS, ...ALIASES].map(({ tab }) => tab);
 // Live on the website and in the CLI but on neither hosted endpoint (src/edition.js hostedMcpOmits).
 const WEBSITE_ONLY = ["youtube"];
 const UI_MIME = "text/html;profile=mcp-app";
@@ -571,6 +574,10 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
+for (const { name, tab, call, mode } of ALIASES) {
+  await launch(name, tab, {});
+  await launch(call, tab, { mode });
+}
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
@@ -680,7 +687,9 @@ const findWordPayload = parseToolText(findWord, "find_tool(pdf to word)");
 deepStrictEqual(findWordPayload.readyNow, [], "find_tool(pdf to word) must not list loose matches");
 assert(findWordPayload.unsupported === "word-file", `find_tool(pdf to word) unsupported: ${findWordPayload.unsupported}`);
 deepStrictEqual(findWordPayload.instead.map((t) => t.id), ["extract"], "find_tool(pdf to word) instead");
-assert(findWordPayload.instead[0].webUrl === `${ORIGIN}/extract`, "find_tool(pdf to word) instead webUrl");
+assert(!findWordPayload.instead[0].webUrl && !findWordPayload.instead[0].howToOpen, "find_tool(pdf to word) instead offers no way to open it");
+assert(/no Word/.test(findWordPayload.instead[0].makes), `find_tool(pdf to word) instead makes: ${findWordPayload.instead[0].makes}`);
+assert(/don't open a ToolDrawer tool/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
 assert(/can't make Word files/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
 console.log("tools/call find_tool(pdf to word) OK: unsupported, instead", findWordPayload.instead.map((t) => t.id).join(", "));
 
@@ -695,6 +704,11 @@ for (const { name, tab } of DRAWERS) {
     new RegExp(`\\b${name}\\b`).test(match.howToOpen) && match.howToOpen.includes("open_tool"),
     `Missing launch instructions for ${name}`
   );
+}
+for (const { tab, call, mode } of ALIASES) {
+  const match = findAllPayload.readyNow.find(t => t.id === tab);
+  assert(match.mcpToolName === call && match.mcpArgs?.mode === mode, `find_tool must name ${call} with mode ${mode} for ${tab}`);
+  assert(match.howToOpen.includes(`Call ${call} with {"mode":"${mode}"}`), `Missing mode launch instructions for ${tab}`);
 }
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 
@@ -732,7 +746,7 @@ const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
   "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
   "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
-  "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
+  "support_ticket", "fill_forms", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

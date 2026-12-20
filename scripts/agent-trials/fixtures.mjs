@@ -12,7 +12,7 @@ import { readWav, writeWav } from "./wav.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 export const CLI = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
-const VERSION = 4; // bump when a fixture changes, so cached copies are rebuilt
+const VERSION = 5; // bump when a fixture changes, so cached copies are rebuilt
 
 // Spoken clips. Each text is what the speaker says, for word checks.
 export const SPEECH = {
@@ -127,6 +127,7 @@ function cli(args, env) {
   return JSON.parse(out);
 }
 
+// A mug: body, handle and rim.
 async function drawObject(sharp, file, { body, accent, bg, jpeg }) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
@@ -138,6 +139,32 @@ async function drawObject(sharp, file, { body, accent, bg, jpeg }) {
     <ellipse cx="320" cy="146" rx="100" ry="16" fill="${accent}"/></svg>`;
   const img = sharp(Buffer.from(svg));
   await (jpeg ? img.jpeg({ quality: 90 }) : img.png()).toFile(file);
+}
+
+// A plain side-view running shoe, heel on the left: rubber sole, toe cap, laced instep, tongue,
+// padded ankle collar and heel tab. No brand marks. An agent that looks at the photo should see
+// a shoe, not a mug.
+async function drawSneaker(sharp, file) {
+  const laces = [0, 1, 2, 3, 4].map(i => {
+    const x = 232 + i * 34, y = 172 + i * 17;
+    return `<path d="M${x - 14} ${y - 12} L${x + 14} ${y + 10}" stroke="#fff" stroke-width="7" stroke-linecap="round"/>`
+      + `<circle cx="${x - 16}" cy="${y + 8}" r="4.5" fill="#0f2b5c"/><circle cx="${x + 16}" cy="${y - 10}" r="4.5" fill="#0f2b5c"/>`;
+  }).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c8c8c8"/><stop offset="1" stop-color="#8c8c8c"/></linearGradient>
+    <linearGradient id="u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f74cc"/><stop offset="1" stop-color="#1f4fa3"/></linearGradient></defs>
+    <rect width="640" height="480" fill="url(#g)"/>
+    <ellipse cx="326" cy="364" rx="252" ry="20" fill="#000" opacity="0.2"/>
+    <path d="M200 160 Q206 128 236 126 L262 132 Q270 150 258 166 Z" fill="#163d80"/>
+    <path d="M98 300 L100 196 Q104 158 140 152 Q176 150 196 168 Q214 178 232 160 L300 196 Q380 236 470 252 Q552 266 562 300 Z" fill="url(#u)"/>
+    <path d="M110 186 Q140 166 188 176" stroke="#9bb8ea" stroke-width="10" fill="none" stroke-linecap="round"/>
+    <path d="M470 252 Q552 266 562 300 L478 300 Q480 272 470 252 Z" fill="#163d80"/>
+    <path d="M150 292 Q230 236 330 250 Q400 260 440 292" stroke="#163d80" stroke-width="8" fill="none" stroke-linecap="round"/>
+    ${laces}
+    <path d="M90 300 L568 300 Q576 332 550 348 L118 348 Q82 340 90 300 Z" fill="#f4f4f4" stroke="#cfcfcf" stroke-width="3"/>
+    <path d="M90 320 L570 320" stroke="#c9c9c9" stroke-width="4"/>
+    <rect x="88" y="198" width="20" height="62" rx="8" fill="#163d80"/></svg>`;
+  await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toFile(file);
 }
 
 export async function buildFixtures(dir, { cacheDir, log = () => {} } = {}) {
@@ -170,7 +197,7 @@ export async function buildFixtures(dir, { cacheDir, log = () => {} } = {}) {
 
   // Objects for background removal.
   await drawObject(sharp, at("mug.png"), { body: "#b3262d", accent: "#e8686d", bg: ["#d9d4c7", "#a79e8b"] });
-  await drawObject(sharp, at("sneaker.jpg"), { body: "#1f4fa3", accent: "#6f9be6", bg: ["#c8c8c8", "#8c8c8c"], jpeg: true });
+  await drawSneaker(sharp, at("sneaker.jpg"));
 
   // Small images for enlarging, and plain images for format changes.
   const badge = (w, h, label, alpha) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">

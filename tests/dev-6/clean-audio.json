@@ -1,0 +1,12 @@
+[
+  "remove laptop fan hum from podcast voice track ./audio/ep12_raw.wav, offline denoise, export mono wav",
+  "voice memo HVAC hum reduction offline",
+  "noise reduction for a zoom interview recording with AC hiss in background, also trim long silences, no upload",
+  "Suppress the laptop fan behind the interview in ./notes/a.m4a and give me a WAV I can listen back to.",
+  "dehiss + denoise voice memo ./notes/lecture_0412.m4a so the speaker is clearer, free local tool",
+  "free speech denoiser for a hissy lav mic recording",
+  "my voiceover ./vo/take3.mp4 has room tone and traffic rumble behind the narration, clean up the speech and tighten dead air between sentences",
+  "Make the dialogue easier to hear over the room noise, tighten the dead air too if possible.",
+  "speech enhancement background noise removal for a phone call recording, private, save as wav",
+  "private podcast vocal cleanup broadband hiss no upload"
+]

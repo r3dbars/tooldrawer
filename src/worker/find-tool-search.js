@@ -7,12 +7,13 @@
 import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
+export { relatedResults } from "../tools/search-boundary-more.js";
 
 // How much more likely, in log terms, the model's first choice must be than the
 // ranker's before it overrules the ranker. Short requests give the model few
 // words to go on, so it needs a wider lead there.
 const MODEL_MARGIN = 3;
-const SHORT_WORDS = 4;
+const SHORT_WORDS = 6;
 const SHORT_MARGIN = 5;
 const LEAD_WEIGHT = 0.2;
 const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
@@ -20,14 +21,29 @@ const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) =>
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
-  return (query, scope) => search(query, scope, rank);
+  const terms = termsWith(rank);
+  return (query, scope) => search(query, scope, rank, terms);
+}
+
+// A rule marked sideJob in search-boundary-more.js often names only a side
+// request ("and summarize it", "for a collage"). When a tool's own job is named
+// strongly too, and the word model picks that same tool over "unsupported",
+// that job is the point of the request: rank the tools.
+function termsWith(rank) {
+  const mainJob = (q) => {
+    const { strong } = jobTerms.scoreTerms(q);
+    return strong.size > 0 && strong.has(rank(q)[0]?.id);
+  };
+  const boundaryRules = jobTerms.boundaryRules.map((rule) =>
+    rule.sideJob ? { ...rule, test: (q) => rule.test(q) && !mainJob(q) } : rule);
+  return { ...jobTerms, boundaryRules };
 }
 
 /** find_tool search: same result shape as searchCatalog. */
 export const searchTools = searchWith(rankByModel);
 
-function search(query, scope, rank) {
-  const result = searchCatalog(query, scope, jobTerms);
+function search(query, scope, rank, terms) {
+  const result = searchCatalog(query, scope, terms);
   // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
   if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
   if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
