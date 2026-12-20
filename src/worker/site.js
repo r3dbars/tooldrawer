@@ -57,7 +57,6 @@ function startPage(site) {
     <style>${build.DESIGN.start}</style></head><body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${build.DESIGN.initialSymbols}</defs></svg>
     <header><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
-      <nav aria-label="Setup"><a href="/install#chat-apps">Use in chat</a><a href="/install">Install CLI</a></nav>
     </header>
     <main id="main"><h1>${headline}</h1><p class="lede-copy">${intro}</p>
       ${outcomes()}

@@ -21,7 +21,9 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.equal(html.includes(DESCRIPTION), false, "the tour's description is not on the homepage");
   const hero = html.split('<main id="main">')[1].split("</main>")[0];
   assert.doesNotMatch(html, /chat-story|in-chat\/page.js|<iframe|td-opening/);
-  assert.ok(html.includes('href="/install#chat-apps"'));
+  assert.doesNotMatch(html, /Use in chat|Install CLI/);
+  assert.ok(html.includes('href="/install#chatgpt"'));
+  assert.ok(html.includes('href="/install#claude"'));
   assert.ok(html.includes('href="/?demo=1"'));
   assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
     ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);

@@ -16,7 +16,11 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(page.locator("main")).not.toContainText(/\b(?:WAV|TXT|PNG)\b/);
     await expect(page.locator("iframe, #chat-story")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await page.getByText("Use in chat", { exact: true }).click();
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("link")).toHaveCount(1);
+    await expect(header.getByRole("link", { name: "ToolDrawer home" })).toHaveAttribute("href", "/");
+    await page.getByRole("link", { name: "Other agents" }).click();
+    await page.getByRole("link", { name: "Add ToolDrawer to your chat app" }).click();
     await expect(page.locator("#chat-title")).toBeInViewport();
     await expect(page.locator("#setup")).toBeHidden();
     await page.getByRole("link", { name: "Install CLI" }).click();
