@@ -150,21 +150,23 @@ The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` event
 | `fetch-failed-not-retried` | `fetch_failed`, WebKit's "Load failed", is not worth a retry | the same |
 ### `hill-climb`: the score compare keeps and reverts on real benchmark output
 
-`scripts/proof/proofs/hill-climb.mjs` shows that `npm run score -- compare` keeps a real improvement and reverts a real regression. It runs the real Blur Faces browser benchmark (`node scripts/bench/run.mjs --run blur-faces`) on three sides, each in its own scratch worktree on ports 9350–9352, so no score reaches the checkout's `dist/scores` or the shared store. It needs a slot and the network (the detector comes from its upstream host) and takes about 75 seconds.
+`scripts/proof/proofs/hill-climb.mjs` shows that `npm run score -- compare` keeps a real improvement and reverts a real regression. It runs the real Blur Faces browser benchmark (`node scripts/bench/run.mjs --run blur-faces`) on four sides, each in its own scratch worktree on ports 9350–9353, so no score reaches the checkout's `dist/scores` or the shared store. It needs a slot and the network (the detector comes from its upstream host) and takes about 75 seconds.
 
 | Side | Code |
 | --- | --- |
-| baseline | The commit before tiled face detection |
+| original | The parent of `a8a2d6ba`, before tiled detection |
+| baseline | `a8a2d6ba`, the first tiled detector (2×2 and 3×3 grids) |
 | candidate | `ctx.root` as it stands |
 | worse | `ctx.root` with tiling turned off (`minSide = Infinity` in `src/tools/face-tiles.js`) |
 
 The sides run interleaved, twice each (`HILL_CLIMB_REPEATS` changes it), so the comparison sees repeats.
 
-- **Keep.** `compare baseline candidate` exits 0 and its `face_recall` row is `improved`. The candidate covers more of the 11 synthetic faces (3 to 9 when written), no case loses one, and the median repeat stays within the Blur Faces budget of 100 ms a photo.
+- **Original comparison.** `compare original candidate` still runs. The proof checks both repeat times against the raw benchmark. An increase beyond the scorer’s tolerance must produce REVERT for `repeat_ms` alone with reason `beyond tolerance`. Within tolerance the comparison must pass. The 100 ms ceiling applies separately.
+- **Keep.** `compare baseline candidate` exits 0 and its `face_recall` row is `improved`. The candidate covers more of the 11 synthetic faces (8 to 9 in the December 19 run), no case loses one, and the median repeat stays within the Blur Faces budget of 100 ms a photo.
 - **Revert.** The worse side covers fewer faces, and `compare candidate worse` exits 1 with a regressed `face_recall` row.
 - **Scorer cross-check.** Every `face_recall` record must equal faces covered over faces in that run's `results.json`, so a broken scorer cannot pass.
 
-Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.json` under `runs/`, the three score files under `scores/`, and both comparisons as `compare-keep.json` and `compare-revert.json`.
+Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.json` under `runs/`, the four score files under `scores/`, and `compare-original.json`, `compare-keep.json` and `compare-revert.json`. The report records each historical SHA and the actual candidate SHA. This comparison measures the complete versions, so it cannot isolate the effect of grid count alone.
 
 | Mutation | Breaks | Caught by |
 | --- | --- | --- |

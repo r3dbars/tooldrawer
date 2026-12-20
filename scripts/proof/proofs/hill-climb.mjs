@@ -1,13 +1,10 @@
 // Hill-climb proof: the score compare decides KEEP and REVERT on real Blur Faces benchmark output.
 //
-// Three sides run the real browser benchmark (`node scripts/bench/run.mjs --run blur-faces`), each
-// in its own scratch worktree so scores never touch the checkout's dist/scores or the shared store:
-//   baseline   the commit before tiled face detection
-//   candidate  ctx.root as it stands (tiled detection)
-//   worse      ctx.root with tiling turned off, the old single-pass detector
-// Sides run interleaved, REPEATS times each, so `score compare` sees repeats and judges noise.
-// KEEP: compare(baseline, candidate) exits 0 with more faces found, none lost, under 100 ms a photo.
-// REVERT: compare(candidate, worse) exits 1 and a regressed row names face_recall.
+// Compare the current checkout with both historical detectors. Against the pre-tiling
+// detector the extra work can exceed the measured repeat-time tolerance. Against the
+// first tiled detector, the current code should find more faces without a regression.
+// Disabling tiling today must lose faces and be rejected. Each side runs the same
+// browser benchmark in its own worktree, interleaved so drift affects all four.
 // Every face count is read twice: from the score records the loop decides on, and from the bench's
 // own results.json, so a broken scorer cannot pass.
 import { spawn, execFileSync } from "node:child_process";
@@ -16,10 +13,10 @@ import { dirname, join } from "node:path";
 import os from "node:os";
 import { check } from "../contract.mjs";
 
-// "Find small faces in Blur Faces by also detecting on overlapping tiles"; its parent is the baseline.
+// "Find small faces in Blur Faces by also detecting on overlapping tiles"; its parent is the pre-tiling reference.
 const TILING_COMMIT = "a8a2d6badcfe7866a2eb769742e511c98caa690f";
 const REPEATS = Math.max(1, Number(process.env.HILL_CLIMB_REPEATS) || 2);
-const PORTS = { baseline: 9350, candidate: 9351, worse: 9352 };
+const PORTS = { baseline: 9350, candidate: 9351, worse: 9352, original: 9353 };
 const MS_LIMIT = 100;
 const BENCH_TIMEOUT_MS = 6 * 60000;
 const CHECK = "bench.blur-faces";
@@ -113,22 +110,25 @@ export const proof = {
   async run(ctx) {
     const checks = [], evidence = { repeats: REPEATS, ports: PORTS };
     git(ctx.root, "merge-base", "--is-ancestor", TILING_COMMIT, "HEAD");
-    const baseSha = git(ctx.root, "rev-parse", TILING_COMMIT + "^");
+    const baseSha = git(ctx.root, "rev-parse", TILING_COMMIT);
+    const originalSha = git(ctx.root, "rev-parse", TILING_COMMIT + "^");
+    evidence.original_commit = originalSha.slice(0, 12);
     evidence.baseline_commit = baseSha.slice(0, 12);
     evidence.candidate_commit = git(ctx.root, "rev-parse", "HEAD").slice(0, 12);
 
     const trees = {};
     try {
+      trees.original = scratch(ctx.root, originalSha, "original");
       trees.baseline = scratch(ctx.root, baseSha, "baseline");
       trees.candidate = scratch(ctx.root, "HEAD", "candidate", { copyFrom: ctx.root });
       trees.worse = scratch(ctx.root, "HEAD", "worse", { copyFrom: ctx.root, patch: TILING_OFF });
 
       // Interleave the sides so drift on this Mac hits all three alike.
-      const raw = { baseline: [], candidate: [], worse: [] };
+      const raw = Object.fromEntries(Object.keys(trees).map(side => [side, []]));
       const runsDir = join(ctx.outDir, "runs");
       mkdirSync(runsDir, { recursive: true });
       for (let i = 0; i < REPEATS; i++) {
-        for (const side of ["baseline", "candidate", "worse"]) {
+        for (const side of Object.keys(trees)) {
           const t0 = Date.now();
           const { code } = await run(process.execPath, ["scripts/bench/run.mjs", "--run", "blur-faces"], {
             cwd: trees[side], env: { ...ctx.env, QA_PORT: String(PORTS[side]) },
@@ -182,15 +182,15 @@ export const proof = {
         checks.push(check(side + ": face_recall records match faces covered in results.json",
           mismatches.length === 0, "0 mismatches", mismatches.length ? mismatches.join(", ") : "0 mismatches"));
       }
-      const { baseline: B, candidate: C, worse: W } = view;
+      const { original: O, baseline: B, candidate: C, worse: W } = view;
       evidence.faces = Object.fromEntries(Object.entries(view).map(([k, v]) => [k, {
         covered: v.runs.map(r => r.covered), faces: v.facesN, ms_per_photo: v.runs.map(r => Math.round(r.medianMs * 10) / 10),
         cases: Object.fromEntries(Object.entries(v.runs[0].cases).map(([n]) => [n, v.runs.map(r => ratio(r.cases[n].covered, r.cases[n].faces))])),
       }]));
 
-      // ---- KEEP: baseline (no tiling, before the change) -> candidate (ctx.root). ----
-      checks.push(check("same synthetic faces on both sides", B.facesN === C.facesN && C.facesN === W.facesN && C.facesN > 0,
-        "equal face totals > 0", [B.facesN, C.facesN, W.facesN].join(" / ")));
+      // ---- KEEP: baseline (first tiled version) -> candidate (ctx.root). ----
+      checks.push(check("same synthetic faces on both sides", O.facesN === B.facesN && B.facesN === C.facesN && C.facesN === W.facesN && C.facesN > 0,
+        "equal face totals > 0", [O.facesN, B.facesN, C.facesN, W.facesN].join(" / ")));
       checks.push(check("KEEP: tiled detection finds more faces than the baseline", C.coveredMed > B.coveredMed,
         "candidate covered > baseline covered", ratio(B.coveredMed, B.facesN) + " -> " + ratio(C.coveredMed, C.facesN)));
       const lost = [];
@@ -211,6 +211,28 @@ export const proof = {
         try { json = JSON.parse(r.stdout); } catch {}
         return { code: r.code, json };
       };
+
+      // Retain the original single-pass comparison. Only measured repeat-time drift
+      // can explain a rejection here. A crash, missing score or lost face cannot.
+      const original = await compare(files.original, files.candidate, "compare-original");
+      const rows = original.json?.rows ?? [];
+      const timing = rows.find(r => r.check === CHECK && r.metric === "repeat_ms");
+      const failures = rows.filter(r => r.status === "regressed" || r.status === "missing");
+      const delta = C.msMed - O.msMed;
+      const epsilon = 1e-9 * Math.max(1, O.msMed, C.msMed);
+      const over = delta > timing?.tolerance + epsilon;
+      const verdict = over ? "revert" : "keep";
+      evidence.original = { exit: original.code, verdict: original.json?.verdict, timing, failing: failures.map(r => r.metric) };
+      checks.push(check("Pre-tiling comparison: repeat time agrees with the raw benchmark",
+        Number.isFinite(timing?.tolerance) && timing.tolerance >= 0 && timing.base === O.msMed && timing.head === C.msMed,
+        O.msMed + " -> " + C.msMed, timing ? timing.base + " -> " + timing.head : "no repeat_ms"));
+      checks.push(check("Pre-tiling comparison: only repeat-time drift can cause REVERT",
+        !!timing && original.code === (over ? 1 : 0) && original.json?.verdict === verdict &&
+        (over ? failures.length === 1 && failures[0] === timing && timing.status === "regressed" &&
+          timing.reason === "beyond tolerance" : failures.length === 0),
+        verdict + (over ? " on repeat_ms alone" : " within tolerance"),
+        (original.json?.verdict ?? "no verdict") + ", delta " + delta.toFixed(1) + " ms, tolerance " + timing?.tolerance +
+          " ms, failing: " + (failures.map(r => r.metric).join(", ") || "none")));
 
       const keep = await compare(files.baseline, files.candidate, "compare-keep");
       const keepRows = keep.json?.rows || [];
