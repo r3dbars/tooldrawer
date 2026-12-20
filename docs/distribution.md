@@ -57,19 +57,9 @@ Keep the list of names to search for outside Git. Author the commit with a GitHu
 
 ### Publishing workflows and the two repositories
 
-Checked December 18, 2026. Both workflows guard on `github.repository == 'r3dbars/tooldrawer'`, the name the development repository had when they were written. That name now belongs to the mirror. The mirror receives both files with every update because `git archive` includes `.github/`.
+Run the MCP Registry workflow on `main` in **r3dbars/tooldrawer-dev**. Only the private repository's release commit matches the SHA at `/health`. The public mirror has its own history. Both repositories contain the workflow file and the mirror skips the job. GitHub Actions signs in to the registry with OIDC. The job reads repository contents and requests a short-lived identity token. It does not need a personal access token.
 
-| Workflow | In `tooldrawer-dev` | In the mirror |
-| --- | --- | --- |
-| `publish-cli.yml` (npm) | Skipped by the guard | Can run by manual dispatch on `main`. The `cli-v*` tag trigger never fires, because the mirror refuses tags. The offline test step passed on a `git archive` tree |
-| `publish-mcp.yml` (MCP Registry) | Skipped by the guard | Fails its first check. `/health` reports the development commit as `release` (`6086a8f7`), while the mirror's `main` is its own commit (`25df8e1a`) |
-
-So the MCP Registry workflow cannot publish from either repository as written, and the npm workflow can run only in the mirror. npm 0.5.2 and the registry entry were published before the rename.
-
-Decisions for Justin before the next package or registry release. Neither is changed here:
-
-- **npm.** npm trusted publishing matches the repository and workflow file in its settings. They were set before the rename, so check them on npmjs.com before relying on either repository. Publishing from `tooldrawer-dev` needs the guard and npm's trusted publisher changed together. Publishing from the public mirror could also turn provenance back on, since the `--provenance=false` comment applies only to private repositories.
-- **MCP Registry.** Either change the guard to `r3dbars/tooldrawer-dev`, where `main` is the commit `/health` reports, or keep the mirror and replace the commit check with a version check. The registry's GitHub OIDC login is expected to grant the `io.github.r3dbars` namespace from any repository the account owns. Confirm on the first run. Until then, use the manual publish below.
+The npm workflow is separate. Its repository guard still names the public mirror. The mirror refuses tags, so only manual dispatch on its main branch is possible there. Confirm the trusted publisher and protected environment on npm and GitHub before relying on it. Changing the npm workflow and publisher requires a separate decision.
 
 Also still open:
 
@@ -91,7 +81,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
 1. Bump the versions on `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card matches `server.json`.
-2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. This run takes under a minute. It cannot pass in either repository until its guard is decided, as [above](#publishing-workflows-and-the-two-repositories) explains. Use the manual publish until then.
+2. Dispatch [Publish ToolDrawer to the MCP Registry](https://github.com/r3dbars/tooldrawer-dev/actions/workflows/publish-mcp.yml) on the private repository's `main` after the release. The workflow checks the public registry after publishing. If verification fails, check the listing before retrying. A retry skips a version that already exists.
 3. Verify the listing from a signed-out shell:
 
    ```sh

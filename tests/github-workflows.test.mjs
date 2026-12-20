@@ -55,3 +55,19 @@ test("dependabot watches both npm projects and the workflow actions", async () =
   assert.match(yml, /package-ecosystem: github-actions/);
   assert.equal(yml.match(/interval: weekly/g)?.length, 3);
 });
+
+test("MCP publication requires the private live main, npm and a matching registry receipt", async () => {
+  const yml = await read("workflows/publish-mcp.yml");
+  assert.match(yml, /^on:\n  workflow_dispatch:\npermissions:\n  contents: read\n  id-token: write\njobs:/m);
+  assert.equal(yml.match(/^ {4}if: (.+)$/m)?.[1],
+    "github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer-dev'");
+  const publish = yml.indexOf("./mcp-publisher publish --skip-existing");
+  for (const gate of ['.release == $sha', '$GITHUB_SHA', '/mcp/server-card', '.packages == $expected[0].packages',
+    '.remotes == $expected[0].remotes', 'npm view "tooldrawer@$version" mcpName', 'sha256sum --check',
+    './mcp-publisher validate', './mcp-publisher login github-oidc']) {
+    const index = yml.indexOf(gate);
+    assert.ok(index >= 0 && index < publish, gate);
+  }
+  assert.ok(yml.indexOf("/versions/latest") > publish);
+  assert.ok(yml.lastIndexOf(".version == $expected[0].version") > publish);
+});
