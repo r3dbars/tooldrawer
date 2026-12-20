@@ -32,7 +32,7 @@ test("@site home search carries its filter to the directory", async ({ page }) =
   await expect(page.locator(".tool:visible").first()).toHaveAttribute("data-tool", "cutout");
 });
 
-test("@site /voice drawer carries an empty filter, then Show all tools restores 44", async ({ page }) => {
+test("@site /voice drawer carries an empty filter, then Show all tools restores six tools", async ({ page }) => {
   const query = "zqxj kettle";
   const leaks = watchRequests(page, query);
   await page.goto("/voice");
@@ -44,7 +44,7 @@ test("@site /voice drawer carries an empty filter, then Show all tools restores 
   const empty = page.locator("#empty");
   await expect(empty).toBeVisible();
   await empty.getByRole("button", { name: "Show all tools" }).click();
-  await expect(page.locator(".tool:visible")).toHaveCount(44);
+  await expect(page.locator(".tool:visible")).toHaveCount(6);
   await expect(page.getByRole("searchbox", { name: "Search tools" })).toHaveValue("");
   await expect(empty).toBeHidden();
 });

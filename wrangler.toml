@@ -42,6 +42,12 @@ name = "EVENT_IP_LIMIT"
 namespace_id = "41207"
 simple = { limit = 300, period = 60 }
 
+# Caption lookups (/api/youtube/<id>) from one address. Each lookup costs
+# several upstream requests, so this budget is much smaller than the collector's.
+[[ratelimits]]
+name = "YOUTUBE_LIMIT"
+namespace_id = "41208"
+simple = { limit = 30, period = 60 }
 # Workers Logs keep only the Worker's own log lines: a delivery failure's
 # destination and status class (docs/telemetry.md#delivery-failures). Invocation
 # logs (request URL, headers, client details) stay off and query strings are

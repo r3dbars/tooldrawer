@@ -4,6 +4,9 @@ import { syncBars } from "../src/ui/tour-clip.js";
 import { pageTimeline } from "../src/ui/scroll-motion.js";
 import { mountTabAudio } from "../src/ui/tab-audio.js";
 
+// A fresh module instance per import, numbered so runs repeat exactly.
+let freshImports = 0;
+
 class Matrix2D {
   constructor(a = 1, b = 0, c = 0, d = 1, e = 0, f = 0) {
     this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f;
@@ -155,7 +158,7 @@ test("sfx keeps fresh noise per play and caches only the deterministic chime", a
   globalThis.localStorage = { getItem: () => "on", setItem() {} };
 
   try {
-    const sfx = await import("../src/ui/sfx.js?test=" + Math.random());
+    const sfx = await import("../src/ui/sfx.js?test=" + ++freshImports);
     sfx.setupSound({ defaultOn: true });
     for (let i = 0; i < 20; i++) {
       sfx.cue("tick");

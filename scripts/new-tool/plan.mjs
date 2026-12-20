@@ -35,24 +35,26 @@ export function plan(o) {
   files.push({ file: `art/tools/${o.id}.svgfrag`, content: t.glyph(o), why: "icon source stub" });
   files.push({ file: `public/art/flat/${o.id}.svg`, content: t.flatIcon(o), why: "flat icon stub" });
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, false), why: "discovery phrases (placeholders)" });
-  files.push({ file: `tests/holdout/${o.id}.json`, content: t.phrases(o, true), why: "holdout phrases (placeholders)" });
+  // Every discovery set in tests/discovery-bench.mjs needs ten phrases per live tool.
+  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"])
+    files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   if (o.kind === "drawer") {
     const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
     add("src/tools/drawers.js", "before", "  ...workflows,\n",
       `  // ${todo}: set the model name and keywords; add size (and visual: true for a visual model) once chosen.
-  drawer(
-    ${q(o.id)},
-    ${q(o.title)},
-    ${q(o.category)},
-    ${q(o.model)},
-    ${q(o.does)},
-    ${q(o.keywords)},
-    ${q(o.example)},
-    ${q(accept)},
-    ${q(pick)},
-    ${q(formats)},
-  ),
+  drawer({
+    id: ${q(o.id)},
+    name: ${q(o.title)},
+    category: ${q(o.category)},
+    model: ${q(o.model)},
+    tagline: ${q(o.does)},
+    keywords: ${q(o.keywords)},
+    examplePrompt: ${q(o.example)},
+    accept: ${q(accept)},
+    pick: ${q(pick)},
+    formats: ${q(formats)},
+  }),
 `, "declaration");
     add("src/tools/studio.js", "before", "        default:\n          return (await import(\"./documents.js\")).documentTool(ctx, files);",
       `        case ${q(o.id)}: return (await import("./${o.id}.js")).run(ctx, files);\n`, "run route");
@@ -82,9 +84,9 @@ export function plan(o) {
 `, "guide entry");
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-    add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
-      `  // ${todo}: say what the person gets, that files are chosen locally, and when to use a sibling tool instead.
-  drawerTool(${q(o.snake)}, ${q(o.does + " Choose a file locally, review the result and save it.")}${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
+    add("src/worker/index.js", "before", "];\n\n// Every call tools/call accepts.",
+      `  // ${todo}: say what the person gets, name every confusable sibling as \"For <case> use <call>.\" in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
+  drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall(\"a file\") + \" Check the result before sharing.\"${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");
     add("tests/qa/embedded.spec.mjs", "after", "const calls = [\n",
       `  [${q(o.snake)}, ${q(o.id)}, ${q(o.title)}, ${q(o.text ? "Continue" : pick)}${o.text ? ", { text: \"A short note from chat.\" }" : ""}],\n`, "embedded calls");
@@ -94,23 +96,23 @@ export function plan(o) {
     add("src/tools/workflow-list.js", "before", "\n];\n",
       `
   // ${todo}: set the model name and keywords once chosen.
-  workflow(
-    ${q(o.id)},
-    ${q(o.title)},
-    ${q(o.category)},
-    ${q(o.model)},
-    ${q(o.related)},
-    ${q(o.accepts)},
-    ${q(o.does)},
-    ${q(o.keywords)},
-    ${q(o.example)},
-  ),`, "declaration");
-    add("src/tools/workflows.js", "after", "  switch (id) {\n",
-      `    case ${q(o.id)}:\n      return (await import("./${o.id}.js")).run(ctx, files);\n`, "run route");
+  workflow({
+    id: ${q(o.id)},
+    name: ${q(o.title)},
+    category: ${q(o.category)},
+    model: ${q(o.model)},
+    relatedTool: ${q(o.related)},
+    type: ${q(o.accepts)},
+    tagline: ${q(o.does)},
+    keywords: ${q(o.keywords)},
+    examplePrompt: ${q(o.example)},
+  }),`, "declaration");
+    add("src/tools/workflows.js", "after", "const RUNNERS = {\n",
+      `  ${q(o.id)}: async (ctx, files) => (await import("./${o.id}.js")).run(ctx, files),\n`, "run route");
     const sample = borrowed
-      ? `    // ${todo}: give the tool its own sample that shows the real result.\n    case ${q(o.id)}:\n      return examples(${q(borrowed)}, ctx);\n`
-      : `    // ${todo}: give the tool its own sample that shows the real result.\n    case ${q(o.id)}:\n      return [text(${q(sampleText)})];\n`;
-    add("src/tools/workflows.js", "after", "  switch (ctx.tool.id) {\n", sample, "built-in sample");
+      ? `  // ${todo}: give the tool its own sample that shows the real result.\n  ${q(o.id)}: (ctx) => examples(${q(borrowed)}, ctx),\n`
+      : `  // ${todo}: give the tool its own sample that shows the real result.\n  ${q(o.id)}: () => [text(${q(sampleText)})],\n`;
+    add("src/tools/workflows.js", "after", "const SAMPLES = {\n", sample, "built-in sample");
     add("src/workflow-guides.js", "after", "const instructions = {\n",
       `  // ${todo}: [what the person does, what they keep, the limit]. The limit also ends the MCP description.
   ${q(o.id)}: [

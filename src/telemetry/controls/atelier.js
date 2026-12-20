@@ -3,7 +3,7 @@
 // Covers the homepage shell (src/ui/atelier/in-chat.html, home.html), the search
 // dialog (chat-search.js, home.client.js), the ?atelier=1 samples (home.client.js,
 // walk.js), the story page script (public/in-chat/page.js), the tool page Actions menu (craft/commands.js) and /tools keyboard
-// travel (craft/directory.js). See docs/telemetry.md for the fields each sends.
+// travel (craft/directory.js). See docs/telemetry-reference.md for the fields each sends.
 export default [
   "atelier.actions_choose",
   "atelier.actions_close",

@@ -591,7 +591,7 @@ export function initStory(onComplete) {
       audio.addEventListener(event, onEvent);
     audio.onerror = () => {
       if (active === audio) {
-        reportError("playback", audio.error);
+        reportError("playback", audio.error, { err_site: "story_player" });
         error.textContent = "Audio unavailable. Try playing it again.";
         playback();
       }

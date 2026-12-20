@@ -17,11 +17,12 @@ export const BETTER = ["higher", "lower", "none"];
 export const SOURCES = ["local", "fleet", "ci", "field", "device", "host"];
 export const SEVERITIES = ["high", "medium", "low"];
 // persistent: still above the evidence threshold with no measurable move from the baseline.
+export const TRAFFIC = ["field", "audit"];
 export const DIRECTIONS = ["regressed", "improved", "new", "gone", "persistent"];
 // Cohort dimensions a finding may slice by. Values are telemetry labels, never free text.
 export const COHORT_KEYS = ["tool", "surface", "host_app", "client", "platform", "device_class", "browser",
-  "os_major", "gpu_vendor", "backend", "model", "model_rev", "variant", "model_variant", "runtime", "fallback_reason", "cpu_reason",
-  "stage", "err_code", "app_build", "release"];
+  "os_major", "major", "gpu_vendor", "backend", "model", "model_rev", "variant", "model_variant", "runtime", "fallback_reason", "cpu_reason",
+  "stage", "err_code", "err_name", "status", "route", "method", "app_build", "release", "destination"];
 
 const fail = (what, why) => { throw Error(`Invalid ${what}: ${why}`); };
 const label = (v, what, optional = false) => {
@@ -83,6 +84,31 @@ export function verdictFor(value, threshold) {
   return (op === ">=" ? value >= t : op === "<=" ? value <= t : value === t) ? "pass" : "fail";
 }
 
+// HEAD when this process started. A run that outlives a checkout or commit measures the old tree
+// but would label its records with whichever HEAD it read last, so appendScores marks such records
+// dirty (see headGuard). Null outside a git checkout.
+const readHead = cwd => {
+  try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+  catch { return null; }
+};
+export const RUN_START = { cwd: process.cwd(), head: readHead(process.cwd()) };
+
+// Records about this run's HEAD (at start or now) are marked dirty when HEAD moved during the run:
+// they may measure one tree under another tree's commit. A dirty record never counts for the
+// release gate or a clean comparison. Records for other commits (a report collected from an
+// earlier run) pass through unchanged. Returns { records, moved }.
+export function headGuard(records, { start = RUN_START.head, now = readHead(RUN_START.cwd) } = {}) {
+  if (!start || !now || start === now) return { records, moved: false };
+  const ours = c => c && (start.startsWith(c) || now.startsWith(c) || c.startsWith(start) || c.startsWith(now));
+  let moved = false;
+  records = records.map(r => {
+    if (!ours(r.commit) || r.dirty) return r;
+    moved = true;
+    return { ...r, dirty: true };
+  });
+  return { records, moved };
+}
+
 let cachedGit;
 export function gitState(cwd = process.cwd()) {
   if (cachedGit) return cachedGit;
@@ -99,10 +125,14 @@ export function envLabels(host) {
 }
 
 // Build a valid score with commit, environment and verdict filled in.
+// missing: the verdict for a gated value that is null. "skip" when the check could not run at all
+// (its own failure is recorded elsewhere); "fail" when it ran but produced no value for a gate,
+// since a gate with nothing to judge has not been met.
 export function score({ check, tool = null, metric, value, unit, better = "none", threshold, n, seed, run_id,
-  source = "local", host, at = new Date().toISOString(), git = gitState() }) {
+  source = "local", host, at = new Date().toISOString(), git = gitState(), missing = "skip" }) {
+  const verdict = (value ?? null) === null && threshold && missing === "fail" ? "fail" : verdictFor(value ?? null, threshold);
   const r = { v: VERSION, check, tool, metric, value: value ?? null, unit, better,
-    verdict: verdictFor(value ?? null, threshold), commit: git.commit, dirty: git.dirty, source, at, env: envLabels(host) };
+    verdict, commit: git.commit, dirty: git.dirty, source, at, env: envLabels(host) };
   if (threshold) r.threshold = threshold;
   if (n != null) r.n = n;
   if (seed != null) r.seed = seed;
@@ -111,9 +141,12 @@ export function score({ check, tool = null, metric, value, unit, better = "none"
 }
 
 // Append scores to dist/scores/<commit>.jsonl. Returns the file path.
-export function appendScores(records, { dir = SCORES_DIR } = {}) {
+export function appendScores(records, { dir = SCORES_DIR, guard = headGuard, warn = m => console.error(m) } = {}) {
   if (!records.length) return null;
   records.forEach(validateScore);
+  const guarded = guard(records);
+  if (guarded.moved) warn(`HEAD moved from ${RUN_START.head?.slice(0, 7)} during this run, so its scores are marked dirty. Rerun on a checkout that stays put.`);
+  records = guarded.records;
   mkdirSync(dir, { recursive: true });
   const file = join(dir, records[0].commit + ".jsonl");
   appendFileSync(file, records.map(r => JSON.stringify(r)).join("\n") + "\n");
@@ -135,6 +168,8 @@ export const scoreKey = r => [r.check, r.tool ?? "-", r.metric, r.env.host ?? r.
 //   cohort   { [COHORT_KEYS]: label } describing who is affected
 //   current/baseline  rates or values over the two windows; lower/upper are confidence bounds
 //   repro    { qa_flow, device_profile, url_path, host_app } as far as known; all labels or paths
+//   traffic  optional: "audit" when the finding comes from synthetic audit traffic
+//            (loop:triage --cohort audit), with qa_runs naming the runs. Absent means field data.
 export function validateFinding(f) {
   if (!f || typeof f !== "object") fail("finding", "not an object");
   if (f.v !== VERSION) fail("finding.v", "expected " + VERSION);
@@ -155,6 +190,12 @@ export function validateFinding(f) {
   if (!f.window) fail("finding.window", "missing");
   iso(f.window.from, "finding.window.from");
   iso(f.window.to, "finding.window.to");
+  if (f.traffic !== undefined) oneOf(f.traffic, TRAFFIC, "finding.traffic");
+  if (f.qa_runs !== undefined) {
+    if (f.traffic !== "audit" || !Array.isArray(f.qa_runs) || !f.qa_runs.length || f.qa_runs.length > 20)
+      fail("finding.qa_runs", "expected 1-20 QA run ids on an audit finding");
+    f.qa_runs.forEach((r, i) => label(r, "finding.qa_runs." + i));
+  }
   if (f.repro != null) {
     const allowed = ["qa_flow", "device_profile", "url_path", "host_app"];
     for (const [k, v] of Object.entries(f.repro)) {

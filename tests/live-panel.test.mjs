@@ -33,7 +33,7 @@ test("homepage drawer opens any registry tool the way open_tool does, with no ot
     assert.match(panelHtml, /saveData:true/);
     assert.equal(offer.structuredContent.tab, id, id);
   }
-  // Tools outside the demo five open blank: no prefilled text from anyone.
+  // File and link tools open without a prefilled draft.
   for (const id of ["youtube", "redact", "blur-faces", "searchable-pdf", "bleep", "extract"]) {
     const { offer } = await (await get("?tool=" + id)).json();
     assert.equal(offer.structuredContent.tab, id);
@@ -45,7 +45,7 @@ test("every ask the homepage composer cycles opens a real registry tool", async 
   const source = readFileSync(new URL("../public/in-chat/drawer.js", import.meta.url), "utf8");
   const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)?.[1] ?? "";
   const asks = [...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => ({ text, tool }));
-  assert.ok(asks.length >= 8 && asks.length <= 12, "8 to 12 asks, found " + asks.length);
+  assert.deepEqual(asks.map(a => a.tool), ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   const ids = new Set(TOOL_REGISTRY.map(t => t.id));
   for (const { text, tool } of asks) {
     assert.ok(ids.has(tool), tool + " is not a registry tool");
@@ -76,4 +76,16 @@ test("homepage chat rejects unknown tools, user arguments and cross-site calls",
     assert.equal((await get("?tool=voice", { headers })).status, 403);
     assert.equal((await get("?tool=youtube", { headers })).status, 403);
   }
+});
+
+// YouTube Transcript is not in any hosted chat (src/edition.js hostedMcpOmits),
+// so the chat comparison leaves it out and a YouTube link starts on the first tool.
+test("the chat comparison offers the five hosted homepage tools", async () => {
+  const url = "https://tooldrawer.app/compare-apps?tool=youtube";
+  const html = await (await worker.fetch(new Request(url), {})).text();
+  const select = html.match(/<select aria-label="Preview tool">(.+?)<\/select>/)[1];
+  assert.deepEqual([...select.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]),
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
+  assert.ok(select.includes('value="voice" selected'));
+  assert.ok(!html.includes('src="/youtube?comparison=1"'));
 });

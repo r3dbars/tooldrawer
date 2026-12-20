@@ -8,7 +8,7 @@ function storageFailed(err) {
   try {
     const generic = err && typeof err === "object" && !["AbortError", "QuotaExceededError", "SecurityError", "TimeoutError"].includes(err.name);
     // Copy the fields: DOMException getters reject a derived object.
-    reportError("storage", generic ? { name: err.name, message: err.message, code: "idb_failed" } : err, { tool: "transcribe" });
+    reportError("storage", generic ? { name: err.name, message: err.message, code: "idb_failed" } : err, { tool: "transcribe", err_site: "file_handoff" });
     if (err && typeof err === "object") reported.add(err);
   } catch {}
 }
@@ -18,8 +18,12 @@ function storageFailed(err) {
 export async function takeAudio(token, purge = false) {
   // An opaque card has no IndexedDB. Chrome reports a rejected databases()
   // there as a second, reasonless unhandled rejection, so let open() throw.
-  if (!token && indexedDB.databases && globalThis.origin !== "null" &&
-      !(await indexedDB.databases()).some(db => db.name === "tooldrawer-handoff")) return;
+  // A blocked databases() leaves nothing this sweep can clear.
+  if (!token && indexedDB.databases && globalThis.origin !== "null") {
+    let dbs;
+    try { dbs = await indexedDB.databases(); } catch { return; }
+    if (!dbs.some(db => db.name === "tooldrawer-handoff")) return;
+  }
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("tooldrawer-handoff", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("files");

@@ -22,6 +22,10 @@ import { diagnosticsSummary } from "./analytics/diagnostics-summary.mjs";
 import { isTestRow, isTestTraffic } from "./posthog-scope.mjs";
 import { diagnosticFindings } from "./analytics/diagnostics-summary.mjs";
 import { findings as buildFindings, nextSteps, failing, findingsFile, takeFindingFlags, windowOf } from "./analytics/findings.mjs";
+import { causesFromFindings, mergeCauses } from "./analytics/fault-signatures.mjs";
+import { readPulled } from "./analytics/edge-findings.mjs";
+import { sentryFindings } from "./analytics/sentry-issues.mjs";
+import { mcpEdgeFindings } from "./analytics/mcp-edge.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -135,7 +139,9 @@ function rows(input) {
   return { events, skipped: data.length - events.length };
 }
 
-export function report(current, baseline, {build, diagnostics} = {}) {
+// `edge`: findings from the Sentry and MCP edge readers (--sentry, --mcp-edge), already judged
+// against their own baseline windows. They join the findings and name causes with the diagnostics.
+export function report(current, baseline, {build, diagnostics, edge = []} = {}) {
   const { events, skipped } = rows(current);
   const previous = baseline ? rows(baseline) : null;
   const runs = scoreRuns(events);
@@ -168,7 +174,10 @@ export function report(current, baseline, {build, diagnostics} = {}) {
   const findingsBase = buildFindings({ events, baseline: previous?.events ?? null, regression, runs, quality: results,
     demand, handoffs: funnel, journeys: activity, performance, experiments: trial, chatgpt_voice });
   const fw = windowOf(events);
-  const findings = [...findingsBase, ...(diagnostics && fw ? diagnosticFindings(diagnostics, fw) : [])];
+  const findings = [...findingsBase, ...(diagnostics && fw ? diagnosticFindings(diagnostics, fw) : []), ...edge];
+  // Named causes (scripts/analytics/fault-signatures.mjs): one per fault, from the diagnostics
+  // screen and the Sentry and edge findings. Empty when nothing matched a signature.
+  const causes = mergeCauses([...(diagnostics?.causes ?? []), ...causesFromFindings(edge)]);
   const next = [];
   if (missing) next.push("Check collector availability and rejected batches. Clients could not confirm delivery of " + missing + " events.");
   if (panels?.stale_or_unknown.runs)
@@ -176,6 +185,14 @@ export function report(current, baseline, {build, diagnostics} = {}) {
   if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
   if (funnel.offered && !funnel.run_started)
     next.push("No linked panel starts. Verify consent, collector origin, call IDs and host delivery before investigating abandonment.");
+  for (const c of causes.slice(0, 5)) next.push(`Fault ${c.fault} at stage ${c.stage}` +
+    (Object.keys(c.cohort).length ? " for " + Object.entries(c.cohort).map(([k, v]) => k + " " + v).join(", ") : " across all traffic") +
+    ` (seen in ${c.sources.join(" and ")}). Reproduce it with npm run faults -- --only ${c.fault} and the matching QA flow before changing code.`);
+  const cards = funnel.card_runs, unlinkedCards = Object.values(cards.unlinked).reduce((a, b) => a + b, 0);
+  if (unlinkedCards) {
+    const [why, n] = Object.entries(cards.unlinked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    next.push(`${unlinkedCards} of ${cards.started} card runs carried no call ID; the most common reason is ${why} (${n}). See handoffs.card_runs.unlinked.`);
+  }
   for (const f of (diagnostics?.flags ?? []).filter(f => f.advice).slice(0, 3)) next.push(f.advice);
   next.push(...nextSteps(findings));
   if (!next.length) next.push("No priority crossed the evidence threshold. Check coverage before changing defaults.");
@@ -186,7 +203,7 @@ export function report(current, baseline, {build, diagnostics} = {}) {
     unconfirmed_events: missing,
     voice: { outcomes: voiceOutcomes(events), coverage: voiceCoverage(events), latency: voiceLatency(events) },
     chatgpt_voice, chatgpt_panels:panels, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
-    demand, navigation:navigation(events), experiments:trial, regression, findings,
+    demand, navigation:navigation(events), experiments:trial, regression, findings, causes,
     ...(diagnostics && { diagnostics }),
     interpretation:[
       "A session ID groups requests. A visit ID groups opt-in reports. Neither identifies a person.",
@@ -226,6 +243,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
+    // --sentry <sentry-issues.json> and --mcp-edge <cf-mcp.json>: pulled edge datasets (with meta).
+    const edge = [];
+    for (const [flag, read] of [["--sentry", sentryFindings], ["--mcp-edge", mcpEdgeFindings]]) {
+      const i = args.indexOf(flag);
+      if (i < 0) continue;
+      const file = args[i + 1];
+      if (!file || file.startsWith("--")) throw Error();
+      args.splice(i, 2);
+      edge.push(...read(readPulled(file)).findings);
+    }
     // Last: --diagnostics current.json [baseline.json], the separate aggregate from diagnostics-summary.mjs.
     const d = args.indexOf("--diagnostics");
     const diagFiles = d < 0 ? [] : args.splice(d).slice(1);
@@ -237,16 +264,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
     const demo = input === "--demo";
     const current = demo ? example() : await read(input), baseline = args[1] ? await read(args[1]) : undefined;
-    const result = report(current, baseline, {build, diagnostics});
+    const result = report(current, baseline, {build, diagnostics, edge});
     console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
-    if (flags.out) await writeFile(flags.out, JSON.stringify(findingsFile(result.findings, result.coverage), null, 2) + "\n");
+    // The named causes ride along, so loop:triage can put fault, cohort and stage in its briefs.
+    if (flags.out) await writeFile(flags.out, JSON.stringify({ ...findingsFile(result.findings, result.coverage), causes: result.causes }, null, 2) + "\n");
     const failed = flags.failOn ? failing(result.findings, flags.failOn) : [];
     if (failed.length) {
       console.error(`agent-report: ${failed.length} regressed finding(s) at or above ${flags.failOn}: ` + failed.map(f => f.id).join(", "));
       process.exitCode = 1;
     }
   } catch {
-    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window.");
+    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--sentry sentry-issues.json] [--mcp-edge cf-mcp.json] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window.");
     process.exitCode = 1;
   }
 }

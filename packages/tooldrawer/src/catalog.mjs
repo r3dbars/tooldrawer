@@ -1,4 +1,4 @@
-// Static catalog of ToolDrawer's local tools (9 CLI commands / MCP tools).
+// Static catalog of ToolDrawer's local tools.
 // Kept dependency-free so `tooldrawer list` and `tooldrawer schema` start instantly.
 
 export const LOCAL_TOOLS = Object.freeze([
@@ -6,6 +6,7 @@ export const LOCAL_TOOLS = Object.freeze([
     id: "speak",
     cliName: "speak",
     mcpName: "speak",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/voice" },
     title: "Text to Speech",
     model: "Kokoro-82M (quantized ONNX)",
     approxSize: "~35 MB compact (~92 MB quantized) + 0.5 MB/voice",
@@ -47,6 +48,11 @@ export const LOCAL_TOOLS = Object.freeze([
             minLength: 1,
             description: "Destination WAV file path.",
           },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
           compact: {
             type: "boolean",
             default: true,
@@ -80,6 +86,7 @@ export const LOCAL_TOOLS = Object.freeze([
     id: "transcribe",
     cliName: "transcribe",
     mcpName: "transcribe",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/transcribe" },
     title: "Speech to Text",
     model: "Moonshine-Tiny (quantized ONNX)",
     approxSize: "~21 MB gzip (~32 MB decoded)",
@@ -102,6 +109,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Optional file path to write the transcript.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           format: {
             type: "string",
@@ -157,6 +169,7 @@ export const LOCAL_TOOLS = Object.freeze([
     id: "cutout",
     cliName: "cutout",
     mcpName: "cutout",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/cutout" },
     title: "Background Remover",
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
@@ -179,6 +192,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Destination PNG file path.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           background: {
             type: "string",
@@ -223,6 +241,7 @@ export const LOCAL_TOOLS = Object.freeze([
     id: "clean-audio",
     cliName: "clean-audio",
     mcpName: "clean_audio",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/clean-audio" },
     title: "Audio Enhancer",
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
@@ -245,6 +264,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Destination WAV file path.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           shortenPauses: {
             type: "boolean",
@@ -289,6 +313,137 @@ export const LOCAL_TOOLS = Object.freeze([
     }),
   }),
   Object.freeze({
+    id: "upscale",
+    cliName: "upscale",
+    mcpName: "upscale",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/upscale" },
+    title: "Image Upscaler",
+    model: "Super Resolution 10 (ONNX)",
+    approxSize: "240 KB",
+    summary: "Enlarge a small image up to 3× locally and save a PNG with transparency.",
+    input: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    output: "PNG file, dimensions, detail, bytes and SHA-256.",
+    exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["inputPath"],
+        properties: {
+          inputPath: { type: "string", minLength: 1, description: "Local image path." },
+          outputPath: { type: "string", minLength: 1, description: "Destination PNG. Defaults to <name>-upscaled.png." },
+          overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file." },
+          width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
+          detail: { type: "integer", minimum: 0, maximum: 100, default: 50 },
+          offline: { type: "boolean", default: false, description: "Use only cached model files." },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "upscale" },
+          inputPath: { type: "string" },
+          path: { type: "string" },
+          width: { type: "integer" },
+          height: { type: "integer" },
+          detail: { type: "integer" },
+          bytes: { type: "integer" },
+          sha256: { type: "string" },
+        },
+        required: ["path", "width", "height", "detail", "bytes", "sha256"],
+      },
+    }),
+  }),
+  Object.freeze({
+    id: "youtube",
+    cliName: "youtube",
+    mcpName: "youtube_transcript",
+    title: "YouTube Transcript",
+    model: "Public YouTube captions + local parser",
+    approxSize: "0 MB",
+    summary: "Fetch public YouTube captions by URL/video ID or parse pasted YouTube transcripts offline.",
+    input: "YouTube URL or 11-character video ID, or pasted caption text / file (--paste, --paste-file).",
+    output: "Transcript text, timed cues, video metadata, and optional TXT/JSON/SRT/VTT file.",
+    exampleCli: "tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format srt -o captions.srt --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          url: {
+            type: "string",
+            minLength: 1,
+            description: "YouTube video URL or 11-character video ID.",
+          },
+          paste: {
+            type: "string",
+            minLength: 1,
+            description: "Pasted YouTube transcript text to parse locally without network calls.",
+          },
+          pasteFile: {
+            type: "string",
+            minLength: 1,
+            description: "Path to a local file containing pasted YouTube transcript text.",
+          },
+          outputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Optional file path to save the transcript.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
+          format: {
+            type: "string",
+            enum: ["json", "text", "srt", "vtt"],
+            default: "text",
+            description: "Output transcript format.",
+          },
+          timestamps: {
+            type: "boolean",
+            default: true,
+            description: "Include timestamps in text output.",
+          },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "youtube" },
+          source: { type: "string", enum: ["youtube", "paste"] },
+          videoId: { type: ["string", "null"] },
+          url: { type: ["string", "null"] },
+          title: { type: ["string", "null"] },
+          language: { type: ["string", "null"] },
+          automatic: { type: ["boolean", "null"] },
+          cueCount: { type: "integer" },
+          outputPath: { type: ["string", "null"], description: "Saved file path when outputPath is provided." },
+          text: { type: "string" },
+          plainText: { type: "string" },
+          srt: { type: "string" },
+          vtt: { type: "string" },
+          bytes: { type: ["integer", "null"] },
+          sha256: { type: ["string", "null"] },
+          cues: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                start: { type: "number" },
+                end: { type: "number" },
+                text: { type: "string" },
+              },
+              required: ["start", "text"],
+            },
+          },
+        },
+        required: ["text"],
+      },
+    }),
+  }),
+  Object.freeze({
     id: "ocr",
     cliName: "ocr",
     mcpName: "ocr",
@@ -308,12 +463,17 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local image or PDF file.",
+            description: "Path to a local image or PDF file. PDFs need Poppler's pdftoppm on PATH.",
           },
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional path to write the extracted text or JSON output.",
+            description: "Optional path for a plain-text copy of the extracted text. Replaces any file there.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           offline: {
             type: "boolean",
@@ -386,6 +546,11 @@ export const LOCAL_TOOLS = Object.freeze([
             minLength: 1,
             description: "Optional destination path for the redacted PNG, PDF, or text file.",
           },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
           terms: {
             type: "array",
             items: { type: "string", minLength: 1 },
@@ -431,90 +596,6 @@ export const LOCAL_TOOLS = Object.freeze([
     }),
   }),
   Object.freeze({
-    id: "youtube",
-    cliName: "youtube",
-    mcpName: "youtube_transcript",
-    title: "YouTube Transcript",
-    model: "Public YouTube captions + local parser",
-    approxSize: "0 MB",
-    summary: "Fetch public YouTube captions by URL/video ID or parse pasted YouTube transcripts offline.",
-    input: "YouTube URL or 11-character video ID, or pasted caption text / file (--paste, --paste-file).",
-    output: "Transcript text, timed cues, video metadata, and optional TXT/JSON/SRT/VTT file.",
-    exampleCli: "tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format srt -o captions.srt --json",
-    jsonSchema: Object.freeze({
-      input: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          url: {
-            type: "string",
-            minLength: 1,
-            description: "YouTube video URL or 11-character video ID.",
-          },
-          paste: {
-            type: "string",
-            minLength: 1,
-            description: "Pasted YouTube transcript text to parse locally without network calls.",
-          },
-          pasteFile: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local file containing pasted YouTube transcript text.",
-          },
-          outputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional file path to save the transcript.",
-          },
-          format: {
-            type: "string",
-            enum: ["json", "text", "srt", "vtt"],
-            default: "text",
-            description: "Output transcript format.",
-          },
-          timestamps: {
-            type: "boolean",
-            default: true,
-            description: "Include timestamps in text output.",
-          },
-        },
-      },
-      output: {
-        type: "object",
-        properties: {
-          tool: { type: "string", const: "youtube" },
-          source: { type: "string", enum: ["youtube", "paste"] },
-          videoId: { type: ["string", "null"] },
-          url: { type: ["string", "null"] },
-          title: { type: ["string", "null"] },
-          language: { type: ["string", "null"] },
-          automatic: { type: ["boolean", "null"] },
-          cueCount: { type: "integer" },
-          outputPath: { type: ["string", "null"], description: "Saved file path when outputPath is provided." },
-          text: { type: "string" },
-          plainText: { type: "string" },
-          srt: { type: "string" },
-          vtt: { type: "string" },
-          bytes: { type: ["integer", "null"] },
-          sha256: { type: ["string", "null"] },
-          cues: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                start: { type: "number" },
-                end: { type: "number" },
-                text: { type: "string" },
-              },
-              required: ["start", "text"],
-            },
-          },
-        },
-        required: ["text"],
-      },
-    }),
-  }),
-  Object.freeze({
     id: "convert-image",
     cliName: "convert-image",
     mcpName: "convert_image",
@@ -540,6 +621,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Destination path. Its extension sets the format when format is omitted. Must differ from inputPath. Default: <name>-converted.<ext> beside the input.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           format: {
             type: "string",

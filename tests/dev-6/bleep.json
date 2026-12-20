@@ -1,0 +1,12 @@
+[
+  "censor swear words in ./podcast/ep4.mp3 with a beep but keep the runtime identical",
+  "censor profanity audio preserve sync",
+  "mute profanity in a recording without shortening it, export wav",
+  "Silence every mention of the phone number in ./calls/demo.m4a without shifting any of the dialogue.",
+  "bleep out a client's name everywhere it's spoken in an interview video, duration must stay the same for sync",
+  "Need a broadcast safe WAV with a tone over the swear words and identical runtime.",
+  "radio edit: replace cuss words with tone, no cuts, private/no upload",
+  "private local audio word masking no upload no ripple edits",
+  "silence specific words in place in ./audio/standup_set.wav so the timing to the video still lines up",
+  "Can you blank out just the client's surname whenever I say it and leave the rest of the soundtrack in time with the picture?"
+]

@@ -84,3 +84,49 @@ test("truncation and cancellation cannot write partial assets or retry after abo
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(saved.size, 0);
 });
+
+const loads = notes => notes.filter(n => n.kind === "model_load").map(n => n.fields.cache);
+
+test("decoded compact entries are left alone, not reported as corrupt", async t => {
+  const { requests, saved } = fixture(t);
+  const notes = [];
+  saved.set(key, new Response(Uint8Array.of(7, 7, 7), { headers: { "x-tooldrawer-decoded": "abc" } }));
+  assert.deepEqual(await modelBytes(key, hash, bytes.length, undefined, n => notes.push(n)), bytes);
+  assert.deepEqual(requests, [key]);
+  assert.deepEqual(notes.filter(n => n.kind === "error"), []);
+  assert.deepEqual(loads(notes), [false]);
+});
+
+test("cache hit telemetry waits for the lock, so a card served by another's download reports a hit", async t => {
+  const { requests } = fixture(t);
+  let pending = Promise.resolve();
+  replace(t, navigator, "locks", { value: {
+    request: (_name, _options, fn) => (pending = pending.then(fn)),
+  } });
+  const notes = [[], [], []];
+  await Promise.all(notes.map(list => modelBytes(key, hash, bytes.length, undefined, n => list.push(n))));
+  assert.deepEqual(requests, [key]);
+  assert.deepEqual(notes.map(loads), [[false], [true], [true]]);
+});
+
+test("after a lock timeout the cache is read again before downloading", async t => {
+  const { requests, saved } = fixture(t);
+  // Another card holds the lock past the limit, then saves its copy.
+  replace(t, navigator, "locks", { value: {
+    request: async () => {
+      saved.set(key, new Response(bytes));
+      throw new DOMException("Timed out", "TimeoutError");
+    },
+  } });
+  const notes = [];
+  assert.deepEqual(await modelBytes(key, hash, bytes.length, undefined, n => notes.push(n)), bytes);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(loads(notes), [true]);
+  // With nothing saved, the timed out card downloads and reports one miss.
+  saved.clear();
+  navigator.locks.request = async () => { throw new DOMException("Timed out", "TimeoutError"); };
+  notes.length = 0;
+  assert.deepEqual(await modelBytes(key, hash, bytes.length, undefined, n => notes.push(n)), bytes);
+  assert.deepEqual(requests, [key]);
+  assert.deepEqual(loads(notes), [false]);
+});

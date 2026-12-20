@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DATASETS, PullError, main, metaPath, parseArgs, parseTime, posthogKey, pull, readKeychain } from "../scripts/telemetry-pull.mjs";
+import { DATASETS, PullError, main, metaPath, parseArgs, parseTime, posthogKey, sentryToken, cloudflareToken, pull, readKeychain } from "../scripts/telemetry-pull.mjs";
+import { sentryFindings } from "../scripts/analytics/sentry-issues.mjs";
+import { readPulled } from "../scripts/analytics/edge-findings.mjs";
 import { columns as EXPORT_COLUMNS, exportQuery } from "../scripts/analytics/export.mjs";
 import { MAX_EVENTS } from "../scripts/analytics/handoffs.mjs";
 import { report } from "../scripts/agent-report.mjs";
@@ -15,11 +17,14 @@ const tmp = () => mkdtempSync(join(tmpdir(), "td-pull-"));
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const uuid = i => "0192f0a0-0000-7000-8000-" + String(i).padStart(12, "0");
 
-// Rows in the export projection that the agent report accepts. Some share a timestamp so the
-// uuid half of the cursor matters.
+// Rows in the export projection that the agent report accepts. Some share a sub-second timestamp
+// so both DateTime64(6) cursor precision and the uuid half of the cursor matter across pages.
 function exportRows(n, { newest = NOW - 3600000 } = {}) {
   return Array.from({ length: n }, (_, i) => {
-    const t = new Date(newest - Math.floor((n - 1 - i) / 3) * 1000).toISOString().replace("Z", "000Z");
+    const group = Math.floor((n - 1 - i) / 3);
+    const ms = newest - group * 1000 - ((group % 7) * 137);
+    const frac = String((group * 211) % 1000).padStart(3, "0");
+    const t = new Date(ms).toISOString().replace("Z", frac + "Z");
     return EXPORT_COLUMNS.map(c => c === "uuid" ? uuid(i) : c === "timestamp" ? t : c === "distinct_id" ? "visit-" + (i % 7)
       : c === "event" ? "td_run_started" : c === "release" ? "deadbeef" : c === "tool" ? "voice" : c === "surface" ? "panel"
       : c === "action" ? "script" : c === "run" ? "run-" + i : null);
@@ -43,9 +48,15 @@ function fakePosthog(rows, { cap = Infinity, ignoreCursor = false, hasMore = fal
     if (/^SELECT count\(\)/.test(sql))
       return reply(200, { columns: ["rows", "window_from", "window_to"], results: [[count ?? rows.length, "2026-12-11 00:00:00", "2026-12-18 00:00:00"]], error: null });
     const limit = Number(/LIMIT (\d+)\s*$/.exec(sql)[1]);
-    const cursor = /timestamp > toDateTime\('([^']+)'\) OR \(timestamp = toDateTime\('[^']+'\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
+    const cursor64 = /timestamp > toDateTime64\('([^']+)', 6\) OR \(timestamp = toDateTime64\('[^']+', 6\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
+    const cursor32 = !cursor64 && /timestamp > toDateTime\('([^']+)'\) OR \(timestamp = toDateTime\('[^']+'\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
     let from = sorted;
-    if (cursor && !ignoreCursor) from = sorted.filter(r => r[t] > cursor[1] || (r[t] === cursor[1] && r[u] > cursor[2]));
+    if ((cursor64 || cursor32) && !ignoreCursor) {
+      // Simulate ClickHouse's DateTime (1-second truncation) vs DateTime64(6) (microsecond precision).
+      const afterTs = cursor64 ? cursor64[1] : cursor32[1].replace(/\.\d+/, ".000000");
+      const afterId = (cursor64 || cursor32)[2];
+      from = sorted.filter(r => r[t] > afterTs || (r[t] === afterTs && r[u] > afterId));
+    }
     return reply(200, { columns: EXPORT_COLUMNS, results: from.slice(0, Math.min(limit, cap)), hasMore, error: null });
   };
   return { fetch, calls };
@@ -193,51 +204,149 @@ test("funnel and sessions refuse a response cut off at their reader's limit", as
   await assert.rejects(pull("sessions", {}, deps(reply(Array(20001).fill(row)), dir)), /cut off at 20001 rows/);
 });
 
-test("sentry-issues needs a token, follows Link pages and keeps labels and counts only", async () => {
-  await assert.rejects(pull("sentry-issues", {}, { env: {}, outDir: tmp() }), e => e.code === 2 && /SENTRY_AUTH_TOKEN not set/.test(e.message));
-  await assert.rejects(pull("sentry-issues", {}, { env: { SENTRY_AUTH_TOKEN: "t" }, outDir: tmp() }), e => e.code === 2 && /SENTRY_ORG/.test(e.message));
-  const calls = [];
-  const issue = (id, lastSeen) => ({ id, shortId: "TD-" + id, title: "TypeError: secret message", culprit: "x", level: "error",
-    status: "unresolved", count: "12", userCount: 3, firstSeen: "2026-12-10T00:00:00Z", lastSeen, project: { slug: "tooldrawer" } });
-  const fetch = async (url, init) => {
-    calls.push({ url, auth: init.headers.Authorization });
-    const first = !url.includes("cursor=");
-    return { ok: true, status: 200, json: async () => first ? [issue("1", "2026-12-18T10:00:00Z")] : [issue("2", "2026-12-17T10:00:00Z")],
-      headers: { get: () => first
-        ? '<https://sentry.io/api/0/organizations/example-org/issues/?cursor=0:100:0>; rel="previous"; results="false", <https://sentry.io/api/0/organizations/example-org/issues/?cursor=0:100:1>; rel="next"; results="true"'
-        : '<https://sentry.io/api/0/organizations/example-org/issues/?cursor=0:200:1>; rel="next"; results="false"' } };
-  };
+const linux = { platform: "linux" };
+const json = (body, link = null, status = 200) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => link } });
+
+test("edge tokens come from the environment or the Keychain, never printed, and a missing one changes no file", async () => {
   const dir = tmp();
-  const meta = await pull("sentry-issues", { since: "7d" }, { fetch, env: { SENTRY_AUTH_TOKEN: "sntry-t", SENTRY_ORG: "example-org" }, outDir: dir, now: () => NOW });
-  assert.deepEqual([meta.complete, meta.rows, meta.pages], [true, 2, 2]);
-  assert.match(calls[0].url, /^https:\/\/sentry\.io\/api\/0\/organizations\/example-org\/issues\/\?query=is%3Aunresolved&statsPeriod=7d/);
-  assert.ok(calls.every(c => c.auth === "Bearer sntry-t"));
-  const data = readFileSync(join(dir, "sentry-issues.json"), "utf8");
-  assert.ok(!data.includes("secret message") && !data.includes("sntry-t"));
-  assert.deepEqual(JSON.parse(data).results[0], ["1", "TD-1", "tooldrawer", "error", "unresolved", 12, 3, "2026-12-10T00:00:00Z", "2026-12-18T10:00:00Z"]);
+  await assert.rejects(pull("sentry-issues", {}, { env: {}, outDir: dir, ...linux }),
+    e => e.code === 2 && /Sentry token not set: export SENTRY_AUTH_TOKEN or add the Keychain item sentry-auth-token/.test(e.message));
+  await assert.rejects(pull("cf-mcp", {}, { env: {}, outDir: dir, ...linux }),
+    e => e.code === 2 && /Cloudflare token not set: export CLOUDFLARE_API_TOKEN or add the Keychain item cloudflare-api-token/.test(e.message));
+  assert.deepEqual(readdirSync(dir), []);
+  assert.equal(sentryToken({ env: { SENTRY_AUTH_TOKEN: "env-t" }, exec: () => assert.fail("read the Keychain"), platform: "darwin" }), "env-t");
+  const services = [];
+  const exec = (_cmd, args) => { services.push(args[args.indexOf("-s") + 1]); return "kc-t\n"; };
+  assert.equal(sentryToken({ env: {}, exec, user: "alex", platform: "darwin" }), "kc-t");
+  assert.equal(cloudflareToken({ env: {}, exec, user: "alex", platform: "darwin" }), "kc-t");
+  assert.deepEqual(services, ["sentry-auth-token", "cloudflare-api-token"]);
+
+  // A refused token is a credential problem too: exit 2, no file.
+  const out = [];
+  const code = await main(["cf-mcp"], { env: { USER: "alex" }, platform: "darwin", exec: () => "kc-secret\n", outDir: dir, now: () => NOW,
+    fetch: async () => json({}, null, 403), log: s => out.push(s), error: s => out.push(s) });
+  assert.equal(code, 2);
+  assert.ok(!out.join("\n").includes("kc-secret"));
+  assert.deepEqual(readdirSync(dir), []);
 });
 
-test("cf-mcp needs a token and account, posts Analytics Engine SQL and refuses a cut-off result", async () => {
-  await assert.rejects(pull("cf-mcp", {}, { env: {}, outDir: tmp() }), e => e.code === 2 && /CLOUDFLARE_API_TOKEN not set/.test(e.message));
-  await assert.rejects(pull("cf-mcp", {}, { env: { CLOUDFLARE_API_TOKEN: "t" }, outDir: tmp() }), e => e.code === 2 && /CLOUDFLARE_ACCOUNT_ID not set/.test(e.message));
-  const account = "a".repeat(32);
-  let sent;
-  const answer = extra => async (url, init) => {
-    sent = { url, init };
-    return { ok: true, status: 200, json: async () => ({ meta: [{ name: "minute", type: "DateTime" }, { name: "tool", type: "String" }, { name: "requests", type: "UInt64" }],
-      data: [{ minute: "2026-12-18 11:00:00", tool: "voice", requests: 4 }], rows: 1, ...extra }) };
+// A fake Sentry API: organizations, projects and Discover rows per window, two pages for the current one.
+function fakeSentry({ orgs = [{ slug: "example-org" }], projects = [{ id: "42", slug: "tooldrawer-web" }, { id: "7", slug: "other-app" }] } = {}) {
+  const calls = [];
+  const current = [
+    { "issue.id": 101, level: "error", release: "abc1234", "tags[runtime]": "", "tags[tool]": "voice", "tags[surface]": "panel", "tags[stage]": "load",
+      "tags[err_code]": "gpu_lost", "tags[host_app]": "browser", "tags[backend]": "webgpu", "tags[browser]": "safari", "tags[major]": "0",
+      "tags[platform]": "ios", "tags[os_major]": "18", "tags[device_class]": "iphone", "tags[model_id]": "kokoro", "tags[err_name]": "TypeError",
+      "tags[app_build]": "0123456789ab", title: "TypeError: secret message", "count()": 40 },
+  ];
+  const fetch = async (url, init) => {
+    calls.push({ url, auth: init.headers.Authorization });
+    const u = new URL(url);
+    if (u.pathname === "/api/0/organizations/") return json(orgs);
+    if (u.pathname.endsWith("/projects/")) return json(projects);
+    const fields = u.searchParams.getAll("field");
+    if (fields.includes("tags[tool]")) {
+      // Sentry's Link header repeats every parameter with the cursor.
+      if (!u.searchParams.has("cursor")) return json({ data: current, meta: {} }, `<${url}&cursor=0:100:1>; rel="next"; results="true"`);
+      return json({ data: [{ ...current[0], "issue.id": 102, "count()": 2, "tags[tool]": "transcribe" }] },
+        `<${url}&cursor=0:200:1>; rel="next"; results="false"`);
+    }
+    return json({ data: [{ "issue.id": 101, level: "error", "count()": 7 }] });
   };
-  const env = { CLOUDFLARE_API_TOKEN: "cf-t", CLOUDFLARE_ACCOUNT_ID: account };
+  return { fetch, calls };
+}
+
+test("sentry-issues finds the org and project, pulls both windows by fixed tags and keeps no error text", async () => {
   const dir = tmp();
-  const meta = await pull("cf-mcp", { since: "2h" }, { fetch: answer({ rows_before_limit_at_least: 1 }), env, outDir: dir, now: () => NOW });
-  assert.deepEqual([meta.complete, meta.rows, meta.newest], [true, 1, "2026-12-18T11:00:00.000Z"]);
-  assert.equal(sent.url, `https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`);
-  assert.equal(sent.init.headers.Authorization, "Bearer cf-t");
-  assert.match(sent.init.body, /^SELECT .*FROM tooldrawer_mcp/s);
-  assert.match(sent.init.body, /INTERVAL '2' HOUR/);
-  assert.ok(!sent.init.body.includes("--"));
-  assert.deepEqual(read(join(dir, "cf-mcp.json")), { columns: ["minute", "tool", "requests"], results: [["2026-12-18 11:00:00", "voice", 4]] });
-  await assert.rejects(pull("cf-mcp", {}, { fetch: answer({ rows_before_limit_at_least: 5000 }), env, outDir: dir, now: () => NOW }), /cut off/);
+  const { fetch, calls } = fakeSentry();
+  const meta = await pull("sentry-issues", {}, { fetch, env: { SENTRY_AUTH_TOKEN: "sntry-t" }, outDir: dir, now: () => NOW, ...linux });
+  assert.deepEqual([meta.complete, meta.rows, meta.pages], [true, 3, 3]);
+  assert.deepEqual(meta.window, { since: "24h", baseline_days: 7, from: "2026-12-17T12:00:00Z", to: "2026-12-18T12:00:00Z",
+    baseline_from: "2026-12-10T12:00:00Z", baseline_to: "2026-12-17T12:00:00Z" });
+  assert.ok(calls.every(c => c.auth === "Bearer sntry-t"));
+  const events = calls.filter(c => c.url.includes("/events/")).map(c => new URL(c.url).searchParams);
+  assert.deepEqual([events[0].get("project"), events[0].get("environment"), events[0].get("dataset"), events[0].get("query")],
+    ["42", "production", "errors", "!has:qa_run"]);
+  assert.equal(events[0].get("start"), "2026-12-17T12:00:00Z");
+  assert.equal(events.at(-1).get("end"), "2026-12-17T12:00:00Z");
+  assert.ok(!events.some(p => p.getAll("field").some(f => /title|message|culprit|user/.test(f))));
+  const data = readFileSync(join(dir, "sentry-issues.json"), "utf8");
+  assert.ok(!data.includes("secret message") && !data.includes("sntry-t"));
+  const parsed = JSON.parse(data);
+  assert.deepEqual(parsed.columns, ["period", "issue_id", "level", "release", "runtime", "tool", "surface", "stage", "err_code", "host_app", "backend", "destination",
+    "browser", "major", "platform", "os_major", "device_class", "model_id", "err_name", "status", "route", "client", "app_build", "events"]);
+  assert.deepEqual(parsed.results[0], ["current", "101", "error", "abc1234", null, "voice", "panel", "load", "gpu_lost", "browser", "webgpu", null,
+    "safari", "0", "ios", "18", "iphone", "kokoro", "TypeError", null, null, null, "0123456789ab", 40]);
+  assert.deepEqual(parsed.results[2], ["baseline", "101", "error", ...Array(20).fill(null), 7]);
+
+  // The reader turns it into a regressed finding with labels only.
+  const r = sentryFindings(readPulled(join(dir, "sentry-issues.json")));
+  assert.equal(r.findings.length, 1);
+  // Every tag the Worker sends names the cohort. A chat app's webview reports browser version 0, which names none.
+  assert.deepEqual(r.findings[0].cohort, { release: "abc1234", tool: "voice", surface: "panel", stage: "load", err_code: "gpu_lost", host_app: "browser",
+    backend: "webgpu", browser: "safari", platform: "ios", os_major: "18", device_class: "iphone", model: "kokoro", err_name: "typeerror",
+    app_build: "0123456789ab" });
+});
+
+test("sentry-issues asks for SENTRY_ORG or SENTRY_PROJECT when the token sees several", async () => {
+  const env = { SENTRY_AUTH_TOKEN: "t" };
+  await assert.rejects(pull("sentry-issues", {}, { fetch: fakeSentry({ orgs: [{ slug: "a" }, { slug: "b" }] }).fetch, env, outDir: tmp(), ...linux }),
+    e => e.code === 2 && /token sees 2 organizations. Export SENTRY_ORG/.test(e.message));
+  const two = [{ id: "1", slug: "tooldrawer-web" }, { id: "2", slug: "tooldrawer-worker" }];
+  await assert.rejects(pull("sentry-issues", {}, { fetch: fakeSentry({ projects: two }).fetch, env, outDir: tmp(), ...linux }),
+    e => e.code === 2 && /Export SENTRY_PROJECT/.test(e.message));
+  const { fetch, calls } = fakeSentry({ projects: two });
+  await pull("sentry-issues", {}, { fetch, env: { ...env, SENTRY_ORG: "example-org", SENTRY_PROJECT: "tooldrawer-worker" }, outDir: tmp(), now: () => NOW, ...linux });
+  assert.ok(!calls.some(c => c.url.endsWith("/api/0/organizations/")));
+  assert.equal(new URL(calls.find(c => c.url.includes("/events/")).url).searchParams.get("project"), "2");
+  await assert.rejects(pull("sentry-issues", {}, { fetch, env: { ...env, SENTRY_ORG: "Bad Org" }, outDir: tmp(), ...linux }), e => e.code === 2 && /SENTRY_ORG/.test(e.message));
+});
+
+test("cf-mcp finds the account, posts one Analytics Engine query per window and refuses a cut-off result", async () => {
+  const account = "a".repeat(32);
+  const sent = [];
+  const cols = ["edition", "method", "route", "tool", "outcome", "client", "requests", "handler_ms_sum"];
+  const fetch = extra => async (url, init) => {
+    if (url.startsWith("https://api.cloudflare.com/client/v4/accounts?")) return json({ success: true, result: [{ id: account, name: "Example" }] });
+    sent.push({ url, init });
+    return json({ meta: cols.map(name => ({ name })), data: [{ edition: "full", method: "tools/call", route: "direct", tool: "voice", outcome: "ok",
+      client: "claude", requests: "4", handler_ms_sum: 40 }], rows: 1, ...extra });
+  };
+  const dir = tmp();
+  const meta = await pull("cf-mcp", { since: "2h" }, { fetch: fetch({ rows_before_limit_at_least: 1 }), env: { CLOUDFLARE_API_TOKEN: "cf-t" }, outDir: dir, now: () => NOW, ...linux });
+  assert.deepEqual([meta.complete, meta.rows, meta.pages], [true, 2, 2]);
+  assert.equal(meta.window.from, "2026-12-18T10:00:00Z");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].url, `https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`);
+  assert.equal(sent[0].init.headers.Authorization, "Bearer cf-t");
+  assert.match(sent[0].init.body, /^SELECT .*FROM tooldrawer_mcp/s);
+  assert.match(sent[0].init.body, /timestamp >= now\(\) - INTERVAL '120' MINUTE/);
+  assert.match(sent[1].init.body, /INTERVAL '10200' MINUTE\n  AND timestamp < now\(\) - INTERVAL '120' MINUTE/);
+  assert.ok(!sent[0].init.body.includes("--"));
+  assert.deepEqual(read(join(dir, "cf-mcp.json")).results[1], ["baseline", "full", "tools/call", "direct", "voice", "ok", "claude", "4", 40]);
+  await assert.rejects(pull("cf-mcp", {}, { fetch: fetch({ rows_before_limit_at_least: 9000 }), env: { CLOUDFLARE_API_TOKEN: "cf-t", CLOUDFLARE_ACCOUNT_ID: account }, outDir: dir, now: () => NOW, ...linux }), /cut off/);
+  await assert.rejects(pull("cf-mcp", {}, { fetch: fetch(), env: { CLOUDFLARE_API_TOKEN: "cf-t", CLOUDFLARE_ACCOUNT_ID: "nope" }, outDir: dir, ...linux }), e => e.code === 2);
+  const many = async () => json({ result: [{ id: account }, { id: "b".repeat(32) }] });
+  await assert.rejects(pull("cf-mcp", {}, { fetch: many, env: { CLOUDFLARE_API_TOKEN: "cf-t" }, outDir: tmp(), ...linux }),
+    e => e.code === 2 && /token sees 2 accounts/.test(e.message));
+});
+
+test("agents-cf still runs its own Analytics Engine statement through the plain SQL path", async () => {
+  const account = "a".repeat(32);
+  const sent = [];
+  const fetch = extra => async (url, init) => {
+    sent.push({ url, init });
+    return json({ meta: [{ name: "client" }, { name: "calls" }], data: [{ client: "claude", calls: "3" }], rows: 1, ...extra });
+  };
+  const dir = tmp();
+  const env = { CLOUDFLARE_API_TOKEN: "cf-t", CLOUDFLARE_ACCOUNT_ID: account };
+  const meta = await pull("agents-cf", {}, { fetch: fetch(), env, outDir: dir, now: () => NOW, ...linux });
+  assert.deepEqual([meta.complete, meta.rows, meta.pages], [true, 1, 1]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, `https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`);
+  assert.ok(!sent[0].init.body.split("\n").some(line => line.startsWith("--")));
+  assert.deepEqual(read(join(dir, "agents-cf.json")), { columns: ["client", "calls"], results: [["claude", "3"]] });
+  await assert.rejects(pull("agents-cf", {}, { fetch: fetch({ rows_before_limit_at_least: 9000 }), env, outDir: tmp(), now: () => NOW, ...linux }), /cut off/);
 });
 
 test("the export query keeps its default text and checks every cursor value", () => {
@@ -245,7 +354,7 @@ test("the export query keeps its default text and checks every cursor value", ()
   assert.match(plain, /ORDER BY timestamp, uuid LIMIT 200001$/);
   assert.doesNotMatch(plain, /toUUID|count\(\)/);
   const paged = exportQuery(true, { after: { timestamp: "2026-12-10T01:02:03.123456Z", uuid: uuid(1) }, limit: 500 });
-  assert.match(paged, /AND \(timestamp > toDateTime\('2026-12-10T01:02:03\.123456Z'\) OR \(timestamp = toDateTime\('2026-12-10T01:02:03\.123456Z'\) AND uuid > toUUID\('0192f0a0-0000-7000-8000-000000000001'\)\)\)\nORDER BY timestamp, uuid LIMIT 500$/);
+  assert.match(paged, /AND \(timestamp > toDateTime64\('2026-12-10T01:02:03\.123456Z', 6\) OR \(timestamp = toDateTime64\('2026-12-10T01:02:03\.123456Z', 6\) AND uuid > toUUID\('0192f0a0-0000-7000-8000-000000000001'\)\)\)\nORDER BY timestamp, uuid LIMIT 500$/);
   assert.match(exportQuery(false, { count: true }), /^SELECT count\(\) AS `rows`, toString\(toStartOfDay\(now\(\)\) - INTERVAL 7 DAY\) AS window_from/);
   assert.doesNotMatch(exportQuery(false, { count: true }), /ORDER BY|LIMIT/);
   assert.throws(() => exportQuery(false, { after: { timestamp: "2026-12-10' OR 1=1 --", uuid: uuid(1) } }), /Invalid export cursor/);
@@ -261,7 +370,7 @@ test("arguments, datasets and helpers", async () => {
   assert.throws(() => parseArgs(["a", "--out", "x.csv"]), /\.json/);
   assert.throws(() => parseArgs(["a", "--bogus"]), /Unknown option/);
   assert.equal(metaPath("dist/telemetry/funnel.json"), "dist/telemetry/funnel.meta.json");
-  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "sessions", "sentry-issues", "cf-mcp"]);
+  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing", "audit-run"]);
   assert.equal(parseTime("2026-12-18 11:00:00"), Date.parse("2026-12-18T11:00:00Z"));
   assert.equal(parseTime("2026-12-18T11:00:00.123456-06:00"), Date.parse("2026-12-18T17:00:00.123Z"));
   await assert.rejects(pull("nope", {}, {}), /Unknown dataset/);
@@ -269,8 +378,8 @@ test("arguments, datasets and helpers", async () => {
   await assert.rejects(pull("agent-current", { maxAge: "soon" }, deps(fakePosthog([]).fetch, tmp())), /Durations/);
   const out = [];
   assert.equal(await main(["--list"], { log: s => out.push(s) }), 0);
-  assert.equal(out.length, 8);
-  assert.equal(await main(["cf-mcp"], { env: {}, log: () => {}, error: s => out.push(s) }), 2);
-  assert.match(out.at(-1), /CLOUDFLARE_API_TOKEN not set/);
+  assert.equal(out.length, Object.keys(DATASETS).length);
+  assert.equal(await main(["cf-mcp"], { env: {}, platform: "linux", log: () => {}, error: s => out.push(s) }), 2);
+  assert.match(out.at(-1), /Cloudflare token not set/);
   assert.equal(await main(["agent-current", "--nope"], { error: () => {} }), 1);
 });

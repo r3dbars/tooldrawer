@@ -6,9 +6,9 @@
 .nav a,.nav button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;cursor:pointer}
 .home-mark{margin-right:auto}
 .nav #sound{margin-left:auto;border:none;background:none;color:var(--signal-ink);min-width:44px;border-radius:24px}
-#sound svg{width:22px}
+#sound svg{width:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #sound[aria-pressed=true]{background:#5421e210}
-#sound[aria-pressed=false] .audible,#sound[aria-pressed=true] .muted{display:none}
+#sound[aria-pressed=false] .waves,#sound[aria-pressed=true] .mute{display:none}
 .nav .skip{color:var(--signal-ink)}
 .catalog-links{display:flex;align-items:center;gap:32px;margin-left:auto}
 .catalog-links a:not(.tour){transform:translateX(var(--shift,0px))}

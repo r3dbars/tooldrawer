@@ -1,0 +1,11 @@
+[
+  "user has ./crm/contacts_export.csv with the same people listed under different spellings and wants one merged, cleaned CSV",
+  "my address book file has the same person three times, combine them",
+  "merge duplicate contact entries offline from a CSV, no account",
+  "find duplicate people in my contacts spreadsheet, merge them, and keep a record of what got merged",
+  "merge duplicat contacts in csv",
+  "record deduplication with fuzzy name matching on a mailing list export",
+  "sales ops needs to consolidate repeated leads like Dana Reyes and dana.reyes@example.com in a CSV",
+  "private local tool to fold together near-identical names in a contact list",
+  "remove repeated contacts spreadsheet"
+]

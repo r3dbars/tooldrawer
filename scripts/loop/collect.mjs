@@ -10,6 +10,7 @@
 //   npm run score:collect -- fleet <dist/fleet/<id> | .../summary.json ...>
 //   npm run score:collect -- local-package [dist/local-package/report-<os>-<arch>.json ...]
 //   npm run score:collect -- voice <quick.json> <sweep.json> <bench.json>
+//   npm run score:collect -- qa [dist/qa-<port>/results.json ...]
 //   npm run score:collect -- --all            every known output under dist/
 //   options: --dry-run (print, do not write)  --json  --dir <scores dir>  --commit <sha>
 import { execFileSync } from "node:child_process";
@@ -20,7 +21,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { score, validateScore, appendScores, envLabels, LABEL, SCORES_DIR } from "./contracts.mjs";
 import { quality } from "../bench/scorecard.mjs";
-import { checkLatency, gate, MODES } from "../voice-gate.mjs";
+import { checkLatency, gate, MODES } from "../voice/gate.mjs";
+import { flowLabel, toolsFor } from "../qa/flows.mjs";
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const bad = (what, why) => { throw Error(`Malformed ${what}: ${why}`); };
@@ -54,26 +56,39 @@ function builder({ git, at, host, env, source = "local", run_id }) {
 // ---------------------------------------------------------------- discovery
 
 export const DISCOVERY_THRESHOLDS = { top1: 0.9, top3: 0.95 };
+// Metric prefix per fixture set in tests/. The training set keeps bare names so older records still compare.
+export const DISCOVERY_PREFIX = { queries: "", holdout: "holdout_", "holdout-v2": "holdout_v2_", "adversarial-dev": "adversarial_dev_", "dev-2": "dev2_", "dev-3": "dev3_", "holdout-v3": "holdout_v3_", "adversarial-v2": "adversarial_v2_", adversarial: "adversarial_",
+  "dev-4": "dev4_", "dev-5": "dev5_", "dev-6": "dev6_", "dev-7": "dev7_", "dev-8": "dev8_", "dev-9": "dev9_" };
 
-/** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures. */
-export function fromDiscovery(result, { git, at = new Date().toISOString() } = {}) {
+/** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures.
+ *  `thresholds` overrides the gate for the combined rates; `unsupported` (requests no tool can do) is info. */
+export function fromDiscovery(result, { git, at = new Date().toISOString(), thresholds = DISCOVERY_THRESHOLDS } = {}) {
   if (!isObject(result)) bad("discovery result", "not an object");
-  if (!["queries", "holdout"].includes(result.folder)) bad("discovery folder", JSON.stringify(result.folder));
+  if (!(result.folder in DISCOVERY_PREFIX)) bad("discovery folder", JSON.stringify(result.folder));
   if (!Array.isArray(result.tools) || !result.tools.length) bad("discovery tools", "expected a nonempty list");
-  const prefix = result.folder === "holdout" ? "holdout_" : "";
+  const prefix = DISCOVERY_PREFIX[result.folder];
   const s = builder({ git, at });
-  const rates = (hits, tool, threshold) => {
+  const counts = (hits) => {
     const total = int(hits.total, "discovery total");
     if (!total) bad("discovery total", "no queries");
     const top1 = int(hits.top1, "discovery top1"), top3 = int(hits.top3, "discovery top3");
     if (top1 > top3 || top3 > total) bad("discovery hits", "expected top1 <= top3 <= total");
-    return ["top1", "top3"].map(k => s({ check: "discovery", tool, metric: prefix + k + "_rate", value: round(hits[k] / total),
-      unit: "ratio", better: "higher", n: total, ...(threshold && { threshold: { op: ">=", value: DISCOVERY_THRESHOLDS[k] } }) }));
+    return { top1, top3, total };
+  };
+  const rates = (hits, tool, threshold) => {
+    const c = counts(hits);
+    return ["top1", "top3"].map(k => s({ check: "discovery", tool, metric: prefix + k + "_rate", value: round(c[k] / c.total),
+      unit: "ratio", better: "higher", n: c.total, ...(threshold && { threshold: { op: ">=", value: thresholds[k] } }) }));
   };
   const out = [];
   for (const t of result.tools) {
     if (!isObject(t) || !LABEL.test(t.id ?? "")) bad("discovery tool", "expected an id label");
     out.push(...rates(t, t.id, false));
+  }
+  if (result.unsupported != null) {
+    const c = counts(result.unsupported);
+    out.push(s({ check: "discovery", tool: null, metric: prefix + "unsupported_rate", value: round(c.top1 / c.total),
+      unit: "ratio", better: "higher", n: c.total }));
   }
   out.push(...rates(result.combined ?? bad("discovery combined", "missing"), null, true));
   return out;
@@ -113,13 +128,13 @@ export function fromMcpPerf(report, { commit } = {}) {
   if (report.moduleInit) add("module_init.median_ms", report.moduleInit.medianMs, "ms");
   for (const [path, cases] of Object.entries(report.server ?? {})) {
     const ep = endpoint(path);
-    const calls = [];
+    const calls = [], queries = [];
     for (const [key, c] of Object.entries(cases)) {
       if (!isObject(c) || !isObject(c.bytes)) bad("mcp-perf case " + key, "missing timings or bytes");
       const call = /^tools\/call:([a-z0-9_]+):(.+)$/.exec(key);
       if (call) {
         calls.push(c);
-        if (call[2].startsWith("q=")) continue; // find_tool query variants: pooled below
+        if (call[2].startsWith("q=")) { queries.push({ tool: call[1], c }); continue; } // query variants: pooled below
         const variant = slug(call[2], "case");
         add(`server.${ep}.call_${variant}.median_ms`, c.medianMs, "ms", call[1]);
         maybe(`server.${ep}.call_${variant}.cold_ms`, c.coldMs, "ms", call[1]);
@@ -131,6 +146,14 @@ export function fromMcpPerf(report, { commit } = {}) {
       add(`server.${ep}.${method}.p95_ms`, c.p95Ms, "ms");
       maybe(`server.${ep}.${method}.cold_ms`, c.coldMs, "ms");
       add(`server.${ep}.${method}.gzip_bytes`, c.bytes.gzip, "bytes");
+    }
+    // Search queries pooled per tool (the query text never leaves the report): median of the
+    // per-query warm medians and of the first calls in a fresh process.
+    for (const tool of [...new Set(queries.map(q => q.tool))]) {
+      const mine = queries.filter(q => q.tool === tool).map(q => q.c);
+      const mid = xs => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+      add(`server.${ep}.call_query.median_ms`, mid(mine.map(c => num(c.medianMs, "mcp-perf medianMs"))), "ms", tool, { n: mine.length });
+      maybe(`server.${ep}.call_query.median_cold_ms`, mid(mine.map(c => c.coldMs)), "ms", tool, { n: mine.length });
     }
     if (calls.length) {
       add(`server.${ep}.tools_call.max_median_ms`, Math.max(...calls.map(c => num(c.medianMs, "mcp-perf medianMs"))), "ms", null, { n: calls.length });
@@ -257,7 +280,7 @@ export function fromLocalPackage(report, { git } = {}) {
 
 const STAT_RANKS = ["p50", "p95"];
 
-/** One scripts/voice-qa.mjs receipt → passed counts, and latency ranks for a bench receipt. */
+/** One scripts/voice/qa.mjs receipt → passed counts, and latency ranks for a bench receipt. */
 export function fromVoiceReceipt(r) {
   if (!isObject(r) || !MODES.includes(r.mode)) bad("voice receipt", "mode is not quick, sweep or bench");
   if (!/^[0-9a-f]{40}$/.test(r.commit ?? "")) bad("voice receipt", "no full commit sha");
@@ -279,7 +302,7 @@ export function fromVoiceReceipt(r) {
   return out;
 }
 
-/** voice-gate.mjs result → its verdict as scores, at the commit it checked. */
+/** voice/gate.mjs result → its verdict as scores, at the commit it checked. */
 export function fromVoiceGate(result, { git, at = new Date().toISOString() } = {}) {
   if (!isObject(result) || typeof result.ok !== "boolean" || !Array.isArray(result.problems)) bad("voice gate result", "expected ok and problems");
   const s = builder({ git, at });
@@ -287,6 +310,65 @@ export function fromVoiceGate(result, { git, at = new Date().toISOString() } = {
     s({ check: "voice-gate", tool: "voice", metric: "ok", value: result.ok ? 1 : 0, unit: "bool", better: "higher", threshold: { op: "==", value: 1 } }),
     s({ check: "voice-gate", tool: "voice", metric: "problems", value: result.problems.length, unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }),
   ];
+}
+
+// ---------------------------------------------------------------- browser QA
+
+export const QA_OUTCOMES = ["expected", "unexpected", "flaky", "skipped"];
+
+/** One Playwright run → per-flow and per-tool counts. Each test is { flow, tools, outcome, duration_ms }
+ *  with Playwright's outcome. A flow or tool with no test that ran scores skip, never pass. */
+export function fromQaTests(tests, { git, at = new Date().toISOString(), run_id } = {}) {
+  if (!Array.isArray(tests) || !tests.length) bad("qa run", "no tests");
+  const s = builder({ git, at, run_id: run_id && LABEL.test(run_id) ? run_id : undefined });
+  const groups = new Map();
+  const add = (check, tool, t) => {
+    const k = check + "|" + (tool ?? "-");
+    const g = groups.get(k) ?? { check, tool, expected: 0, unexpected: 0, flaky: 0, skipped: 0, ms: 0 };
+    g[t.outcome]++;
+    g.ms += t.duration_ms;
+    groups.set(k, g);
+  };
+  for (const [i, t] of tests.entries()) {
+    if (!isObject(t) || !QA_OUTCOMES.includes(t.outcome)) bad(`qa test ${i}`, "unknown outcome " + JSON.stringify(t?.outcome));
+    const check = "qa." + (slug(t.flow, null) ?? bad(`qa test ${i}`, "flow is not a label"));
+    if (!LABEL.test(check)) bad(`qa test ${i}`, "flow label too long");
+    num(t.duration_ms, `qa test ${i} duration`);
+    add(check, null, t);
+    for (const tool of t.tools ?? []) add(check, slug(tool, null) ?? bad(`qa test ${i}`, "tool is not a label"), t);
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const ran = g.expected + g.unexpected + g.flaky, total = ran + g.skipped;
+    const counted = v => (ran ? v : null);
+    out.push(s({ check: g.check, tool: g.tool, metric: "passed", value: counted(g.expected + g.flaky), unit: "count", better: "higher", n: ran, threshold: { op: ">=", value: ran } }));
+    out.push(s({ check: g.check, tool: g.tool, metric: "failed", value: counted(g.unexpected), unit: "count", better: "lower", n: ran, threshold: { op: "<=", value: 0 } }));
+    out.push(s({ check: g.check, tool: g.tool, metric: "flaky", value: counted(g.flaky), unit: "count", better: "lower", n: ran }));
+    out.push(s({ check: g.check, tool: g.tool, metric: "skipped", value: g.skipped, unit: "count", better: "none", n: total }));
+    out.push(s({ check: g.check, tool: g.tool, metric: "duration_ms", value: round(g.ms, 0), unit: "ms", better: "none", n: total }));
+  }
+  return out;
+}
+
+function visitQa(group, out, titles = []) {
+  // Describe titles above each spec; the file-level suite's title is the file name.
+  const path = group.title && !group.title.endsWith(".spec.mjs") ? [...titles, group.title] : titles;
+  for (const spec of group.specs || []) out.push({ ...spec, describes: path });
+  for (const sub of group.suites || []) visitQa(sub, out, path);
+}
+
+/** A Playwright JSON report (dist/qa*\/results.json) → the tests fromQaTests reads. */
+export function qaTestsFromReport(report, tools = new Map()) {
+  if (!isObject(report) || !Array.isArray(report.suites)) bad("qa report", "expected Playwright JSON with suites");
+  const specs = [];
+  for (const suite of report.suites) visitQa(suite, specs);
+  return specs.flatMap(spec => {
+    const flow = flowLabel(String(spec.file ?? bad("qa spec", "missing file")));
+    const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))];
+    const found = [...toolsFor(tags, flow, tools, spec.describes)].sort();
+    return (spec.tests || []).map(t => ({ flow, tools: found, outcome: t.status,
+      duration_ms: (t.results || []).reduce((sum, r) => sum + (Number.isFinite(r.duration) ? r.duration : 0), 0) }));
+  });
 }
 
 // ---------------------------------------------------------------- CLI
@@ -307,6 +389,7 @@ const DEFAULTS = {
   fleet: () => ls("dist/fleet", /./).filter(d => statSync(d).isDirectory()),
   "local-package": () => ls("dist/local-package", /^report-.*\.json$/),
   voice: () => ls("dist", /^qa(-\d+)?$/).flatMap(d => MODES.map(m => join(d, `voice-${m}.json`))).filter(existsSync),
+  qa: () => ls("dist", /^qa(-\d+)?$/).map(d => join(d, "results.json")).filter(existsSync),
 };
 
 function fleetFiles(path) {
@@ -322,7 +405,7 @@ function fleetFiles(path) {
 /** Scores for one kind of gate output. `paths` empty means the default locations. Each file is
  *  converted on its own: a malformed one lands in `errors` (never skipped quietly) and the rest
  *  still convert. */
-export function collect(kind, paths, { commit, voiceGate = true } = {}) {
+export function collect(kind, paths, { commit, voiceGate = true, tools = new Map() } = {}) {
   if (!Object.hasOwn(DEFAULTS, kind)) throw Error(`Unknown kind ${JSON.stringify(kind)}. Use ${Object.keys(DEFAULTS).join(", ")}.`);
   const files = paths.length ? paths : DEFAULTS[kind]();
   const records = [], errors = [];
@@ -339,6 +422,15 @@ export function collect(kind, paths, { commit, voiceGate = true } = {}) {
     // The report does not record its commit: it describes the checkout it ran in.
     const state = commit ? { commit, dirty: false } : headState();
     each(f => fromLocalPackage(readJson(f), { git: state }));
+  }
+  if (kind === "qa") {
+    // The JSON report does not record its commit either; it describes the checkout's HEAD.
+    const state = commit ? { commit, dirty: false } : headState();
+    each(f => {
+      const r = readJson(f);
+      const at = typeof r?.stats?.startTime === "string" ? time(r.stats.startTime, "qa startTime") : undefined;
+      return fromQaTests(qaTestsFromReport(r, tools), { git: state, at, run_id: r?.config?.metadata?.qa_run });
+    });
   }
   if (kind === "voice") {
     each(f => fromVoiceReceipt(readJson(f)));
@@ -374,7 +466,7 @@ const USAGE = `Usage: npm run score:collect -- <${Object.keys(DEFAULTS).join("|"
 Reads existing gate output and appends score records to ${SCORES_DIR}/<commit>.jsonl.
 With no files, reads the default locations under dist/. A malformed file is an error.`;
 
-export function main(argv, { log = console.log, error = console.error } = {}) {
+export function main(argv, { log = console.log, error = console.error, tools } = {}) {
   let values, positionals;
   try {
     ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
@@ -390,7 +482,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   try {
     for (const k of kinds) {
       // --all never runs the voice gate: receipts lying around may be from unrelated runs.
-      const r = collect(k, values.all ? [] : paths, { commit: values.commit, voiceGate: !values.all });
+      const r = collect(k, values.all ? [] : paths, { commit: values.commit, voiceGate: !values.all, tools });
       if (!values.all && !r.files.length) throw Error(`No ${k} output found in its default location. Run the gate first or pass a file.`);
       report.push({ kind: k, files: r.files.length, records: r.records.length, errors: r.errors.length });
       records.push(...r.records);
@@ -413,4 +505,10 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const argv = process.argv.slice(2);
+  // Browser QA scores name tools from the registry; load it only when QA reports are read.
+  const tools = argv.includes("qa") || argv.includes("--all")
+    ? await import("../qa/flows.mjs").then(m => m.toolIndex()).catch(() => new Map()) : new Map();
+  process.exitCode = main(argv, { tools });
+}

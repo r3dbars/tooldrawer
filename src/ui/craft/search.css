@@ -12,6 +12,15 @@ body#top #find .findbar button {
   border-radius: 6px;
   box-shadow: inset 0 -1px var(--td-line);
 }
+/* Reach 44px under a thumb without changing the key's size. */
+body#top #find .findbar button {
+  position: relative;
+}
+body#top #find .findbar button::after {
+  content: "";
+  position: absolute;
+  inset: -9px -4px;
+}
 body#top #results a {
   transition: none;
   scroll-margin: 8px;

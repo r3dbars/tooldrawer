@@ -21,12 +21,15 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
   // Responses holding decoded compact bytes. Their header follows the bytes
   // into Cache Storage, so later readers can tell them from the original file.
   const decodedBodies = new WeakSet();
-  for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
+  for (const [model, { files: entries, revision, repo, base, npm }] of Object.entries(lock)) {
     if (base) continue; // Tesseract manages its own language files.
-    const root = "https://huggingface.co/" + (repo || "onnx-community/" + model) + "/resolve/";
+    // A runtime pinned to an npm version comes from jsDelivr at that version.
+    // Model files come from their Hugging Face revision.
+    const root = npm ? "https://cdn.jsdelivr.net/npm/" + npm + "/"
+      : "https://huggingface.co/" + (repo || "onnx-community/" + model) + "/resolve/";
     for (const [name, file] of Object.entries(entries)) {
-      const source = root + revision + "/" + name;
-      const key = root + "main/" + name;
+      const source = root + (npm ? "" : revision + "/") + name;
+      const key = npm ? source : root + "main/" + name;
       const object = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
       const compact = file.compact && {
         ...file.compact, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",
@@ -129,34 +132,65 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }, { highWaterMark: 0 });
   }
 
+  // A cancelled request rejects with the caller's reason, never a fallback.
+  const stopped = signal => signal?.aborted ? signal.reason ?? fault("Model download cancelled", "cancelled") : null;
+  const abortable = (promise, signal) => !signal ? promise : new Promise((resolve, reject) => {
+    const stop = () => reject(stopped(signal));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+
+  // Every request for a manifest URL gets verified bytes or fails. None
+  // reaches the network unverified, whatever its method, headers or signal.
   scope.fetch = async (input, options) => {
     const url = typeof input === "string" ? input : input?.url ?? input?.href;
     const file = files.get(url);
-    if (!file || (options?.method ?? input?.method ?? "GET") !== "GET" || options?.signal) return send(input, options);
-    const headers = new Headers(options?.headers ?? input?.headers);
-    if (headers.get("range") === "bytes=0-0" && !headers.has("authorization")) {
+    if (!file) return send(input, options);
+    const method = String(options?.method ?? input?.method ?? "GET").toUpperCase();
+    const range = new Headers(options?.headers ?? input?.headers).get("range");
+    // Size probes. Credentials or other headers cannot change pinned bytes.
+    if (method === "HEAD" || (method === "GET" && range === "bytes=0-0")) {
       return new Response(null, { headers: { "content-length": String(file.bytes) } });
     }
-    if (!headers.keys().next().done) return send(input, options);
+    if (method !== "GET" || range) throw fault("Unsupported model download request", "not_supported");
+    const signal = options?.signal ?? input?.signal ?? undefined;
+    if (stopped(signal)) throw stopped(signal);
     if (scope.onlyCachedModels) throw fault("Skipped uncached model download", "cancelled");
+    // Without Web Crypto no block can be checked. Refuse rather than load unverified bytes.
+    if (typeof crypto === "undefined" || !crypto.subtle) {
+      throw fault("Model download cannot be verified without Web Crypto", "not_supported");
+    }
 
     // Consume an early transfer once. If its cache probe is still pending,
     // the normal request wins and prevents it from starting another GET.
     const early = file.early;
     delete file.early;
-    if (early?.body) return respond(file, await early.body);
+    if (early?.body) {
+      try {
+        return respond(file, await abortable(early.body, signal));
+      } catch (error) {
+        if (signal?.aborted) early.body.then(body => body.cancel?.()).catch(() => {});
+        throw error;
+      }
+    }
 
-    // Each worker owns one file entry per URL. Share verified bytes, never a stream.
-    const data = file.parts.length === 1 && !input?.signal
-      ? await (file.pending ??= download(file).finally(() => { delete file.pending; }))
-      : await download(file);
-    return respond(file, data);
+    // Each worker owns one file entry per URL. Callers share verified bytes,
+    // never a stream: respond gives each one its own body. A caller's signal
+    // ends only its own wait for a shared download.
+    if (file.parts.length === 1) {
+      const data = await abortable(file.pending ??= download(file).finally(() => { delete file.pending; }), signal);
+      if (data instanceof Uint8Array) return respond(file, data);
+    }
+    return respond(file, await download(file, signal));
   };
 
   function respond(file, data) {
     const headers = { "content-length": String(file.bytes) };
     if (decodedBodies.has(data)) headers["x-tooldrawer-decoded"] = file.compact.decoded;
-    return new Response(data, { headers });
+    // Response copies small verified bytes for each caller. Large rebuilt or
+    // decoded bytes go out without a copy, in a stream of their own.
+    return new Response(data instanceof Uint8Array && file.parts.length > 1 ? single(data) : data, { headers });
   }
 
   // Only the dedicated worker uses this, during an explicit model load.
@@ -177,7 +211,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     return () => {
       if (file.early !== early) return;
       delete file.early;
-      early.body?.then(stream => stream.cancel()).catch(() => {});
+      early.body?.then(body => body.cancel?.()).catch(() => {});
     };
   }
 
@@ -192,31 +226,32 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     });
   }
 
-  async function download(file) {
-    const rebuilt = await fromCache?.(file.sha256, scope, undefined, stats);
-    if (rebuilt) return single(rebuilt);
+  async function download(file, signal) {
+    const rebuilt = await fromCache?.(file.sha256, scope, signal, stats);
+    if (rebuilt) return rebuilt;
+    if (stopped(signal)) throw stopped(signal);
     // In restricted cards let the browser reuse the immutable mirror URL
     // within its own partition. Never use the HTTP cache for retries.
     const reuse = !file.tried && !await (storage ??= canStore());
     file.tried = true;
     if (file.compact) {
-      const decoded = await expand(file, reuse);
+      const decoded = await expand(file, reuse, signal);
       if (decoded) {
-        const body = single(decoded);
-        decodedBodies.add(body);
-        return body;
+        decodedBodies.add(decoded);
+        return decoded;
       }
+      if (stopped(signal)) throw stopped(signal);
     }
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
     const targets = [file.object, file.source];
     if (file.gzip) targets.unshift(file.object + ".gz");
-    return transfer(file, targets, reuse);
+    return transfer(file, targets, reuse, signal);
   }
 
   // Download, verify and decode a compact file in memory. Any failure returns
   // nothing and records why, and the caller downloads the original file.
-  async function expand(file, reuse) {
+  async function expand(file, reuse, signal) {
     const compact = file.compact;
     if (typeof decode !== "function") {
       if (stats) stats.compact = decode || "off";
@@ -224,7 +259,8 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
     let stage = "download";
     try {
-      const body = await transfer(compact, [compact.object], reuse);
+      // No retry here: the original file is the compact file's fallback.
+      const body = await transfer(compact, [compact.object], reuse, signal, false);
       let data = new Uint8Array(compact.bytes), used = 0;
       if (body instanceof Uint8Array) data.set(body);
       else {
@@ -277,37 +313,78 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     return "other";
   }
 
-  async function transfer(file, targets, reuse) {
-    for (const target of targets) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), inactivityMs);
-      const start = performance.now();
+  // The failure worth reporting when every host fails: bad bytes outrank
+  // a network or HTTP error. Ties keep the latest.
+  function severity(error) {
+    return ({ hash_mismatch: 3, size_mismatch: 2, truncated: 1 })[error?.code] || 0;
+  }
+
+  // Each host gets 12 s for its headers. Four attempts (gzip, original,
+  // source and one retry) stay inside the engine's 60 s stall limit.
+  async function transfer(file, targets, reuse, signal, retryLast = true) {
+    let worst, failure;
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i], last = i === targets.length - 1;
+      for (let attempt = 0; ; attempt++) {
+        let retry = false;
+        try {
+          return await attemptTarget(file, target, reuse && i === 0 && !attempt, signal, () => { retry = true; });
+        } catch (error) {
+          if (stopped(signal)) throw stopped(signal);
+          failure = error;
+          if (!worst || severity(error) >= severity(worst)) worst = error;
+          // The last host may have failed briefly. Try it once more, then give up.
+          if (!last || !retryLast || !retry || attempt) break;
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (stopped(signal)) throw stopped(signal);
+        }
+      }
+      if (last) throw worst;
+      if (stats) {
+        stats.mirror_fallback = true;
+        stats.fallback_reason ??= hostFailure(failure);
+      }
+    }
+  }
+
+  async function attemptTarget(file, target, cached, signal, retryable) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, inactivityMs);
+    // The caller's signal also ends the body once it is handed over.
+    const cancel = () => controller.abort(signal.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+    const start = performance.now();
+    try {
+      // Firefox can queue a retry behind a cancelled worker's HTTP cache write.
+      // The model loader still stores verified weights in Cache Storage.
+      let response;
       try {
-        // Firefox can queue a retry behind a cancelled worker's HTTP cache write.
-        // The model loader still stores verified weights in Cache Storage.
-        const response = await Promise.resolve(send(target, {
+        response = await Promise.resolve(send(target, {
           credentials: "omit",
-          cache: reuse && target === targets[0] ? "force-cache" : "no-store",
+          cache: cached ? "force-cache" : "no-store",
           signal: controller.signal,
         }))
           .finally(() => add("download_ms", performance.now() - start));
-        if (response.status !== 200 || !response.body) {
-          throw fault("Model download failed with HTTP " + response.status, "fetch_failed", response.status);
-        }
-        clearTimeout(timeout);
-        // Kokoro's voice loader can cache even a bad response. Verify small
-        // files before returning them so a bad mirror can use the backup.
-        return await checkedBody(response, file, target === file.object + ".gz");
       } catch (error) {
-        controller.abort();
-        if (target === targets[targets.length - 1]) throw error;
-        if (stats) {
-          stats.mirror_fallback = true;
-          stats.fallback_reason ??= hostFailure(error);
-        }
-      } finally {
-        clearTimeout(timeout);
+        if (stopped(signal)) throw error;
+        retryable();
+        throw timedOut ? fault("Model download timed out", "timeout") : error;
       }
+      if (response.status !== 200 || !response.body) {
+        if (response.status >= 500) retryable();
+        throw fault("Model download failed with HTTP " + response.status, "fetch_failed", response.status);
+      }
+      clearTimeout(timeout);
+      // Kokoro's voice loader can cache even a bad response. Verify small
+      // files before returning them so a bad mirror can use the backup.
+      return await checkedBody(response, file, target === file.object + ".gz");
+    } catch (error) {
+      controller.abort();
+      signal?.removeEventListener("abort", cancel);
+      throw error;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

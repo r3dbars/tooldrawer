@@ -1,10 +1,31 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { getCacheDir } from "./assets.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
+import { modelIdentity } from "./model-identity.mjs";
+import { step, trackStages } from "./stage.mjs";
+
+// Cohort labels for every row: CPU architecture, Node major, OS major (the
+// kernel's major version, e.g. 24 on macOS 15) and one random ID made fresh
+// for this process, so the rows of one CLI run or one stdio MCP server group
+// together. Never stored, never reused by the next process.
+const PROCESS_ID = randomUUID();
+const major = v => {
+  const n = Number.parseInt(String(v), 10);
+  return Number.isSafeInteger(n) && n >= 0 && n <= 999 ? n : 0;
+};
+export function cohort() {
+  return {
+    arch: ["x64", "arm64"].includes(process.arch) ? process.arch : "other",
+    node_major: major(process.versions?.node),
+    os_major: major((() => { try { return release(); } catch { return ""; } })()),
+    process: PROCESS_ID,
+  };
+}
 
 const active = new AsyncLocalStorage();
 // Every model file one command looked up, whether or not reporting is on, so
@@ -18,15 +39,18 @@ const agents = new Map([
   ["openclaw","openclaw"], ["t3","t3"],
 ]);
 
-export async function assetLookup(fn, args) {
+// `asset`: which manifest model and file the lookup is for ({key, file}), so
+// the diagnostics row can name the model that ran (noteModel).
+export async function assetLookup(fn, args, asset) {
   let result;
   try {
-    result = await fn(...args);
+    result = await step("model_fetch", () => fn(...args));
   } catch (err) {
     noteFallbacks(err?.fallbacks);
     throw err;
   }
   if (result.cached && active.getStore()) active.getStore().hits++;
+  if (asset) noteModel(modelIdentity(asset.key, asset.file, result.source));
   const assets = delivery.getStore();
   if (assets && SOURCES.includes(result.source)) assets.push({ source: result.source, bytes: result.bytes?.length ?? 0 });
   noteFallbacks(result.fallbacks);
@@ -39,6 +63,21 @@ function noteFallbacks(list) {
   if (assets) assets.fallbacks.push(...list);
   const row = active.getStore();
   if (row && !row.fallback_reason && FALLBACK_REASONS.includes(list[0].reason)) row.fallback_reason = list[0].reason;
+}
+
+// Which model the command ran: model_rev, model_variant and runtime of the
+// largest model file it loaded (weights over tokenizer or voice files).
+const modelSize = new WeakMap();
+export function noteModel(identity) {
+  const row = active.getStore();
+  if (!row || !identity) return;
+  const { bytes = 0, ...labels } = identity;
+  if (modelSize.has(row) && modelSize.get(row) >= bytes) return;
+  modelSize.set(row, bytes);
+  for (const k of ["model_rev", "model_variant", "runtime"]) {
+    if (labels[k]) row[k] = labels[k];
+    else delete row[k];
+  }
 }
 
 // Run one command with its own record of model lookups.
@@ -114,9 +153,10 @@ export async function measure(tool, version, client, offline, run) {
   const row = {tool, version, surface:client === null ? "cli" : "stdio",
     agent:client === null ? "terminal" : agents.get(String(client).toLowerCase()) || "other",
     os:["linux","darwin","win32"].includes(process.platform) ? process.platform : "other",
-    hits:0, attempts:0, bytes:0, download_ms:0, ok:false};
+    hits:0, attempts:0, bytes:0, download_ms:0, ok:false, ...cohort()};
+  const steps = {};
   try {
-    const result = await active.run(row, run);
+    const result = await active.run(row, () => trackStages(steps, run));
     row.ok = typeof result === "number" ? result === 0 : !result?.isError;
     return result;
   } catch (err) {
@@ -124,9 +164,13 @@ export async function measure(tool, version, client, offline, run) {
     throw err;
   } finally {
     row.ms = Math.round(performance.now() - start);
-    // A failed run always names a fixed code; a successful one never does.
+    // A failed run always names a fixed code and the step it failed in; a
+    // successful one names neither.
     if (row.ok) delete row.err_code;
-    else row.err_code ??= "unknown";
+    else {
+      row.err_code ??= "unknown";
+      row.stage = steps.stage ?? "run";
+    }
     try {
       row.return_band = await returnBand().catch(() => "unknown");
       const body = JSON.stringify(row);

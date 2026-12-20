@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="3D Photo Pop">
+  <rect x="44" y="24" width="104" height="104" rx="22" fill="#8C6BFF" opacity=".45"/>
+  <rect x="30" y="42" width="104" height="104" rx="22" fill="#309DE3"/>
+  <path fill="#1E6FB0" d="M36 128 70 86 96 112 114 94 134 126v4a16 16 0 0 1-16 16H46a16 16 0 0 1-10-18Z"/>
+  <circle cx="66" cy="74" r="14" fill="#FFC416"/>
+  <path fill="#FF591F" d="M138 22 145 39 162 46 145 53 138 70 131 53 114 46 131 39Z"/>
+</svg>

@@ -86,3 +86,72 @@ test("cancelling the conversion aborts the patch request without a fallback down
   await assert.rejects(run(controller.signal), {name:"AbortError"});
   assert.equal(aborted, true);
 });
+
+// A cached base whose reads wait until the test releases them.
+function heldBase() {
+  const held = {cancelled: false, pending: null};
+  held.body = new ReadableStream({
+    pull: controller => new Promise(resolve => { held.pending = {controller, resolve}; }),
+    cancel() { held.cancelled = true; },
+  }, {highWaterMark: 0});
+  held.waiting = async () => {
+    while (!held.pending && !held.cancelled) await new Promise(resolve => setImmediate(resolve));
+    const pending = held.pending;
+    held.pending = null;
+    return pending;
+  };
+  return held;
+}
+
+test("slow cached reads that keep moving are not cut off by a total time limit", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const held = heldBase(), stats = {};
+  const result = cachedKokoroQ8(q8.sha256, {crypto,
+    caches: {open: async () => ({match: async () => new Response(held.body)})},
+    fetch: async () => new Response(patch)}, undefined, stats);
+  // Three reads, each just under the limit, take longer than 12 s in total.
+  for (let i = 0; i < 3; i++) {
+    const read = await held.waiting();
+    assert.ok(read, "the read is still pending");
+    t.mock.timers.tick(11900);
+    read.controller.enqueue(new Uint8Array(1024));
+    read.resolve();
+  }
+  // The base then ends early, which falls back without a stall reason.
+  const last = await held.waiting();
+  last.controller.close();
+  last.resolve();
+  assert.equal(await result, undefined);
+  assert.equal(held.cancelled, false);
+  assert.equal(stats.compact, undefined);
+});
+
+test("a cached read that stalls for 12 s falls back and records a fixed reason", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const held = heldBase(), stats = {};
+  const result = cachedKokoroQ8(q8.sha256, {crypto,
+    caches: {open: async () => ({match: async () => new Response(held.body)})},
+    fetch: async () => new Response(patch)}, undefined, stats);
+  assert.ok(await held.waiting());
+  t.mock.timers.tick(12000);
+  assert.equal(await result, undefined);
+  assert.equal(held.cancelled, true);
+  assert.equal(stats.compact, "patch_stalled");
+});
+
+test("a patch download that stalls for 12 s is aborted", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const stats = {};
+  let started;
+  const fetching = new Promise(resolve => { started = resolve; });
+  const result = cachedKokoroQ8(q8.sha256, {crypto,
+    caches: {open: async () => ({match: async () => new Response(new Uint8Array(1))})},
+    fetch: (_url, {signal}) => new Promise((_, reject) => {
+      started();
+      signal.addEventListener("abort", () => reject(signal.reason));
+    })}, undefined, stats);
+  await fetching;
+  t.mock.timers.tick(12000);
+  assert.equal(await result, undefined);
+  assert.equal(stats.compact, "patch_stalled");
+});

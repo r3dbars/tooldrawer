@@ -14,7 +14,7 @@ import { BASIC_EVENTS, BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { TTFV_STAGES, INPUT_KINDS } from "../src/telemetry/vocab.js";
 import { SpeechQueue } from "../src/tools/voice-stream.mjs";
 import { ttfv, GAP_COUNT_BANDS, GAP_MS_BANDS, TTFV_BASELINE } from "../scripts/app-health.mjs";
-import { QA_WINDOWS, outsideQa } from "../scripts/voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa } from "../scripts/analytics/voice-dashboard.mjs";
 
 const SITE = "https://tooldrawer.app";
 const CARD_ORIGIN = "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com";

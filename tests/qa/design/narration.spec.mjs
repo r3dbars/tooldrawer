@@ -1,7 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 
-test("@voice switching to document and back keeps both drafts", async ({ page }) => {
-  // The website shows five apps, so it has no Script and Document toggle.
+test("@voice switching to another tool and back keeps both drafts", async ({ page }) => {
+  // The website lists six apps and has no Script and Document toggle.
   // Switch with the tool switcher, as a visitor would.
   const switchTo = async (query, path) => {
     await page.locator("#toolSwitch").click();
@@ -15,18 +15,16 @@ test("@voice switching to document and back keeps both drafts", async ({ page })
   await expect(page.locator("#voiceModes")).toBeHidden();
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill("Here is my script.");
-  await switchTo("audiobook", "audiobook");
-  const article = page.getByLabel("Or paste an article to narrate…");
-  await article.fill("Chapter one. A different draft.");
-  await page.getByRole("button", { name: "Set up chapters" }).click();
-  await expect(page.getByLabel("Narrator", { exact: true }).locator("option")).toHaveCount(8);
+  await switchTo("youtube transcript", "youtube");
+  const link = page.getByLabel("YouTube video link");
+  await link.fill("https://youtu.be/example");
   await switchTo("text to speech", "voice");
   await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
   await page.goBack();
-  await expect(page.getByLabel("Book text")).toHaveValue("Chapter one. A different draft.");
+  await expect(link).toHaveValue("https://youtu.be/example");
 });
 
-test("@voice all twelve previews play without starting a model download", async ({ page }) => {
+test("@voice all 54 previews play without starting a model download", async ({ page }) => {
   // Keep data saver coverage independent of normal automatic preparation.
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
@@ -36,14 +34,14 @@ test("@voice all twelve previews play without starting a model download", async 
   await page.goto("/voice");
   await page.locator(".voices summary").click();
   const voices = page.locator("#v-keys .key");
-  await expect(voices).toHaveCount(12);
+  await expect(voices).toHaveCount(54);
   for (const voice of await voices.all()) {
     const name = await voice.locator(".kname").innerText();
-    const sample = page.getByRole("button", {name:"Hear " + name});
+    const sample = page.getByRole("button", {name:"Hear " + name, exact:true});
     await expect(sample).toHaveAccessibleName("Hear " + name);
     await sample.click();
     await expect.poll(() => page.evaluate(() => window.player.currentTime)).toBeGreaterThan(0.05);
-    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/names/" + name.toLowerCase() + "-name.mp3");
+    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/names/" + name.toLowerCase().replaceAll(" ", "-") + "-name.mp3");
     await sample.click();
     expect(await page.evaluate(() => window.player.paused)).toBe(true);
   }
@@ -105,11 +103,11 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
   const timings = [];
   for (const id of ["radio", "draft", "pitch", "story"]) {
     if (id !== "radio") await page.locator('[data-sample="' + id + '"]').click();
-    for (const voice of await page.locator("#v-keys .key").all()) {
+    for (const key of Object.keys(timing).filter(k => k.endsWith("-" + id))) {
+      const name = key.split("_").pop().split("-")[0];
+      const voice = page.locator("#v-keys .key").filter({ has: page.locator(".kname", { hasText: new RegExp("^" + name + "$", "i") }) });
       await voice.click();
       await page.locator(".voices summary").click();
-      const name = (await voice.locator(".kname").innerText()).toLowerCase();
-      const key = Object.keys(timing).find(k => k.endsWith("_" + name + "-" + id));
       const result = await page.evaluate(() => new Promise(resolve => {
         const start = performance.now();
         function playing() {

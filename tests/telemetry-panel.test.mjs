@@ -8,7 +8,7 @@ import { CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 const IOS_WEBVIEW = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const CLAUDE_ORIGIN = "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com";
-const TICKET = "1765000000000.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "A".repeat(43) + "=";
+const TICKET = `${Date.now()}.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e.${"A".repeat(43)}=`;
 
 // Shaped like the ext-apps App: an onteardown accessor on the prototype, one
 // on* handler per event that runs before added listeners, and an onerror field.

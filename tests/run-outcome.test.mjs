@@ -170,7 +170,7 @@ test("the panel and the privacy page say what the outcome holds", async () => {
   const metrics = readFileSync(new URL("../src/ui/metrics.js", import.meta.url), "utf8");
   assert.match(metrics, /told\.textContent = OUTCOME_NOTICE;/);
   const pages = readFileSync(new URL("../src/worker/pages.js", import.meta.url), "utf8");
-  assert.match(pages, /When a run ends, the card also tells the assistant[^<]*Never your text, files, file names or results\./);
+  assert.match(pages, /When a run ends, the card also tells the assistant[^<]*Never your text, files, file names or results\. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too\./);
   const docs = readFileSync(new URL("../docs/mcp-tools.md", import.meta.url), "utf8");
   for (const field of ["tool", "status", "err_code", "stage", "ms_band", "output_kind", "saved"])
     assert.ok(docs.includes("| `" + field + "` |"), "docs/mcp-tools.md documents " + field);

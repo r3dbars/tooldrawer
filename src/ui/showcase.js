@@ -11,7 +11,7 @@ export function initShowcase() {
   setupSound();
 
   function remember() {
-    try { localStorage.setItem("td-intro-seen", "1"); } catch (err) { reportError("storage", err); }
+    try { localStorage.setItem("td-intro-seen", "1"); } catch (err) { reportError("storage", err, { err_site: "intro_seen" }); }
   }
 
   let completed = false;

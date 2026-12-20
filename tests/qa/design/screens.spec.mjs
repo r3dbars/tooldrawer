@@ -1,3 +1,5 @@
+import { PHONON_VOICES } from "../../../src/tools/phonon-voices.js";
+import { expectLiveRoutes } from "../live-tools.mjs";
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
@@ -30,7 +32,7 @@ if (process.env.QA_DESIGN === "1") {
 
       test("home", async ({ page }, info) => {
         await page.goto("/#drawer");
-        expect(TOOL_REGISTRY).toHaveLength(44);
+        expectLiveRoutes();
         await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(6);
         await capture(page, info, "home");
       });
@@ -56,13 +58,13 @@ if (process.env.QA_DESIGN === "1") {
         await page.goto("/voice");
         await page.locator(".voices summary").click();
         const choices = page.getByRole("radiogroup", { name: "Voice", exact: true });
-        await expect(choices.locator(".key:visible")).toHaveCount(8);
+        await expect(choices.locator(".key:visible")).toHaveCount(8 + PHONON_VOICES.length + 4);
         await capture(page, info, "voice-choices");
       });
 
       test("connect", async ({ page }, info) => {
         await page.goto("/?atelier=1#drawer");
-        await page.locator(".actions [href='#add']").click();
+        await page.getByRole("region", { name: "About ToolDrawer" }).locator(".actions [href='#add']").click();
         const dialog = page.getByRole("dialog", { name: "Add ToolDrawer to your AI", exact: true });
         await expect(dialog.locator("#addTitle")).toBeVisible();
         await capture(page, info, "connect", dialog);

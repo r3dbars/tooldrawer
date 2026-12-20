@@ -1,0 +1,12 @@
+[
+  "dedupe contacts csv",
+  "user has ./exports/contacts_all.csv with the same people listed several times under slightly different names and wants one merged clean list",
+  "my address book has a bunch of double entries, combine them",
+  "merge duplicate contacts locally without uploading my list",
+  "find duplicates in my contacts CSV, merge them, and keep a record of what got merged",
+  "remove duplicat contacts from csv",
+  "CRM data hygiene: fuzzy match and merge duplicate records",
+  "./mailing_list.csv has 'Dana Whitfield' and 'dana whitfeld' with dana@example.com twice; collapse them into one row",
+  "tidy up repeated people in my spreadsheet of contacts",
+  "record linkage and deduplication on a contact list export, offline"
+]

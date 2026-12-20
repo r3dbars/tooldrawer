@@ -1,0 +1,12 @@
+[
+  "receipts to csv",
+  "user has a folder of receipt photos like ./receipts/dinner_0412.jpg and needs a CSV with one total per receipt for expense reporting",
+  "put my shopping slips into a table with amounts",
+  "turn photographed receipts into editable rows offline, private",
+  "digitize a photo of a printed price table into rows and columns, then save as CSV for my budget",
+  "reciepts into spreadsheet rows",
+  "bookkeeper needs to key in receipt totals from scans into a ledger-style CSV",
+  "convert a picture of a table in a textbook into editable cells",
+  "user scanned a page of a printed inventory table, wants the data as a CSV file",
+  "get the numbers from these expense receipt PDFs into a grid on-device"
+]

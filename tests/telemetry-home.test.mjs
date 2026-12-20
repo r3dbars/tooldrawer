@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import home from "../src/telemetry/controls/home.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 import { gesture } from "../src/ui/story.js";
+import { read } from "./helpers.mjs";
 
-const read = f => fs.readFileSync(new URL("../src/ui/" + f, import.meta.url), "utf8");
-const sources = { "home.js": read("home.js"), "story.js": read("story.js"), "tour-clip.js": read("tour-clip.js") };
+const sources = Object.fromEntries(["home.js", "story.js", "tour-clip.js"].map(f => [f, read("src/ui/" + f)]));
 
 test("home control IDs are valid, sorted, unique and merged", () => {
   assert.deepEqual(INVALID_CONTROLS.filter(x => x.startsWith("home:")), []);

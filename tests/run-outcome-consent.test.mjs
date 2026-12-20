@@ -39,10 +39,60 @@ test("a card tells the chat how a run ended, until the person turns Card diagnos
   assert.equal(sent.length, 1);
   assert.equal(sent[0].tool, "voice");
   assert.equal(sent[0].status, "ok");
+  assert.equal(sent[0].saved, "no");
 
+  // Opt-out after delivery: Save must not emit a fresh saved:"yes" outcome.
   box.checked = false;
   box.onchange();
+  const exp = metrics.outcome("export", "voice");
+  exp("browser_started", { format: "audio" });
+  exp("host_confirmed", { format: "audio" });
+  await settle();
+  assert.equal(sent.length, 1, "Save after turning Card diagnostics off sends no outcome");
+
+  // Later runs after opt-out also send nothing.
   metrics.begin("voice", "script")("failed");
   await settle();
   assert.equal(sent.length, 1, "no outcome after Card diagnostics is turned off");
+
+  // Re-enabling diagnostics restores outcomes, and turning off mid-debounce cancels the pending timer.
+  box.checked = true;
+  box.onchange();
+  metrics.begin("voice", "script")("ready");
+  box.checked = false;
+  box.onchange();
+  await settle();
+  assert.equal(sent.length, 1, "turning Card diagnostics off cancels pending debounced outcome");
+
+  // Turning off via the top Card diagnostics button (basic mode) cancels pending timers and blocks Save too.
+  const ticket = `${Date.now()}.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e.${"A".repeat(43)}=`;
+  metrics.acceptPanelTicket(ticket);
+  const details = globalThis.document.body.children.find(c => c.id === "td-panel-diagnostics");
+  const toggleBtn = details.children.find(c => c.tag === "button");
+  // Diagnostics are currently off; turn them on, run, let outcome deliver, then turn off via the button.
+  toggleBtn.onclick();
+  metrics.begin("voice", "script")("ready");
+  await settle();
+  assert.equal(sent.length, 2, "re-enabled card diagnostics sends outcome");
+  toggleBtn.onclick(); // turns Card diagnostics off (setPanelReporting(false, true))
+  metrics.outcome("export", "voice")("browser_started", { format: "audio" });
+  metrics.outcome("export", "voice")("host_confirmed", { format: "audio" });
+  await settle();
+  assert.equal(sent.length, 2, "Save after Card diagnostics button opt-out sends no outcome");
+
+  // GPC blocks both runEnded and resultSaved even when diagnostics are turned back on.
+  toggleBtn.onclick();
+  const prevNav = globalThis.navigator;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { ...prevNav, globalPrivacyControl: true },
+  });
+  try {
+    metrics.begin("voice", "script")("ready");
+    metrics.outcome("export", "voice")("browser_started", { format: "audio" });
+    await settle();
+    assert.equal(sent.length, 2, "GPC blocks both runEnded and resultSaved");
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+  }
 });

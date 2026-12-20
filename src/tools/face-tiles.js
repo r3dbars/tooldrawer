@@ -10,11 +10,13 @@ export function tileRects(width, height, grids = [2, 3], overlap = 0.25) {
   for (const k of grids) {
     const cw = width / k, ch = height / k;
     const tw = Math.min(width, cw * (1 + overlap)), th = Math.min(height, ch * (1 + overlap));
+    const w = Math.min(width, Math.max(1, Math.round(tw)));
+    const h = Math.min(height, Math.max(1, Math.round(th)));
     for (let r = 0; r < k; r++) {
       for (let c = 0; c < k; c++) {
-        const x = Math.max(0, Math.min(width - tw, c * cw - (tw - cw) / 2));
-        const y = Math.max(0, Math.min(height - th, r * ch - (th - ch) / 2));
-        rects.push({ x: Math.round(x), y: Math.round(y), w: Math.round(tw), h: Math.round(th) });
+        const x = Math.max(0, Math.min(width - w, Math.round(c * cw - (tw - cw) / 2)));
+        const y = Math.max(0, Math.min(height - h, Math.round(r * ch - (th - ch) / 2)));
+        rects.push({ x, y, w, h });
       }
     }
   }
@@ -35,6 +37,7 @@ export function mergeBoxes(boxes, { iou = 0.3, inside = 0.6 } = {}) {
   for (const b of [...boxes].sort((p, q) => (q.score ?? 0) - (p.score ?? 0))) {
     const clash = kept.some(k => {
       const o = overlapOf(k, b);
+      if (!o) return false;
       return o / (area(k) + area(b) - o) > iou || o / Math.min(area(k), area(b)) > inside;
     });
     if (!clash) kept.push(b);
@@ -52,11 +55,21 @@ export function detectTiled(detect, image, { grids = [3], overlap = 0.25, minSid
     .filter(b => b.score >= min);
   const all = boxesOf(detect(image), 0, 0, 0);
   if (Math.min(width, height) >= minSide && makeCanvas) {
-    for (const t of tileRects(width, height, grids, overlap)) {
-      const canvas = makeCanvas(t.w, t.h);
-      canvas.getContext("2d").drawImage(image, t.x, t.y, t.w, t.h, 0, 0, t.w, t.h);
-      // Tiles see more texture up close; a higher bar keeps them from adding false faces.
-      all.push(...boxesOf(detect(canvas), t.x, t.y, tileScore));
+    let canvas = null, ctx = null;
+    try {
+      for (const t of tileRects(width, height, grids, overlap)) {
+        if (!canvas || canvas.width !== t.w || canvas.height !== t.h) {
+          if (canvas) { canvas.width = 0; canvas.height = 0; }
+          canvas = makeCanvas(t.w, t.h);
+          ctx = canvas.getContext("2d");
+        }
+        ctx.clearRect?.(0, 0, t.w, t.h);
+        ctx.drawImage(image, t.x, t.y, t.w, t.h, 0, 0, t.w, t.h);
+        // Tiles see more texture up close; a higher bar keeps them from adding false faces.
+        all.push(...boxesOf(detect(canvas), t.x, t.y, tileScore));
+      }
+    } finally {
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
     }
   }
   return mergeBoxes(all);

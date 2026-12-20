@@ -1,0 +1,345 @@
+// Shell start-up: pick the first tool from the URL, apply links that carry
+// text or a video, pick up an audio handoff, and wire the page-wide listeners.
+// app.js owns the tools, the switcher and the drawer.
+import { startMetrics, reportError, control } from "./metrics.js";
+import { watchCapabilities } from "../telemetry/capabilities.js";
+import { searchPageTool } from "../search-paths.js";
+import { tryChunkReload, clearChunkReloadGuard } from "./chunk-recovery.js";
+import { directoryBuild } from "../edition.js";
+import { TOOL_REGISTRY, toolById, toolByPath, loadTool } from "../tools/registry.js";
+import { validVideoId, videoUrl } from "../youtube.js";
+import { setupTapeKeys } from "./tape-keys.js";
+import { closest } from "./closest.js";
+import { tick, setupSound } from "./sfx.js";
+import { FALLBACK_ORIGIN, escapeHtml } from "./drawer.js";
+import {
+  state,
+  setHost,
+  appEl,
+  switchBtn,
+  switchIconEl,
+  drawerList,
+  drawerSearchBox,
+  drawerBrowse,
+  introEl,
+  standaloneBar,
+  loadStage,
+  lazyFailed,
+  chunkFailed,
+  copyText,
+  refreshCacheInfo,
+  canWriteUrl,
+  syncTitle,
+  hostNotice,
+  setActiveTab,
+  syncSwitcher,
+  clearRecovery,
+  showToolLoadRecovery,
+  ensureTool,
+  stopActiveTool,
+  openDrawer,
+  closeDrawer,
+  clearDownloads,
+  showLibrary,
+  setupDrawer,
+} from "./app.js";
+
+const topbarEl = document.getElementById("topbar");
+const clearCacheBtn = document.getElementById("clearCacheBtn");
+const dropzoneEl = document.getElementById("dropzone");
+
+function initialTab() {
+  const q = new URLSearchParams(window.location.search).get("tab");
+  if (q && toolById(q)) return { id: q, explicit: true };
+  if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
+  const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
+  if (!directoryBuild && byPath?.id === "transcribe" && validVideoId(new URLSearchParams(location.hash.slice(1)).get("youtube"))) {
+    history.replaceState(history.state, "", location.pathname.replace(/transcribe\/?$/, "youtube") + location.search + location.hash);
+    return { id: "youtube", explicit: true };
+  }
+  if (byPath) return { id: byPath.id, explicit: true };
+  // A task page (src/search-paths.js) opens its tool without changing the address.
+  const task = !directoryBuild && toolById(searchPageTool(location.pathname));
+  if (task) return { id: task.id, explicit: true };
+  return { id: TOOL_REGISTRY[0].id, explicit: false };
+}
+
+// New links keep scripts in the fragment. Accept older query links too.
+function applyQueryPrefill(route) {
+  const params = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const video = fragment.get("youtube");
+  if (route.id === "youtube" && validVideoId(video)) {
+    ensureTool("youtube")?.applyInput({ text: videoUrl(video) });
+    return;
+  }
+  if (directoryBuild) return;
+  const text = fragment.get("text") ?? params.get("text");
+  const article = fragment.has("n") && route.id === "voice";
+  if (article || fragment.has("text") || params.has("text")) {
+    const clean = new URL(location.href);
+    clean.searchParams.delete("text");
+    if (article || fragment.has("text")) clean.hash = "";
+    try { history.replaceState(history.state, "", clean); } catch { /* restricted host */ }
+  }
+  if (article && (!fragment.has("text") || text.length > 8000 || String(text.length) !== fragment.get("n"))) {
+    hostNotice("The article link was shortened. Copy the full text from chat to listen.", true);
+    return;
+  }
+  const voice = params.get("voice");
+  if (!(text && text.trim()) && !voice) return;
+  const args = {};
+  if (text && text.trim()) args.text = text.slice(0, 8000);
+  if (voice) args.voice = voice.trim();
+  if (!route.explicit || route.id === "voice") {
+    const finish = () => {
+      setActiveTab("voice", false, { updateUrl: false });
+      ensureTool("voice")?.applyInput?.(args);
+    };
+    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
+    else finish();
+    return;
+  }
+  const applyVoice = () => ensureTool("voice")?.applyInput?.(args);
+  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, lazyFailed("voice"));
+  else applyVoice();
+}
+
+// ---------- Page-wide drop to transcribe (standalone) ----------
+function setupPageDrop() {
+  if (!dropzoneEl) return;
+  let depth = 0;
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  const hide = () => {
+    depth = 0;
+    dropzoneEl.classList.remove("show");
+  };
+
+  window.addEventListener("dragenter", (e) => {
+    if (!hasFiles(e) || state.modalOpen) return;
+    e.preventDefault();
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : toolById("transcribe")?.label ?? "Speech to Text";
+    dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
+    depth++;
+    dropzoneEl.classList.add("show");
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) dropzoneEl.classList.remove("show");
+  });
+  window.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    // The Transcribe hero handles its own drops and calls preventDefault first.
+    const handledByHero = e.defaultPrevented;
+    e.preventDefault();
+    hide();
+    if (handledByHero || state.modalOpen || state.drawerOpen) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    const active = state.mountedTools.get(state.activeTab);
+    control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
+    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], false, false, false, "drop");
+    const finish = () => {
+      if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
+      state.mountedTools.get("transcribe")?.transcribeFile?.(file, "drop");
+    };
+    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
+    else finish();
+  });
+  window.addEventListener("blur", hide);
+}
+
+let addDialog;
+
+function setupStandalone(installAddDialog) {
+  state.standalone = true;
+  document.body.classList.add("standalone");
+  for (const tool of state.mountedTools.values()) tool.onStandaloneReady?.();
+  topbarEl.hidden = directoryBuild;
+  standaloneBar.hidden = directoryBuild;
+
+  clearCacheBtn.addEventListener("click", () => clearDownloads(clearCacheBtn));
+
+  if (installAddDialog) addDialog = installAddDialog({ state, copyText, escapeHtml, canWriteUrl, closeDrawer, toolById, tick });
+  else if (!directoryBuild) {
+    // A detached MCP resource opened as its own document uses the web setup.
+    for (const button of document.querySelectorAll("[data-open-add]")) {
+      button.removeAttribute("aria-haspopup");
+      button.onclick = () => {
+        control("app.add_open");
+        location.assign(FALLBACK_ORIGIN + "/#add");
+      };
+    }
+  }
+  setupPageDrop();
+  // Follow related links in the current drawer so Back restores unsaved work.
+  document.getElementById("tool-guide")?.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = closest(event.target, "a[href]");
+    const tool = link?.origin === location.origin && toolByPath(link.pathname);
+    if (!tool) return;
+    event.preventDefault();
+    control("app.guide_link", { tool: tool.id });
+    setActiveTab(tool.id);
+    window.scrollTo(0, 0);
+    switchBtn.focus({ preventScroll: true });
+  });
+  window.addEventListener("popstate", () => {
+    const id = initialTab().id;
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    if (state.modalOpen) addDialog?.close();
+    if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
+    syncTitle(id);
+  });
+
+  if (toolByPath(window.location.pathname) || searchPageTool(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
+    syncTitle(state.activeTab);
+  }
+  if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
+  if (token !== null && state.activeTab === "transcribe") {
+    const tool = state.mountedTools.get("transcribe");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(err => {
+      lazyFailed("transcribe", "panel")(err);
+      tool?.handoffFailed();
+    });
+  } else {
+    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(chunkFailed);
+    if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
+    else setTimeout(sweep, 1500);
+  }
+  window.addEventListener("hashchange", () => {
+    state.mountedTools.get(state.activeTab)?.onHashChange?.();
+    const fields = new URLSearchParams(location.hash.slice(1));
+    if (fields.has("youtube") || fields.has("text")) applyQueryPrefill(initialTab());
+  });
+  // Header layout shifts once the standalone chrome appears.
+  requestAnimationFrame(() => {
+    state.mountedTools.get(state.activeTab)?.onResize?.();
+  });
+}
+
+function setupResizeObservers() {
+  const onResize = () => {
+    state.mountedTools.get(state.activeTab)?.onResize?.();
+    if (state.modalOpen) addDialog?.resize();
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(onResize).observe(appEl);
+  } else {
+    window.addEventListener("resize", onResize);
+  }
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(onResize);
+  }
+}
+
+export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+  setupTapeKeys();
+  if (typeof __SITE_BUILD__ !== "undefined") state.loadSiteSearch = loadSiteSearch;
+  state.syncPage = syncPage;
+  state.mountTabAudio = mountTabAudio;
+  state.grokVoice = grokVoice;
+  const app = setHost(host);
+  const embedded = app && window.self !== window.top;
+  startMetrics(embedded ? "panel" : "app", !!embedded);
+  // One capability snapshot per page, after the first reported tool open.
+  watchCapabilities();
+  // Upgrade the static, no-script heading into the same switcher in both hosts.
+  const heading = introEl.querySelector("h1, h2");
+  heading.replaceChildren(switchBtn);
+  appEl.querySelector(".hd").append(introEl);
+  introEl.hidden = false;
+  document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
+  for (const parent of [switchIconEl, drawerList]) {
+    parent.addEventListener("error", e => {
+      if (e.target instanceof HTMLImageElement) e.target.hidden = true;
+    }, true);
+  }
+  const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
+  const hinted = tabHint && toolById(tabHint);
+  const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
+  state.activeTab = route.id;
+  syncSwitcher(route.id);
+  let loaded = true;
+  try {
+    await loadTool(route.id);
+    clearChunkReloadGuard({ embedded });
+  } catch (err) {
+    loaded = false;
+    reportError(loadStage(err, "network"), err, { tool: route.id });
+    if (tryChunkReload(err, { embedded })) return;
+  }
+  setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
+  if (loaded) {
+    setActiveTab(route.id, false, { updateUrl: false });
+  } else {
+    showToolLoadRecovery(route.id, {
+      embedded,
+      switching: false,
+      onRetry: () => {
+        clearRecovery();
+        setActiveTab(route.id, false, { updateUrl: false });
+      },
+    });
+  }
+  window.addEventListener("pagehide", stopActiveTool);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
+  });
+  window.addEventListener("paste", event => {
+    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
+    if (event.target.closest?.('input,textarea,[contenteditable]')) return;
+    if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
+    event.preventDefault();
+    control("app.page_paste", { tool: state.activeTab, count: files.length });
+    state.mountedTools.get(state.activeTab)?.acceptFiles(files, false, false, false, "paste");
+  });
+  setupDrawer();
+  setupResizeObservers();
+  if (embedded || directoryBuild) {
+    const brand = appEl.querySelector(".hd .brand");
+    const home = document.createElement("button");
+    home.className = "brand";
+    home.type = "button";
+    home.setAttribute("aria-label", "Open ToolDrawer home");
+    home.dataset.tdControl = "app.home";
+    home.title = "All tools, favorites and recent tools";
+    home.append(...brand.childNodes);
+    brand.replaceWith(home);
+    home.onclick = () => {
+      if (state.activeTab === "home") return;
+      state.chosePanel = true;
+      state.panelRevision = (state.panelRevision || 0) + 1;
+      if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");
+      showLibrary();
+    };
+    if (embedded && !directoryBuild) {
+      // Voice has no brand button. Keep favorites and privacy in the title menu.
+      const libraryBtn = document.createElement("button");
+      libraryBtn.type = "button";
+      libraryBtn.className = "dr-library";
+      libraryBtn.textContent = "Library";
+      libraryBtn.setAttribute("aria-label", "Open ToolDrawer home library");
+      libraryBtn.dataset.tdControl = "app.library";
+      libraryBtn.onclick = home.onclick;
+      drawerSearchBox.after(libraryBtn);
+    }
+  }
+  if (embedded) {
+    connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
+  } else {
+    if (loaded) applyQueryPrefill(route);
+    setupStandalone(installAddDialog);
+  }
+
+  if (!embedded) await refreshCacheInfo();
+}

@@ -1,0 +1,10 @@
+[
+  "user has ./exports/contacts_all.csv with the same people listed twice under slightly different spellings and wants one merged list",
+  "my address book has the same person three times, combine them into one entry",
+  "merge duplicate contacts from a CRM export, choose which phone and email to keep, plus a log of merges",
+  "remove dupliate contacts in csv like Jon Smyth vs John Smith",
+  "My customer list CSV has the same people entered twice with slightly different spellings, so I need them combined.",
+  "Clean up the repeats in my address list spreadsheet and let me pick which phone number to keep.",
+  "dedupe my mailing list file",
+  "Our club's member list was pieced together from three sign-up sheets, and now lots of people appear more than once, so I want one tidy list with the duplicates merged."
+]

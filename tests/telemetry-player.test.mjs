@@ -131,10 +131,11 @@ test("a throwing sink never reaches the player", () => {
 });
 
 test("media errors map to fixed messages and codes", () => {
-  const cases = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format", 9: "unknown" };
+  const cases = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format", 9: "media_failed" };
   for (const [code, expected] of Object.entries(cases)) {
     const err = mediaError({ code: Number(code), message: "PIPELINE_ERROR_DECODE: blob:https://example.test/x" });
     assert.equal(classifyError(err), expected);
+    assert.equal(err.name, "MediaError");
     assert.doesNotMatch(errorFields(err, { detail: true }).err_msg || "", /blob|example/);
   }
 });

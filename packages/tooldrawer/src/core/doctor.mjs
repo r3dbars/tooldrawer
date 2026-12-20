@@ -79,10 +79,10 @@ export function compareModels(local, remote) {
 // The smallest pinned object on the mirror, the same one /api/status probes.
 export function probePath(manifest = manifestFile) {
   let best = null;
-  for (const model of Object.values(manifest)) {
-    for (const [name, file] of Object.entries(model.files || {})) if (!best || file.bytes < best[1].bytes) best = [name, file];
+  for (const model of Object.values(manifest || {})) {
+    for (const [name, file] of Object.entries(model?.files || {})) if (!best || file.bytes < best[1].bytes) best = [name, file];
   }
-  return "/v1/" + best[1].sha256 + (best[0].endsWith(".gz") ? "/" + best[0] : ".bin");
+  return best ? "/v1/" + best[1].sha256 + (best[0].endsWith(".gz") ? "/" + best[0] : ".bin") : null;
 }
 
 // Which verified model files each tool needs, by tool. Bundled tools need none.
@@ -180,7 +180,9 @@ export async function runDoctor({
   const network = { status: "skipped", host: new URL(MODEL_ORIGIN).host, ms: null };
   if (!offline) {
     const result = await timed(async () => {
-      const res = await fetchImpl(MODEL_ORIGIN + probePath(manifest),
+      const path = probePath(manifest);
+      if (!path) throw Error("no probe");
+      const res = await fetchImpl(MODEL_ORIGIN + path,
         { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
       if (res.status !== 200) throw Error("HTTP " + res.status);
     }, now);

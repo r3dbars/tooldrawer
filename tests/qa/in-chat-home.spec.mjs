@@ -11,9 +11,8 @@ test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
 });
 
-const TITLE = "Free AI tools for audio, images and documents.";
-const LEDE = "Every tool runs in your browser, so your files stay on your device. No account needed. " +
-  "Use them right here, or add them to ChatGPT or Claude.";
+const TITLE = "Free AI tools for audio and images.";
+const LEDE = "Open a tool here or in chat. Your files stay on your device. No account needed.";
 // The story's own record of what happened when (public/in-chat/page.js, window.tdStory).
 const story = page => page.evaluate(() => window.tdStory.state());
 const events = page => page.evaluate(() => window.tdStory.log.events);
@@ -107,7 +106,7 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
   await expect(page.locator(".lede-copy")).toHaveText(LEDE);
   await expect(page.locator(".lede")).not.toContainText("No ToolDrawer account needed");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", TITLE + " " + LEDE);
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "Browse all tools" })).toHaveAttribute("href", "/tools");
+  await expect(page.locator(".lede a[href='/tools']")).toHaveCount(0);
   await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to ChatGPT or Claude" })).toHaveAttribute("href", "#add");
   // A tool to start right away, on the first screen.
   const start = page.getByRole("navigation", { name: "Start with one" });
@@ -274,8 +273,10 @@ test("@site @motion nothing plays before the first scroll, and a notch starts th
 });
 
 test("@site @motion with no scroll nothing starts by itself", async ({ page }) => {
+  // A fake clock runs seven seconds of the page's timers and frames at once.
+  await page.clock.install();
   await motionPage(page);
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
   expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
   await expect(page.locator("#thread .moment.on")).toHaveCount(0);
   await expect(page.locator(".cue")).toBeVisible();
@@ -300,12 +301,21 @@ async function downAndBack(page, s, points, { ahead = 0.6, limit = () => Infinit
     expect(down.view, where).toBeGreaterThan(-1000);
   }
 }
+// Until two looks at the frame 300 ms apart are the same.
+async function steady(page) {
+  let last;
+  await expect.poll(async () => {
+    const now = JSON.stringify(await frameNow(page)), same = now === last;
+    last = now;
+    return same;
+  }, { message: "frame still moving", timeout: 20_000, intervals: [300] }).toBe(true);
+}
 // One slow pass to the end, waiting at each panel until it has its file and has settled.
 async function passToEnd(page, s) {
   for (let k = 0; k < 6; k++) {
     await scrub(page, at(s, k, 0.97), 1500);
     if (s.moments[k].beats.give != null) await expect.poll(async () => (await story(page)).moments[k].gave, { timeout: 20_000 }).toBe(true);
-    await page.waitForTimeout(1500);
+    await steady(page);
   }
 }
 const askCycle = (k, name, d) => k === 5 && /^\.composer\.(text|ready)/.test(d);
@@ -470,9 +480,15 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
   for (const [k, f] of [[0, 0.5], [1, 0.3], [2, 0.8], [3, 0.15], [4, 0.6], [5, 0.5], [3, 0.7], [1, 0.9], [0, 0.2]]) {
     const at = moments[k].c + moments[k].len * f;
     await scrollToY(page, at);
-    // Once the current stop's details have opened, which moves the pips below it.
-    await page.waitForTimeout(700);
-    rail = await railNow(page);
+    // Once the current stop's details have opened, which moves the pips below it,
+    // and the pips have stopped moving.
+    let pips;
+    await expect.poll(async () => {
+      const before = pips;
+      rail = await railNow(page);
+      pips = JSON.stringify(rail.pips);
+      return pips === before && rail.P === k && rail.current[k] === "step" && Math.abs(rail.end - fillEnd(rail)) <= 3;
+    }, { message: `chapter ${k} at ${f}`, intervals: [150] }).toBe(true);
     const where = `chapter ${k} at ${f}`;
     expect(rail.P, where).toBe(k);
     expect(rail.frac, where).toBeCloseTo(f, 2);
@@ -514,7 +530,7 @@ test("@site @desktop the story fits in twelve screens and links land where the p
   await expect(page.locator('#rail .stop[data-k="3"] .st')).toHaveAttribute("aria-current", "step");
   await expect(page.locator("#rail .stop.past")).toHaveCount(3);
   await expect(moment(page, "cutout").locator(".frame.live")).toBeVisible();
-  for (const k of [1, 2]) expect(s.moments[k].state, s.moments[k].tool).toBe("done");
+  await expect.poll(async () => (await story(page)).moments.slice(1, 3).map(m => m.state)).toEqual(["done", "done"]);
   await expect.poll(async () => (await events(page)).some(e => e.type === "give" && e.k === 3), { timeout: 20_000 }).toBe(true);
 });
 
@@ -535,10 +551,8 @@ test("@site @mobile @motion on a phone the chat starts where the window pins, an
   // The whole question is in the composer before the page has scrolled one screen, not counting
   // the featured tools in the hero (a visitor who wants a tool now starts there instead).
   const typed = beat(s, 0, "type", 1);
-  const featured = await page.evaluate(() => {
-    const label = document.querySelector(".start-h"), tools = document.querySelector(".lede .tool-shortcuts");
-    return tools.getBoundingClientRect().bottom - label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).marginTop);
-  });
+  const featured = await page.locator(".lede .tool-shortcuts").evaluate(tools =>
+    tools.getBoundingClientRect().height + parseFloat(getComputedStyle(tools).marginBottom));
   expect(featured).toBeLessThan(200);
   expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos)) - featured).toBeLessThan(844);
   await scrub(page, typed + 2, 600);
@@ -657,10 +671,10 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   await page.goto("/#drawer");
   const drawer = moment(page, "drawer").locator(".td-drawer");
   await expect(drawer).toBeVisible();
-  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("What else is in the drawer?");
+  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("Which tools can I use?");
   // The same catalog the site search uses, in the same order.
   const catalog = await page.evaluate(async () => (await import(document.getElementById("find").dataset.src)).tools.map(t => t.id));
-  expect(catalog.length).toBeGreaterThan(40);
+  expect(catalog).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   await expect(drawer.locator(".tdd-item")).toHaveCount(catalog.length);
   expect(await drawer.locator(".tdd-item").evaluateAll(items => items.map(b => b.dataset.id))).toEqual(catalog);
   await expect(drawer.locator(".tdd-count")).toHaveText(catalog.length + " tools");
@@ -671,33 +685,33 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   await field.fill("remove hiss from my voice memo");
   await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Audio Enhancer");
   await expect(drawer.locator(".tdd-count")).toHaveText(/suggestion/);
-  await field.fill("redact");
-  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Redact");
+  await field.fill("youtube");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("YouTube Transcript");
   await expect(drawer.locator(".tdd-count")).toHaveText(/match/);
   await drawer.locator(".tdd-item.is-top").click();
-  const redact = page.locator('#thread .moment.opened[data-tool="redact"]');
-  await expect(redact.locator(".bubble")).toHaveText("Open Redact");
-  await expect(redact.locator(".call .tn")).toHaveText("Redact");
-  await expect(panelOf(page, "redact")).toBeVisible({ timeout: 20_000 });
+  const youtube = page.locator('#thread .moment.opened[data-tool="youtube"]');
+  await expect(youtube.locator(".bubble")).toHaveText("Open YouTube Transcript");
+  await expect(youtube.locator(".call .tn")).toHaveText("YouTube Transcript");
+  await expect(panelOf(page, "youtube")).toBeVisible({ timeout: 20_000 });
 
   // Back up the thread with the rail, then a suggestion chip and its top match.
   await page.locator("#rail").getByRole("link", { name: "All tools", exact: true }).click();
   await expect(drawer).toBeInViewport();
-  await drawer.getByRole("button", { name: "PDF", exact: true }).click();
-  await expect(field).toHaveValue("pdf");
+  await drawer.getByRole("button", { name: "Photos", exact: true }).click();
+  await expect(field).toHaveValue("photo");
   const top = drawer.locator(".tdd-item.is-top");
   const id = await top.getAttribute("data-id");
-  expect(id).not.toBe("redact");
+  expect(id).not.toBe("youtube");
   await top.click();
   await expect(panelOf(page, id)).toBeVisible({ timeout: 20_000 });
 
   // Free text in the composer opens the best match.
-  await page.locator("#cIn").fill("bleep the swearing in my podcast");
+  await page.locator("#cIn").fill("remove noise from my audio");
   await page.locator("#cIn").press("Enter");
-  const bleep = page.locator('#thread .moment.opened[data-tool="bleep"]');
-  await expect(bleep.locator(".bubble")).toHaveText("bleep the swearing in my podcast");
-  await expect(panelOf(page, "bleep")).toBeVisible({ timeout: 20_000 });
-  await expect(bleep.locator(".frame")).toBeInViewport();
+  const clean = page.locator('#thread .moment.opened[data-tool="clean-audio"]');
+  await expect(clean.locator(".bubble")).toHaveText("remove noise from my audio");
+  await expect(panelOf(page, "clean-audio")).toBeVisible({ timeout: 20_000 });
+  await expect(clean.locator(".frame")).toBeInViewport();
 
   // Text that names no tool, or only says hello, opens nothing.
   for (const text of ["asdfgh qwerty", "hi there", "what can you do?"]) {
@@ -718,12 +732,12 @@ test("@site @motion the composer cycles real asks and Send opens the one shown",
   const source = await readFile("public/in-chat/drawer.js", "utf8");
   const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)[1];
   const asks = new Map([...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => [text, tool]));
-  expect(asks.size).toBeGreaterThanOrEqual(8);
+  expect(asks.size).toBe(6);
   await page.goto("/#drawer");
   await expect(page.locator("#composer")).toHaveClass(/\bopen\b/, { timeout: 20_000 });
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
   // The drawer types a search by itself while it is in view.
-  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|pd|pdf)$/);
+  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|y|yo|you|yout|youtu|youtub|youtube)$/);
   const send = page.locator("#cSend");
   await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to /, { timeout: 10_000 });
   const text = (await send.getAttribute("aria-label")).slice("Send: ".length);
@@ -792,8 +806,8 @@ for (const [w, h] of [[320, 460], [375, 548]]) {
     await skipOpening(page);
     await page.goto("/");
     await page.waitForFunction(() => window.tdStory && window.tdStory.state().story > 0);
-    // The hero's buttons are on the first screen.
-    expect((await page.locator(".lede .cta").boundingBox()).y + 44).toBeLessThanOrEqual(h);
+    // All six tools fit before setup, even on a short screen.
+    await expect(page.locator(".tool-shortcuts a").last()).toBeInViewport({ ratio: 1 });
     // A short screen keeps the title bar, so the moments can still be reached with a tap.
     await expect(page.locator(".winbar")).toHaveCSS("display", "flex");
     for (const k of [0, 5]) {
@@ -847,11 +861,12 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
-  // After the hero's buttons, Tab goes through its featured tools, then onto the rail.
-  await page.locator(".lede .search-btn").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator(".lede .tool-shortcuts a").first()).toBeFocused();
+  // The shortcuts precede the two actions, then the rail.
   await page.locator(".lede .tool-shortcuts a").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .cta a")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .search-btn")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator('#rail .stop[data-k="0"] a.st')).toBeFocused();
   await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
@@ -1026,12 +1041,12 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   // live again when they come back to it.
   await scrub(page, at(s, 5, 0.8), 4000);
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
-  await page.evaluate(() => window.tdStory.openTool({ id: "redact", name: "Redact" }));
-  const opened = page.locator('#thread .moment.opened[data-tool="redact"]');
+  await page.evaluate(() => window.tdStory.openTool({ id: "youtube", name: "YouTube Transcript" }));
+  const opened = page.locator('#thread .moment.opened[data-tool="youtube"]');
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
-  const room = (await story(page)).moments.find(m => m.tool === "redact");
+  const room = (await story(page)).moments.find(m => m.tool === "youtube");
   await scrub(page, at(s, 2, 0.6), 3000);
-  await page.waitForTimeout(800);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "youtube"), { timeout: 20_000 }).toBe(true);
   await scrub(page, room.c + room.len * 0.3, 3000);
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   await expect(opened.locator("iframe")).toHaveCount(1);
@@ -1083,7 +1098,7 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding a
   await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
   // Everything a visitor can reach before opening Coding agents, in page order.
   const controls = guide.locator("a, button, summary").filter({ visible: true });
-  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents"]);
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents, personal agents and CLI"]);
   await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
   // Each app's next steps and the privacy rule are on screen before anyone leaves for a settings page.
   await expect(guide.getByRole("heading", { level: 3 })).toHaveText(["ChatGPT", "Claude"]);
@@ -1091,8 +1106,8 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding a
   await expect(guide.locator(".private")).toHaveText("Keep files private. " + FILE_PRIVACY);
   // Coding agents holds the local commands and the full install guide.
   await guide.locator(".terminal summary").click();
-  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "All agents and editors", "Add to LM Studio"]);
-  await expect(guide.getByRole("link", { name: "All agents and editors" })).toHaveAttribute("href", "/install");
+  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "Terminal, OpenClaw and more editors", "Add to LM Studio"]);
+  await expect(guide.getByRole("link", { name: "Terminal, OpenClaw and more editors" })).toHaveAttribute("href", "/install");
   // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -1314,7 +1329,7 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Search tools" }).click();
   const results = page.locator("#results a");
-  await expect(results).toHaveCount(44);
+  await expect(results).toHaveCount(6);
   expect(await results.evaluateAll(links => links.every(link => {
     const id = "tool-" + link.pathname.slice(1);
     const symbol = document.getElementById(id);

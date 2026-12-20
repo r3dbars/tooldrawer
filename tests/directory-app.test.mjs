@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as core from "@modelcontextprotocol/core";
 import * as ext from "@modelcontextprotocol/ext-apps";
-import { App as LiteApp, testing as lite } from "../src/ui/directory-app.js";
+import { App as LiteApp, PostMessageTransport, postTarget, testing as lite } from "../src/ui/directory-app.js";
 
 // Deterministic pseudo-random numbers.
 function rng(seed) {
@@ -197,7 +197,9 @@ function environment() {
   };
   return {
     log, frames, globals,
-    deliver: (data, source = parent) => { for (const fn of [...listeners]) fn({ source, data: structuredClone(data) }); },
+    deliver: (data, source = parent, origin = "https://host.example") => {
+      for (const fn of [...listeners]) fn({ source, origin, data: structuredClone(data) });
+    },
   };
 }
 
@@ -208,7 +210,11 @@ async function run(AppClass, script) {
   const quiet = {};
   for (const level of ["debug", "log", "warn", "error"]) {
     quiet[level] = console[level];
-    console[level] = (...args) => env.log.push(level + " " + (typeof args[0] === "string" ? args[0].split(":")[0] : ""));
+    console[level] = (...args) => {
+      // The SDK logs every payload it sends and parses; ours deliberately does not.
+      if (level === "debug" && /^(Sending|Parsed) message/.test(args[0])) return;
+      env.log.push(level + " " + (typeof args[0] === "string" ? args[0].split(":")[0] : ""));
+    };
   }
   const settle = async () => { for (let i = 0; i < 20; i++) await null; };
   try {
@@ -335,4 +341,64 @@ test("directory App matches the SDK App over random host traffic", async () => {
     };
     assert.deepEqual(await run(LiteApp, script), await run(ext.App, script), `round ${round}`);
   }
+});
+
+// ---------- Host origin pinning (ours only; the SDK posts to "*") ----------
+function transportEnvironment() {
+  const listeners = new Set();
+  const sent = [];
+  const parent = { postMessage: (message, target) => sent.push([message.method ?? message.id, target]) };
+  const win = {
+    parent,
+    addEventListener: (type, fn) => type === "message" && listeners.add(fn),
+    removeEventListener: (type, fn) => type === "message" && listeners.delete(fn),
+  };
+  const deliver = (data, origin, source = parent) => { for (const fn of [...listeners]) fn({ source, origin, data }); };
+  return { win, parent, sent, deliver };
+}
+
+async function withWindow(win, fn) {
+  const saved = globalThis.window, debug = console.debug;
+  globalThis.window = win;
+  console.debug = () => {};
+  try { return await fn(); } finally { globalThis.window = saved; console.debug = debug; }
+}
+
+test("transport pins the host origin from its first message", async () => {
+  const env = transportEnvironment();
+  await withWindow(env.win, async () => {
+    const transport = new PostMessageTransport();
+    const got = [];
+    transport.onmessage = m => got.push(m.method ?? m.id);
+    await transport.start();
+    await transport.send({ jsonrpc: "2.0", id: 0, method: "ui/initialize", params: {} });
+    env.deliver({ jsonrpc: "2.0", method: "x/stranger" }, "https://other.example", {});
+    env.deliver({ jsonrpc: "2.0", id: 0, result: {} }, "https://host.example");
+    env.deliver({ jsonrpc: "2.0", method: "x/spoof" }, "https://evil.example");
+    env.deliver({ jsonrpc: "2.0", method: "x/real" }, "https://host.example");
+    await transport.send({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    assert.deepEqual(got, [0, "x/real"]);
+    assert.deepEqual(env.sent, [["ui/initialize", "*"], ["ui/notifications/initialized", "https://host.example"]]);
+  });
+});
+
+test("transport keeps * for opaque and custom-scheme host origins", async () => {
+  for (const origin of ["null", "sand-mcp-app://panel"]) {
+    const env = transportEnvironment();
+    await withWindow(env.win, async () => {
+      const transport = new PostMessageTransport();
+      const got = [];
+      transport.onmessage = m => got.push(m.method);
+      await transport.start();
+      env.deliver({ jsonrpc: "2.0", method: "x/first" }, origin);
+      env.deliver({ jsonrpc: "2.0", method: "x/other" }, "https://evil.example");
+      await transport.send({ jsonrpc: "2.0", method: "x/reply" });
+      assert.deepEqual(got, ["x/first"], origin);
+      assert.deepEqual(env.sent, [["x/reply", "*"]], origin);
+    });
+  }
+  assert.equal(postTarget("https://host.example"), "https://host.example");
+  assert.equal(postTarget("http://localhost:8787"), "http://localhost:8787");
+  assert.equal(postTarget(undefined), "*");
+  assert.equal(postTarget("not a url"), "*");
 });

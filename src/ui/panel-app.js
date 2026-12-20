@@ -1,7 +1,10 @@
 // Minimal same-origin MCP Apps client used only by website demo panels
 // (homepage chat examples and /compare-apps) talking to our own bridge.js / host.client.js.
 // External MCP hosts use directory-app.js (UI_HTML and DIRECTORY_HTML), which
-// matches the @modelcontextprotocol/ext-apps App. watchPanel below serves both clients.
+// matches the @modelcontextprotocol/ext-apps App and is the canonical bridge.
+// watchPanel below serves both clients.
+import { postTarget } from "./post-target.js";
+
 const EVENTS = {
   "ui/notifications/tool-input": "toolinput",
   "ui/notifications/tool-result": "toolresult",
@@ -36,7 +39,7 @@ export class App {
     if (set) for (const fn of [...set]) fn(params);
   }
   _post(msg) {
-    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, postTarget(this._origin));
   }
   _req(method, params, options) {
     return new Promise((resolve, reject) => {
@@ -101,6 +104,8 @@ export class App {
       if (event.source !== window.parent) return;
       const msg = event.data;
       if (!msg || msg.jsonrpc !== "2.0") return;
+      if (this._origin === undefined) this._origin = event.origin;
+      else if (event.origin !== this._origin) return;
       if (msg.id != null && !msg.method) {
         const done = this._pending.get(Number(msg.id));
         if (!done) return;

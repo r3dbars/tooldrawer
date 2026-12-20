@@ -1,7 +1,10 @@
 # Pre-release check of the `tooldrawer` npm package on each OS people use.
 # Packs packages/tooldrawer, installs the tarball into an empty project and
-# runs the CLI, a real stdio MCP connection, offline behaviour, model
-# downloads and output checks (scripts/verify-local-package.mjs).
+# runs the CLI, `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm
+# cache, a real stdio MCP connection, offline behaviour, model downloads and
+# output checks (scripts/verify-local-package.mjs). The container job runs the
+# tarball through `npx -y` in a clean Debian container as a non-root user with
+# an empty HOME (scripts/container-npx-check.sh).
 # Needs no secrets and publishes nothing.
 name: Local package
 
@@ -19,9 +22,24 @@ on:
   pull_request:
     paths:
       - "packages/tooldrawer/**"
+      - "scripts/container-npx-check.sh"
+      - "scripts/mcp-list-tools.mjs"
       - "src/tools/model-files.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
+      # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
+      - "src/tools/kokoro-js/english.js"
+      - "src/tools/kokoro-compact.js"
+      - "src/tools/upscale-tiles.js"
+      - "src/tools/encode-wav.js"
+      - "src/tools/voice-pcm.js"
+      - "src/tools/pauses.js"
+      - "src/tools/voice-mix.js"
+      - "src/tools/formats.js"
+      - "src/youtube.js"
+      - "src/tools/pasted-captions.js"
+      - "src/telemetry/fallback.js"
+      - "LICENSE"
       - "scripts/verify-local-package.mjs"
       - "tests/local-package/**"
       - "tests/local-package.test.mjs"
@@ -30,9 +48,24 @@ on:
     branches: [dev, main]
     paths:
       - "packages/tooldrawer/**"
+      - "scripts/container-npx-check.sh"
+      - "scripts/mcp-list-tools.mjs"
       - "src/tools/model-files.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
+      # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
+      - "src/tools/kokoro-js/english.js"
+      - "src/tools/kokoro-compact.js"
+      - "src/tools/upscale-tiles.js"
+      - "src/tools/encode-wav.js"
+      - "src/tools/voice-pcm.js"
+      - "src/tools/pauses.js"
+      - "src/tools/voice-mix.js"
+      - "src/tools/formats.js"
+      - "src/youtube.js"
+      - "src/tools/pasted-captions.js"
+      - "src/telemetry/fallback.js"
+      - "LICENSE"
       - "scripts/verify-local-package.mjs"
       - "tests/local-package/**"
       - "tests/local-package.test.mjs"
@@ -53,7 +86,7 @@ jobs:
     outputs:
       floor: ${{ steps.floor.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - id: floor
@@ -89,11 +122,11 @@ jobs:
       TD_VERIFY_PERF_SCALE: ${{ startsWith(matrix.os, 'windows') && '1.5' || '1' }}
       REPORT: dist/local-package/report-${{ matrix.os }}-node${{ matrix.node }}.json
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -109,9 +142,52 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: local-package-${{ matrix.os }}-node${{ matrix.node }}
           path: ${{ env.REPORT }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+  container:
+    name: Clean container / node:22-bookworm-slim / npx -y
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Pack the package
+        run: |
+          mkdir -p /tmp/pack /tmp/out
+          cd packages/tooldrawer
+          npm pack --pack-destination /tmp/pack
+
+      - name: npx -y as a non-root user with an empty HOME and npm cache
+        run: |
+          version="$(node -p 'require("./packages/tooldrawer/package.json").version')"
+          fresh="$(mktemp -d /tmp/home.XXXXXX)"
+          chown node:node "$fresh" /tmp/out
+          chmod -R a+rX /tmp/pack "$GITHUB_WORKSPACE"
+          # env -i drops the runner's variables, so nothing points npm or
+          # ToolDrawer at a warm cache. ONNXRUNTIME_NODE_INSTALL=skip is the
+          # documented Linux x64 setting (docs/agent-cli.md).
+          runuser -u node -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$fresh" \
+            ONNXRUNTIME_NODE_INSTALL=skip SUMMARY=/tmp/out/summary.md \
+            bash scripts/container-npx-check.sh "/tmp/pack/tooldrawer-$version.tgz" "$version"
+
+      - name: Summary
+        if: always()
+        run: cat /tmp/out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: local-package-container
+          path: /tmp/out/summary.md
           if-no-files-found: ignore
           retention-days: 30

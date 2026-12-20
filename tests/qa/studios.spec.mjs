@@ -116,11 +116,13 @@ for (const { id, path } of DRAWERS) {
       await click("Play");
       await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(0.1);
       if (id === "clean-audio") {
+        // The first Original builds one shared preview. Switching back keeps it.
         const cleaned = await audio.evaluate(a => a.src);
         await click("Original");
-        expect(await audio.evaluate(a => a.src)).toBe(cleaned);
+        const pair = await audio.evaluate(a => a.src);
+        expect(pair).not.toBe(cleaned);
         await click("Cleaned");
-        expect(await audio.evaluate(a => a.src)).toBe(cleaned);
+        expect(await audio.evaluate(a => a.src)).toBe(pair);
       } else {
         await click("1×");
         expect(await audio.evaluate(a => a.playbackRate)).toBeGreaterThan(1);

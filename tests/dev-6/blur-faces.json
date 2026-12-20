@@ -1,0 +1,12 @@
+[
+  "blur all faces in ./photos/team_offsite/*.jpg except mine before posting online",
+  "batch anonymize bystanders in event pics with facial blur",
+  "anonymize people in group photos, keep one person unblurred, save png copies, no upload",
+  "Process ./photos/race/*.jpg locally and obscure everyone’s face except the runner wearing bib 42.",
+  "pixelate/blur bystanders' faces in street photography batch before sharing",
+  "private group photo face pixelation alternative, soft blur all attendees",
+  "face blur tool for kids' party pics, parents want other children hidden, local only",
+  "Detect faces across these classroom pictures and let me exempt the teacher before exporting PNGs.",
+  "obscure faces in 12 event photos, choose who stays visible, export blurred versions",
+  "hide spectators' faces in a whole folder of match photos, keep the players recognizable, no upload"
+]

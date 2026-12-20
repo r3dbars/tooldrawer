@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { loadBudgets, SWAP_MIN_GAIN } from "../loop/budgets.mjs";
 import { compareGroup, FAILING } from "../loop/score-cli.mjs";
+import { AUDIO_SCORECARD } from "./tasks/audio-refs.mjs";
 
 // Tool quality tasks: one short summary per case, "case value / case value".
 const pct = v => (100 * v).toFixed(1) + "%";
@@ -20,6 +21,39 @@ const TOOL_TASKS = {
   "translate-subtitles": ["chrF", s => s.chrf.toFixed(1)],
   "transcribe-hard": ["WER", s => pct(s.rate)],
   "cutout-hard": ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
+  upscale: ["PSNR gain dB", s => s.gainDb.toFixed(2) + " (" + s.psnr.toFixed(1) + " dB)"],
+  "depth-pop": ["Near minus far depth", s => s.contrast.toFixed(3)],
+  trace: ["Line F", s => s.f.toFixed(2) + " (P " + s.precision.toFixed(2) + ", R " + s.recall.toFixed(2) + ")"],
+  "split-song": ["Mean stem SNR dB", s => s.stemDb.toFixed(2) + " (mix " + s.reconstructionDb.toFixed(2) + " dB)"],
+  "speaker-turns": ["Speaker accuracy", s => pct(s.accuracy) + " (" + s.turns + " turns)"],
+  "clean-contacts": ["Pair F1", s => pct(s.f1) + " (" + s.right + "/" + s.pairs + " right, " + s.made + "/" + s.needed + " merges)"],
+  "find-screenshot": ["Top 1", s => pct(s.wordsTop1) + " words, " + pct(s.relatedTop1) + " related"],
+  // Text tools (scripts/bench/text-quality.mjs).
+  compare: ["Change F1", s => pct(s.f1) + " (" + s.right + "/" + s.edits + " edits, " + s.falseChanges + " false)"],
+  "client-check": ["Names caught", s => s.caught + "/" + s.names + " (" + s.falseFlags + " false flags)"],
+  "private-copy": ["Replaced", s => pct(s.recall) + " (" + s.leaked + " leaked, consistency " + pct(s.consistency) + ")"],
+  "fit-thread": ["Excerpt recall", s => pct(s.recall) + " (precision " + pct(s.precision) + ")"],
+  cluster: ["ARI", s => s.ari.toFixed(2) + " (V " + s.vMeasure.toFixed(2) + ", " + s.groups + "/" + s.topics + " groups)"],
+  feedback: ["Quotes verbatim", s => pct(s.verbatim) + " (ARI " + s.ari.toFixed(2) + ", " + s.groups + "/" + s.topics + " themes)"],
+  "find-source": ["Top 1", s => pct(s.wordsTop1) + " words, " + pct(s.relatedTop1) + " related"],
+  // Image tools (scripts/bench/image-tasks.mjs).
+  erase: ["PSNR in marks dB", s => s.psnr.toFixed(1) + " (+" + s.gainDb.toFixed(1) + ", leak " + s.leak + ")"],
+  dumpling: ["Fields right", s => pct(s.fieldAccuracy) + " (eyes " + pct(s.eyeAccuracy) + ", mouth " + pct(s.mouthAccuracy) + ")"],
+  "product-photos": ["IoU", s => s.iou.toFixed(3) + (s.found ? " (offset " + s.offsetPx.toFixed(1) + " px, white " + pct(s.whiteShare) + ")" : " (no product)")],
+  attention: ["Peak on target", s => pct(s.hitRate) + " (NSS " + s.nss.toFixed(2) + ", AUC " + s.auc.toFixed(3) + ")"],
+  grab: ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
+  whiteboard: ["Corner error px", s => s.cornerMeanPx.toFixed(1) + " (ink F " + s.inkF.toFixed(2) + ")"],
+  takes: ["Take F1", s => pct(s.f1) + " (" + s.right + "/" + s.takes + " takes)"],
+  "takes-camera": ["Thumbs-up frames found", s => pct(s.frameRecall) + " (take F1 " + pct(s.f1) + ")"],
+  "searchable-pdf": ["CER", s => pct(s.cer) + " (word boxes " + pct(s.wordHitRate) + ", pages " + (s.pagesOk ? "ok" : "wrong") + ")"],
+  "support-ticket": ["Field F1", s => pct(s.fieldF1) + " (errors P " + pct(s.errorPrecision) + " R " + pct(s.errorRecall) + ", masked " + pct(s.maskRecall) + ")"],
+  "compare-estimates": ["Left out F1", s => pct(s.leftF1) + " (P " + pct(s.leftPrecision) + " R " + pct(s.leftRecall) + ", items F1 " + pct(s.itemF1) + ")"],
+  handwriting: ["CER", s => pct(s.cer) + " (WER " + pct(s.wer) + ")"],
+  "fill-forms": ["Fields right", s => pct(s.fieldMatch) + " (reuse " + pct(s.reuseRecall) + ", untouched " + pct(s.untouched) + ")"],
+  charts: ["Box F1", s => pct(s.f1) + " (P " + pct(s.precision) + " R " + pct(s.recall) + ", IoU " + s.meanIoU.toFixed(2) + ")"],
+  redact: ["Spans hidden", s => s.hidden + "/" + s.spans + " (precision " + pct(s.wordPrecision) + ", legible " + s.legible + ")"],
+  youtube: ["Cues matched", s => pct(s.matchRate) + " (WER " + pct(s.wer) + ")"],
+  ...AUDIO_SCORECARD,
 };
 const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;
@@ -228,7 +262,7 @@ export function checkBudgets(report, budgets, shipped = SHIPPED) {
     const head = benchMetrics(row), baseMetrics = base ? benchMetrics(base) : head;
     for (const m of head) {
       const b = baseMetrics.find(x => x.metric === m.metric);
-      const r = compareGroup(b && group(row.task, b), group(row.task, m), budgets);
+      const r = compareGroup(b && group(row.task, b), group(row.task, m), budgets, null, "swap");
       if (!FAILING.has(r.status) && base === row) r.reason = "";
       if (!FAILING.has(r.status) && !base) r.reason = "no shipped row; limits only";
       rows.push({ task: row.task, id: row.id, ...r });

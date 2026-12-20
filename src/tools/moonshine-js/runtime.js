@@ -7,7 +7,7 @@ import lock from "../model-files.json" with { type: "json" };
 import { cachedModel } from "../cached-model.js";
 import { parseModel } from "../kokoro-js/model.js";
 import { compressedModel, downloadModel, mirrorSpec, verifiedAsset } from "../kokoro-js/fetch.js";
-import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError } from "../kokoro-js/telemetry.js";
+import { isAbort, loadRecorder, recordError, setTelemetrySink, storageNote, tagError } from "../kokoro-js/telemetry.js";
 import { prepareModels, readTokenizer, transcribe } from "./transcriber.js";
 
 const MODEL = "moonshine-tiny-ONNX";
@@ -32,7 +32,7 @@ async function fetchAsset(name, signal, onProgress, load) {
       if (onProgress && signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, onProgress, load);
       onProgress?.({ phase: "buffered-download" });
       return verifiedAsset(spec, signal, load);
-    }, "transformers-cache");
+    }, "transformers-cache", storageNote("moonshine", name === TOKENIZER ? "tokenizer" : "weights"));
     if (!missed) {
       load?.mark("cache_hit");
       load?.mark("fetch_done", { bytes_mb: spec.bytes / 1e6, cache: true });

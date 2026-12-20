@@ -4,7 +4,7 @@ import { joinWindow } from "../src/tools/inference.js";
 import { receipt } from "../src/tools/formats.js";
 import { shortenPauses } from "../src/tools/pauses.js";
 import { compareRows, passages, rankedLines, reviewNames } from "../src/tools/review.js";
-import { composite } from "../src/tools/photos.js";
+import { composite } from "../src/tools/erase-mask.js";
 
 test("a settled balance cannot overwrite a receipt total", () => {
   const text = "Diner\nSubtotal 20.00\nTax 2.00\nTotal $22.00\nPaid $22.00\nBalance Due $0.00";

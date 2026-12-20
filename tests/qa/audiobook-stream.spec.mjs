@@ -1,5 +1,6 @@
 import { capture } from "./capture-metrics.mjs";
 import { test, expect, download } from "./fixture.mjs";
+import { wavFile } from "./helpers/audio.mjs";
 
 // Audiobook chapters play while they render. A scripted inference worker
 // returns a distinct tone per sentence after a set delay. The real chapter
@@ -23,13 +24,7 @@ const PAUSE = Math.round(24000 * 0.18);
 const seconds = text => (tone(text).length + PAUSE) / 24000;
 // The chapter WAV the encoder must produce: each sentence, then a pause.
 function chapterWav(sentences) {
-  const pcm = sentences.flatMap(s => [Buffer.from(tone(s).buffer), Buffer.alloc(PAUSE * 2)]);
-  const data = Buffer.concat(pcm), head = Buffer.alloc(44);
-  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8);
-  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(24000, 24); head.writeUInt32LE(48000, 28); head.writeUInt16LE(2, 32);
-  head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(data.length, 40);
-  return Buffer.concat([head, data]);
+  return wavFile(sentences.flatMap(s => [tone(s), Buffer.alloc(PAUSE * 2)]), 24000);
 }
 
 async function open(page, delays) {

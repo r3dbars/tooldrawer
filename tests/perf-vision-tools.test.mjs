@@ -809,3 +809,15 @@ test("board.corners and board.rectify match reference pixel-for-pixel across sha
     /clockwise/i,
   );
 });
+
+test("local-vision.release frees a canvas, and the image tools use it instead of resizing by hand", async () => {
+  const canvas = { width: 640, height: 480 };
+  localVision.release(canvas);
+  assert.deepEqual(canvas, { width: 0, height: 0 });
+  assert.doesNotThrow(() => localVision.release(null));
+  const { readFile } = await import("node:fs/promises");
+  for (const file of ["photos.js", "workflow-images.js"]) {
+    const src = await readFile(new URL("../src/tools/" + file, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /\b\w+\.width = 0\b/, file);
+  }
+});

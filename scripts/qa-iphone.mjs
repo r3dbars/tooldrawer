@@ -4,59 +4,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { verifyClip } from "../tests/qa/verify-clip.mjs";
 import { pathToFileURL } from "node:url";
 import { currentQaRun } from "./loop/qa-run.mjs";
+import { ORIGIN as origin, openSession, productionRelease as release } from "./iphone-safari.mjs";
 
-const origin = "https://tooldrawer.app";
-const driver = "http://127.0.0.1:51962";
-async function command(path, data, method = "POST") {
-  const res = await fetch(driver + path, { method, headers: { "content-type": "application/json" },
-    body: JSON.stringify(data), signal: AbortSignal.timeout(45000) });
-  const { value } = await res.json();
-  if (!res.ok) throw Error(value.error + " at " + path.split("/").at(-1));
-  return value;
-}
-
-async function release() {
-  const res = await fetch(origin + "/health", { redirect: "error", signal: AbortSignal.timeout(10000) });
-  const { release } = await res.json();
-  assert.match(release, /^[0-9a-f]{40}$/);
-  return release;
-}
+const driver = process.env.QA_SAFARIDRIVER_URL || "http://127.0.0.1:51962";
 
 async function run() {
   assert(process.env.QA_IPHONE_UDID, "Set QA_IPHONE_UDID for the paired physical iPhone");
   const build = await release();
   // One QA run per session: the pages mark it on every report and the receipt keeps it.
   const qaRun = currentQaRun();
-  const {sessionId, capabilities} = await command("/session", { capabilities: { alwaysMatch: {
-    browserName: "safari", platformName: "iOS", "safari:useSimulator": false,
-    "safari:deviceUDID": process.env.QA_IPHONE_UDID,
-  } } });
-  assert(sessionId);
-  const session = (path, data, method) => command("/session/" + sessionId + path, data, method);
-  const js = script => session("/execute/sync", { script, args: [] });
-  async function until(expression) {
-    const end = Date.now() + 20000;
-    do {
-      if (await js("return !!(" + expression + ")")) return;
-      await delay(200);
-    } while (Date.now() < end);
-    throw Error("Timed out waiting for " + expression);
-  }
-  async function click(selector) {
-    await until('document.querySelector("' + selector + '")?.getClientRects().length');
-    await js('document.querySelector("' + selector + '").scrollIntoView({block:"center",behavior:"instant"})');
-    await delay(350);
-    // iOS tap coordinates can shift with Safari's bars. Use WebDriver Enter
-    // on the visible, focused control to trigger a trusted activation.
-    assert(await js(`const el = document.querySelector("${selector}");
-      const r = el.getBoundingClientRect();
-      el.focus({preventScroll:true});
-      return document.activeElement === el &&
-        el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))`));
-    await session("/actions", { actions: [{ type: "key", id: "keyboard", actions: [
-      { type: "keyDown", value: "\uE007" }, { type: "keyUp", value: "\uE007" },
-    ] }] });
-  }
+  const { capabilities, session, js, until, click, close } = await openSession(driver, process.env.QA_IPHONE_UDID);
   async function audio() {
     const encoded = await session("/execute/async", { args: [], script: `
       const done = arguments[arguments.length - 1];
@@ -123,7 +80,7 @@ async function run() {
     assert.equal(await release(), build);
     return { build, qa_run: qaRun, surface: "physical-iphone-safari", version: capabilities.browserVersion, clip, events };
   } finally {
-    await session("", undefined, "DELETE");
+    await close();
   }
 }
 

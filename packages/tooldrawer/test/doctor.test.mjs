@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -58,7 +59,7 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "ocr", "redact", "clean-audio", "convert-image", "image-info"]);
+      ["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean-audio", "convert-image", "image-info"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
@@ -171,6 +172,9 @@ describe("doctor checks", () => {
     assert.ok(compareVersions("20.9.9", MIN_NODE) < 0);
     assert.ok(compareVersions("24.0.0", MIN_NODE) > 0);
     assert.deepEqual(compareModels(modelRows(manifest), statusBody().models), []);
+    assert.equal(probePath({}), null);
+    assert.equal(probePath({ empty: { files: {} } }), null);
+    assert.equal(probePath(null), null);
     assert.equal(resolveSite(""), "https://tooldrawer.app");
     assert.equal(resolveSite("https://example.com/some/path"), "https://example.com");
     assert.equal(resolveSite("http://localhost:9118"), "http://localhost:9118");
@@ -260,15 +264,27 @@ describe("read-only cache lookups", () => {
     const saved = { cache: process.env.TOOLDRAWER_CACHE_DIR, qa: process.env.QA_MODEL_DIR };
     process.env.TOOLDRAWER_CACHE_DIR = dir;
     process.env.QA_MODEL_DIR = dir;
+    // A developer may have every real model in dist/qa-models. Use a unique
+    // digest so those verified fallback files cannot mask a missing/bad file.
+    const bytes = Buffer.from(dir);
+    const file = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+    const tess = manifest.tesseract;
+    manifest.fixture = { files: { "config.json": file } };
+    manifest.tesseract = { files: { "eng.traineddata.gz": file } };
     try {
-      const file = manifest["Kokoro-82M-v1.0-ONNX"].files["config.json"];
-      assert.equal(await findCachedAsset("Kokoro-82M-v1.0-ONNX", "config.json"), null);
-      await writeFile(path.join(dir, file.sha256 + ".bin"), "x".repeat(file.bytes));
-      assert.equal(await findCachedAsset("Kokoro-82M-v1.0-ONNX", "config.json"), null, "wrong bytes are not verified");
-      await assert.rejects(findCachedAsset("Kokoro-82M-v1.0-ONNX", "nope.json"), { code: "invalid_input" });
+      assert.equal(await findCachedAsset("fixture", "config.json"), null);
+      const target = path.join(dir, file.sha256 + ".bin");
+      await writeFile(target, "x".repeat(file.bytes));
+      assert.equal(await findCachedAsset("fixture", "config.json"), null, "wrong bytes are not verified");
+      await assert.rejects(findCachedAsset("fixture", "nope.json"), { code: "invalid_input" });
       assert.equal(await findCachedTesseract(), null);
+      await writeFile(target, bytes);
+      assert.equal((await findCachedAsset("fixture", "config.json")).path, target);
+      assert.equal((await findCachedTesseract()).path, target);
       assert.deepEqual(await readdir(dir), [file.sha256 + ".bin"], "lookups create nothing");
     } finally {
+      delete manifest.fixture;
+      manifest.tesseract = tess;
       for (const [k, v] of [["TOOLDRAWER_CACHE_DIR", saved.cache], ["QA_MODEL_DIR", saved.qa]]) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }

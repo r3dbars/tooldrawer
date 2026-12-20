@@ -1,0 +1,12 @@
+[
+  "scans to searchable pdf",
+  "user photographed a 12-page lease as ./lease/p01.jpg to p12.jpg and wants a single PDF where they can search and copy the words",
+  "make my scanned papers into one file where ctrl-f works",
+  "OCR scanned pages into a PDF locally, no upload",
+  "merge these scanned receipts into one PDF, make the text selectable, and keep the original look",
+  "make scaned pdf searchable",
+  "add a hidden OCR text layer for e-discovery production of scanned exhibits",
+  "./archive/minutes_1998_scan.pdf is image-only; produce a text-searchable version",
+  "combine photos of book pages into a pdf I can highlight and copy from",
+  "PDF/A-style OCR layer for an image-only document, offline"
+]

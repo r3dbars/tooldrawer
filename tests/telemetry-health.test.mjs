@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { health as app } from "../scripts/app-health.mjs";
-import { health as voice } from "../scripts/voice-health.mjs";
-import { QA_WINDOWS, outsideQa } from "../scripts/voice-dashboard.mjs";
+import { health as voice } from "../scripts/analytics/voice-health.mjs";
+import { QA_WINDOWS, outsideQa } from "../scripts/analytics/voice-dashboard.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 test("health queries exclude local builds, audits and known QA windows", () => {

@@ -116,6 +116,33 @@ test("a cold load reports each runtime stage, then ready and first inference", a
   assert.equal(log.loads().length, 7);
 });
 
+// Text to Speech prepares its model before the person presses Play. The first
+// real synthesis after that load compiles shaders and warms up: it is that
+// load's first_infer, timed on its own, once.
+test("prepare, then speak: the first real job after a prepared load is its first_infer, once", async t => {
+  const log = capture(t);
+  harness(t, (w, data) => {
+    if (data.input?.prepare) {
+      w.reply({ type: "td", kind: "model_load", stage: "fetch_start" });
+      w.reply({ type: "td", kind: "model_load", stage: "fetch_done" });
+      w.reply({ progress: { phase: "ready", gpu: true } });
+      w.reply({ result: "prepared" });
+    } else w.reply({ result: "ok" });
+  });
+  const engine = createEngine("voice");
+  engine.preload();
+  assert.equal(await engine.run(voice), "ok");
+  assert.equal(await engine.run(voice), "ok");
+  assert.deepEqual(log.loads(), ["start", "fetch_start", "fetch_done", "ready", "first_infer"]);
+  const loads = log.entries.filter(e => e.event === "model_load");
+  assert.equal(new Set(loads.map(e => e.fields.load)).size, 1, "first_infer names the prepared load");
+  const first = loads.at(-1).fields;
+  assert.equal(first.model_id, "kokoro");
+  assert.equal(first.backend, "webgpu");
+  assert.ok(Number.isInteger(first.first_infer_ms) && first.first_infer_ms >= 0);
+  assert.equal(first.first_infer_ms, first.ms, "timed from the job's own start, not since ready");
+});
+
 test("a GPU failure is reported with fallback before the CPU retry loads", async t => {
   const log = capture(t);
   harness(t, (w, { gpu }) => w.reply(gpu
@@ -226,7 +253,11 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
   }, { gpu: null });
   const inner = createEngine("voice", { relay: note => notes.push(note) });
   await assert.rejects(inner.run(voice));
-  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  // A dropped download gets one retry inside the frame, so the first failure is a fallback.
+  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start",
+    "error:model_fetch", "model_load:fallback", "model_load:fetch_start", "error:model_fetch"]);
+  assert.equal(notes[3].fields.fallback, true);
+  assert.deepEqual([notes[4].fields.attempt, notes[4].fields.fallback_reason], [2, "mirror_network"]);
   // The frame's backend choice says why it stayed on the CPU.
   const { gpu_vendor, ...choice } = notes[0].fields;
   assert.deepEqual(choice, { tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "no_webgpu" });
@@ -251,9 +282,12 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
     assert.doesNotMatch(modelError(error), /connection/);
     return true;
   });
-  assert.deepEqual(log.loads(), ["start", "fetch_start", "failed"]);
-  assert.equal(log.errors().length, 1);
-  assert.equal(log.errors()[0].fields.err_code, "fetch_failed");
+  // The outer page never retries a frame's load itself: one timeline, one retry.
+  assert.deepEqual(log.loads(), ["start", "fetch_start", "fallback", "fetch_start", "failed"]);
+  // The first error is the retried one, marked as a recovery. The final failure sends its own
+  // error too: reportError dedupes a recovery and the failure after it separately.
+  assert.deepEqual(log.errors().map(e => [e.fields.err_code, !!e.fields.fallback]), [["fetch_failed", true], ["fetch_failed", false]]);
+  assert.equal(log.entries.find(e => e.action === "failed").fields.err_code, "fetch_failed");
 });
 
 test("cachedModel notes a miss, a damaged entry and a failed write without changing the result", async t => {
@@ -342,4 +376,26 @@ test("an opaque card's refused module worker is a recorded fallback, not an erro
       assert.equal(error.fields.fallback, true);
     }
   }
+});
+
+// The voice panel prepares its model on open with a script-free request, before anyone presses
+// Play. That load must still end in ready with the full model identity, or a person who plays the
+// recorded example first leaves no trace of how the model loaded.
+test("a script-free prepare load reports start and ready with its labels, and no first inference", async t => {
+  const log = capture(t);
+  harness(t, w => {
+    w.reply({ type: "td", kind: "model_load", stage: "fetch_start" });
+    w.reply({ type: "td", kind: "model_load", stage: "fetch_done", fields: { bytes_mb: 92 } });
+    w.reply({ progress: { phase: "ready", gpu: false } });
+    w.reply({ result: "ok" });
+  }, { gpu: null });
+  const engine = createEngine("voice");
+  await engine.run({ prepare: true });
+  assert.ok(engine.ready);
+  assert.deepEqual(log.loads(), ["start", "fetch_start", "fetch_done", "ready"]);
+  const ready = log.entries.find(e => e.event === "model_load" && e.action === "ready").fields;
+  assert.deepEqual([ready.model_id, ready.backend], ["kokoro", "wasm"]);
+  assert.deepEqual([ready.model_rev, ready.model_variant, ready.runtime], ["kokoro-82m-v1-0-onnx-1939ad2", "q8", "kokoro-js-1-2-1"]);
+  assert.match(ready.load, /^[0-9a-f-]{36}$/);
+  assert.equal(typeof ready.load_ms, "number");
 });

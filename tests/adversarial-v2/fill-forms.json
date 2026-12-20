@@ -1,0 +1,11 @@
+[
+  "user has ./enrollment/form_a.pdf, form_b.pdf and form_c.pdf that all ask for the same name, address and date and wants them filled from one set of answers",
+  "type my info into the boxes on all this paperwork at once",
+  "fill pdf forms locally without uploading personal info",
+  "complete three intake PDFs with the same patient details, save the filled copies, and keep my answers for next time",
+  "fill fillabel pdf fields in batch",
+  "mail merge one record into the text fields of several fillable PDFs",
+  "paralegal needs the same party names and case number entered into four fillable court PDFs",
+  "free no-account way to fill repeated fields on tax form PDFs",
+  "user keeps retyping the same employee details into ./hr/onboarding.pdf and ./hr/direct_deposit.pdf and wants to enter them once"
+]

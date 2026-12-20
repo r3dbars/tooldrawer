@@ -10,6 +10,7 @@ import { minifyCss, compactHtml } from "../scripts/build-html.mjs";
 import { compactChat } from "../scripts/compact-chat.mjs";
 import { injectAppRouteMeta } from "../src/worker/pages.js";
 import { directoryIds } from "../src/edition.js";
+import { withBuildFiles } from "./build-output.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -113,18 +114,28 @@ test("compactChat handles string literal at offset 0 without undefined boundary 
 
 const generatedPath = path.join(root, "src/worker/html.generated.js");
 test("generated bundle exports preserve all invariants, budgets, hashes and syntax", { skip: !fs.existsSync(generatedPath) }, async () => {
-  const gen = await import("../src/worker/html.generated.js");
+  const module = await import("../src/worker/html.generated.js");
+  const sha = (s, len) => crypto.createHash("sha256").update(s).digest("hex").slice(0, len);
   const required = [
-    "APP_BUILD", "ENGINE_PATH", "DIRECTORY_HTML", "DIRECTORY_HASH", "CHUNKS",
-    "GUIDE_JS", "GUIDE_VERSION", "STORY_HTML", "HOME_CSS", "HOME_VERSION",
-    "CLIENT_JS", "TOOLS_JS", "JS_VERSION", "TOOLS_CSS", "CSS_VERSION",
-    "UI_HASH", "UI_HTML", "STANDALONE_HTML",
+    "APP_BUILD", "ENGINE_PATH", "DIRECTORY_HTML_JSON", "DIRECTORY_HASH", "CHUNK_PATHS",
+    "GUIDE_VERSION", "STORY_HTML", "HOME_VERSION", "STATIC_ASSETS",
+    "JS_VERSION", "CSS_VERSION", "UI_HASH", "UI_HTML_JSON", "STANDALONE_HTML",
   ];
   for (const key of required) {
-    assert.ok(Object.hasOwn(gen, key), `missing export ${key}`);
+    assert.ok(Object.hasOwn(module, key), `missing export ${key}`);
+  }
+  // Chunks and versioned files ship as static assets, never inside the Worker.
+  for (const key of ["CHUNKS", "TOOLS_JS", "TOOLS_CSS", "GUIDE_JS", "CLIENT_JS", "HOME_CSS", "UI_HTML", "DIRECTORY_HTML"]) {
+    assert.ok(!Object.hasOwn(module, key), `${key} should not be inlined in the Worker module`);
+  }
+  assert.equal(module.DESIGN.assets, undefined, "site assets should be static files");
+  const gen = withBuildFiles(module);
+  for (const [route, entry] of Object.entries(module.STATIC_ASSETS)) {
+    assert.equal(entry.file, `/static/${entry.version}${route}`, route);
+    // /home.js and /home.css share one version, checked below.
+    if (!route.startsWith("/home.")) assert.equal(entry.version, sha(gen.ASSETS[route].data, 12), route);
   }
 
-  const sha = (s, len) => crypto.createHash("sha256").update(s).digest("hex").slice(0, len);
   assert.equal(gen.UI_HASH, sha(gen.UI_HTML, 8));
   assert.equal(gen.DIRECTORY_HASH, sha(gen.DIRECTORY_HTML, 8));
   assert.equal(gen.CSS_VERSION, sha(gen.TOOLS_CSS, 12));
@@ -135,7 +146,11 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   // Self-contained chat documents stay well under host budget with valid compressed CSS and inline JS.
   for (const [name, html] of [["UI_HTML", gen.UI_HTML], ["DIRECTORY_HTML", gen.DIRECTORY_HTML]]) {
     // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
-    assert.ok(Buffer.byteLength(html) < 540_000, `${name} exceeds 540 KB budget`);
+    // 565 KB since merging that with the audit fixes: 553,000 bytes, the sum of
+    // both branches' growth over their base (495,088 to 508,587 and to 539,092).
+    // 620 KB since adding 3D Photo Pop (3D perspective mesh) and Split Any Song
+    // (HTDemucs v4 STFT/iSTFT worker).
+    assert.ok(Buffer.byteLength(html) < 620_000, `${name} exceeds 620 KB budget`);
     assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
     const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
     assert.ok(b64, `${name} missing compressed CSS payload`);
@@ -175,6 +190,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     assert.ok(page.includes('<body class="standalone">'));
     assert.ok(page.includes('id="tool-guide"'));
+    // The font starts downloading with the page instead of after tools.css.
+    const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
+    assert.ok(preload > 0 && preload < page.indexOf("/tools.css"), "tool pages should preload Inter before tools.css");
     assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
   }
 });

@@ -281,3 +281,20 @@ test("the collector accepts host/linked only from a panel Voice run with both id
   assert.ok(validEvent(wire({ action: "result", run: undefined })), "host/result is unchanged");
   assert.ok(validEvent(wire({ action: "result", run: undefined, call_id: undefined })));
 });
+
+test("card run starts without a call ID are bucketed by the card's call_link reason", () => {
+  const visit = id();
+  const start = (s, props) => ev("td_run_started", s, { action: "script", tool: "voice", run: id(), surface: "panel", ...props }, visit);
+  const r = handoffs([
+    start(1, { call_id: id(), call_link: "linked" }),
+    start(2, { call_link: "consumed" }),
+    start(3, { call_link: "edited" }),
+    start(4, { call_link: "edited" }),
+    start(5, {}),
+    start(6, { call_link: "Free text" }),
+    // A website run never counts as a card run.
+    ev("td_run_started", 7, { action: "script", tool: "voice", run: id(), surface: "web", call_link: "edited" }, visit),
+  ]);
+  assert.deepEqual(r.card_runs, { started: 6, with_call_id: 1, unlinked: { consumed: 1, edited: 2, not_sent: 1, invalid: 1 } });
+  assert.doesNotMatch(JSON.stringify(r.card_runs), /Free text|0000-4000/);
+});

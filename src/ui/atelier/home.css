@@ -525,6 +525,9 @@ html:has(dialog[open]) {
   flex: 1;
   outline: none;
 }
+.findbar:has(input:focus-visible) {
+  border-bottom-color: var(--mid);
+}
 .findbar button {
   font-size: 12px;
   border: 1px solid var(--line);

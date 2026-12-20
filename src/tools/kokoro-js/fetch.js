@@ -53,7 +53,7 @@ export async function downloadModel(spec, signal, progress, load) {
   return bytes;
 }
 
-async function verifyModel(bytes, spec, load) {
+export async function verifyModel(bytes, spec, load) {
   const hashed = performance.now();
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   if ("sha256-" + btoa(String.fromCharCode(...hash)) !== spec.options.integrity)

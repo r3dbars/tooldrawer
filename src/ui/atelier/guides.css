@@ -1,5 +1,5 @@
 /* Standalone tool pages only. Load after apps.css. Compact guide and related
-   links that replace the remaining purple and orange accents in src/ui/guides.css. */
+   links that replace the remaining purple and orange accents in src/ui/site-guides.css. */
 @media screen {
   /* Guide body. */
   .standalone #tool-guide {

@@ -4,6 +4,12 @@
 // timeouts, validation and results, without bundling the SDK protocol layer
 // and its schema library. tests/directory-app.test.mjs runs both Apps side by
 // side over the same host traffic and compares everything they do.
+//
+// This is the canonical PostMessage JSON-RPC bridge: every external MCP host
+// talks to ToolDrawer through it. panel-app.js is a smaller client only for our
+// own website demo panels (same-origin bridge.js). The two stay separate because
+// this one must match the SDK's validation exactly; they share postTarget.
+import { postTarget } from "./post-target.js";
 
 // ---------- Validation with the SDK schemas' semantics ----------
 // A schema is { r(value) -> [output, issues], i: optin, o: optout }.
@@ -726,18 +732,26 @@ function lift(message, kind) {
   return { ...message, params: next };
 }
 
+// Origin pinning: see post-target.js. Re-exported for tests.
+export { postTarget };
+
 export class PostMessageTransport {
-  constructor(eventTarget = window.parent, eventSource) {
+  constructor(eventTarget = window.parent, eventSource = window.parent) {
     this.eventTarget = eventTarget;
     this.eventSource = eventSource;
+    this.origin = undefined;
     this.messageListener = event => {
-      if (eventSource && event.source !== this.eventSource) {
+      if (event.source !== this.eventSource) {
+        console.debug("Ignoring message from unknown source", event);
+        return;
+      }
+      if (this.origin === undefined) this.origin = event.origin;
+      else if (event.origin !== this.origin) {
         console.debug("Ignoring message from unknown source", event);
         return;
       }
       const [data, issues] = rpcMessage.r(event.data);
       if (!issues.length) {
-        console.debug("Parsed message", data);
         this.onmessage?.(data);
       } else if (event.data?.jsonrpc !== "2.0") {
         console.debug("Ignoring non-JSON-RPC message", describe(issues), event);
@@ -751,8 +765,9 @@ export class PostMessageTransport {
     window.addEventListener("message", this.messageListener);
   }
   async send(message) {
-    if (message.method !== "ui/notifications/tool-input-partial") console.debug("Sending message", message);
-    this.eventTarget.postMessage(message, "*");
+    // Unlike the SDK, no payload logging here or on receipt: tool arguments
+    // and results can hold the person's text.
+    this.eventTarget.postMessage(message, postTarget(this.origin));
   }
   async close() {
     window.removeEventListener("message", this.messageListener);

@@ -52,13 +52,16 @@ test("@redact multipage PDF requires every page reviewed and flattens only the c
   await expect(index).toHaveText("2 / 3 · 0 masks");
 
   const canvas = p.locator("canvas.redaction");
-  await canvas.scrollIntoViewIfNeeded();
-  const { x, y, width, height } = await canvas.boundingBox();
-  await page.mouse.move(x + width * 0.2, y + height * 0.3);
-  await page.mouse.down();
-  await page.mouse.move(x + width * 0.8, y + height * 0.7, { steps: 4 });
-  await page.mouse.up();
-  await expect(index).toHaveText("2 / 3 · 1 mask");
+  async function drawMask() {
+    await canvas.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await canvas.boundingBox();
+    await page.mouse.move(x + width * 0.2, y + height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.8, y + height * 0.7, { steps: 4 });
+    await page.mouse.up();
+    await expect(index).toHaveText("2 / 3 · 1 mask");
+  }
+  await drawMask();
   await expect(save).toBeDisabled();
   await button(p, "Next").click();
   await expect(index).toHaveText("3 / 3 · 0 masks");
@@ -73,11 +76,8 @@ test("@redact multipage PDF requires every page reviewed and flattens only the c
   await expect(review).toBeDisabled();
   await expect(review).not.toBeChecked();
   await expect(save).toBeDisabled();
-  const bounds = await canvas.boundingBox();
-  await page.mouse.move(bounds.x + bounds.width * 0.2, bounds.y + bounds.height * 0.3);
-  await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width * 0.8, bounds.y + bounds.height * 0.7, { steps: 4 });
-  await page.mouse.up();
+  await expect(index).toHaveText("2 / 3 · 0 masks");
+  await drawMask();
   await expect(save).toBeDisabled();
   await review.check();
   const bytes = await download(page, save, /^redacted\.pdf$/);

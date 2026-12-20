@@ -1,9 +1,11 @@
 import { modelBytes } from "./cached-model.js";
+import { verifiedImport } from "./verified-import.js";
 import { el, button, line, save } from "./controls.js";
 import { raster } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { modelTimer, reportError } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
+import { LANDMARKER, faceSize, blendshapes, expression, EYE_CLOSED } from "./sticker-face.js";
 
 const REPORTED = Symbol.for("td.reported");
 
@@ -65,12 +67,12 @@ function frame(g, s, i) {
     g.quadraticCurveTo(k * 20, -49, k * 39, -30);
     g.stroke();
   }
-  const smile = (s.mouthSmileLeft + s.mouthSmileRight) / 2 || 0;
+  const { smile, jaw, blink: eyes } = expression(s);
   for (const k of [-1, 1]) {
-    const blink = k === -1 ? s.eyeBlinkRight : s.eyeBlinkLeft;
+    const blink = eyes[k === -1 ? 0 : 1];
     oval(k * 58, 29, 15, 8, "#ffb599");
-    oval(k * 39, 9, 8, Math.max(2, 13 - 14 * (blink || 0)), "#38211a");
-    if (!(blink > 0.5)) oval(k * 39 - 2, 5, 2, 3, "#fff");
+    oval(k * 39, 9, 8, Math.max(2, 13 - 14 * blink), "#38211a");
+    if (!(blink > EYE_CLOSED)) oval(k * 39 - 2, 5, 2, 3, "#fff");
   }
   g.strokeStyle = "#38211a";
   g.fillStyle = "#9f392d";
@@ -78,7 +80,7 @@ function frame(g, s, i) {
   const width = 12 + smile * 16;
   g.moveTo(-width, 28 - 10 * smile);
   g.quadraticCurveTo(0, 32 + 6 * smile, width, 28 - 10 * smile);
-  g.quadraticCurveTo(0, 32 + 6 * smile + Math.min(40, (s.jawOpen || 0) * 65), -width, 28 - 10 * smile);
+  g.quadraticCurveTo(0, 32 + 6 * smile + Math.min(40, jaw * 65), -width, 28 - 10 * smile);
   g.fill();
   g.stroke();
   g.restore();
@@ -92,7 +94,7 @@ function waitFor(video, event, signal, action, ctx) {
       if (e.type === event) return resolve();
       // Keep the browser's own media error (or the timeout) before the
       // friendly message replaces it.
-      if (e.type === "error") failed(ctx, "input_decode", video.error || e);
+      if (e.type === "error") failed(ctx, "input_decode", video.error || { name: "MediaError", code: "media_failed", message: "Video element error" });
       else if (!signal.aborted) failed(ctx, "input_decode", new DOMException("The clip did not respond.", "TimeoutError"));
       reject(Error("Could not decode the clip. Try an MP4 or a photo."));
     };
@@ -104,25 +106,23 @@ function waitFor(video, event, signal, action, ctx) {
 }
 // Face Landmarker load, timed by stage: runtime and model fetch, then session.
 async function landmarker(ctx) {
-  const timer = modelTimer("vision", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
+  // MediaPipe's float16 Face Landmarker task file, byte for byte.
+  const timer = modelTimer("vision", { backend: "wasm",
+    ...modelLabels("litert-community/MediaPipe-FaceLandmarker", "fp16", "@mediapipe/tasks-vision@0.10.21") });
   timer.mark("start", { tool: ctx.tool?.id });
   let stage = "model_fetch";
   try {
     timer.mark("fetch_start");
-    const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
+    const cdn = LANDMARKER.runtime;
     const { FilesetResolver, FaceLandmarker } = await import(cdn + "vision_bundle.mjs");
     const wasm = await FilesetResolver.forVisionTasks(cdn + "wasm");
     ctx.signal.throwIfAborted();
-    const modelAssetPath =
-      "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/face_landmarker.task";
-    const modelAssetBuffer = await modelBytes(modelAssetPath,
-      "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff", 3758596, ctx.signal);
+    const modelAssetBuffer = await modelBytes(LANDMARKER.model, LANDMARKER.sha256, LANDMARKER.bytes, ctx.signal);
     timer.mark("fetch_done", { bytes_mb: 4 });
     stage = "model_session";
     const face = await FaceLandmarker.createFromOptions(wasm, {
       baseOptions: { modelAssetBuffer },
-      outputFaceBlendshapes: true,
-      numFaces: 1,
+      ...LANDMARKER.options,
     });
     timer.mark("session_created");
     timer.done();
@@ -136,11 +136,10 @@ async function landmarker(ctx) {
 async function expressions(ctx, file) {
   const { face, timer } = await landmarker(ctx);
   const video = el("video");
-  let stage = "input_decode";
+  let stage = "input_decode", src, c;
   try {
     ctx.signal.throwIfAborted();
     const movie = file.type.startsWith("video/") || /\.(mov|mp4|webm)$/i.test(file.name);
-    let src;
     if (movie) {
       video.muted = video.playsInline = true;
       video.preload = "auto";
@@ -149,12 +148,12 @@ async function expressions(ctx, file) {
         throw Object.assign(Error("Choose a saved clip with a known duration."), { code: "bad_format" });
       src = video;
     } else src = await raster(file);
-    const c = el("canvas"),
-      w = src.videoWidth || src.width,
-      h = src.videoHeight || src.height;
-    const scale = Math.min(1, 640 / Math.max(w, h));
-    c.width = w * scale;
-    c.height = h * scale;
+    const w = movie ? src.videoWidth : src.width,
+      h = movie ? src.videoHeight : src.height;
+    if (!(w > 0 && h > 0))
+      throw Object.assign(Error(movie ? "This clip has no picture. Choose a clip with video." : "This image has no usable dimensions."), { code: "bad_format" });
+    c = el("canvas");
+    Object.assign(c, faceSize(w, h));
     const seq = [];
     for (let i = 0; i < (movie ? 24 : 1); i++) {
       ctx.status("Reading your expression…", i / 24);
@@ -172,7 +171,7 @@ async function expressions(ctx, file) {
       const scores = face.detect(c).faceBlendshapes[0]?.categories;
       if (!i) timer.mark("first_infer");
       stage = "input_decode";
-      if (scores) seq.push(Object.fromEntries(scores.map((s) => [s.categoryName, s.score])));
+      if (scores) seq.push(blendshapes(scores));
       else seq.push(null);
     }
     ctx.measure?.("expression_frames", seq.length, seq.filter(s => !s).length);
@@ -187,6 +186,8 @@ async function expressions(ctx, file) {
     throw err;
   } finally {
     face.close();
+    vision.release(c);
+    if (src !== video) vision.release(src);
     video.removeAttribute("src");
     video.load();
   }
@@ -194,26 +195,31 @@ async function expressions(ctx, file) {
 // Encode the 24 drawn frames. Only the drawing enters the GIF.
 async function drawGif(ctx, seq) {
   const url = "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js";
-  const { GIFEncoder, quantize, applyPalette } = await import(url);
+  const { GIFEncoder, quantize, applyPalette } = await verifiedImport(url,
+    "217761244379253ba5815510d3048a4fb1f4c4dbe9fb51a5cfbfe26f34eec093");
   const gif = GIFEncoder(),
     c = el("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d", { willReadFrequently: true });
-  for (let i = 0; i < 24; i++) {
-    ctx.status("Drawing frame " + (i + 1) + " of 24", i / 24);
-    const s =
-      seq[i] ||
-      Object.fromEntries(
-        Object.entries(seq[0]).map(([key, v]) => [key, v * Math.sin((i * Math.PI) / 24) ** 2]),
-      );
-    frame(g, s, i);
-    const rgba = g.getImageData(0, 0, 256, 256).data;
-    const palette = quantize(rgba, 64);
-    gif.writeFrame(applyPalette(rgba, palette), 256, 256, { palette, delay: i % 3 ? 80 : 90, repeat: 0 });
-    await new Promise((r) => setTimeout(r, 0));
+  try {
+    c.width = c.height = 256;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    for (let i = 0; i < 24; i++) {
+      ctx.status("Drawing frame " + (i + 1) + " of 24", i / 24);
+      const s =
+        seq[i] ||
+        Object.fromEntries(
+          Object.entries(seq[0]).map(([key, v]) => [key, v * Math.sin((i * Math.PI) / 24) ** 2]),
+        );
+      frame(g, s, i);
+      const rgba = g.getImageData(0, 0, 256, 256).data;
+      const palette = quantize(rgba, 64);
+      gif.writeFrame(applyPalette(rgba, palette), 256, 256, { palette, delay: i % 3 ? 80 : 90, repeat: 0 });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    gif.finish();
+    return new Blob([gif.bytes()], { type: "image/gif" });
+  } finally {
+    vision.release(c);
   }
-  gif.finish();
-  return new Blob([gif.bytes()], { type: "image/gif" });
 }
 export async function sticker(ctx, file, example) {
   ctx.status(example ? "Preparing a sample…" : "Loading Face Landmarker…");

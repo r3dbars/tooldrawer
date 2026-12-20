@@ -1,6 +1,6 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
 import { pathToFileURL } from "node:url";
-import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
+import { ADOPTION_FILTERS, park } from "./posthog-scope.mjs";
 // The native session and tool-quality views remain the source for sequences.
 export const dashboard = {
   name: "ToolDrawer MCP activity",
@@ -34,7 +34,10 @@ const panel = [eq("surface", "panel")];
 export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Audio Enhancer"]]
     .map(([id, title]) => trend(title + " calls", "Direct and open_tool requests by initial input. Rejected requests appear as none. Panel starts are measured separately.",
-      call, "audio_start", [eq("audio_tool", id)])),
+      call, "audio_start", [eq("audio_tool", id)]))
+    // Server events need no opt-in, but no production client called the Audio Enhancer in the 30 days to 2026-12-18.
+    .map(def => def.name === "MCP · Audio Enhancer calls"
+      ? park(def, "No production MCP call to the Audio Enhancer in the 30 days to 2026-12-18. Restore when calls arrive.") : def),
   trend("Tools called", "Calls by registered MCP method, including rejected requests.", call, "$mcp_tool_name"),
   trend(
     "Client families",
@@ -80,14 +83,17 @@ export const insights = [
     call,
     "session_evidence",
   ),
-  trend(
+  // $mcp_duration_ms is honest time across awaited I/O, which MCP handlers rarely do, so the
+  // Worker clock reads 0 (docs/telemetry.md#worker-clock). Worker CPU and wall time come from
+  // Cloudflare instead: npm run telemetry:pull -- cf-worker-timing.
+  park(trend(
     "Processing time",
     "95th percentile in milliseconds for RPC handling. Excludes client network and local model time.",
     call,
     "$mcp_tool_name",
     [],
     { math: "p95", math_property: "$mcp_duration_ms" },
-  ),
+  ), "$mcp_duration_ms reads 0: the Worker clock stands still during CPU work and MCP handlers wait on no I/O. Use the cf-worker-timing pull for CPU and wall time."),
   trend(
     "Catalog requests",
     "Client requests for the list of available tools, by edition.",

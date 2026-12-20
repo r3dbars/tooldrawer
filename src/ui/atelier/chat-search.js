@@ -15,23 +15,13 @@ function ensureSearchData() {
   if (tools) return Promise.resolve(tools);
   if (!searchDataP) {
     const src = dialog.dataset.src;
-    searchDataP = (src ? import(src) : Promise.resolve({ tools: [], symbols: "" }))
-      .then(({ tools: loaded, symbols }) => {
-        if (symbols) {
-          const defs = document.querySelector("body > svg defs");
-          if (defs) {
-            const tpl = document.createElement("template");
-            tpl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`;
-            for (const sym of [...tpl.content.firstChild.children]) {
-              if (!document.getElementById(sym.id)) defs.append(sym);
-            }
-          }
-        }
+    searchDataP = (src ? import(src) : Promise.resolve({ tools: [] }))
+      .then(({ tools: loaded }) => {
         tools = loaded || [];
         return tools;
       })
       .catch(err => {
-        reportError("network", err);
+        reportError("network", err, { err_site: "chat_search" });
         searchDataP = null;
         return [];
       });
@@ -180,7 +170,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
-const sweepAudio = () => { void takeAudio().catch(err => reportError("storage", err)); };
+const sweepAudio = () => { void takeAudio().catch(err => reportError("storage", err, { err_site: "file_handoff" })); };
 if ("requestIdleCallback" in window) requestIdleCallback(sweepAudio, { timeout: 2500 });
 else setTimeout(sweepAudio, 1500);
 

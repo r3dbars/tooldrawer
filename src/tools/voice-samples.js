@@ -2,8 +2,8 @@ import { assetBase } from "./asset-base.js";
 import { packVoice } from "./voice-pcm.js";
 import { reportError } from "../ui/metrics.js";
 
-function report(stage, error) {
-  try { reportError(stage, error, { tool: "voice" }); } catch {}
+function report(stage, error, err_site) {
+  try { reportError(stage, error, { tool: "voice", err_site }); } catch {}
 }
 const fixed = (message, code, name) => Object.assign(new Error(message), { code }, name ? { name } : {});
 let cacheFailed = false;
@@ -31,7 +31,7 @@ export async function recordedSpeech(voice, script, count, controller) {
   try {
     try { cache = await caches.open("tooldrawer-sample-v1"); } catch (error) {
       // Sandboxed frames often have no Cache Storage. Report it once.
-      if (!cacheFailed) report("storage", error);
+      if (!cacheFailed) report("storage", error, "voice_sample_cache");
       cacheFailed = true;
     }
     const [timings, bytes] = await Promise.all([
@@ -59,7 +59,8 @@ export async function recordedSpeech(voice, script, count, controller) {
     });
     if (controller.signal.aborted) return;
     // Never cache a corrupt or incomplete response.
-    for (const [url, response] of pending) cache.put(url, response).catch(error => report("storage", error));
+    for (const [url, response] of pending) cache.put(url, response).catch(error => report("storage", error, "voice_sample_cache"));
+    pending.length = 0;
     return clips;
   } catch (error) {
     // Missing asset, offline or unsupported decoder. Use normal synthesis.
@@ -68,5 +69,7 @@ export async function recordedSpeech(voice, script, count, controller) {
     else if (!controller.signal.aborted) report(stage, error);
   } finally {
     clearTimeout(timeout);
+    // Release copies kept for the cache when this recording is not stored.
+    for (const [, response] of pending) response.body?.cancel().catch(() => {});
   }
 }

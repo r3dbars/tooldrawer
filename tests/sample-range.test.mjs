@@ -14,6 +14,7 @@ for (const [header, expected, body] of [
   ["bytes=10-", "bytes */10", ""],
   ["bytes=-0", "bytes */10", ""],
   ["bytes=0-1,4-6", null, "0123456789"],
+  ["bytes=5-2", null, "0123456789"],
 ]) {
   test("demo audio " + header, async () => {
     const res = await sample(new Request("https://example.com/", { headers: { Range: header } }), asset);

@@ -1,6 +1,6 @@
 // Offline PostHog payloads. scripts/posthog-publish.mjs validates and saves them.
 import { pathToFileURL } from "node:url";
-import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
+import { ADOPTION_FILTERS, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 // Offline scripts in scripts/analytics/ remain the source for cross-event joins,
 // retry recovery episodes and release regression comparisons.
 export const dashboard = {
@@ -46,42 +46,42 @@ export const insights = [
     "missing_capability",
     [eq("missing_capability", "^(no_match|unavailable|unknown_tool|unknown_input_key)$", "regex")],
   ),
-  trend(
+  park(trend(
     "Unmet search intent",
     "Opted-in homepage, library and drawer searches with zero matches, grouped by broad intent category. Query text stays local.",
     "td_action_taken",
     "intent",
     [eq("action", "search_empty"), eq("intent", "^[a-z][a-z0-9_-]{0,39}$", "regex")],
-  ),
-  trend(
+  ), PARKED_DETAILED),
+  park(trend(
     "Result feedback",
     "Opted-in helpful and unhelpful votes after a result. Self-selected votes; interpret alongside run volume.",
     "td_feedback",
     "action",
     [eq("action", "^(helpful|unhelpful)$", "regex")],
-  ),
-  trend(
+  ), PARKED_DETAILED),
+  park(trend(
     "Unhelpful feedback by tool",
     "Opted-in unhelpful votes grouped by tool. Compare with total starts and votes before ranking tools.",
     "td_feedback",
     "tool",
     [eq("action", "unhelpful")],
-  ),
-  trend(
+  ), PARKED_DETAILED),
+  park(trend(
     "Quality check issues",
     "Total flagged issues from opted-in automated output checks, summed per check name.",
     "td_quality",
     "check",
     [eq("action", "checked")],
     { math: "sum", math_property: "issues" },
-  ),
-  trend(
+  ), PARKED_DETAILED),
+  park(trend(
     "Return frequency",
     "Opted-in page views grouped by coarse UTC day gap from local storage. Counts views, not unique people or devices.",
     "td_page_viewed",
     "return_band",
     [eq("return_band", "^(first|same_day|week|month|later|unknown)$", "regex")],
-  ),
+  ), PARKED_DETAILED),
   trend(
     "Model load time (p95)",
     "95th percentile model load duration in milliseconds for ready runs that report load_ms.",
@@ -92,18 +92,18 @@ export const insights = [
   ),
   trend(
     "Failures by tool",
-    "Opted-in failed, blocked and timed out runs grouped by tool. Excludes caller validation errors.",
+    "Failed, blocked and timed out runs grouped by tool, from basic and detailed reports. Excludes caller validation errors.",
     "td_run_finished",
     "tool",
     [eq("action", "^(failed|blocked|timeout)$", "regex")],
   ),
-  trend(
+  park(trend(
     "Retries by tool",
     "Opted-in explicit retry runs started per tool. Use scripts/analytics/runs.mjs offline for recovery rates.",
     "td_run_started",
     "tool",
     [eq("retry", "true")],
-  ),
+  ), PARKED_DETAILED),
 ];
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   console.log(JSON.stringify({ dashboard, insights }, null, 2));

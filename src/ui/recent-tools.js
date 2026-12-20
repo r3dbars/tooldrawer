@@ -6,7 +6,7 @@ const prefix = directoryBuild ? "tooldrawer:focused:" : "tooldrawer:";
 // Sandboxed chat frames deny storage by design (SecurityError). That is the
 // expected session-only mode, not a failure worth a report.
 function storageFailed(err) {
-  if (err?.name !== "SecurityError") reportError("storage", err);
+  if (err?.name !== "SecurityError") reportError("storage", err, { err_site: "recent_tools" });
 }
 function read(key) {
   try {

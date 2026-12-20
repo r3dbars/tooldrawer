@@ -1,13 +1,10 @@
 import { test, expect } from "./fixture.mjs";
-import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-
-const tools = TOOLS_CATALOG.filter(t => t.status === "live");
+import { liveTools as tools, expectLiveRoutes } from "./live-tools.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-test("@site @atelier the catalog lists 44 live standalone tools", () => {
-  expect(tools).toHaveLength(44);
-  expect(new Set(tools.map(t => t.path)).size).toBe(44);
+test("@site @atelier the catalog and standalone registry agree on every route", () => {
+  expectLiveRoutes();
 });
 
 tools.forEach((tool, i) => {

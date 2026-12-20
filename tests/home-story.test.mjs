@@ -4,24 +4,24 @@ import worker from "../src/worker/index.js";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { HOME_DESCRIPTION } from "../src/worker/site.js";
 import { siteTools } from "../src/worker/site-tools.js";
+import { publicAssets } from "./build-output.mjs";
 
-const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), {});
+const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), { ASSETS: publicAssets });
 
 test("the homepage describes itself in its heading's and lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();
   const h1 = /<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
   const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
-  assert.equal(h1, "Free AI tools for audio, images and documents.");
+  assert.equal(h1, "Free AI tools for audio and images.");
   assert.equal(HOME_DESCRIPTION, h1 + " " + lede);
-  assert.equal(HOME_DESCRIPTION, "Free AI tools for audio, images and documents. Every tool runs in your browser, so your files stay on your device. " +
-    "No account needed. Use them right here, or add them to ChatGPT or Claude.");
+  assert.equal(HOME_DESCRIPTION, "Free AI tools for audio and images. Open a tool here or in chat. Your files stay on your device. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
   assert.equal(html.includes(DESCRIPTION), false, "the tour's description is not on the homepage");
   const hero = html.slice(html.indexOf('<div class="lede">'), html.indexOf('<nav class="rail"'));
-  // A first visit can start a tool from the first screen: browse them all, or open a featured one.
-  assert.ok(hero.includes('<a class="btn btn-primary" href="/tools"') && hero.includes("Browse all tools"));
+  assert.ok(hero.indexOf("data-tool-card") < hero.indexOf('href="#add"'));
+  assert.ok(!hero.includes('href="/tools"'));
   assert.ok(hero.includes('href="#add"') && hero.includes("Add to ChatGPT or Claude"));
   assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
     ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
@@ -57,14 +57,14 @@ test("typed requests open the tool they name, and small talk opens nothing", asy
   const code = await (await get(js)).text();
   const { matchTool, ASKS } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
   // Every ask the composer offers finds its own tool, typed out in full.
-  assert.ok(ASKS.length >= 8);
+  assert.deepEqual(ASKS.map(a => a.tool), siteTools.map(t => t.id));
   for (const { text, tool } of ASKS) assert.equal(matchTool(siteTools, text)?.id, tool, text);
   for (const [text, tool] of [
     ["Can you remove the background?", "cutout"],
     ["Can you take the background noise out?", "clean-audio"],
     ["Can you make this sharper?", "upscale"],
     ["Can you read my script aloud?", "voice"],
-    ["blur faces in this photo, thanks", "blur-faces"],
+    ["transcribe this YouTube link", "youtube"],
     ["transcirbe this", "transcribe"],
     ["remove the backgrund", "cutout"],
   ]) assert.equal(matchTool(siteTools, text)?.id, tool, text);

@@ -9,6 +9,7 @@ import { selectForCopy } from "../../connectors.js";
 import { takeAudio } from "../handoff.js";
 import { startMetrics, metric, control, reportError } from "../metrics.js";
 import { classifyIntent } from "../../tools/intent-category.js";
+import { formatTime } from "../components/clock.js";
 import { rank } from "./rank.client.js";
 import { audioArt, compareArt } from "./visuals.client.js";
 import waves from "./waves.json";
@@ -19,7 +20,7 @@ installSkip();
 installSeek();
 const cue = installFeedback(document.querySelector("header nav"));
 startMetrics("home");
-void takeAudio().catch((err) => reportError("storage", err));
+void takeAudio().catch((err) => reportError("storage", err, { err_site: "file_handoff" }));
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (!link) return;
@@ -352,7 +353,7 @@ function audioDemo(d, root) {
     scene?.update(elapsed, playing, waves[url()], cleaned);
     seek.value = (1000 * elapsed) / duration;
     seek.setAttribute("aria-valuetext", elapsed.toFixed(1) + " seconds of " + duration.toFixed(1));
-    clock.textContent = "0:" + String(Math.max(0, Math.round(duration - elapsed))).padStart(2, "0");
+    clock.textContent = formatTime(Math.round(duration - elapsed));
     lines.forEach((line, i) =>
       line.classList.toggle("lit", elapsed > 0 && (elapsed >= d.split ? 1 : 0) === i),
     );
@@ -820,7 +821,7 @@ window.addEventListener("drop", async (e) => {
   try {
     location.href = "/transcribe#handoff=" + (await stash(file));
   } catch (err) {
-    reportError("storage", err, { tool: "transcribe" });
+    reportError("storage", err, { tool: "transcribe", err_site: "file_handoff" });
     notify("Open Speech to Text and choose your file directly.");
   }
 });

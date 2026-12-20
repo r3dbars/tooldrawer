@@ -1,0 +1,105 @@
+// Shared plumbing for agent adapters. Each adapter in this folder exports:
+//
+//   cli                      the command name, e.g. "claude"
+//   available()              -> { ok, version, reason? }: can it run headless here, right now?
+//   parse(text)              -> { model, toolCalls, shellCommands, finalText }: read a saved transcript
+//   run({ prompt, cwd, setup, mcpUrl, localMcpCommand, env, timeoutMs, home, transcriptPath })
+//     -> { cli, version, model, toolCalls: [{ server, name, args, error }], shellCommands, finalText,
+//          exitCode, timedOut, durationMs, transcriptPath, error? }
+//
+// setup is "remote" (hosted MCP only), "local" (local stdio MCP) or "cli" (no MCP, shell and the
+// agent skill). localMcpCommand is [command, ...args] for the local server. env holds the tool
+// variables (TOOLDRAWER_CACHE_DIR, TD_SPEECH_DIR) to pass to the local server and the shell.
+// home is a throwaway folder for the agent's own config. Adapters never read or print the
+// person's own config, skills or MCP servers.
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+export const ROOT = resolve(import.meta.dirname, "../../..");
+export const LOCAL_SERVER = "tooldrawer-local";
+export const HOSTED_SERVER = "tooldrawer";
+export const SKILL_FILE = join(ROOT, "public/.well-known/agent-skills/tooldrawer/SKILL.md");
+
+// The CLI setups install the agent skill as a person would: as a user skill, a tooldrawer/SKILL.md
+// folder in the agent's own skills folder (Claude: ~/.claude/skills, Codex: ~/.codex/skills,
+// opencode: ~/.config/opencode/skills). skillsDir is that folder inside the throwaway home.
+export function installSkill(skillsDir) {
+  mkdirSync(join(skillsDir, "tooldrawer"), { recursive: true });
+  writeFileSync(join(skillsDir, "tooldrawer/SKILL.md"), readFileSync(SKILL_FILE));
+  return join(skillsDir, "tooldrawer/SKILL.md");
+}
+
+// Only these variables reach an agent. Everything else (a parent agent's session, tokens,
+// plugin folders) stays out.
+const PASS_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM"];
+export function baseEnv(extra = {}) {
+  const env = {};
+  for (const k of PASS_ENV) if (process.env[k]) env[k] = process.env[k];
+  env.LANG ||= "en_US.UTF-8";
+  return { ...env, NO_COLOR: "1", ...extra };
+}
+
+export function jsonLines(text) {
+  return String(text).split("\n").map(l => l.trim()).filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+}
+
+// watch, when given, is polled every two seconds and returns a reason to stop the agent early
+// (such as a provider limit an agent only writes to its own log), or nothing.
+export function runProcess({ cmd, args, env, watch }, cwd, timeoutMs) {
+  return new Promise(res => {
+    const t0 = Date.now();
+    const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let out = "", err = "", timedOut = false, stopped = null;
+    child.stdout.on("data", d => { out += d; });
+    child.stderr.on("data", d => { err += d; if (err.length > 200000) err = err.slice(-100000); });
+    const kill = sig => { try { process.kill(-child.pid, sig); } catch {} };
+    const timer = setTimeout(() => { timedOut = true; kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }, timeoutMs);
+    const poll = watch && setInterval(() => {
+      let reason = null;
+      try { reason = watch(); } catch {}
+      if (reason && !stopped) { stopped = String(reason); kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 5000); }
+    }, 2000);
+    const done = () => { clearTimeout(timer); if (poll) clearInterval(poll); };
+    child.on("error", e => { done(); res({ code: null, out, err: err + String(e), timedOut, stopped, spawnError: e.code || "spawn_failed", ms: Date.now() - t0 }); });
+    child.on("close", code => { done(); res({ code, out, err, timedOut, stopped, ms: Date.now() - t0 }); });
+  });
+}
+
+// Run a built command and shape the result the same way for every adapter.
+export async function runAgent({ cli, version, build, parse }, { prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, timeoutMs = 300000, home, transcriptPath, model }) {
+  home ||= join(tmpdir(), "tooldrawer-agent-home-" + process.pid + "-" + Date.now());
+  mkdirSync(home, { recursive: true });
+  const command = build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env, home, model });
+  const r = await runProcess(command, cwd, timeoutMs);
+  if (transcriptPath) {
+    mkdirSync(dirname(transcriptPath), { recursive: true });
+    writeFileSync(transcriptPath, r.out);
+    writeFileSync(transcriptPath.replace(/\.jsonl$/, "") + ".stderr.txt", r.err);
+  }
+  const parsed = parse(r.out);
+  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : parsed.error?.startsWith("provider:") ? parsed.error : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
+  return {
+    cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
+    ...(parsed.searched && { searched: true }),
+    toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, finalText: parsed.finalText,
+    exitCode: r.code, timedOut: r.timedOut, durationMs: r.ms, transcriptPath: transcriptPath || null, ...(error && { error }),
+  };
+}
+
+export function authError(text) {
+  const line = String(text).split("\n").find(l => /authentication required|not logged in|please run .*login|stored authentication is invalid|no_credential/i.test(l));
+  return line ? line.trim().slice(0, 200) : null;
+}
+
+// A one-line prompt that tells whether an agent runs headless here.
+export async function headlessCheck(adapter) {
+  const version = adapter.version();
+  if (!version) return { ok: false, version: null, reason: `${adapter.cli} is not installed` };
+  const dir = join(tmpdir(), `tooldrawer-agent-check-${adapter.cli}-${process.pid}`);
+  mkdirSync(join(dir, "work"), { recursive: true });
+  const r = await adapter.run({ prompt: "Reply with the single word ready.", cwd: join(dir, "work"), home: join(dir, "home"), setup: "cli", timeoutMs: 180000 });
+  if (r.error) return { ok: false, version, reason: r.error };
+  return { ok: true, version };
+}

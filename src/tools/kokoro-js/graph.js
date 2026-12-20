@@ -2191,7 +2191,7 @@ function runCode(code, op, a, b, c, d, args, attr, pool) {
     case 22: return multiply(a, b, true);
     case 23: return multiply(a, b, false, c.d[0]);
     case 24:
-    case 25: return conv(args, attr);
+    case 25: return conv(args, attr, pool?.conv);
     case 26: return upsample(args, attr);
     case 27: return spectrum(args);
     case 28: return [recurrent(args)];
@@ -2385,6 +2385,10 @@ export async function synthesizeInPage(graph, ids, style, inspect, signal) {
       signal?.throwIfAborted();
       const step = steps.next();
       if (step.done) return step.value;
+      if (step.value) {
+        await step.value; // A progressive model is waiting for the next verified tensor.
+        continue;
+      }
       await new Promise(resolve => {
         if (typeof MessageChannel === "undefined") return setTimeout(resolve, 0);
         channel ??= new MessageChannel();
@@ -2403,6 +2407,9 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
   const slots = new Array(plan.numSlots);
   const canPool = !inspect || (inspect.length > 0 && inspect.length <= 2);
   const pool = canPool ? { f32: new Map(), u8: new Map() } : null;
+  // During the trial, reuse dead activation buffers for the large generator
+  // convolutions too. External weights and live aliases never enter the pool.
+  if (pool && graph.weightGates) pool.conv = pool.f32;
   const owned = canPool ? new Map() : null;
   const externalBuffers = canPool ? new Set() : null;
   const styleBuf = style?.buffer;
@@ -2436,6 +2443,7 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
       yield;
       deadline = performance.now() + 16;
     }
+    if (graph.weightGates?.[i]) yield graph.weightGates[i]();
     const node = compiled[i];
     const inSlots = node.inSlots;
     const inLen = inSlots.length;

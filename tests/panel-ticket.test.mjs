@@ -142,6 +142,7 @@ test("native MCP audit URL marks both tool and headerless card reports, scoped t
     {method:"POST", headers, body:JSON.stringify(body)}), env, ctx);
   for (const [query, audit] of [
     ["?td_probe=audit", true], ["?td_probe=audit&td_parts=1", true],
+    ["?td_probe=audit&td_early=1", true], ["?td_early=1", false],
     ["?td_parts=1", false], ["", false], ["?td_probe=anything", false],
   ]) {
     const call = await post("/mcp" + query, {jsonrpc:"2.0", id:1, method:"tools/call",
@@ -151,6 +152,7 @@ test("native MCP audit URL marks both tool and headerless card reports, scoped t
     assert.ok(verified);
     assert.equal(!!verified.audit, audit);
     assert.equal(ticket.includes(".audit.parts."), audit && query.includes("td_parts=1"));
+    assert.equal(ticket.includes(".audit.early."), audit && query.includes("td_early=1"));
     const events = [{id:randomUUID(), visit:randomUUID(), surface:"panel", edition:"full", client:"grok",
       basic:true, event:"playback", action:"started", tool:"voice"}];
     const res = await post("/api/panel-events", {ticket, events}, {origin:"null","content-type":"text/plain"});

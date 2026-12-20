@@ -1,0 +1,88 @@
+// The search behind find_tool: the catalog ranker plus the job vocabulary in
+// src/tools/search-terms.js (synonyms, trade words, typos and the evidence a
+// request needs before any tool is offered), then the word model in
+// src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
+// the browser bundles, which also import the catalog, carry neither.
+// tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
+import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
+import * as jobTerms from "../tools/search-terms.js";
+import { rankByModel } from "../tools/search-model.js";
+export { relatedResults } from "../tools/search-boundary-more.js";
+
+// How much more likely, in log terms, the model's first choice must be than the
+// ranker's before it overrules the ranker. Short requests give the model few
+// words to go on, so it needs a wider lead there.
+const MODEL_MARGIN = 3;
+const SHORT_WORDS = 6;
+const SHORT_MARGIN = 5;
+const LEAD_WEIGHT = 0.2;
+const COMPETING_BONUS_LIMIT = 2;
+const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
+const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
+
+/** find_tool search with a given word model ranker; tests use it for cross-checks. */
+export function searchWith(rank) {
+  const terms = termsWith(rank);
+  return (query, scope) => search(query, scope, rank, terms);
+}
+
+// A rule marked sideJob in search-boundary-more.js often names only a side
+// request ("and summarize it", "for a collage"). When a tool's own job is named
+// strongly too, and the word model picks that same tool over "unsupported",
+// that job is the point of the request: rank the tools.
+function termsWith(rank) {
+  const mainJob = (q) => {
+    const { strong } = jobTerms.scoreTerms(q);
+    return strong.size > 0 && strong.has(rank(q)[0]?.id);
+  };
+  const boundaryRules = jobTerms.boundaryRules.map((rule) =>
+    rule.sideJob ? { ...rule, test: (q) => rule.test(q) && !mainJob(q) } : rule);
+  return { ...jobTerms, boundaryRules };
+}
+
+/** find_tool search: same result shape as searchCatalog. */
+export const searchTools = searchWith(rankByModel);
+
+function search(query, scope, rank, terms) {
+  const result = searchCatalog(query, scope, terms);
+  // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
+  if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
+  if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
+  if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
+
+  const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
+  const candidates = rank(query)
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
+  const challenger = candidates[0]?.id;
+  const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
+  // On short requests, an input alone can push several plausible tools
+  // above "unsupported". If the catalog found no job, require the model to
+  // distinguish its winner from the next tool too (at least 3:1 odds).
+  if (result.boundary && challenger !== "unsupported" && candidates.length > 1
+      && short
+      && candidates[0].score - candidates[1].score < Math.log(3)) return result;
+  // Limit repeated keyword evidence only when the catalog independently
+  // shortlisted the model's alternative. An unrelated match in second place
+  // is no reason to let a different job displace the catalog's choice.
+  const competing = challenger !== current && result.liveMatches.some(t => t.id === challenger);
+  const bonus = LEAD_WEIGHT * (result.lead ?? 0);
+  const margin = (short ? SHORT_MARGIN : MODEL_MARGIN)
+    + (competing ? Math.min(COMPETING_BONUS_LIMIT, bonus) : bonus);
+  const ranked = candidates
+    // The ranker's own pick keeps a head start: the model must beat it by the margin.
+    .map((r) => ({ id: r.id, score: r.id === current ? r.score + margin : r.score }))
+    .sort((a, b) => b.score - a.score);
+  if (ranked.length < 2) return result;
+  const [best] = ranked;
+  if (best.id === current) return result;
+
+  if (best.id === "unsupported") {
+    return { ...result, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+  }
+  const chosen = live.get(best.id);
+  const rest = result.boundary
+    ? ranked.slice(1).filter((r) => r.id !== "unsupported").slice(0, 2).map((r) => live.get(r.id))
+    : result.liveMatches.filter((t) => t !== chosen);
+  const { boundary, ...found } = result;
+  return { ...found, liveMatches: [chosen, ...rest] };
+}

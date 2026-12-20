@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.r3dbars/tooldrawer",
   "title": "ToolDrawer",
-  "description": "Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device.",
-  "version": "0.5.2",
+  "description": "On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs.",
+  "version": "0.6.0",
   "repository": {
     "url": "https://github.com/r3dbars/tooldrawer",
     "source": "github"
@@ -51,7 +51,7 @@
     {
       "registryType": "npm",
       "identifier": "tooldrawer",
-      "version": "0.5.2",
+      "version": "0.6.0",
       "transport": {
         "type": "stdio"
       },

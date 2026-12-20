@@ -121,6 +121,7 @@ const sub = (cmd, port) => port ? cmd.replaceAll("{port}", String(port)) : cmd;
 // Build a plan for one finding against a listing (`npm run qa -- --list --json`).
 export function planFinding(finding, listing, { tools = new Map(), top = 3, port, localOs = NODE_OS[process.platform] || "other" } = {}) {
   validateFinding(finding);
+  if (finding.metric.startsWith("discovery_miss.")) return discoveryPlan(finding);
   const w = wanted(finding, tools);
   const manual = [];
   const notCovered = [];
@@ -182,6 +183,21 @@ export function planFinding(finding, listing, { tools = new Map(), top = 3, port
     finding: finding.id, metric: finding.metric, severity: finding.severity, direction: finding.direction,
     cohort: finding.cohort, status, local, fleet, manual, not_covered: notCovered,
     ...(local.length && !port && { port_note: "Replace {port} with a free QA_PORT" }),
+  };
+}
+
+// Field discovery misses have no QA flow: the discovery benchmark is the local check. Its queries are
+// synthetic, so it covers the search, never the exact field phrasing.
+export const DISCOVERY_COMMAND = "npm run bench:discovery -- --check --verbose";
+function discoveryPlan(finding) {
+  const category = finding.metric.slice("discovery_miss.".length);
+  return {
+    finding: finding.id, metric: finding.metric, severity: finding.severity, direction: finding.direction,
+    cohort: finding.cohort, status: "partial",
+    local: [{ id: "discovery-bench", flow: "discovery", file: "tests/discovery-bench.mjs", line: 1, title: "Discovery benchmark",
+      score: 0, covers: ["discovery_miss"], missing: ["field phrasing"], needs: [], duration: { class: "short" }, command: DISCOVERY_COMMAND }],
+    fleet: null, manual: [],
+    not_covered: [`field queries in ${category}: add synthetic queries for this category to tests/queries or tests/holdout`],
   };
 }
 

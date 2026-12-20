@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// Every score the release gate needs for this commit, from one command (docs/agent-loop.md,
+// "Release gate"). It asks the gate which required checks have no clean stored score at HEAD, runs
+// exactly those here inside one heavy-job slot it takes itself, then saves the records to the
+// durable store. It refuses a dirty tree, and stops when HEAD moves during the run (the records
+// written across the move are already marked dirty by the head guard in contracts.mjs).
+//
+//   npm run score:candidate                      QA_PORT from the environment, else a free port
+//   npm run score:candidate -- --port 9401
+//   options: --dry-run (print what is missing and the plan)  --in-slot (you already hold a slot)
+//            --owner <name> (written into the slot)  --wait <minutes> (default 45)
+//
+// `npm run release` prints this command when the candidate is missing scores. It never runs the
+// bench itself: the bench is heavy and must wait for a slot, which a release must not.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { saveCommit, scoresDir } from "./gate-scores.mjs";
+import { gitRunner, loadScores } from "./history.mjs";
+import { CANDIDATE_COMMAND, missingRequired } from "./release-scores.mjs";
+import { preflight, preflightError } from "./preflight.mjs";
+import { takeSlot } from "../proof/lib/slot.mjs";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+// One step per command; a step covers the required checks it writes. check runs the discovery
+// sets too, so discovery is looked at again after it and skipped when it is already stored.
+const STEPS = [
+  { id: "check", covers: c => c.check === "check", cmd: "node", args: () => ["scripts/check.mjs"], needs: ["wrangler", "package", "models"] },
+  { id: "discovery", covers: c => c.id === "discovery", cmd: "node", args: () => ["tests/discovery-bench.mjs", "--check"] },
+  { id: "discovery-holdout", covers: c => c.id === "discovery-holdout", cmd: "node", args: () => ["tests/discovery-bench.mjs", "--check", "--holdout"] },
+  { id: "local-package", covers: c => c.check === "local-package", cmd: "node",
+    args: () => ["scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn"], needs: ["package"] },
+  { id: "parity", covers: c => c.check === "parity", cmd: "node",
+    args: (_, port) => ["scripts/parity/run.mjs", "--port", String(port)], port: true, needs: ["package", "wrangler"] },
+  // One bench run for every missing task: one server, and its records are written once at the end.
+  { id: "bench", covers: c => c.check.startsWith("bench."), cmd: "node",
+    args: missing => ["scripts/bench/run.mjs", "--run", ...missing.filter(c => c.check.startsWith("bench.")).map(c => c.check.slice("bench.".length))], port: true },
+];
+
+// The commands that would fill in `missing`, in order. Pure, so the dry run and the tests can show it.
+export function candidatePlan(missing, { port } = {}) {
+  return STEPS.filter(s => missing.some(s.covers)).map(s => ({
+    id: s.id, cmd: s.cmd, args: s.args(missing, port), checks: missing.filter(s.covers).map(c => c.id), needs: s.needs ?? [],
+    env: s.port ? { QA_PORT: String(port) } : {},
+  }));
+}
+
+export async function freePort() {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  socket.close();
+  await once(socket, "close");
+  return port;
+}
+
+const defaultRun = (cmd, args, { cwd, env }) => spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit" }).status ?? 1;
+const fmtMs = ms => ms >= 60000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${Math.round(ms / 1000)} s`;
+
+/**
+ * Fill in the candidate's missing scores. Every dependency is injectable. Returns
+ * { ok, head, missingBefore, missingAfter, steps, saved, ms, refused }.
+ * refused: "dirty", "head-moved" or "preflight"; ok is true only when nothing required is missing.
+ */
+export async function candidate({ cwd = ROOT, port, dryRun = false, inSlot = false, owner, waitMs = 45 * 60000,
+  git = gitRunner(cwd), run = defaultRun, load = commit => loadScores(commit, { dist: scoresDir() }), save = commit => saveCommit(commit),
+  slot = takeSlot, deps = root => preflight(root), clock = Date.now, log = console.log, metrics } = {}) {
+  const started = clock();
+  const head = git("rev-parse", "HEAD");
+  const dirty = () => git("status", "--porcelain", "--untracked-files=no") !== "";
+  const result = { ok: false, head, missingBefore: [], missingAfter: [], steps: [], saved: null, ms: 0, refused: null, port: null };
+  const missing = () => missingRequired(head, { load, ...(metrics && { metrics }) });
+  // A dirty tree scores records marked dirty, which the gate never counts: refuse before anything runs.
+  if (dirty() && dryRun) log("The working tree has uncommitted changes: a real run would refuse.");
+  else if (dirty()) {
+    result.refused = "dirty";
+    log(`Refused: the working tree has uncommitted changes, so every score would be marked dirty and the release gate would not count it. Commit or stash them, then run ${CANDIDATE_COMMAND} again.`);
+    return result;
+  }
+  result.missingBefore = missing();
+  if (!result.missingBefore.length) {
+    result.ok = true;
+    log(`${head.slice(0, 7)} already has every score the release gate needs. Nothing to run.`);
+    return result;
+  }
+  const needsPort = STEPS.some(s => s.port && result.missingBefore.some(s.covers));
+  if (needsPort && port == null) port = Number(process.env.QA_PORT) || await freePort();
+  if (needsPort && !(Number.isInteger(port) && port >= 1024 && port <= 65535)) throw Error("--port needs a port from 1024 to 65535.");
+  result.port = needsPort ? port : null;
+  const plan = candidatePlan(result.missingBefore, { port });
+  log(`${head.slice(0, 7)} is missing ${result.missingBefore.length} required check${result.missingBefore.length === 1 ? "" : "s"}: ${result.missingBefore.map(c => c.id).join(", ")}`);
+  for (const s of plan) log(`  ${Object.entries(s.env).map(([k, v]) => k + "=" + v + " ").join("")}${s.cmd} ${s.args.join(" ")}`);
+  if (dryRun) { result.missingAfter = result.missingBefore; return result; }
+
+  const problems = deps(cwd).filter(p => plan.some(s => s.needs.includes(p.need)));
+  if (problems.length) {
+    result.refused = "preflight";
+    throw Object.assign(preflightError(problems, CANDIDATE_COMMAND), { result });
+  }
+
+  const release = inSlot ? () => {} : await slot(owner ?? `score:candidate ${head.slice(0, 7)}`, { waitMs, pollMs: 25000, log });
+  const onSignal = () => { release(); process.exit(1); };
+  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, onSignal);
+  const where = () => {
+    const now = git("rev-parse", "HEAD");
+    if (now !== head) return `HEAD moved from ${head.slice(0, 7)} to ${now.slice(0, 7)}`;
+    if (dirty()) return "the working tree changed";
+    return null;
+  };
+  try {
+    for (const s of plan) {
+      const moved = where();
+      if (moved) { result.refused = "head-moved"; log(`Stopped before ${s.id}: ${moved}. Records written across the move are marked dirty and do not count. Run ${CANDIDATE_COMMAND} again on a checkout that stays put.`); break; }
+      // An earlier step may have written these already (check runs the discovery sets).
+      const still = missing().filter(c => s.checks.includes(c.id));
+      if (!still.length) { result.steps.push({ id: s.id, skipped: true, checks: [] }); log(`${s.id}: already stored by an earlier step`); continue; }
+      const args = s.id === "bench" ? candidatePlan(still, { port }).find(p => p.id === "bench").args : s.args;
+      log(`\n== ${s.id}: ${still.map(c => c.id).join(", ")}`);
+      const t = clock();
+      const status = run(s.cmd, args, { cwd, env: s.env });
+      result.steps.push({ id: s.id, checks: still.map(c => c.id), status, ms: clock() - t });
+    }
+    if (!result.refused) {
+      const moved = where();
+      if (moved) { result.refused = "head-moved"; log(`${moved} during the run. Its records are marked dirty and were not saved. Run ${CANDIDATE_COMMAND} again on a checkout that stays put.`); }
+    }
+    if (!result.refused) result.saved = save(head);
+  } finally {
+    for (const sig of ["SIGINT", "SIGTERM"]) process.off(sig, onSignal);
+    release();
+  }
+  result.missingAfter = missing();
+  result.ms = clock() - started;
+  result.ok = !result.refused && !result.missingAfter.length;
+  log(`\nscore:candidate ${head.slice(0, 7)} in ${fmtMs(result.ms)}:`);
+  for (const s of result.steps) log(`  ${s.skipped ? "skip" : s.status === 0 ? "ok  " : "FAIL"} ${s.id}${s.checks.length ? " (" + s.checks.join(", ") + ")" : ""}${s.ms != null ? " " + fmtMs(s.ms) : ""}`);
+  if (result.saved) log(`Saved ${result.saved.added} new score${result.saved.added === 1 ? "" : "s"} for ${head.slice(0, 7)} to the score store (${result.saved.kept} already there).`);
+  if (result.missingAfter.length) log(`Still missing: ${result.missingAfter.map(c => c.id).join(", ")}. A failed run records a failure, not a pass; one that never wrote a record leaves its check missing.`);
+  else if (!result.refused) log(`Every required check has a stored score at ${head.slice(0, 7)}. The release gate will now compare it with the last release.`);
+  return result;
+}
+
+const USAGE = `Usage: ${CANDIDATE_COMMAND} [-- --port <QA_PORT>] [--dry-run] [--in-slot] [--owner <name>] [--wait <minutes>]`;
+
+export async function main(argv, io = {}) {
+  const log = io.log ?? console.log, error = io.error ?? console.error;
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: { port: { type: "string" }, "dry-run": { type: "boolean" }, "in-slot": { type: "boolean" },
+      owner: { type: "string" }, wait: { type: "string" }, help: { type: "boolean", short: "h" } } }));
+  } catch (e) { error(e.message + "\n" + USAGE); return 2; }
+  if (values.help) { log(USAGE); return 0; }
+  const wait = values.wait == null ? 45 : Number(values.wait);
+  if (!(wait > 0)) { error("--wait needs a number of minutes.\n" + USAGE); return 2; }
+  try {
+    const r = await candidate({ ...io, log, port: values.port == null ? undefined : Number(values.port), dryRun: values["dry-run"],
+      inSlot: values["in-slot"], owner: values.owner, waitMs: wait * 60000 });
+    if (values["dry-run"]) return 0;
+    return r.ok ? 0 : r.refused ? 2 : 1;
+  } catch (e) { error(e.message); return 2; }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await main(process.argv.slice(2));

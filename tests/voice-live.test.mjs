@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {liveArgs, reviewLive} from "../scripts/voice-live.mjs";
+import {liveArgs, reviewLive} from "../scripts/voice/live.mjs";
 
 function fixture() {
   const release = "a".repeat(40), build = "b".repeat(12);

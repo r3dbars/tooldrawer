@@ -39,7 +39,9 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   async function read() {
     try {
       const hit = await cache.match(key);
-      if (!hit) return;
+      // Decoded compact weights saved by the worker loader are lossy, so they
+      // never match the original hash. Leave them for that loader.
+      if (!hit || hit.headers.has("x-tooldrawer-decoded")) return;
       const bytes = new Uint8Array(await hit.arrayBuffer());
       if (hit.ok && bytes.length === size) {
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -60,29 +62,37 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
     return bytes;
   }
 
-  const hit = await read();
-  signal?.throwIfAborted();
-  tell(!!hit);
+  // Report hit or miss only once it is known whether this call downloads.
+  const saved = () => read().then(bytes => {
+    signal?.throwIfAborted();
+    if (bytes) tell(true);
+    return bytes;
+  });
+  const fresh = () => {
+    tell(false);
+    return fill();
+  };
+  const hit = await saved();
   if (hit) return hit;
   // Two cards opening concurrently should download once. A denied lock
   // falls back to an ordinary load, never retry an error from the loader.
   let entered = false;
   try {
     const locks = globalThis.navigator?.locks;
-    if (!locks || !AbortSignal.any) return fill();
+    if (!locks || !AbortSignal.any) return fresh();
     // A frozen tab must not hold up every other card indefinitely.
     const limit = AbortSignal.timeout(30000);
     const wait = signal ? AbortSignal.any([signal, limit]) : limit;
     return await locks.request("tooldrawer:" + integrity, { signal: wait }, async () => {
       entered = true;
-      const saved = await read();
-      signal?.throwIfAborted();
-      return saved || fill();
+      return (await saved()) || fresh();
     });
   } catch (error) {
     if (entered) throw error;
   }
-  return fill();
+  // The lock timed out or was denied. The holder may have saved a copy meanwhile.
+  signal?.throwIfAborted();
+  return (await saved()) || fresh();
 }
 
 export function modelBytes(url, sha, size, signal, note) {

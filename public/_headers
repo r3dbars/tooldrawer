@@ -6,6 +6,11 @@
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
 
+/listing/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+
 /examples/*
   Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
   Cross-Origin-Resource-Policy: cross-origin
@@ -14,6 +19,30 @@
 /examples/speech/v1/*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
+
+# Build output (scripts/build-html.mjs). Chunk names carry a content hash, and
+# static/<version>/ holds the versioned scripts and styles the Worker serves.
+/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/chunk-*
+  Cache-Control: public, max-age=31536000, immutable
+
+/panel-*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Chat panels load the local speech engines cross-origin with SRI.
+/voice-engine-*
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
+
+/kokoro-local-*
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
+
+/moonshine-local-*
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
 
 /in-chat/logos/*
   Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
@@ -71,4 +100,9 @@
 
 /.well-known/agent-skills/*
   Access-Control-Allow-Origin: *
+
+# Every static file. Site HTML from the Worker sets the same headers in src/worker/security-headers.js.
+/*
   X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

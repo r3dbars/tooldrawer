@@ -241,6 +241,7 @@ async function record(page) {
       const report = { raw, ticket: body.ticket, events: (body.events ?? body).map((e) => withoutAuditMark(e, PROD)) };
       reports.push(report);
       if (PROD) {
+        report.pending = true;
         // Deliver for real, labelled as an audit probe, and keep the verdict.
         try {
           // The simulated card is a ChatGPT one: send its sandbox origin, which the
@@ -252,6 +253,8 @@ async function record(page) {
           return await route.fulfill({ response: res });
         } catch {
           return route.abort().catch(() => {});
+        } finally {
+          report.pending = false;
         }
       }
     }
@@ -260,11 +263,26 @@ async function record(page) {
   // A batch refused before ingest (429 or 503) is sent once more by the page.
   // Count the retry, not the refusal.
   const kept = (list) => list.filter((r) => r.status !== 429 && r.status !== 503).flatMap((r) => r.events);
+  // No new report for `ms`, longer than the page's 450 ms batching delay, and
+  // every relayed report answered. A negative check waits here too.
+  const quiet = async (ms = 1000) => {
+    let count = -1, since = 0;
+    await expect.poll(() => {
+      if (reports.length !== count) [count, since] = [reports.length, Date.now()];
+      return Date.now() - since >= ms && !reports.some((r) => r.pending);
+    }, { message: "reports still arriving", timeout: 60_000, intervals: [100] }).toBe(true);
+  };
   return {
     reports,
     events: () => kept(reports),
     mark: () => reports.length,
     since: (n) => kept(reports.slice(n)),
+    // Wait until the events since mark `n` hold `predicate`, then until reports stop.
+    settle: async (predicate, message, n = 0) => {
+      await expect.poll(() => predicate(kept(reports.slice(n))), { message, timeout: 60_000 }).toBe(true);
+      await quiet();
+    },
+    quiet,
   };
 }
 
@@ -767,7 +785,8 @@ for (const id of Object.keys(TOOLS)) {
     // 1. Basic diagnostics by default: no controls, only basic fields.
     let root = await surf.open();
     await flow(page, surf, id, root, files);
-    await page.waitForTimeout(1500);
+    await surf.log.settle((ev) => ev.some((e) => e.event === "ttfv" && e.tool === id) &&
+      ev.some((e) => e.event === "export" && e.action === "browser_started"), "web basic ttfv and export");
     let events = surf.log.events();
     checkBasic(events, "web");
     expect(events.filter((e) => e.event === "control")).toEqual([]);
@@ -797,7 +816,8 @@ for (const id of Object.keys(TOOLS)) {
     const mark = surf.log.mark();
     root = await surf.open();
     await flow(page, surf, id, root, files);
-    await page.waitForTimeout(1500);
+    await surf.log.settle((ev) => [...tool.controls, ...STUDIO].every((c) => ev.some((e) => e.event === "control" && e.action === c)),
+      "every control", mark);
     events = surf.log.since(mark);
     for (const e of events) expect(validEvent(structuredClone(e)), JSON.stringify(e)).toBe(true);
     expect(events.every((e) => !e.basic)).toBe(true);
@@ -816,12 +836,12 @@ for (const id of Object.keys(TOOLS)) {
     await page.goto("/privacy");
     await page.locator("#usage-choice").uncheck();
     await page.locator("#basic-choice").uncheck();
-    await page.waitForTimeout(500);
+    await surf.log.quiet();
     const off = surf.log.mark();
     root = await surf.open();
     await root.locator('input[type="file"]').setInputFiles(files);
     await ready(root);
-    await page.waitForTimeout(1500);
+    await surf.log.quiet();
     expect(surf.log.since(off)).toEqual([]);
   });
 
@@ -833,7 +853,8 @@ for (const id of Object.keys(TOOLS)) {
     // 1. Basic card diagnostics arrive with the signed ticket.
     let root = await surf.open();
     await flow(page, surf, id, root, files);
-    await page.waitForTimeout(1500);
+    await surf.log.settle((ev) => ev.some((e) => e.event === "ttfv" && e.tool === id) &&
+      ev.some((e) => e.event === "export" && e.action === "host_confirmed"), "card basic ttfv and export");
     let events = surf.log.events();
     checkBasic(events, "panel");
     expect(surf.log.reports.every((r) => r.ticket)).toBe(true);
@@ -855,7 +876,8 @@ for (const id of Object.keys(TOOLS)) {
     const mark = surf.log.mark();
     root = await surf.open();
     await flow(page, surf, id, root, files);
-    await page.waitForTimeout(1500);
+    await surf.log.settle((ev) => [...tool.controls, ...STUDIO].every((c) => ev.some((e) => e.event === "control" && e.action === c)),
+      "every control", mark);
     events = surf.log.since(mark);
     expect(events.every((e) => !e.basic && e.surface === "panel")).toBe(true);
     for (const e of events) expect(validEvent(structuredClone(e)), JSON.stringify(e)).toBe(true);
@@ -872,12 +894,12 @@ for (const id of Object.keys(TOOLS)) {
     await summary.click();
     await surf.app.getByRole("button", { name: "Turn off diagnostics" }).click();
     await expect(surf.app.getByText("Diagnostics off", { exact: true })).toBeVisible();
-    await page.waitForTimeout(800);
+    await surf.log.quiet();
     const off = surf.log.mark();
     root = await surf.open();
     await root.locator('input[type="file"]').setInputFiles(files);
     await ready(root);
-    await page.waitForTimeout(1500);
+    await surf.log.quiet();
     expect(surf.log.since(off)).toEqual([]);
   });
 
@@ -894,7 +916,7 @@ for (const id of Object.keys(TOOLS)) {
     let root = await web.open();
     await root.locator('input[type="file"]').setInputFiles(files);
     await ready(root);
-    await page.waitForTimeout(1500);
+    await web.log.quiet();
     expect(web.log.events()).toEqual([]);
     await page.unrouteAll({ behavior: "ignoreErrors" });
     const surf = await card(page, request, id, tool.mcp);
@@ -902,7 +924,7 @@ for (const id of Object.keys(TOOLS)) {
     await expect(surf.app.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
     await root.locator('input[type="file"]').setInputFiles(files);
     await ready(root);
-    await page.waitForTimeout(1500);
+    await surf.log.quiet();
     expect(surf.log.events()).toEqual([]);
   });
 
@@ -930,12 +952,20 @@ for (const id of Object.keys(TOOLS)) {
     await expect.poll(() => surf.log.events().some((e) => e.event === "run_finished" && e.action !== "step_complete" && e.tool === id),
       { timeout: 150_000 }).toBe(true);
     await expect(root.locator(".readout")).not.toHaveText("");
-    await page.waitForTimeout(1500);
+    await surf.log.settle((ev) => ev.some((e) => e.event === "error" && e.tool === id), "error report");
     const events = surf.log.events();
     await test.info().attach(id + "-web-failure.json", { body: JSON.stringify(events, null, 1), contentType: "application/json" });
     checkBasic(events, "web");
     const errors = events.filter((e) => e.event === "error" && e.tool === id);
-    expect(errors, "one error report per failure").toHaveLength(1);
+    // A failed background preparation can precede a separate foreground load.
+    const terminal = errors.filter(e => !e.fallback);
+    expect(terminal, "one terminal error per failed run").toHaveLength(1);
+    const recovery = errors.filter(e => e.fallback);
+    expect(recovery.length).toBeLessThanOrEqual(1);
+    if (recovery.length) {
+      expect(recovery[0].load).toBeTruthy();
+      expect(recovery[0].load).not.toBe(terminal[0].load);
+    }
     for (const e of errors) {
       expect(e.err_code, JSON.stringify(e)).toBeTruthy();
       expect(e.err_code, JSON.stringify(e)).not.toBe("unknown");

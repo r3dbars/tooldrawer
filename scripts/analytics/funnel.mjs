@@ -30,9 +30,9 @@ const MCP_HOST = `multiIf(
       c IN ('claude', 'claude-desktop', 'claude-code'), 'claude',
       c IN ('openai', 'chatgpt'), 'chatgpt',
       c = 'codex', 'codex',
-      c IN ('unknown', 'other') AND properties.$mcp_http_client = 'claude', 'claude',
-      c IN ('unknown', 'other') AND properties.$mcp_http_client = 'openai', 'chatgpt',
-      c IN ('unknown', 'other') AND properties.edition = 'focused', 'claude',
+      c IN ('unknown', 'other', 'unlisted') AND properties.$mcp_http_client = 'claude', 'claude',
+      c IN ('unknown', 'other', 'unlisted') AND properties.$mcp_http_client = 'openai', 'chatgpt',
+      c IN ('unknown', 'other', 'unlisted') AND properties.edition = 'focused', 'claude',
       'other_mcp')`;
 // Host from a card: the app rendering it, then the signed caller family.
 const CARD_HOST = `multiIf(

@@ -4,23 +4,103 @@ import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
+import { websiteApps } from "../website.js";
+import { hostedMcpOmits } from "../edition.js";
+import { listedCall } from "../tools/call-modes.js";
+
+// The hosted call for a tool, as tools/list offers it: `cutout` with `{"mode":"object"}` for grab.
+function callLabel(tool) {
+  const { name, args } = listedCall(tool);
+  return args.mode ? `\`${name}\` with \`${JSON.stringify(args)}\`` : `\`${name}\``;
+}
 
 const MAX_ORIGINS = 16;
 const encoder = new TextEncoder();
 
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
-const summary = "ToolDrawer runs free AI tools in your browser or a compatible chat panel. No ToolDrawer account or API key is required.";
+// The hosted MCP endpoint omits these (src/edition.js); they run in the browser and the CLI.
+const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : callLabel(t);
+// The six homepage tools lead every agent list. The rest keep catalog order.
+const LEAD_IDS = Object.keys(websiteApps);
+const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
+const summary = `Free tools for people and AI agents: voiceovers, transcripts, background removal, audio cleanup, image upscaling and YouTube transcripts, plus OCR, redaction and ${tools.length - LEAD_IDS.length - 2} more. No account, API key or signup. The models run on the person's own device.`;
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
+// Published npm can trail the repository. Name the release a command needs.
+const CLI_SINCE = { upscale: "0.6.0" }; // minimum release
+const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
+  .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
+const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
+
+// Only stdio reads local files. Hosted calls open panels with different arguments.
+export const localRecipes = {
+  voice: {
+    call: { name: "speak", arguments: { text: "The red kite sailed over the dunes.", outputPath: "voiceover.wav" } },
+    check: "Play the WAV and check the last word and the pronunciation of names.",
+  },
+  transcribe: {
+    call: { name: "transcribe", arguments: { inputPath: "./recording.wav", format: "text", outputPath: "transcript.txt" } },
+    check: "Compare the saved text with the original English speech, especially names and numbers.",
+  },
+  cutout: {
+    call: { name: "cutout", arguments: { inputPath: "./photo.png", outputPath: "cutout.png" } },
+    check: "Inspect the transparent PNG on light and dark backgrounds for missing edges.",
+  },
+  "clean-audio": {
+    call: { name: "clean_audio", arguments: { inputPath: "./noisy.wav", outputPath: "clean.wav" } },
+    check: "Compare the same passage in both WAV files for quieter noise and clear speech.",
+  },
+  upscale: {
+    call: { name: "upscale", arguments: { inputPath: "./photo.png", outputPath: "enlarged.png" } },
+    check: "Check that each PNG dimension tripled and inspect fine edges at full size.",
+  },
+};
+
+// The first screen an agent reads: what it is, the three ways in, and which call does the common jobs.
+const QUICK_JOBS = [
+  ["voice", "Voiceover or read text aloud, saved as WAV"],
+  ["transcribe", "Transcribe a recording"],
+  ["cutout", "Remove a photo background"],
+  ["clean-audio", "Reduce background noise in speech"],
+  ["upscale", "Enlarge a small image 3×"],
+  ["youtube", "Transcript of a YouTube video"],
+  ["extract", "Copy text from a screenshot or scan (OCR)"],
+  ["redact", "Redact names, emails and numbers in a PDF or screenshot"],
+  ["audiobook", "Narrate a long PDF or article in chapters"],
+  ["caption", "Subtitles timed to a video (SRT or VTT)"],
+];
+const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json", caption: "transcribe ./recording.wav --format srt -o subtitles.srt --json" };
+function quickRow(site, [id, job]) {
+  const t = catalogToolById.get(id);
+  const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
+  const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later)` : "") : "Hosted or browser only";
+  return `| ${job} | ${hostedCall(t)} | ${local} | ${site}${t.path} |`;
+}
+const quickStart = site => `## Three ways to use it
+
+1. **Hosted MCP, for chat apps.** Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files, which stay on their device. In a host without panels, each call returns a browser link.
+2. **Local CLI and stdio MCP, for files on this computer.** \`npx -y tooldrawer mcp\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.10 or later. Models download once.
+3. **Browser link, nothing to install.** Send the person to a tool page such as ${site}/voice.
+
+[Local stdio calls and output checks](${site}/tools.json). Use \`localRecipe.call\` where provided as example parameters for \`tools/call\` on the local server only.
+
+## Which tool to call
+
+| Job | Hosted MCP call | Local command, after \`npx -y tooldrawer\` | Browser |
+| --- | --- | --- | --- |
+${QUICK_JOBS.map(job => quickRow(site, job)).join("\n")}
+
+Not sure which fits? Call \`find_tool\` with the job in a few words. Every tool is listed under Tools below.`;
 
 const LOCAL_CLI_SECTION = `## Run locally in coding agents & terminals
 
 Setup for coding agents: https://tooldrawer.app/install
 
-Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once from ToolDrawer R2 and cache in \`~/.cache/tooldrawer\`.
+Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once and cache in \`~/.cache/tooldrawer\`.
 
 Start the local stdio MCP server:
 
@@ -32,7 +112,9 @@ Or run individual tools directly with structured \`--json\` output:
 
 \`\`\`sh
 ${LOCAL_CLI_COMMANDS_BLOCK}
-\`\`\``;
+\`\`\`
+
+${CLI_SINCE_NOTE}`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
 // (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
@@ -59,11 +141,15 @@ Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TE
 
 ${linkRules(site)}`;
 
-const AGENT_INDEX_HEAD = `# ToolDrawer
+const agentIndexHead = site => `# ToolDrawer
 
 > ${summary}
 
 ${BRAND.slogan}
+
+${quickStart(site)}
+
+## Privacy and calling
 
 ${privacy}
 
@@ -90,12 +176,12 @@ const AGENT_LINKS_SUFFIX =
   ', </mcp/server-card>; rel="describedby"; type="application/mcp-server-card+json"';
 
 const precomputedAgentLinks = new Map([
-  ["/", '</>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
+  ["/", '<https://tooldrawer.app/>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
 ]);
 for (const tool of tools) {
   precomputedAgentLinks.set(
     tool.path,
-    `<${tool.path}>; rel="canonical", <${tool.path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`
+    `<https://tooldrawer.app${tool.path}>; rel="canonical", <${tool.path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`
   );
 }
 
@@ -123,20 +209,33 @@ function getAgentIndexEntry(site) {
   if (cached !== undefined) return cached;
 
   let toolLines = "";
-  for (let i = 0; i < tools.length; i++) {
-    const t = tools[i];
+  for (let i = 0; i < leadFirst.length; i++) {
+    const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
-    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
+    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${hostedCall(t)} · ${g.description}`;
   }
 
-  const text = `${AGENT_INDEX_HEAD}${linkSection(site)}
+  let taskLines = "";
+  for (let i = 0; i < SEARCH_PAGES.length; i++) {
+    const page = SEARCH_PAGES[i];
+    if (i > 0) taskLines += "\n";
+    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description} · [Markdown](${site}${page.path}.md)`;
+  }
+
+  const text = `${agentIndexHead(site)}${linkSection(site)}
 
 ${LOCAL_CLI_SECTION}
 
 ## Tools
 
 ${toolLines}
+
+## Free tools by task
+
+These pages open the same tools in the browser, with notes on privacy and limits.
+
+${taskLines}
 
 ## Reference
 
@@ -159,11 +258,42 @@ export function agentIndexBytes(site) {
   return entry.bytes ?? (entry.bytes = encoder.encode(entry.text));
 }
 
+// Task pages and their Markdown twins share the examples, questions and limits.
+// Preserve sample fragments when the text is read outside the original site.
+export function taskMarkdown(page, site) {
+  const guide = guides[page.tool];
+  const tool = catalogToolById.get(page.tool);
+  const name = websiteApps[page.tool];
+  const parts = [
+    `# ${page.h1}`,
+    page.lede,
+    `[Open ${name}](${site}${page.path}) · [Tool guide](${site}${tool.path}.md)`,
+    `- Input: ${guide.input}\n- Output: ${guide.output}\n- ${guide.limit}`,
+  ];
+  if (page.tool === "transcribe") {
+    parts.push("Choose a file up to 500 MB. Microphone recording stops after 60 minutes.");
+  } else if (page.tool === "youtube") {
+    parts.push("For pasted captions, enter the video link first. Paste up to 500,000 characters and 15,000 captions.");
+  }
+  for (const { h, p = [], steps, list } of page.sections) {
+    parts.push(`## ${h}`, ...p);
+    if (steps) parts.push(steps.map((step, i) => `${i + 1}. ${step}`).join("\n"));
+    if (list) parts.push(list.map(item => `- ${item}`).join("\n"));
+  }
+  parts.push("## Questions");
+  for (const { q, a } of page.faq) parts.push(`### ${q}`, a);
+  const related = page.related.map(path => `- [${SEARCH_PAGE_BY_PATH.get(path).h1}](${site}${path})`);
+  parts.push("## More free tools", [...related, `- [All tools](${site}/tools)`].join("\n"));
+  return parts.join("\n\n").replace(/\]\(\//g, () => `](${site}/`) + "\n";
+}
+
 function renderToolMarkdown(tool, site, level) {
-  const { id, name, path, mcpToolName } = tool;
+  const { id, name, path } = tool;
   const g = guides[id];
   const steps = staticStepsById.get(id) ?? g.steps.map((step, i) => (i + 1) + ". " + step).join("\n");
-  const call = `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is \`${mcpToolName}\`.`;
+  const call = hostedMcpOmits.includes(id)
+    ? `The hosted MCP endpoint does not offer it. Use the browser link, or the local CLI and stdio MCP, where the tool is ${callLabel(tool)}.`
+    : `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
   let related = "";
   for (let i = 0; i < g.related.length; i++) {
     const key = g.related[i];
@@ -181,6 +311,19 @@ function renderToolMarkdown(tool, site, level) {
           ? `\n\nYou can also fetch public captions directly as JSON via \`GET ${site}/api/youtube/<video_id>\` (returns \`{ title, language, automatic, cues }\`).`
           : ""
       }\n`
+    : "";
+  const recipe = localRecipes[id];
+  const stdioSection = recipe
+    ? `\n${level}# Local stdio MCP example${CLI_SINCE[id] ? ` (v${CLI_SINCE[id]} or later)` : ""}
+
+Use these \`tools/call\` parameters only on the local server. Replace the example input and use a new output path on the machine running the server.
+
+\`\`\`json
+${JSON.stringify(recipe.call)}
+\`\`\`
+
+${recipe.check}
+`
     : "";
   const link = toolLinks[id];
   const linkBlock = link ? `\n${level}# Open from a link, with nothing installed\n\n${link(site)}\n` : "";
@@ -207,7 +350,7 @@ ${g.answer}
 ${level}# Use in chat
 
 ${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
-${linkBlock}${localSection}
+${linkBlock}${localSection}${stdioSection}
 ${level}# Related tools
 
 ${related}
@@ -248,13 +391,15 @@ function getFullReferenceEntry(site) {
   if (cached !== undefined) return cached;
 
   let body = "";
-  for (let i = 0; i < tools.length; i++) {
+  for (let i = 0; i < leadFirst.length; i++) {
     if (i > 0) body += "\n";
-    body += renderToolMarkdown(tools[i], site, "##");
+    body += renderToolMarkdown(leadFirst[i], site, "##");
   }
   const text = `${FULL_REF_HEAD}${site}/tools.json).
 
 [Connection guide](${site}/docs) · [Privacy](${site}/privacy)
+
+${quickStart(site)}
 
 ${LOCAL_CLI_SECTION}
 
@@ -274,7 +419,7 @@ export function fullReferenceBytes(site) {
 export function agentLinks(path) {
   const cached = precomputedAgentLinks.get(path);
   if (cached !== undefined) return cached;
-  return `<${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
+  return `<https://tooldrawer.app${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
 }
 
 let cachedCatalogCard = null;

@@ -107,11 +107,154 @@ for (const failure of ["Incomplete", "Corrupt"]) {
   });
 }
 
-test("unrelated, authenticated and signalled requests are never sent to R2", async () => {
-  const scope = fixture(Buffer.of(1), path => path);
-  assert.equal(await scope.fetch(url, { headers: { authorization: "test" } }), url);
-  assert.equal(await scope.fetch(url, { signal: new AbortController().signal }), url);
-  assert.equal(await scope.fetch(url + "?different"), url + "?different");
+test("no request for a manifest URL reaches the network unverified", async () => {
+  const data = Buffer.from("voice"), object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+  const calls = [];
+  const scope = fixture(data, (path, opts) => {
+    if (path === object) assert.equal(opts.credentials, "omit");
+    calls.push(path);
+    return path === object ? new Response(data) : "unverified";
+  });
+  const pinned = url.replace("/main/", "/pinned/");
+  for (const target of [url, pinned]) {
+    const requests = [
+      [target, { headers: { authorization: "Bearer example" } }],
+      [target, { headers: { accept: "*/*", "x-example": "1" } }],
+      [target, { signal: new AbortController().signal }],
+      [target, { method: "get" }],
+      [new Request(target), undefined],
+      [new Request(target, { headers: { authorization: "Bearer example" } }), undefined],
+      [new URL(target), undefined],
+    ];
+    for (const [input, options] of requests) {
+      assert.equal(await (await scope.fetch(input, options)).text(), "voice");
+    }
+    for (const [input, options] of [[target, { method: "HEAD" }], [new Request(target, { method: "HEAD" }), undefined]]) {
+      const probe = await scope.fetch(input, options);
+      assert.equal(probe.headers.get("content-length"), "5");
+      assert.equal(probe.body, null);
+    }
+    for (const options of [{ method: "POST", body: "x" }, { method: "PUT", body: "x" }, { headers: { range: "bytes=1-2" } }]) {
+      await assert.rejects(scope.fetch(target, options), { code: "not_supported", message: /download/ });
+    }
+  }
+  assert.equal(calls.length, 14);
+  assert.ok(calls.every(path => path === object), "every request went to the verified mirror path");
+  assert.equal(await scope.fetch(url + "?different"), "unverified");
+});
+
+test("a cancelled request stops its download without falling back to another host", async () => {
+  const data = Buffer.alloc(4194305, 5);
+  const calls = [];
+  let signalled;
+  const scope = fixture(data, (path, opts) => {
+    calls.push(path);
+    signalled = opts.signal;
+    return new Promise((_, reject) => opts.signal.addEventListener("abort", () => reject(opts.signal.reason)));
+  });
+  const controller = new AbortController();
+  const pending = scope.fetch(url, { signal: controller.signal });
+  await new Promise(setImmediate);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(signalled.aborted, true);
+  assert.equal(calls.length, 1, "no fallback after the caller cancelled");
+  await assert.rejects(scope.fetch(url, { signal: AbortSignal.abort() }), { name: "AbortError" });
+  assert.equal(calls.length, 1);
+});
+
+test("cancelling a handed-over body aborts its transfer", async () => {
+  const data = Buffer.alloc(4194305, 6);
+  let transfer;
+  const scope = fixture(data, (_, opts) => {
+    transfer = opts.signal;
+    return new Response(new ReadableStream({
+      pull(stream) { stream.enqueue(data.subarray(0, 4194304)); },
+    }));
+  });
+  const controller = new AbortController();
+  const response = await scope.fetch(url, { signal: controller.signal });
+  assert.equal(transfer.aborted, false);
+  controller.abort();
+  assert.equal(transfer.aborted, true);
+  await response.body.cancel().catch(() => {});
+});
+
+test("one caller's cancel leaves a shared small download for the others", async () => {
+  const data = Buffer.from("voice");
+  let release, calls = 0;
+  const scope = fixture(data, () => { calls++; return new Promise(resolve => { release = () => resolve(new Response(data)); }); });
+  const controller = new AbortController();
+  const cancelled = scope.fetch(url, { signal: controller.signal });
+  const kept = scope.fetch(url);
+  await new Promise(setImmediate);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  release();
+  assert.equal(await (await kept).text(), "voice");
+  assert.equal(calls, 1);
+});
+
+test("without Web Crypto, manifest downloads fail closed with a fixed reason", async t => {
+  const calls = [];
+  const scope = fixture(Buffer.from("voice"), path => { calls.push(path); return new Response("voice"); });
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
+  t.after(() => Object.defineProperty(globalThis, "crypto", descriptor));
+  const error = await scope.fetch(url).then(() => assert.fail("expected a failure"), e => e);
+  assert.equal(error.code, "not_supported");
+  assert.match(error.message, /download/);
+  assert.ok(!error.message.includes("://"));
+  assert.deepEqual(calls, []);
+});
+
+test("when every host fails, the most severe reason is reported", async () => {
+  const data = Buffer.from("voice"), object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+  const scope = fixture(data, path => {
+    if (path === object) return new Response("wrong");
+    throw new TypeError("Failed to fetch");
+  });
+  await assert.rejects(scope.fetch(url), { code: "hash_mismatch" });
+});
+
+test("a header timeout reports timeout, not a bare AbortError", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const scope = fixture(Buffer.from("voice"), (path, opts) => {
+    calls.push(path);
+    return new Promise((_, reject) => opts.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+  });
+  const pending = scope.fetch(url).then(() => assert.fail("expected a failure"), e => e);
+  for (let i = 0; i < 6; i++) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(12000);
+  }
+  const error = await pending;
+  assert.equal(error.code, "timeout");
+  assert.match(error.message, /download timed out/);
+  assert.equal(calls.length, 3, "mirror, source and one retry of the source");
+});
+
+for (const [name, failure] of [["HTTP 503", () => new Response("busy", { status: 503 })], ["a network error", () => { throw new TypeError("Failed to fetch"); }]]) {
+  test("the last host is retried once after " + name, async () => {
+    const data = Buffer.from("voice"), pinned = url.replace("/main/", "/pinned/");
+    const calls = [];
+    const scope = fixture(data, path => {
+      calls.push(path);
+      return path === pinned && calls.filter(p => p === pinned).length === 2 ? new Response(data) : failure();
+    });
+    assert.equal(await (await scope.fetch(url)).text(), "voice");
+    assert.deepEqual(calls.slice(1), [pinned, pinned]);
+  });
+}
+
+test("the last host is not retried after a 404 or bad bytes, and only once after a 5xx", async () => {
+  for (const reply of [() => new Response("missing", { status: 404 }), () => new Response("wrong"), () => new Response("busy", { status: 502 })]) {
+    let calls = 0;
+    const scope = fixture(Buffer.from("voice"), () => { calls++; return reply(); });
+    await assert.rejects(scope.fetch(url));
+    assert.equal(calls, reply().status === 502 ? 3 : 2);
+  }
 });
 
 test("explicit startup overlaps loading and gives the verified stream to exactly one fetch", async () => {
@@ -255,6 +398,26 @@ test("Handwriting weights are pinned with gzip copies on the mirror", async () =
     assert.equal(file.parts.length, Math.ceil(file.bytes / 4194304));
     assert.ok(file.gzip < file.bytes * 0.8);
     assert.equal(file.compact, undefined);
+  }
+});
+
+test("Subtitle translation and speaker turn weights are pinned with gzip copies on the mirror", async () => {
+  const { default: lock } = await import("../src/tools/model-files.json", { with: { type: "json" } });
+  const workflows = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/tools/workflow-models.js", import.meta.url), "utf8"));
+  for (const [key, repo, files] of [
+    ["opus-mt-es-en", "Xenova/opus-mt-es-en", ["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]],
+    ["pyannote-segmentation-3.0", "onnx-community/pyannote-segmentation-3.0", ["onnx/model_quantized.onnx"]],
+  ]) {
+    const entry = lock[key];
+    assert.equal(entry.repo ?? "onnx-community/" + key, repo);
+    // The worker asks Hugging Face for the same revision that the mirror copies came from.
+    assert.ok(workflows.includes(`"${repo}": "${entry.revision}"`), key + " revision matches workflow-models.js");
+    assert.deepEqual(Object.keys(entry.files), files);
+    for (const file of Object.values(entry.files)) {
+      assert.equal(file.parts.length, Math.ceil(file.bytes / 4194304));
+      assert.ok(file.gzip < file.bytes);
+      assert.equal(file.compact, undefined);
+    }
   }
 });
 

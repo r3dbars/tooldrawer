@@ -15,7 +15,7 @@ export const NOT_DEBUG_SQL = "ifNull(toString(properties.debug), '') != 'true'";
 // Signed-in ChatGPT QA reached production analytics without an audit marker. Windows
 // come from docs/voice-verification.md and use half-open UTC seconds, like
 // scripts/analytics/voice.mjs. Historical only: do not add windows for new QA runs.
-// scripts/voice-dashboard.mjs can still add a one-off window with --qa-window FROM/TO.
+// scripts/analytics/voice-dashboard.mjs can still add a one-off window with --qa-window FROM/TO.
 export const QA_WINDOWS = Object.freeze([
   ["2026-12-14T20:13:00Z", "2026-12-14T20:14:30Z", "blocked panel"],
   ["2026-12-14T20:14:30Z", "2026-12-14T20:16:55Z", "Nova recipe"],
@@ -81,6 +81,11 @@ export function adoptionFilters({ qaWindows = [] } = {}) {
 }
 export const ADOPTION_FILTERS = Object.freeze(adoptionFilters().map(Object.freeze));
 
+// Why a chart is parked (kept in code, off the dashboards; scripts/posthog-publish.mjs).
+// Checked with posthog-publish --check and an event count on 2026-12-18.
+export const PARKED_DETAILED = "Detailed (opt-in) events only, and no opted-in production report arrived in the 30 days to 2026-12-18. Restore when opted-in traffic exists.";
+export const park = (def, reason) => ({ ...def, parked: reason });
+
 // The same rule for rows already exported, for offline reports that read files.
 // timestamp is optional: without one the QA windows cannot apply.
 const QA_MS = QA_WINDOWS.map(({ from, to }) => [unix(from) * 1000, unix(to) * 1000]);
@@ -106,3 +111,17 @@ export function isTestRow(release, auditRelease, debug, timestamp) {
   for (const [lo, hi] of QA_MS) if (s >= lo && s < hi) return true;
   return false;
 }
+
+// The audit cohort: synthetic QA traffic that carries the audit mark (release 'local' plus
+// audit_release, as the collector stamps a probe). The improvement loop reads these rows on
+// purpose (scripts/loop/audit-cohort.mjs). Every audit row is test traffic, so adoption
+// readers that call isTestTraffic always drop it.
+export function isAuditTraffic(properties) {
+  const p = properties;
+  if (!p || typeof p !== "object") return false;
+  return p.release === "local" && typeof p.audit_release === "string" && p.audit_release !== "";
+}
+
+// HogQL for the same cohort as isAuditTraffic(): the condition the audit-run pull selects with
+// (scripts/loop/audit-cohort.mjs). Never part of an adoption query.
+export const AUDIT_SQL = "properties.release = 'local' AND isNotNull(properties.audit_release) AND properties.audit_release != ''";

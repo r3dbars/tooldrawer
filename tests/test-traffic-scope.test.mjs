@@ -10,11 +10,13 @@ import {
   ADOPTION_SQL, ADOPTION_FILTERS, NOT_DEBUG_SQL, QA_WINDOWS, adoptionSql, adoptionFilters, outsideQa, qaWindow,
   isTestTraffic, isTestRow,
 } from "../scripts/posthog-scope.mjs";
-import * as voiceDashboard from "../scripts/voice-dashboard.mjs";
+import * as voiceDashboard from "../scripts/analytics/voice-dashboard.mjs";
 import { exportQuery } from "../scripts/analytics/export.mjs";
 import { health as appHealth } from "../scripts/app-health.mjs";
-import { health as voiceHealth } from "../scripts/voice-health.mjs";
+import { health as voiceHealth } from "../scripts/analytics/voice-health.mjs";
 import { funnelQuery } from "../scripts/analytics/funnel.mjs";
+import { channelsQuery } from "../scripts/analytics/channels.mjs";
+import { agentsQuery } from "../scripts/analytics/agents.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const SCOPE = "scripts/posthog-scope.mjs";
@@ -39,9 +41,13 @@ const ALLOWED = {
   // Matches Sentry receipts for audit probes and production separately.
   "scripts/analytics/sentry-receipts.mjs": ["local_js"],
   // Finds the probe's own audit events.
-  "scripts/voice-probe.mjs": ["local_js"],
+  "scripts/voice/probe.mjs": ["local_js"],
   // A lookup tool whose --release, --no-local and --debug flags select traffic by hand.
   "scripts/analytics/sessions.mjs": ["local_js", "debug_js"],
+  // The live proof counts test traffic straight from PostHog with its own rule, so a change to the
+  // shared filter shows up as a mismatch instead of moving both sides at once. One of its
+  // mutations quotes the shared filter to remove part of it.
+  "scripts/proof/proofs/live-detection.mjs": ["local_sql", "audit_sql", "debug_sql", "qa_span_sql", "local_js"],
 };
 
 function files(dir) {
@@ -91,6 +97,8 @@ test("every query that counts real use applies the whole filter, QA windows on a
     export: exportQuery(),
     baseline: exportQuery(true),
     funnel: funnelQuery({ days: 7 }),
+    channels: channelsQuery(),
+    agents: agentsQuery({ days: 28 }),
     ...Object.fromEntries([...appHealth, ...voiceHealth].map((t) => [t.name, t.query.source.query])),
   };
   for (const [name, q] of Object.entries(queries)) assert.ok(q.includes(ADOPTION_SQL), name);

@@ -4,9 +4,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import { rng, percentile, alignTokens, wordTiming, boxMask, binaryMask, regionScores, coverage, cellKey,
-  tableScores, parseCSV, chrF } from "../scripts/bench/quality.mjs";
+  tableScores, parseCSV, chrF, psnr, lineScores, labelEdges, speakerAccuracy, pairScores, rankScores } from "../scripts/bench/quality.mjs";
 import { CAPTION_SENTENCES, captionGaps, SPEECH_TEXTS, HARD_SPEECH, speechText, tableReference,
-  receiptReferences, faceLayout, strokeLayout } from "../scripts/bench/references.mjs";
+  receiptReferences, faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns,
+  contactList, SCREENSHOTS, SCREENSHOT_LOOKALIKES } from "../scripts/bench/references.mjs";
+import { contactColumns, duplicate } from "../src/tools/contact-match.js";
+import { passagesOf, rankPassages, searchPhrase } from "../src/tools/passage-search.js";
+import { lumaDiff, applyDetail, traceThreshold } from "../src/tools/photo-detail.js";
+import { turnAt, speakerLabel } from "../src/tools/speaker-labels.js";
 import { TOOL_METRICS, PENDING, SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 import { formatScorecard } from "../scripts/bench/scorecard.mjs";
@@ -211,7 +216,28 @@ test("bench rows become valid score records with gates on the shipped model only
   const caption = benchScores({ task: "caption", id: "whisper-words", scores: [{ name: "10dB", matchRate: 1, meanMs: 20, p95Ms: 40 }] }, { git });
   assert.ok(caption.some((r) => r.metric === "word_mean_ms.10db" && r.value === 20 && r.verdict === "pass"));
   assert.ok(caption.some((r) => r.metric === "word_p95_ms.10db" && r.value === 40 && r.verdict === "info"));
-  assert.ok(caption.some((r) => r.metric === "word_mean_ms.clean" && r.verdict === "skip"));
+  // A case the finished run did not produce leaves its gate unmet: fail, not skip.
+  assert.ok(caption.some((r) => r.metric === "word_mean_ms.clean" && r.value === null && r.verdict === "fail"));
+});
+
+test("a finished run with a missing or non-numeric gated metric fails that gate", () => {
+  // No error, but no scores at all: every gate fails, so a run that measured nothing is not green.
+  const empty = benchScores({ task: "blur-faces", id: "blazeface", coldBytes: 1, firstMs: 2, medianMs: 3 }, { git });
+  empty.forEach(validateScore);
+  assert.deepEqual(empty.filter((r) => r.threshold).map((r) => [r.metric, r.verdict]),
+    [["completed", "pass"], ["face_recall.one", "fail"], ["face_recall.group", "fail"]]);
+  // NaN and null values from a scorer fail their gate; an ungated NaN stays not measured.
+  const nan = benchScores({ task: "blur-faces", id: "blazeface", scores: [
+    { name: "one", covered: NaN, faces: 1, iou: NaN }, { name: "group", covered: null, faces: 4, iou: 0.5 }] }, { git });
+  nan.forEach(validateScore);
+  const by = Object.fromEntries(nan.map((r) => [r.metric, r]));
+  assert.equal(by["face_recall.one"].value, null);
+  assert.equal(by["face_recall.one"].verdict, "fail");
+  assert.equal(by["face_recall.group"].verdict, "fail");
+  assert.ok(nan.filter((r) => !r.threshold && r.value === null).every((r) => r.verdict === "skip"));
+  // A candidate adapter has no gates, so its missing values are not failures.
+  const candidate = benchScores({ task: "blur-faces", id: "other", scores: [] }, { git });
+  assert.ok(candidate.every((r) => r.metric === "completed" || r.verdict !== "fail"));
 });
 
 test("the scorecard summarizes the tool tasks", () => {
@@ -224,4 +250,136 @@ test("the scorecard summarizes the tool tasks", () => {
   assert.match(table, /Faces covered group 2\/4 \(IoU 0\.30\)/);
   assert.match(table, /Word p95 ms clean — \(match 0\.0%\)/);
   assert.throws(() => formatScorecard({ results: [{ task: "blur-faces", id: "blazeface", scores: [{ name: "x" }] }] }), /Invalid scores/);
+});
+
+test("PSNR, line scores and colour borders score images", () => {
+  const w = 6, h = 5, a = new Uint8ClampedArray(w * h * 4).fill(200), b = Uint8ClampedArray.from(a);
+  assert.equal(psnr(a, b, w, h), Infinity);
+  b[0] = b[1] = b[2] = 190; // one pixel 10 levels off
+  assert.ok(Math.abs(psnr(a, b, w, h) - 10 * Math.log10((255 * 255 * 30) / 100)) < 1e-9);
+  assert.equal(psnr(a, b, w, h, 1), Infinity, "the border is left out");
+  assert.throws(() => psnr(a, b.subarray(4), w, h));
+  // A two-colour label map has one line of edge pixels; ink on it scores 1, ink 5 px away 0.
+  const labels = Uint8Array.from({ length: 20 * 10 }, (_, i) => (i % 20 < 10 ? 1 : 2));
+  const edge = labelEdges(labels, 20, 10);
+  assert.equal(edge.reduce((t, v) => t + v, 0), 10);
+  assert.deepEqual(lineScores(edge, edge, 20, 10), { inked: 10, outline: 10, precision: 1, recall: 1, f: 1 });
+  const off = Uint8Array.from({ length: 200 }, (_, i) => (i % 20 === 15 ? 1 : 0));
+  assert.equal(lineScores(edge, off, 20, 10, 3).f, 0);
+  assert.equal(lineScores(edge, new Uint8Array(200), 20, 10).recall, 0);
+});
+
+test("speaker accuracy scores the labels shown, up to swapping A and B", () => {
+  const ref = [{ id: "A", start: 0, end: 2 }, { id: "B", start: 2.5, end: 4 }];
+  const turns = [{ id: 3, start: 0, end: 2.2 }, { id: 0, start: 2.2, end: 2.5 }, { id: 2, start: 2.5, end: 4 }];
+  const shown = (list) => { let last; return (t) => speakerLabel(last = turnAt(list, t)?.id ?? last ?? 0); };
+  const right = speakerAccuracy(ref, shown(turns));
+  assert.equal(right.accuracy, 1);
+  assert.ok(Math.abs(right.seconds - 2.5) < 0.02);
+  // One label for everyone gets only the longer speaker right.
+  assert.ok(Math.abs(speakerAccuracy(ref, () => 0).accuracy - 1.5 / 2.5) < 0.02);
+  // The panel's labels: model ids by parity, the first spanning turn, else the previous label.
+  assert.deepEqual([0, 1, 2, 3].map(speakerLabel), [0, 1, 0, 1]);
+  assert.equal(turnAt(turns, 2.2).id, 3);
+  assert.equal(turnAt(turns, 9), undefined);
+  assert.throws(() => speakerAccuracy([], () => 0));
+});
+
+test("pair and rank scores", () => {
+  assert.deepEqual(pairScores([0, 0, 1, 2, 2, 2], [[0, 1], [2, 3], [3, 4]]),
+    { pairs: 3, right: 2, needed: 3, made: 2, precision: 2 / 3, recall: 2 / 3, f1: 2 / 3 });
+  // A cluster joined through two true pairs needs no third suggestion.
+  assert.equal(pairScores([0, 0, 0], [[0, 1], [1, 2]]).recall, 1);
+  assert.equal(pairScores([0, 1], []).f1, 1);
+  assert.deepEqual(rankScores([{ mode: "words", rank: 1 }, { mode: "words", rank: 2 }, { mode: "related", rank: 0 }]),
+    { words: { queries: 2, top1: 0.5, mrr: 0.75 }, related: { queries: 1, top1: 0, mrr: 0 } });
+});
+
+test("new tool references are seeded, fictional and well formed", () => {
+  const scene = upscaleScene(71, { width: 720, height: 540, shapes: 2, lines: 6 });
+  assert.deepEqual(scene, upscaleScene(71, { width: 720, height: 540, shapes: 2, lines: 6 }));
+  assert.equal(scene.lines.length, 6);
+  // Parts of one colour merge, so the arm and body share a label and leave no border between them.
+  const parts = toyLayout(51, { width: 512, height: 512 }), labels = toyLabels(parts, 512, 512);
+  assert.ok(parts.every((p) => p.x - p.rx > 0 && p.x + p.rx < 512 && p.y - p.ry > 0 && p.y + p.ry < 512));
+  assert.equal(new Set(labels).size, new Set(parts.map((p) => p.color)).size + 1);
+  const turns = dialogueTurns(61);
+  assert.equal(turns[0].who, "A");
+  assert.ok(turns.some((t, i) => i && t.who === turns[i - 1].who), "B sometimes speaks twice");
+  assert.ok(turns.every((t, i) => !i || t.who === "B" || turns[i - 1].who === "B"), "A never speaks twice in a row");
+  for (const { voices } of DIALOGUES)
+    for (const voice of Object.values(voices))
+      for (const clip of ["draft", "story"]) assert.ok(existsSync("public/examples/speech/v1/" + voice + "-" + clip + ".mp3"), voice);
+  const list = contactList(43, { people: 18, duplicates: 10, variants: ["email", "typo", "spacing", "order"], lookalikes: 3 });
+  assert.equal(list.rows.length, 31);
+  assert.equal(new Set(list.person).size, 21);
+  assert.ok(list.rows.every((r) => !r[1] || /@example\.(com|org|net)$/i.test(r[1])));
+  for (const [i, s] of SCREENSHOTS.entries()) {
+    assert.ok(s.key.toLowerCase().includes(searchPhrase(s.words)), s.words);
+    assert.ok(!SCREENSHOT_LOOKALIKES[i].key.toLowerCase().includes(searchPhrase(s.words)), "look-alike holds the phrase: " + s.words);
+  }
+});
+
+test("the new benchmarks use the app's own code, which the panels share", () => {
+  const read = (f) => readFileSync(f, "utf8");
+  const uses = { "src/tools/photos.js": "./photo-detail.js", "src/tools/workflow-tables.js": "./contact-match.js",
+    "src/tools/workflow-text.js": "./passage-search.js", "src/tools/workflow-audio.js": "./speaker-labels.js" };
+  for (const [file, mod] of Object.entries(uses)) assert.ok(read(file).includes('from "' + mod + '"'), file + " imports " + mod);
+  const bench = read("scripts/bench/models.mjs") + read("scripts/bench/browser.mjs");
+  for (const mod of ["photo-detail", "contact-match", "passage-search", "speaker-labels"]) {
+    assert.ok(bench.includes('from "/' + mod + '.js"'), "bench imports " + mod);
+    assert.ok(read("scripts/bench/run.mjs").includes('"' + mod + '.js"'), "run.mjs serves " + mod);
+  }
+  // The model runs in the app's serialized workers.
+  assert.match(read("scripts/bench/run.mjs"), /compactScript\(type, null\)[\s\S]*workflowModels\.toString\(\)/);
+  // Shared pieces behave as the panels expect.
+  const base = new Uint8ClampedArray([100, 100, 100, 255, 10, 20, 30, 0]);
+  const diff = lumaDiff(base, [120, 255]);
+  assert.deepEqual([...applyDetail(base, diff, 0.5, new Uint8ClampedArray(8))], [110, 110, 110, 255, 10, 20, 30, 0]);
+  assert.ok(Math.abs(traceThreshold() - 0.53) < 1e-9);
+  const { passages, lower } = passagesOf([{ name: "a", text: "x".repeat(700) }, { name: "b", text: "Your plan renews soon" }]);
+  assert.equal(passages.length, 3);
+  assert.deepEqual(rankPassages(passages, lower, searchPhrase(" Plan Renews ")).map((p) => [p.name, p.score]), [["b", 2]]);
+  assert.deepEqual(rankPassages(passages, lower, "plan expires").map((p) => p.score), [0.5]);
+});
+
+test("the app's duplicate rule meets the contacts gates offline", () => {
+  const score = (opts) => {
+    const { headers, rows, person } = contactList(...opts);
+    const { name, email } = contactColumns(headers), skipped = new Map(), pairs = [];
+    for (let pair; (pair = duplicate(rows, name, email, skipped));) {
+      if (!skipped.has(rows[pair[0]])) skipped.set(rows[pair[0]], new Set());
+      skipped.get(rows[pair[0]]).add(rows[pair[1]]);
+      pairs.push(pair);
+    }
+    return pairScores(person, pairs);
+  };
+  const gates = TOOL_METRICS["clean-contacts"].thresholds["clean-contacts"];
+  assert.ok(score([41, { people: 16, duplicates: 6, variants: ["email", "spacing"] }]).f1 >= gates["pair_f1.easy"].value);
+  assert.ok(score([43, { people: 18, duplicates: 10, variants: ["email", "typo", "spacing", "order"], lookalikes: 3 }]).f1 >= gates["pair_f1.messy"].value);
+});
+
+test("new tool tasks become score records with their seeds and gates", () => {
+  const rows = [
+    { task: "upscale", id: "espcn", scores: [{ name: "text", seed: 71, psnr: 25.4, smoothPsnr: 24.2, gainDb: 1.16 }] },
+    { task: "trace", id: "teed", scores: [{ name: "soft", seed: 53, f: 0.97, precision: 0.97, recall: 0.97 }] },
+    { task: "speaker-turns", id: "pyannote", scores: [{ name: "similar-voices-10dB", seed: 63, accuracy: 0.5 }] },
+    { task: "clean-contacts", id: "rules", scores: [{ name: "messy", seed: 43, f1: 0.56, precision: 0.63, recall: 0.5 }] },
+    { task: "find-screenshot", id: "bge-micro", scores: [{ name: "crowded-dark", seed: 83, wordsTop1: 1, wordsMrr: 1, relatedTop1: 0.4, relatedMrr: 0.67 }] },
+  ];
+  const by = Object.fromEntries(rows.flatMap((row) => benchScores(row, { git })).map((r) => [r.check + " " + r.metric, r]));
+  Object.values(by).forEach(validateScore);
+  assert.equal(by["bench.upscale psnr_gain_db.text"].verdict, "pass");
+  assert.equal(by["bench.upscale psnr_gain_db.text"].seed, 71);
+  assert.equal(by["bench.upscale psnr_gain_db.shapes"].verdict, "fail", "a gated case the run did not produce fails");
+  assert.equal(by["bench.trace line_f.soft"].verdict, "pass");
+  assert.equal(by["bench.speaker-turns speaker_accuracy.similar-voices-10db"].verdict, "fail");
+  assert.equal(by["bench.clean-contacts pair_f1.messy"].tool, "clean-contacts");
+  assert.equal(by["bench.find-screenshot mrr_related.crowded-dark"].verdict, "pass");
+  assert.equal(by["bench.find-screenshot top1_related.crowded-dark"].verdict, "info");
+  const table = formatScorecard({ results: rows.map((r) => ({ ...r, coldBytes: 1, firstMs: 2, medianMs: 3, deltaMiB: 4,
+    scores: r.scores.map((s) => ({ ...s, turns: 3, right: 5, pairs: 8, made: 5, needed: 10 })) })) });
+  assert.match(table, /PSNR gain dB text 1\.16/);
+  assert.match(table, /Speaker accuracy similar-voices-10dB 50\.0%/);
+  assert.match(table, /Top 1 crowded-dark 100\.0% words, 40\.0% related/);
 });

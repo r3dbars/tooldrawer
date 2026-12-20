@@ -1,7 +1,7 @@
 // Offline definitions for the live PostHog dashboards. Aggregate labels only.
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { pathToFileURL } from "node:url";
-import { ADOPTION_SQL } from "./posthog-scope.mjs";
+import { ADOPTION_SQL, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const tools = TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id);
 if (!tools.every(id=>/^[a-z0-9-]+$/.test(id))) throw Error("Unexpected tool ID");
@@ -115,19 +115,19 @@ export const diagnostics = [
       countIf(properties.action='mode' AND properties.mode='standalone') AS standalone_mode
     FROM events WHERE ${within(30)} AND event='td_panel'
     GROUP BY 1 ORDER BY mounts DESC`),
-  insight(usage,"Controls · Most used per tool",30,"Opted-in detailed reports only. A drag or an editing session counts once. Repeat taps count each time.",
+  park(insight(usage,"Controls · Most used per tool",30,"Opted-in detailed reports only. A drag or an editing session counts once. Repeat taps count each time.",
     `SELECT ifNull(properties.tool,'none') AS app_tool, properties.action AS control, count() AS uses,
       count(DISTINCT properties.view_id) AS views, count(DISTINCT properties.run) AS runs,
       ifNull(properties.surface,'unknown') AS app_surface
     FROM events WHERE ${within(30)} AND event='td_control'
-    GROUP BY 1,2,6 ORDER BY app_tool, uses DESC LIMIT 2000`),
+    GROUP BY 1,2,6 ORDER BY app_tool, uses DESC LIMIT 2000`), PARKED_DETAILED),
   insight(mcp,"MCP · Call errors by reason and argument size",30,"Failed calls only. Size is the band of the largest declared argument: string or array length, or object key count. Values are never sent.",
     `SELECT tool_name, reason, category, if(band_rank=0,'none',arrayElement(${bandList}, band_rank)) AS arg_size, count() AS calls
     FROM (SELECT properties.$mcp_tool_name AS tool_name, ifNull(properties.err_code,'unknown') AS reason,
       ifNull(properties.outcome_category,'other') AS category, ${bandRank} AS band_rank
       FROM events WHERE ${within(30)} AND event='$mcp_tool_call' AND ${isTrue("$mcp_is_error")})
     GROUP BY 1,2,3,4 ORDER BY calls DESC LIMIT 1000`),
-  insight(mcp,"MCP · Latency and error rate by tool",30,"Server handling time only, which Workers often report as 0 ms. Excludes client network and local model time.",
+  insight(mcp,"MCP · Latency and error rate by tool",30,"Handler ms is Worker time across awaited I/O only and reads 0 for calls that wait on none (docs/telemetry.md#worker-clock). For CPU and wall time use the cf-worker-timing pull.",
     `SELECT properties.$mcp_tool_name AS tool_name, count() AS calls, countIf(${isTrue("$mcp_is_error")}) AS errors,
       round(100*countIf(${isTrue("$mcp_is_error")})/count(),1) AS error_pct,
       round(quantile(0.5)(toFloat(properties.$mcp_duration_ms))) AS median_ms,

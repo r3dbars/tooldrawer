@@ -1,0 +1,12 @@
+[
+  "My exported contacts CSV has Jon Smith, John Smith and J. Smith all as separate people. Merge the dupes?",
+  "Church volunteer here, our member list spreadsheet has tons of duplicate entries with slightly different spellings. Clean it up.",
+  "I exported my phone contacts and half my friends appear twice with slightly different names. Can you clean that up?",
+  "Combine duplicate rows in this address book export and tell me which ones got merged.",
+  "Check this mailing list for people listed under both a nickname and a full name.",
+  "I merged two phone address books and now everyone shows up twice. Fix the CSV please.",
+  "Combine the repeated entries in my client directory and show me which ones you joined.",
+  "Our newsletter list has the same people under maria@example.com and Maria Lopez. Dedupe it and give me a log.",
+  "My volunteer roster has the same email under several spellings. Give me a cleaned CSV.",
+  "Realtor with a messy client contacts CSV from three CRMs. Find duplicates even when names are spelled differently."
+]

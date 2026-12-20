@@ -1,8 +1,9 @@
-import { metric, connected, bindCall, acceptPanelTicket, reportError, control } from "./metrics.js";
+import { metric, connected, bindCall, unlinkCall, acceptPanelTicket, reportError, control, hostClosing } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { modeToolId } from "../tools/call-modes.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -69,18 +70,22 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (pending.length > 8) pending.shift();
   }
   function launchFailed() {
-    bindCall();
+    unlinkCall("other");
     metric("host", "launch_failed", {tool:"home"});
     hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
     return true;
   }
-  function applyToolPayload(payload, fallback, source, call_id) {
-    if (source) bindCall();
+  // `fromResult`: a result whose tool had to load first, applied again once it
+  // has. It binds its call like the result itself would have.
+  function applyToolPayload(payload, fallback, source, call_id, fromResult = source === "result") {
+    // A new request drops the previous call until its own result is applied.
+    // A result without a call ID leaves the next run unlinked for that reason.
+    if (source) unlinkCall(source === "result" && !call_id ? "no_meta" : "no_result");
     if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
-    // A new request drops the previous call until its own result is accepted.
     if (hint === "home") {
       if (source) metric("host", source, { tool: "home", call_id });
+      if (source) unlinkCall("other_tool");
       if (source === "input") track({ id: "home" });
       if (source === "result") {
         const i = pending.findIndex(item => item.id === "home");
@@ -96,7 +101,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return true;
     }
     const requested = typeof hint === "string" && resolveTool(hint)?.id;
-    const id = requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
+    // Neither chat resource takes a video link (src/edition.js hostedMcpOmits).
+    const id = typeof __CHAT_RESOURCE__ === "undefined" && requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
       return false;
@@ -104,7 +110,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-    const video = id === "youtube" && youtubeId(payload.youtube_url);
+    const video = typeof __CHAT_RESOURCE__ === "undefined" && id === "youtube" && youtubeId(payload.youtube_url);
     const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     // Only the size of the supplied text, never the text.
@@ -121,24 +127,28 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
         const [input] = pending.splice(index, 1);
         if (input.stale || input.revision !== state.panelRevision) {
           metric("host", "stale", {tool:id, call_id});
+          unlinkCall("stale");
           return true;
         }
       }
     }
     if (state.activeTab !== id && state.mountedTools.get(state.activeTab)?.isRecording) {
       metric("host", "busy", {tool:id, call_id});
+      unlinkCall("busy");
       hostNotice("Finish recording before switching tools.", true);
       return true;
     }
     const prev = lastPrefill?.id === id ? lastPrefill : null;
     // Attribute later runs only to a result that was accepted and applied. Before
     // the panel's first opt-in, metrics can hold only a Voice script's call.
-    const bind = () => { if (source === "result" && call_id) bindCall(id, call_id, id === "voice" && !!text); };
+    const bind = () => { if (fromResult && call_id) bindCall(id, call_id, id === "voice" && !!text); };
     if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) {
       if (source) metric("host", "unchanged", {tool:id, call_id});
       // An edit or run since that prefill spent its link. A late copy cannot restore it.
       if (state.activeTab === id && prev.revision === state.panelRevision &&
           prev.changes === state.mountedTools.get(id)?.changes) bind();
+      else if (fromResult && call_id)
+        unlinkCall(state.activeTab !== id ? "other_tool" : prev.revision !== state.panelRevision ? "stale" : "edited");
       return true;
     }
     // A new request must restore both supplied fields, even after local edits.
@@ -146,20 +156,24 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (text) input.text = text;
     if (voice) input.voice = voice;
 
-    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
-    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    // A tool whose code is not loaded yet (split card and website builds) is
+    // applied again once it loads. Until then this request is not the last
+    // prefill, so the second pass opens the tool, applies the input and binds
+    // a result's call instead of reading as an unchanged copy.
     const def = toolById(id);
     if (def && !def.mount && !state.mountedTools.has(id)) {
       const targetRev = state.panelRevision;
       loadTool(id).then(() => {
         if (state.panelRevision !== targetRev) return;
-        applyToolPayload(payload, fallback, undefined, call_id);
+        applyToolPayload(payload, fallback, undefined, call_id, fromResult);
       }, err => {
         reportError("panel", err, { tool: id });
         launchFailed();
       });
       return true;
     }
+    lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
     else {
       remember(id);
@@ -180,8 +194,10 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!args) return;
     // Several tools accept text. Wait for the result when the target is ambiguous.
     // toolInfo can still describe the previous invocation on a reused frame.
-    const initialTool = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
-    return applyToolPayload(args, args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
+    const called = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
+    // A call such as cutout with mode object opens another tool's panel (src/tools/call-modes.js).
+    const initialTool = modeToolId(called, args.mode) ?? called;
+    return applyToolPayload(args, typeof __CHAT_RESOURCE__ === "undefined" && args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
   // A bridge result links its call once. ChatGPT can leave the reference only
@@ -329,17 +345,19 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   const cancel = () => {
-    bindCall();
+    unlinkCall("cancelled");
     metric("host","cancel");
     supersedeInputs();
     stopActiveTool();
   };
   app.addEventListener("toolcancelled", cancel);
   app.onteardown = () => {
-    bindCall();
+    unlinkCall("other");
     if (closed) return {};
     closed = true;
     metric("host","closed");
+    // Before the tools stop: a run the host cut off ends as run_closed.
+    hostClosing();
     app.removeEventListener("toolcancelled", cancel);
     app.ontoolinput = app.ontoolresult = app.onhostcontextchanged = undefined;
     pending.length = 0;

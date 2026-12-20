@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, specFiles, command, grepFor } from "../scripts/qa/flows.mjs";
+import { readFileSync } from "node:fs";
+import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
   { id: "voice", mcpToolName: "read_aloud", path: "/voice" },
@@ -66,7 +67,12 @@ test("an env named in a skip reason becomes a requirement", () => {
 test("every QA spec file appears in the JSON listing and each command selects one test", async () => {
   const listing = await buildListing();
   assert.equal(listing.count, listing.flows.length);
-  const missing = specFiles().filter(f => !listing.files.includes(f));
+  const config = readFileSync(new URL("qa/playwright.config.mjs", import.meta.url), "utf8");
+  for (const [file, own] of Object.entries(OWN_CONFIG)) {
+    assert.ok(config.includes(`"**/${file}"`), `${file} is in the default config's testIgnore`);
+    assert.ok(readFileSync(new URL("../" + own, import.meta.url)), own);
+  }
+  const missing = specFiles().filter(f => !listing.files.includes(f) && !Object.hasOwn(OWN_CONFIG, f));
   assert.deepEqual(missing, [], "specs with no listed flow: add a gate in scripts/qa/flows.mjs GATES");
   const ids = new Set();
   for (const f of listing.flows) {
@@ -89,4 +95,15 @@ test("every QA spec file appears in the JSON listing and each command selects on
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
   const untested = TOOL_REGISTRY.map(t => t.id).filter(id => !listing.flows.some(f => f.tools.includes(id)));
   assert.deepEqual(untested, []);
+});
+
+test("a spec that cannot load names itself and the build step, not just the failed command", () => {
+  const missing = JSON.stringify({ suites: [], errors: [{ message:
+    "Error: Cannot find module '/repo/src/worker/html.generated.js' imported from /repo/tests/qa/example.spec.mjs\n    at stack" }] });
+  assert.throws(() => parseListReport(missing),
+    /^Error: Playwright could not list the QA specs: Error: Cannot find module .*html\.generated\.js.* \(run npm run build:ui first\)$/);
+  assert.throws(() => parseListReport(JSON.stringify({ suites: [], errors: [{ message: "SyntaxError: Unexpected token" }] })),
+    /could not list the QA specs: SyntaxError: Unexpected token$/);
+  assert.throws(() => parseListReport("Command failed"), /printed no JSON listing/);
+  assert.deepEqual(parseListReport(JSON.stringify({ suites: [] })), { suites: [] });
 });

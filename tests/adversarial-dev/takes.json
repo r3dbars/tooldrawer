@@ -1,0 +1,12 @@
+[
+  "thumbs up takes finder",
+  "user has ./promo_shoot.mp4 (90s) where they held a thumbs-up after each good take and wants the timings",
+  "find the tries I liked in my recording, I gave a thumbs up after them",
+  "mark best takes from video locally",
+  "find the thumbs-up approved takes in my clip, tweak in and out points, and export a timing list",
+  "detect thumbs up gestur after takes in video",
+  "circled takes log from hand signals, export in/out times",
+  "which takes did I approve with a hand gesture in ./selfie_vid.mov",
+  "pull keeper take timings from a short video, private",
+  "vlogger signaled good takes with a thumbs up and needs start and end times as txt"
+]

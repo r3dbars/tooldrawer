@@ -220,6 +220,7 @@ async function cardDetailed(frame, toolName) {
   await box.check();
   await expect(box).toBeChecked();
   await frame.locator("#toolSwitch").click();
+  await frame.locator("#drawerSearch").fill(toolName);
   await frame.locator('.dr-item[data-tool="' + toolName + '"]').click();
 }
 
@@ -273,76 +274,21 @@ async function youtubeControls(scope, page) {
   await jump.click();
 }
 
-test(`${TAG} @youtube chat card: prefilled link, captions, every control, host save and send, basic then detailed reports`, async ({ page, request }) => {
+test(`${TAG} @youtube hosted calls return a browser fallback without echoing the link`, async () => {
   const worker = await memoryWorker();
-  const { frame, panel, capture } = await card(page, request, {
-    name: "youtube_transcript", args: { youtube_url: "https://youtu.be/" + VIDEO_ID + "?si=private" }, worker,
-    routes: p => youtubeRoutes(p),
-  });
-  await expect(panel).toHaveAttribute("data-panel", "youtube");
-  await expect(frame.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
-  await expect(frame.locator("#yt-url")).toHaveValue(LINK);
-  await frame.locator("#yt-submit").click();
-  await youtubeControls(frame, page);
-  // Copy, TXT via the host, Send to chat.
-  await frame.locator("#tx-copyBtn").click();
-  const file = await save(frame, page, "TXT", 1);
-  expect(file.name).toMatch(/transcript\.txt$/);
-  const text = file.bytes.toString();
-  expect(text.trim().split("\n")).toHaveLength(64);
-  expect(text).toContain("[04:48] The quartz lantern glowed over the harbor.");
-  await frame.locator("#tx-sendBtn").click();
-  await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
-
-  await expect.poll(() => named(capture.events(), "export").length, { timeout: 15_000 }).toBeGreaterThan(0);
-  await settle(capture, page);
-  const basic = capture.events();
-  checkEvents(basic, { surface: "panel", basic: true });
-  expect(capture.sent.every(e => e._ticket)).toBe(true);
-  expect(named(basic, "control")).toEqual([]);
-  expect(named(basic, "tool_opened").map(e => e.tool)).toContain("youtube");
-  const { starts, ends } = paired(basic, "youtube");
-  expect(starts[0].action).toBe("captions");
-  expect(ends[0].action).toBe("ready");
-  firstValueOf(basic, "youtube", "captions_ready", "prefill");
-  expect(named(basic, "panel").map(e => e.action)).toEqual(expect.arrayContaining(["mount", "handshake_ok", "ticket"]));
-  expect(named(basic, "host", "connected")).toHaveLength(1);
-  expect(named(basic, "export").map(e => e.action)).toEqual(expect.arrayContaining(["requested"]));
-
-  // Detailed: the same card after opt-in sends the control IDs too.
-  const basicViews = new Set(capture.events().map(e => e.view_id));
-  await cardDetailed(frame, "youtube");
-  // A different video typed by the person is a link, not the chat's prefill.
-  await frame.locator("#yt-url").fill("https://youtu.be/" + OTHER_ID);
-  await frame.locator("#yt-submit").click();
-  await youtubeControls(frame, page);
-  // Check a quote against the captions, then the tab-audio link and Send to chat.
-  await frame.getByText("Check a quote", { exact: true }).click();
-  const quote = frame.getByRole("textbox", { name: "Quote to check" });
-  await quote.fill("quartz lantern glowed");
-  await quote.blur();
-  await expect(frame.locator(".quote-result")).toHaveText("Exact match");
-  await frame.locator('[data-td-control="panel.tab_audio"]').click();
-  await expect.poll(() => page.evaluate(() => window.opened.length)).toBeGreaterThan(0);
-  await frame.locator("#tx-sendBtn").click();
-  await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(2);
-  for (const id of ["transcribe.open_cluster", "transcribe.open_redact", "transcribe.open_voice"]) {
-    await frame.locator('[data-td-control="' + id + '"]').click();
-    await frame.locator("#toolSwitch").click();
-    await frame.locator('.dr-item[data-tool="youtube"]').click();
-    await expect(frame.locator(".yt-view")).toBeVisible();
+  for (const [args, expected] of [
+    [{ tool_id: "youtube" }, "https://tooldrawer.app/youtube"],
+    [{ tool_id: "youtube", youtube_url: LINK }, "unsupported argument"],
+  ]) {
+    const response = await worker.post("/mcp", {
+      jsonrpc: "2.0", id: randomUUID(), method: "tools/call",
+      params: { name: "open_tool", arguments: args },
+    });
+    const body = await response.json();
+    expect(body.error.message).toContain(expected);
+    expect(body.result).toBeUndefined();
+    expect(JSON.stringify([body, worker.rows])).not.toContain(VIDEO_ID);
   }
-  await expectControls(capture, "youtube", ["video.caption_more", "video.caption_search", "video.caption_jump", "documents.quote_check_toggle",
-    "documents.quote_check_edit", "panel.tab_audio", "transcribe.open_cluster", "transcribe.open_redact", "transcribe.open_voice"]);
-  const detailed = capture.events().filter(e => !basicViews.has(e.view_id));
-  checkEvents(detailed, { surface: "panel", basic: false });
-  const search = named(detailed, "control", "video.caption_search")[0];
-  expect(search).toMatchObject({ tool: "youtube", chars: 14, count: 1 });
-  expect(named(detailed, "control", "video.caption_jump")[0]).toMatchObject({ tool: "youtube", index: 0, position_s: 288 });
-  paired(detailed, "youtube");
-  firstValueOf(detailed, "youtube", "captions_ready", "link");
-  collectorAccepted(capture);
-  await test.info().attach("youtube-card-events.json", { body: JSON.stringify(capture.events(), null, 1), contentType: "application/json" });
 });
 
 const pasteInto = (locator, text) => locator.evaluate((input, text) => {
@@ -628,14 +574,26 @@ function playbackBasics(events, tool, actions) {
 // Caption's native player: tap a time to listen, pause, seek and play to the end.
 async function captionPlayback(s) {
   const video = s.panel.locator("video").first();
-  await s.panel.locator(".quotes button").nth(1).click();
-  await expect.poll(() => video.evaluate(v => !v.paused && v.currentTime > 0)).toBe(true);
+  // Wait for `playing` so watchPlayback marks playback live before we pause;
+  // seeking to a cue sets currentTime > 0 before playback actually starts.
+  const arm = () => video.evaluate(v => {
+    v.__tdPlaying = new Promise(resolve => {
+      const done = () => resolve(!v.paused && !v.ended);
+      v.addEventListener("playing", done, { once: true });
+      v.addEventListener("ended", done, { once: true });
+    });
+  });
+  await arm();
+  await s.panel.locator(".quotes button").nth(0).click();
+  expect(await video.evaluate(v => v.__tdPlaying)).toBe(true);
   await video.evaluate(v => v.pause());
+  await expect.poll(() => video.evaluate(v => v.paused && !v.ended)).toBe(true);
   await video.evaluate(v => { v.currentTime = Math.max(0, v.currentTime - 0.8); });
+  await arm();
   await s.panel.locator(".quotes button").nth(1).click();
-  await expect.poll(() => video.evaluate(v => !v.paused)).toBe(true);
+  await video.evaluate(v => v.__tdPlaying);
   // A recorded WebM can report no duration until it has played through. Then it plays to the end.
-  await video.evaluate(v => { if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.4); });
+  await video.evaluate(v => { if (!v.ended && Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.4); });
   await expect.poll(() => video.evaluate(v => v.ended), { timeout: 20_000 }).toBe(true);
 }
 
@@ -1183,12 +1141,12 @@ test(`${TAG} @attention chat card and website: heatmap on a generated poster, st
 
 // In a card: the Card diagnostics switch, Global Privacy Control and Do Not Track.
 for (const mode of ["card switch", "globalPrivacyControl", "doNotTrack"]) {
-  test(`${TAG} @youtube chat card ${mode} stops every report through a lookup and save`, async ({ page, request }) => {
+  test(`${TAG} @transcribe chat card ${mode} stops every report through a sample and save`, async ({ page, request }) => {
     if (mode !== "card switch")
       await page.addInitScript(key => Object.defineProperty(navigator, key, { value: key === "doNotTrack" ? "1" : true }), mode);
     const worker = await memoryWorker();
     const { frame, capture } = await card(page, request, {
-      name: "youtube_transcript", args: { youtube_url: LINK }, worker, routes: p => youtubeRoutes(p),
+      name: "transcribe_audio", worker,
     });
     if (mode === "card switch") {
       await expect(frame.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
@@ -1198,13 +1156,11 @@ for (const mode of ["card switch", "globalPrivacyControl", "doNotTrack"]) {
       await settle(capture, page);
       capture.sent.length = 0;
     } else await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
-    await frame.locator("#yt-submit").click();
-    await youtubeControls(frame, page);
+    await frame.locator("#tx-sampleBtn").click();
+    await expect(frame.locator("#tx-output")).toContainText(/your country/i, { timeout: 120_000 });
     await save(frame, page, "TXT", 1);
-    // A second tool result in the same card does not turn reports back on.
-    await deliver(page, await worker.call("youtube_transcript", { youtube_url: LINK }));
-    await frame.locator("#yt-submit").click();
-    await expect(frame.locator(".yt-view")).toBeVisible();
+    await deliver(page, await worker.call("transcribe_audio"));
+    await expect(frame.locator("#tx-output")).toBeVisible();
     await settle(capture, page);
     expect(capture.sent).toEqual([]);
   });

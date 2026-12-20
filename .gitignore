@@ -6,7 +6,21 @@ dist/
 .env
 .env.*
 src/worker/html.generated.js
+# Static build output from scripts/build-html.mjs (writeStaticFiles).
+public/static/
+public/chunk-*.js
+public/panel-*.js
+public/voice-engine-*.js
+public/kokoro-local-*.js
+public/moonshine-local-*.js
 public/models/
 
 .dev.vars
 .dev.vars.*
+test-results/
+playwright-report/
+*.tgz
+coverage/
+.vscode/
+.idea/
+packages/*/node_modules

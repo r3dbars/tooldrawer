@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { enlargeBase, upscale } from "../src/tools/upscale.mjs";
 import { youtubeTranscript } from "../src/tools/youtube.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -219,7 +220,7 @@ async function createInvoicePngWithExif(filePath) {
     .toFile(filePath);
 }
 
-describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
+describe("tooldrawer end-to-end verification", () => {
   let tmpDir;
   let kiteWavPath;
   let kiteWavParsed;
@@ -432,6 +433,56 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
     );
   });
 
+  it("upscale enhances edges across tiles and preserves transparent pixels", async () => {
+    const inputPath = path.join(tmpDir, "blocks.png");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="237" height="219">
+      <rect x="10" y="10" width="97" height="209" fill="#dc5925"/>
+      <rect x="107" y="10" width="130" height="209" fill="#386c86"/>
+    </svg>`;
+    await sharp(Buffer.from(svg)).png().toFile(inputPath);
+    const result = await runCliJson(["upscale", inputPath, "--detail", "100", "--json"]);
+    assert.equal(result.path, path.join(tmpDir, "blocks-upscaled.png"));
+    assert.deepEqual([result.width, result.height, result.detail], [711, 657, 100]);
+    const png = await readFile(result.path);
+    assert.equal(sha256Hex(png), result.sha256);
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, info.channels], [711, 657, 4]);
+    assert.equal(data[3], 0);
+    assert.ok(data[(100 * 711 + 100) * 4] > 190);
+    const blue = data.subarray(-4);
+    assert.ok(blue[2] > blue[0] + 50 && blue[3] === 255);
+    const patch = await sharp(png).extract({ left: 612, top: 612, width: 26, height: 26 }).extractChannel(0).raw().toBuffer();
+    assert.ok(Math.max(...patch) - Math.min(...patch) < 10, "tile seams in flat color");
+    const plain = await upscale({ inputPath, outputPath: path.join(tmpDir, "plain.png"), detail: 0, offline: true });
+    const edge = image => sharp(image).extract({ left: 312, top: 160, width: 18, height: 1 }).raw().toBuffer();
+    assert.notDeepEqual(await edge(plain.path), await edge(png), "detail must affect edge pixels");
+    // Detail 0 is the centered base itself, so the saved file must match it.
+    const { data: rgb, info: input } = await sharp(inputPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (let k = 0; k < rgb.length; k += 4) if (!rgb[k + 3]) rgb.fill(0, k, k + 3);
+    const centered = await enlargeBase({ rgb, width: input.width, height: input.height });
+    assert.ok((await sharp(plain.path).raw().toBuffer()).equals(centered), "Detail 0 must save the centered base");
+    // The default path already holds the first result, so replacing it needs overwrite.
+    await assert.rejects(upscale({ inputPath, width: 300, offline: true }), /already exists/);
+    const resized = await upscale({ inputPath, width: 300, offline: true, overwrite: true });
+    const exported = await sharp(resized.path).metadata();
+    assert.deepEqual([exported.width, exported.height], [300, 277]);
+  });
+
+  it("upscale rejects oversized or invalid images, bad sizes and overwriting the source", async () => {
+    const inputPath = path.join(tmpDir, "original.png");
+    for (const [width, height] of [[1025, 1], [800, 751]]) {
+      await sharp({ create: { width, height, channels: 3, background: "white" } }).png().toFile(inputPath);
+      await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
+    }
+    await writeFile(inputPath, "invalid");
+    await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
+    await sharp({ create: { width: 10, height: 20, channels: 3, background: "blue" } }).png().toFile(inputPath);
+    const original = await readFile(inputPath);
+    for (const options of [{ width: 31 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
+      await assert.rejects(upscale({ inputPath, ...options, offline: true }), { code: "invalid_input" });
+    assert.deepEqual(await readFile(inputPath), original);
+  });
+
   it("4. cutout (OR-MBG ONNX): removes background to transparent PNG and supports --bg white --square 256", async () => {
     const mugPngPath = path.join(tmpDir, "mug.png");
     const cutoutPngPath = path.join(tmpDir, "mug-cutout.png");
@@ -477,6 +528,19 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
     }
     const centerAlpha = alphaAt(256, 260);
     assert.ok(centerAlpha > 200, `Expected center (256,260) alpha > 200, got ${centerAlpha}`);
+    // Like the web app, no faint 1 to 4 haze and a solid subject reaches 255.
+    let faint = 0, full = 0, near = 0, lowEdge = 0, highEdge = 0;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] > 0 && rgba[i] < 5) faint++;
+      if (rgba[i] > 250 && rgba[i] < 255) near++;
+      if (rgba[i] === 255) full++;
+      if (rgba[i] >= 5 && rgba[i] < 30) lowEdge++;
+      if (rgba[i] > 200 && rgba[i] <= 250) highEdge++;
+    }
+    assert.equal(faint, 0, "faint background pixels");
+    assert.equal(near, 0, "nearly opaque pixels left at 251 to 254");
+    assert.ok(lowEdge > 0 && highEdge > 0, `Expected soft edges to survive, got ${lowEdge} and ${highEdge}`);
+    assert.ok(full > 512 * 512 * 0.05, `Expected solid mug pixels, got ${full}`);
 
     // White square 256x256 export
     const sqRes = await runCliJson([
@@ -608,8 +672,45 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
     );
   });
 
+  it("5b. redact: an email OCR splits after a dot is masked whole in the exported pixels", async () => {
+    // Menlo 34 px reads "jordan. lee@example.com"; DejaVu Sans Mono where Menlo is missing.
+    const cardPath = path.join(tmpDir, "card.png");
+    const outPath = path.join(tmpDir, "card-redacted.png");
+    const line = (fill) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="90"><rect width="100%" height="100%" fill="#fff"/>` +
+      `<text x="24" y="58" font-family="Menlo, DejaVu Sans Mono, monospace" font-size="34" xml:space="preserve">` +
+      `<tspan fill="${fill.label}">Email: </tspan><tspan fill="${fill.address}">jordan.lee@example.com</tspan></text></svg>`;
+    await sharp(Buffer.from(line({ label: "#111", address: "#111" }))).png().toFile(cardPath);
+
+    const res = await runCliJson(["redact", cardPath, "-o", outPath, "--json"]);
+    assert.equal(res.ok, true);
+    assert.equal(res.maskCount, 1);
+
+    // Every inked pixel of the address is black in the export; the label is not.
+    const ink = async (fill) =>
+      (await sharp(Buffer.from(line(fill))).flatten({ background: "#fff" }).greyscale().raw().toBuffer());
+    const address = await ink({ label: "#fff", address: "#111" });
+    const label = await ink({ label: "#111", address: "#fff" });
+    const out = await sharp(outPath).flatten({ background: "#fff" }).greyscale().raw().toBuffer();
+    let exposed = 0;
+    let inked = 0;
+    let labelMasked = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (address[i] < 160 && (inked++, out[i] > 8)) exposed++;
+      if (label[i] < 160 && out[i] <= 8 && address[i] > 250) labelMasked++;
+    }
+    assert.ok(inked > 1000);
+    assert.equal(exposed, 0, `${exposed} of ${inked} address pixels visible; boxes ${JSON.stringify(res.boxes)}`);
+    assert.equal(labelMasked, 0, "the Email: label stays visible");
+
+    const afterOcr = await runCliJson(["ocr", outPath, "--json"]);
+    // The label survives (Tesseract reads the lone word as "Email:" or "Enail:").
+    assert.match(afterOcr.text, /E[mn]ail:/);
+    assert.doesNotMatch(afterOcr.text, /jordan|lee|example/i, afterOcr.text);
+  });
+
   it("6. youtube: fetches captions via mocked watch/player/timedtext endpoints and writes SRT", async () => {
-    const videoId = "dQw4w9WgXcQ";
+    const videoId = "abcDE123_-4";
     const apiKey = "MOCK_INNERTUBE_KEY_9876";
     const calls = [];
 
@@ -701,5 +802,30 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
     assert.equal(saved, result.srt);
     assert.equal(result.bytes, Buffer.byteLength(saved, "utf8"));
     assert.equal(result.sha256, sha256Hex(Buffer.from(saved, "utf8")));
+  });
+
+  it("6b. youtube: a link without https:// works, and a missing track names the MCP and CLI paste options", async () => {
+    const videoId = "abcDE123_-4";
+    const mockFetch = async (url) => {
+      const href = String(url);
+      if (href === `https://www.youtube.com/watch?v=${videoId}`) {
+        return new Response('<script>ytcfg.set({"INNERTUBE_API_KEY":"MOCK_KEY"});</script>', { status: 200 });
+      }
+      if (href.startsWith("https://www.youtube.com/youtubei/v1/player")) {
+        return new Response(JSON.stringify({
+          playabilityStatus: { status: "OK" },
+          videoDetails: { videoId, title: "Quiet Garden Walk" },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+    await assert.rejects(
+      youtubeTranscript({ url: `youtube.com/watch?v=${videoId}`, fetchFn: mockFetch }),
+      (err) => {
+        assert.equal(err.code, "no_captions");
+        assert.match(err.hint, /paste \(--paste\) or pasteFile \(--paste-file\)/);
+        return true;
+      },
+    );
   });
 });

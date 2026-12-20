@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { audioControls, eventSchema, collect, forward, observeRpc, tagReply, validEvent } from "../src/worker/observability.js";
+import { audioControls, eventSchema, collect, forward, observeRpc, tagReply, validEvent, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
 
 const site = "https://tooldrawer.app";
 const request = (events, origin = site, method = "POST") =>
@@ -196,8 +196,10 @@ test("every reporting action, category and numeric bound survives the event cont
     });
   }
   for (const [key, values] of Object.entries(options)) {
-    for (const value of values) assert.ok(validEvent({...event, [key]: value}), key);
-    assert.ok(!validEvent({...event, [key]: "unexpected"}));
+    // How a visit arrived belongs only on a website page view.
+    const base = ["ref_cat", "via"].includes(key) ? {...event, event: "page_viewed", action: "home", surface: "web"} : event;
+    for (const value of values) assert.ok(validEvent({...base, [key]: value}), key);
+    assert.ok(!validEvent({...base, [key]: "unexpected"}));
   }
   for (const key of binary) {
     for (const value of [true, false]) assert.ok(validEvent({...event, [key]: value}), key);
@@ -217,4 +219,25 @@ test("every reporting action, category and numeric bound survives the event cont
     });
   }
   assert.deepEqual(batch.map(e => [e.event, e.properties.action]), examples.map(e => ["td_" + e.event, e.action]));
+});
+
+test("every MCP spec method keeps its own edge label; other methods are unsupported, never their text", () => {
+  const points = [];
+  const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (p) => points.push(p) } };
+  const req = new Request(site + "/mcp");
+  const reply = tagReply(new Response(), null, -32601);
+  for (const method of MCP_METHODS) {
+    observeRpc(env, req, { method }, reply, 0, null);
+    assert.equal(points.at(-1).blobs[0], method.toLowerCase(), method);
+    assert.equal(rpcSummary({ method }, reply).method, method.toLowerCase());
+  }
+  for (const method of ["prompts/list", "completion/complete", "logging/setLevel", "notifications/cancelled", "notifications/roots/list_changed", "resources/subscribe"])
+    assert.ok(MCP_METHODS.includes(method), method);
+  observeRpc(env, req, { method: "Private Canary.example.com" }, reply, 0, null);
+  assert.equal(points.at(-1).blobs[0], "unsupported");
+  assert.equal(points.at(-1).blobs[3], "-32601");
+  observeRpc(env, req, { id: 3, result: {} }, reply, 0, null);
+  assert.equal(points.at(-1).blobs[0], "other");
+  assert.equal(methodLabel(undefined), "other");
+  assert.equal(methodLabel("tasks/get"), "tasks/get");
 });

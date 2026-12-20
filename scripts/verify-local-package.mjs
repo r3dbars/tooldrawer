@@ -8,6 +8,8 @@
 //   3. offline behaviour on an empty cache, with the network blocked
 //   4. model downloads into a fresh cache: hosts, hashes, concurrent prepares,
 //      warm reuse, corruption repair and clearing
+//   3b. `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm cache,
+//      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
 //      with the network blocked, checking the output files themselves
 //   6. timings against budgets
@@ -33,7 +35,7 @@
 //
 // Exit codes: 0 all checks passed, 1 a check failed, 2 bad arguments.
 // No publishing, no secrets: the only network use is `npm install` and the
-// public model mirror.
+// public model sources.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -227,6 +229,13 @@ function npmCommand() {
   return { command: IS_WINDOWS ? "npm.cmd" : "npm", prefix: [], shell: IS_WINDOWS };
 }
 
+// npx the same way: node + npx-cli.js, so Windows needs no shell.
+function npxCommand() {
+  const { command, prefix, shell } = npmCommand();
+  if (prefix.length) return { command, prefix: [prefix[0].replace(/npm-cli\.js$/, "npx-cli.js")], shell };
+  return { command: IS_WINDOWS ? "npx.cmd" : "npx", prefix: [], shell };
+}
+
 async function npm(args, opts = {}) {
   const { command, prefix, shell } = npmCommand();
   const result = await run(command, [...prefix, ...args], { timeoutMs: 900_000, ...opts, shell });
@@ -266,6 +275,8 @@ async function main() {
     files: path.join(work, "files"),
     cache: path.join(work, "cache"),
     speech: path.join(work, "speech"),
+    npxCache: path.join(work, "npx-cache"),
+    npxRun: path.join(work, "npx-run"),
   };
   for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
   const netLog = path.join(work, "network.jsonl");
@@ -484,7 +495,7 @@ async function main() {
       `const main = await import(${JSON.stringify(packedPkg.name)});`,
       `const mcp = await import(${JSON.stringify(packedPkg.name + "/mcp")});`,
       `const cli = await import(${JSON.stringify(packedPkg.name + "/cli")});`,
-      "const fns = ['runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
+      "const fns = ['upscale','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
       "if (fns.length) throw new Error('missing exports: ' + fns.join(', '));",
       "if (typeof mcp.startMcpServer !== 'function' || typeof cli.runCli !== 'function') throw new Error('subpath exports are incomplete');",
       "console.log(JSON.stringify({ tools: main.LOCAL_TOOLS.length }));",
@@ -493,6 +504,55 @@ async function main() {
     if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
     const { tools } = JSON.parse(result.stdout);
     if (tools !== catalog.length) throw new Error(`LOCAL_TOOLS has ${tools} entries; list says ${catalog.length}.`);
+  });
+
+  // ---------------------------------------------------------------- 3b. npx -y
+  // Agents and MCP clients start the package with `npx -y tooldrawer` and
+  // `npx -y tooldrawer mcp`. Run the tarball the same way, from an empty npm
+  // cache, outside any project. The network is open: npx installs from npm.
+  log("\n3b. npx -y from an empty npm cache");
+  const npx = npxCommand();
+  const npxSpec = "file:" + tarballPath.replace(/\\/g, "/");
+  const npxArgs = (...args) => [...npx.prefix, "-y", "--cache", dirs.npxCache, npxSpec, ...args];
+  const npxEnv = { ...baseEnv };
+  // npx says little on failure; its debug log says why.
+  const npxLogTail = async () => {
+    try {
+      const logs = path.join(dirs.npxCache, "_logs");
+      const last = (await readdir(logs)).filter((name) => name.endsWith(".log")).sort().pop();
+      return last ? (await readFile(path.join(logs, last), "utf8")).split("\n").filter((line) => !/ (silly|http) /.test(line)).slice(-40).join("\n") : "(no log)";
+    } catch (error) {
+      return `(no log: ${error.message})`;
+    }
+  };
+  await check("npx", "npx -y <tarball> --version", async () => {
+    const result = await run(npx.command, npxArgs("--version"), { cwd: dirs.npxRun, env: npxEnv, shell: npx.shell, timeoutMs: 900_000 });
+    if (result.code !== 0 || result.stdout.trim().split(/\r?\n/).pop() !== packedPkg.version) {
+      throw new Error(`exit ${result.code}, stdout "${result.stdout.trim()}".\nstderr:\n${result.stderr.slice(-3000)}\nnpm log:\n${await npxLogTail()}`);
+    }
+    report.perf.push({ key: "npx.cold-version", value: Math.round(result.ms), budget: null, ok: true });
+    return { ms: Math.round(result.ms) };
+  }, { critical: true });
+  await check("npx", "npx -y <tarball> list --json", async () => {
+    const result = await run(npx.command, npxArgs("list", "--json"), { cwd: dirs.npxRun, env: npxEnv, shell: npx.shell });
+    const json = JSON.parse(result.stdout.trim());
+    if (result.code !== 0 || json.count !== catalog.length) throw new Error(`exit ${result.code}, count ${json.count}.`);
+    return { tools: json.count };
+  });
+  await check("npx", "npx -y <tarball> mcp answers initialize and tools/list", async () => {
+    const npxClient = new StdioMcpClient({ command: npx.command, args: npxArgs("mcp"), cwd: dirs.npxRun, env: npxEnv });
+    npxClient.start();
+    try {
+      const init = await npxClient.initialize({ timeoutMs: 180_000 });
+      if (init.serverInfo?.version !== packedPkg.version) throw new Error(`serverInfo.version is ${init.serverInfo?.version}.`);
+      const names = (await npxClient.listTools()).map((tool) => tool.name).sort();
+      const expected = catalog.map((tool) => tool.mcpName).sort();
+      if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`npx mcp lists ${names.join(", ")}.`);
+      if (npxClient.stdoutNoise.length) throw new Error(`Non-protocol lines on stdout:\n${npxClient.stdoutNoise.slice(0, 10).join("\n")}`);
+      return { tools: names.length, protocolVersion: init.protocolVersion };
+    } finally {
+      await npxClient.close({ timeoutMs: 10_000 });
+    }
   });
 
   // ---------------------------------------------------------------- 4. offline, empty cache
@@ -591,10 +651,24 @@ async function main() {
     const cacheStatus = await check("models", "every cached file matches its SHA-256", verifyCache, { critical: true });
     report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
-    await check("models", "downloads contact only the model mirror", async () => {
-      const hosts = new Set((await readNetLog(netLog)).filter((e) => e.mode === "observe").map((e) => hostOf(e.target)).filter(Boolean));
+    await check("models", "downloads contact only pinned model hosts", async () => {
+      const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
+      // Only the upscaler has no mirror. Allow its pinned fetch and CDN redirect
+      // for that process alone. All other downloads still require the mirror.
+      // The CLI follows redirects itself (redirect: "manual"), so the CDN hop
+      // shows up as a fetch of its own.
+      const origins = JSON.parse(await readFile(path.join(dirs.project, "node_modules/tooldrawer/src/core/origin-models.json"), "utf8"));
+      const model = origins["super-resolution-10"];
+      const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`;
+      const upstream = new Set(log.filter(e => e.kind === "fetch" && e.target === url).map(e => e.pid));
+      const hosts = new Set(log.map(e => hostOf(e.target)).filter(Boolean));
       report.network.observed = [...hosts];
-      const unexpected = [...hosts].filter((host) => !allowedHosts.has(host));
+      const unexpected = log.filter(e => {
+        const host = hostOf(e.target);
+        if (allowedHosts.has(host)) return false;
+        if (!upstream.has(e.pid)) return true;
+        return host !== "huggingface.co" && !host.endsWith(".cdn.hf.co");
+      }).map(e => hostOf(e.target));
       if (unexpected.length) throw new Error(`Unexpected hosts: ${unexpected.join(", ")}. Allowed: ${[...allowedHosts].join(", ")}.`);
       return [...hosts];
     });
@@ -667,11 +741,22 @@ async function main() {
       if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; catalog has ${expected.join(", ")}.`);
       const problems = [];
       for (const tool of tools) {
-        const entry = catalog.find((item) => item.mcpName === tool.name).jsonSchema.input;
+        const { jsonSchema, mcpEmptyInput } = catalog.find((item) => item.mcpName === tool.name);
+        const entry = jsonSchema.input;
         const keys = (schema) => Object.keys(schema.properties ?? {}).sort().join(",");
         if (keys(tool.inputSchema) !== keys(entry)) problems.push(`${tool.name}: properties ${keys(tool.inputSchema)} vs catalog ${keys(entry)}`);
         const req = (schema) => [...(schema.required ?? [])].sort().join(",");
-        if (req(tool.inputSchema) !== req(entry)) problems.push(`${tool.name}: required ${req(tool.inputSchema)} vs catalog ${req(entry)}`);
+        // The CLI requires a file to process. An MCP call with no arguments
+        // can instead ask for a browser link. Verify that exception on the installed package.
+        const expectedRequired = mcpEmptyInput && req(entry) === "inputPath" ? "" : req(entry);
+        if (req(tool.inputSchema) !== expectedRequired) problems.push(`${tool.name}: required ${req(tool.inputSchema)} vs catalog ${expectedRequired}`);
+        if (mcpEmptyInput) {
+          const result = await client.callTool(tool.name, {}, { timeoutMs: 30_000 });
+          const data = result.structuredContent;
+          if (result.isError || data?.status !== "awaiting_input" || data.completed !== false ||
+              data.webUrl !== mcpEmptyInput.webUrl || !data.webUrl?.startsWith("https://tooldrawer.app/") || data.path)
+            problems.push(`${tool.name}: empty input must return only guidance for the advertised browser tool`);
+        }
         if (!tool.description) problems.push(`${tool.name}: no description`);
       }
       if (problems.length) throw new Error(problems.join("\n"));
@@ -817,6 +902,16 @@ async function finish() {
   const reportPath = path.resolve(options.report ?? defaultReport);
   await mkdir(path.dirname(reportPath), { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
+  // Score records (docs/agent-loop.md) for the checkout this ran in, pass or fail.
+  try {
+    const { fromLocalPackage } = await import("./loop/collect.mjs");
+    const { gitState } = await import("./loop/contracts.mjs");
+    const { writeGateScores } = await import("./loop/gate-scores.mjs");
+    writeGateScores("local-package", fromLocalPackage(report, { git: gitState(REPO_ROOT) }), { log });
+  } catch (error) {
+    log(`Scores not written: ${error.message}`);
+    failed = true;
+  }
   const summary = markdownSummary();
   log(`\n${summary}`);
   log(`Report: ${reportPath}`);

@@ -14,7 +14,8 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
   )).toBe(true);
   await settled();
   const duration = await audio.evaluate(a => a.duration);
-  const cleaned = await audio.evaluate(a => a.currentSrc);
+  // The first Original builds one shared preview. Every switch after it keeps that file.
+  let preview;
   const seek = studio.getByRole("slider", { name: "Seek playback" });
   await seek.press("PageUp");
   await seek.press("PageUp");
@@ -34,7 +35,7 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
       await settled();
       const after = await time();
       const src = await audio.evaluate(a => a.currentSrc);
-      expect(src).toBe(cleaned);
+      expect(src).toBe(preview ??= src);
       expect(await audio.evaluate(a => a.paused)).toBe(!playing);
       if (playing) {
         expect(after).toBeGreaterThanOrEqual(before - 0.05);

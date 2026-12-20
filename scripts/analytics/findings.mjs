@@ -27,6 +27,9 @@ export const LATENCY_MIN_MS = 200;
 export const LATENCY_RISE = 1.25;
 export const LATENCY_MEDIUM = 1.5;
 export const LATENCY_FIELDS = Object.freeze(["ms", "first_ms", "load_ms"]);
+// Discovery misses are counts with no denominator: a category regresses only once it has at least this
+// many misses now and at least doubled. Below it a doubling is noise (1 to 3 on a clean audit control).
+export const DISCOVERY_MIN_REGRESSED = 5;
 // How many findings of one source become `next` lines, matching the report's earlier caps.
 const NEXT_CAPS = { regressions: 5, demand: 3 };
 const NEXT_MAX = 12;
@@ -174,10 +177,19 @@ function fromRegressions(ctx, regression) {
   for (const r of regression?.watch ?? []) if (r.reason === "concentrated_in_one_group") one(r, true);
 }
 
+const topStage = stages => Object.entries(stages ?? {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? "unknown";
+
 function fromRuns(ctx, runs, before, compared) {
   const base = new Map((before?.rows ?? []).map(r => [r.tool + "|" + r.surface, r]));
   for (const r of runs.rows) {
     const b = base.get(r.tool + "|" + r.surface);
+    // Runs that went hidden and never came back: on a card, the closest sign that the host
+    // app or the system killed it. No other screen reads them, so they are compared here.
+    if (r.hidden !== undefined) rate(ctx, {
+      source: "runs", metric: "vanished_hidden_rate", fields: { tool: r.tool, surface: r.surface },
+      k1: r.hidden, n1: r.starts, k0: b?.hidden, n0: b ? b.starts : null, minNew: MIN_COUNT,
+      advice: () => `Check ${r.tool} on ${r.surface} for ${r.hidden} runs that went hidden and never finished, most at stage ${topStage(r.hidden_stages)}. Reproduce on the cohort's device with the model at that stage and watch memory before naming a cause.`,
+    });
     // The regression screen owns unfinished runs whenever both windows are large enough to compare.
     if (compared && r.starts >= MIN_RUNS && (b?.starts ?? 0) >= MIN_RUNS) continue;
     rate(ctx, {
@@ -216,7 +228,7 @@ function fromDemand(ctx, demand, before) {
   for (const r of demand.comparison) {
     if (r.total < MIN_COUNT) continue;
     const prior = base ? base.get(r.category) ?? 0 : null;
-    const direction = !prior ? "new" : r.total >= 2 * prior ? "regressed" : "persistent";
+    const direction = !prior ? "new" : r.total >= DISCOVERY_MIN_REGRESSED && r.total >= 2 * prior ? "regressed" : "persistent";
     build(ctx, {
       source: "demand", metric: "discovery_miss." + r.category, fields: {}, current: r.total, baseline: prior,
       n: r.total, severity: "low", direction,

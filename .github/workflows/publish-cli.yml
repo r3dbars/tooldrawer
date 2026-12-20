@@ -25,13 +25,36 @@ concurrency:
 
 jobs:
   publish:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/cli-v')) && github.repository == 'r3dbars/tooldrawer'
+    # Publish only from main or a cli-v* tag. A manual run from dev or any
+    # other branch is skipped; tags must point at a commit already on main.
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/cli-v')) && github.repository == 'r3dbars/tooldrawer'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Protected environment: reviewers approve each publish before it runs.
+    environment: npm-publish
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          # Full history so the tag can be checked against origin/main.
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Require the release commit to be on main
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/heads/main) ;;
+            refs/tags/cli-v*)
+              if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+                echo "$GITHUB_REF ($GITHUB_SHA) is not on origin/main. Merge to main before tagging a release." >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Publishing is allowed only from main or a cli-v* tag, not $GITHUB_REF." >&2
+              exit 1
+              ;;
+          esac
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
@@ -81,11 +104,12 @@ jobs:
           echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
         id: meta
 
-      - name: Run offline package checks
+      - name: Run the full package suite
         run: |
           set -eu
           npm ci --prefix packages/tooldrawer --no-audit --no-fund
-          node --test packages/tooldrawer/test/cli.test.mjs packages/tooldrawer/test/diagnostics.test.mjs tests/server-manifest.test.mjs
+          npm test --prefix packages/tooldrawer
+          node --test tests/server-manifest.test.mjs
 
       - name: Publish to npm via OIDC Trusted Publishing
         env:

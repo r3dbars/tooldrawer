@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {sendProbe, verifyProbe, probeQuery} from "../scripts/voice-probe.mjs";
+import {sendProbe, verifyProbe, probeQuery} from "../scripts/voice/probe.mjs";
 import {forward} from "../src/worker/observability.js";
 const release = "f".repeat(40);
 test("controlled probe requires six exact PostHog records and only the blocked Sentry receipt", async () => {

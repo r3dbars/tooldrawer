@@ -12,12 +12,12 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 
 | Piece | Where | Use it when | API |
 | --- | --- | --- | --- |
-| Tool entry | `src/tools/drawers.js`, `src/tools/workflow-list.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer(id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats)`. Add `size`, `multiple`, `visual` or `workflow` as needed. |
+| Tool entry | `src/tools/drawers.js`, `src/tools/workflow-list.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats })`. Add `size`, `multiple`, `visual` or `workflow` as needed. `workflow({ id, …, type, minFiles, maxFiles })` takes the same named fields. |
 | Registry | `src/tools/registry.js` | Only for a tool with its own panel, like Text to Speech or Transcribe. | `{ id, mcpToolName, label, path, model, size, mount }` in `TOOL_REGISTRY`. |
 | Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
 | Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure(check, items, issues)`. |
 | Mount contract | `src/ui/app.js` (`def.mount`) | A custom panel. The shell calls these hooks if they exist. | Return `{ onActivate, onDeactivate, dispose, acceptFiles, applyInput({ text }), onHostConnected, onHashChange }`. |
-| Workflow steps | `src/tools/workflows.js`, `src/tools/workflow-kit.js` | Multi-file or multi-step tools with `workflow: true`. Each step reports its own failure once. | `runWorkflow(ctx, files, sample)`. Helpers: `note`, `field`, `check`, `report(ctx, text, review)`, `ordered(rows, render)`, `downloadBatch(job, items, name)`. |
+| Workflow steps | `src/tools/workflows.js`, `src/tools/workflow-kit.js` | Multi-file or multi-step tools with `workflow: true`. Each step reports its own failure once. | `runWorkflow(ctx, files, sample)`. Helpers: `note`, `field`, `check`, `report(ctx, text, review)`, `ordered(rows, render)`, `downloadBatch(job, items, name)`. Telemetry: `ctl`, `coded`, `editSession`, `trackEdits`, `markReported`. |
 | Warm model | `src/tools/warm.js` and the `warm` table in `studio.js` | A model that should start loading when the panel opens. Skipped on slow connections and data saver. | `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
 
 ### Controls and output
@@ -52,6 +52,8 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 | Recovery | `src/ui/components/controls.js` | A failure where the input survived. | `recovery(prefix, message, retryLabel)` |
 | Original audio | `src/ui/components/review.js` | Let people hear the source beside the result. | `reviewPlayer(prefix)`, `bindReviewPlayer(node, onError)` returns `{ load, waveform, clearAudio }`. |
 | Header | `src/ui/components/header.js` | Built once by the shell. Do not add another. | `toolSwitch`, `soundSwitch` |
+| Sound button | `src/ui/components/header.js` | The one sound effects button for any page: app header, home and craft pages. Style it per page. | `soundButton({ className, title, text, solid })`, then `setupSound()` from `src/ui/sfx.js`. |
+| Media clock | `src/ui/components/clock.js` | Any minutes and seconds readout: players, recording timers, sample countdowns. | `formatTime(seconds)` gives `1:05`, and `0:00` for missing values. |
 | Key feel and sound | `src/ui/tape-keys.js`, `src/ui/sfx.js` | Installed once by the shell for every `[data-key]` button. | `setupSpeedKey(button)`, `tick()`, `cue(kind)` |
 
 ### Things a new tool must also touch
@@ -59,8 +61,8 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 `npm run new-tool` makes these edits for you and marks what is left with `TODO(new-tool <id>)`. See [stage 6 of the playbook](new-tool-playbook.md#6-build-the-panel-from-shared-components).
 
 - **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
-- **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs one in `openWorkflow` in `src/tools/workflows.js`.
-- **Samples.** Add the sample to `src/tools/examples.js` or the `samples` switch in `src/tools/workflows.js`. Text tools with a paste box are listed in `studio.js`.
+- **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs an entry in `RUNNERS` in `src/tools/workflows.js`; a missing one fails at load. Inner routers (`textWorkflow`, `audioWorkflow`, `images`) throw a coded error for an id they do not handle.
+- **Samples.** Add the sample to `src/tools/examples.js` or to `SAMPLES` in `src/tools/workflows.js`, which every workflow needs. Text tools with a paste box are listed in `studio.js`.
 - **Command menu.** A save button appears in the command menu only if its label matches the `SAVE` pattern in `src/ui/craft/actions.js`. Prefer an existing label such as `Save PNG`.
 
 ## Run the component gallery

@@ -5,11 +5,20 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
   if (target !== "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478" ||
       !scope.crypto?.subtle || scope.onlyCachedModels) return;
   signal?.throwIfAborted();
-  let reader, timeout;
+  let reader, timeout, stalled = false;
   const controller = new AbortController();
   const cancel = () => {
     controller.abort();
     reader?.cancel().catch(() => {});
+  };
+  // Time only the patch download and each pending read of the cached base.
+  // The rebuild itself may take long on a slow phone and is never cut short.
+  const limit = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => {
+      stalled = true;
+      cancel();
+    }, 12000);
   };
   async function digest(data) {
     const bytes = new Uint8Array(await scope.crypto.subtle.digest("SHA-256", data));
@@ -24,7 +33,7 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
     reader = base.body.getReader();
     signal?.throwIfAborted();
     signal?.addEventListener("abort", cancel, {once:true});
-    timeout = setTimeout(cancel, 12000);
+    limit();
     const started = performance.now();
     const response = await scope.fetch("https://tooldrawer.app/voice/32c7d09e86ad.bin", {
       credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal,
@@ -32,6 +41,7 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
     });
     if (!response.ok) return;
     const patch = new Uint8Array(await response.arrayBuffer());
+    clearTimeout(timeout);
     if (stats) {
       stats.download_ms = (stats.download_ms || 0) + performance.now() - started;
       stats.transfer_kb = (stats.transfer_kb || 0) + 56487 / 1024;
@@ -48,6 +58,7 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
   } catch {
     // Storage, conversion and verification failures all use normal delivery.
     signal?.throwIfAborted();
+    if (stalled && stats) stats.compact = "patch_stalled";
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", cancel);
@@ -79,7 +90,7 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
     async function take(count, copy) {
       for (let written = 0; written < count;) {
         if (offset === block.length) {
-          const { value, done } = await reader.read();
+          const { value, done } = await next();
           if (done) throw Error("Incomplete cached model");
           block = value;
           offset = 0;
@@ -89,6 +100,14 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
         offset += len;
         written += len;
         read += len;
+      }
+    }
+    async function next() {
+      limit();
+      try {
+        return await reader.read();
+      } finally {
+        clearTimeout(timeout);
       }
     }
     function roundEven(x) {
@@ -143,7 +162,7 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
       }
     }
     await take(baseSize - read, false);
-    if (offset !== block.length || !(await reader.read()).done) throw Error("Oversized cached model");
+    if (offset !== block.length || !(await next()).done) throw Error("Oversized cached model");
     return dst;
   }
 }

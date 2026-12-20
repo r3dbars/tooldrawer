@@ -11,9 +11,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { collect, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
 import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
-import { MODEL_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
+import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
-import { render, revLabel, runtimeLabel, pinnedRuntimes, OUT } from "../scripts/model-labels.mjs";
+import { render, revLabel, runtimeLabel, pinnedRuntimes, sourcePins, OUT } from "../scripts/model-labels.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SITE = "https://tooldrawer.app";
@@ -35,6 +35,32 @@ test("model_rev labels come from the pinned revision, or the file hash when ther
   assert.throws(() => revLabel("nothing", { files: {} }), /no revision/);
 });
 
+test("source pins are read from Hugging Face commits, MediaPipe digests and packages with bundled weights", async t => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const root = mkdtempSync(path.join(tmpdir(), "pins-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, "src"));
+  const rev = "abcdef0123456789abcdef0123456789abcdef01", sha = "1234567" + "0".repeat(57);
+  writeFileSync(path.join(root, "src", "a.js"), [
+    `const A = "https://huggingface.co/example-org/Example-Model/resolve/${rev}/model.onnx";`,
+    `const B = ["example-org/other-model", "${rev}", "onnx/model_quantized.onnx"];`,
+    `const C = { "example-org/third.model": "${rev}" };`,
+    `fetch("https://huggingface.co/example-org/unpinned/resolve/main/x.onnx");`,
+    `get("https://storage.googleapis.com/mediapipe-models/task/some_model/float16/1/some_model.tflite", "${sha}");`,
+  ].join("\n"));
+  assert.deepEqual(sourcePins(root, ["@shiguredo/rnnoise-wasm@2025.1.5", "onnxruntime-web@1.23.2"]), {
+    "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
+    "example-org/Example-Model": "example-model-abcdef0",
+    "example-org/other-model": "other-model-abcdef0",
+    "example-org/third.model": "third-model-abcdef0",
+    "mediapipe-models/some_model": "some-model-1234567",
+  });
+  // One repo pinned at two commits is ambiguous.
+  writeFileSync(path.join(root, "src", "b.js"), `const D = "example-org/Example-Model/resolve/${"9".repeat(40)}/";`);
+  assert.throws(() => sourcePins(root, []), /pinned twice/);
+});
+
 test("runtime labels name the library and its pinned version", () => {
   assert.equal(runtimeLabel("onnxruntime-web@1.23.2"), "ort-1-23-2");
   assert.equal(runtimeLabel("@huggingface/transformers@4.3.2"), "transformers-4-3-2");
@@ -45,14 +71,20 @@ test("runtime labels name the library and its pinned version", () => {
 test("the generated labels match the manifest and the libraries pinned in src", () => {
   assert.equal(readFileSync(OUT, "utf8"), render(), "run: node scripts/model-labels.mjs");
   const manifest = JSON.parse(readFileSync(path.join(ROOT, "src/tools/model-files.json"), "utf8"));
-  assert.deepEqual(Object.keys(MODEL_REVS).sort(), Object.keys(manifest).sort(), "one model_rev per manifest entry");
+  assert.deepEqual(Object.keys(MODEL_REVS).sort(), Object.keys(manifest).filter(k => !manifest[k].npm).sort(),
+    "one model_rev per manifest entry, except runtime modules named by their package");
   for (const [key, label] of Object.entries(MODEL_REVS)) {
     assert.match(label, LABEL);
     if (manifest[key].revision) assert.ok(label.endsWith("-" + manifest[key].revision.slice(0, 7)), key);
   }
   assert.deepEqual(Object.keys(RUNTIME_LABELS), pinnedRuntimes());
+  assert.deepEqual(SOURCE_REVS, sourcePins(), "one model_rev per model pinned in source");
   for (const label of [...MODEL_REV_LABELS, ...MODEL_VARIANTS, ...RUNTIMES]) assert.match(label, LABEL);
   assert.equal(new Set(MODEL_REV_LABELS).size, MODEL_REV_LABELS.length);
+  // A source pin of a manifest file shares its label; every other label names one file.
+  const manifestLabels = new Set(Object.values(MODEL_REVS));
+  const own = Object.values(SOURCE_REVS).filter(l => !manifestLabels.has(l));
+  assert.equal(new Set(own).size, own.length);
   assert.equal(new Set(RUNTIMES).size, RUNTIMES.length);
 });
 
@@ -72,7 +104,8 @@ test("every modelLabels call in src names a pinned manifest entry and a pinned l
     for (const m of src.matchAll(/modelLabels\(\s*("[^"]*"|null|[A-Z_a-z[\].]+)\s*,\s*("[^"]*"|null|[a-z ?:"0-9]+)\s*,\s*("[^"]*"|[A-Z_]+)\s*\)/g)) {
       calls++;
       const [, repo, , lib] = m;
-      if (repo.startsWith('"')) assert.ok(MODEL_REVS[JSON.parse(repo)], `${path.relative(ROOT, file)}: ${repo} is not in model-files.json`);
+      if (repo.startsWith('"')) assert.ok(MODEL_REVS[JSON.parse(repo)] || SOURCE_REVS[JSON.parse(repo)],
+        `${path.relative(ROOT, file)}: ${repo} is not pinned in model-files.json or in source`);
       if (lib.startsWith('"')) {
         const spec = JSON.parse(lib);
         assert.ok(RUNTIME_LABELS[spec] || RUNTIMES.includes(spec), `${path.relative(ROOT, file)}: ${spec} is not a pinned library`);

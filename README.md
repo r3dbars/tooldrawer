@@ -4,20 +4,45 @@
 
 Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
 
+[![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
+
 Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
 Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
+
+## Quick start
+
+**Add it to your editor.** Each button opens the editor's own review dialog. Nothing installs until you confirm.
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+
+**Or add the hosted MCP server anywhere else.** No sign-in or API key:
+
+```
+https://tooldrawer.app/mcp
+```
+
+**Or run ten tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
+
+```sh
+npx -y tooldrawer speak "Deployment finished." -o done.wav   # one command
+npx -y tooldrawer mcp                                          # local stdio MCP server
+```
+
+**Or skip setup** and open [tooldrawer.app](https://tooldrawer.app) in a browser. Commands for Claude, ChatGPT and other clients are under [Connect ToolDrawer](#connect-tooldrawer) and on the [install page](https://tooldrawer.app/install).
 
 ## Supported Tools
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes 44 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes 44 read-only tools with interactive panels through 37 calls. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
 
-For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
+YouTube Transcript is on the website and the CLI. Neither hosted connector offers it, because it looks up captions on YouTube. For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. With the local MCP server (`npx -y tooldrawer mcp`), pass the link to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
 
 **Without captions**, open the video in desktop Chrome or Edge. In the [YouTube Transcript tool](https://tooldrawer.app/youtube), choose **Record tab audio instead → Choose tab**. Select the video tab, enable **Share tab audio**, then play the part you have permission to record. Stop sharing to transcribe it on your device. The first use downloads about 50 MB for English speech recognition. Recording takes playback time and stops after 30 minutes. Times start at the beginning of the recording. The browser asks to share a tab, but ToolDrawer stops its video track immediately and records only audio. Use **Discard** to stop without transcribing. On phones, you can also select **Audio** to transcribe your own file.
 
@@ -27,7 +52,7 @@ For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The libra
 
 ### File tools
 
-For these file tools, replace hyphens in the ID with underscores to get the direct MCP call. For example, `fit-thread` uses `fit_thread`. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
+For these file tools, replace hyphens in the ID with underscores to get the direct MCP call. For example, `fit-thread` uses `fit_thread`. Seven open through a sibling call with a `mode` instead: `clip-proof` is `clip` with `{"mode":"context"}`, `grab` is `cutout` with `object`, `handwriting` is `extract` with `handwriting`, `compare-estimates` is `compare` with `estimates`, `feedback` is `cluster` with `feedback`, `find-screenshot` is `find_source` with `screenshots` and `bleep` is `edit_audio` with `mute`. Their old call names still work. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
 
 | ID | Input and output |
 | --- | --- |
@@ -84,14 +109,17 @@ https://tooldrawer.app/mcp
 
 - [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
 - [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
-- **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **Claude Code** uses `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`.
 - **Codex CLI** uses `codex mcp add tooldrawer --url https://tooldrawer.app/mcp`.
 - **Gemini CLI** uses `gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp`.
+- **Cursor and VS Code:** use the install buttons in [Quick start](#quick-start).
+- **Claude Desktop, Windsurf, Goose, LM Studio, Cline and Zed:** the exact file, entry or one-click link for each, for the hosted and local servers where the client supports them, is in [install links](docs/listings/install-links.md#links-by-client). Every entry there is checked against the client's own docs, and the Claude Code, Codex and Cursor entries were run on a test machine.
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Coding agents with a terminal can also run nine tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.5.2 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
+All six homepage tools work in the browser, the CLI and the local MCP server. To enlarge an image, run `npx -y tooldrawer upscale photo.jpg -o enlarged.png`.
+
+Coding agents with a terminal can also run ten tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.6.0 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
 
 Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
@@ -117,6 +145,7 @@ Each live tool has a guide in `src/guides.js`. The Worker renders it before Java
 ### Listings
 
 [![ToolDrawer MCP server](https://glama.ai/mcp/servers/r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/servers/r3dbars/tooldrawer)
+[![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
 
 On [ToolDrawer's Glama page](https://glama.ai/mcp/servers/r3dbars/tooldrawer) you can browse the server's tools, check its quality score and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
 
@@ -130,7 +159,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 - **Sharing**. **Send to chat** adds result text and related details to the assistant’s context, sometimes without a visible message. **Save via chat app** gives the host the exported file. **Stop waiting** may leave that transfer running. Use the standalone site to keep files outside chat.
 - **Accounts and measurement**. No ToolDrawer login or API key is required. Cloudflare can collect page performance data. ToolDrawer does not use advertising pixels or session recorders.
 - **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
-- **YouTube**. A link passed through chat reaches the MCP server. Pasting a video link or pressing **Get transcript** sends the video ID to ToolDrawer for an online lookup. ToolDrawer requests public captions directly from YouTube. See [private caption origin](docs/caption-origin.md) for server setup. The browser loads the thumbnail from YouTube. No video or audio is downloaded for the lookup.
+- **YouTube**. Pasting a video link or pressing **Get transcript** sends the video ID to ToolDrawer for an online lookup. ToolDrawer requests public captions directly from YouTube. See [private caption origin](docs/caption-origin.md) for server setup. The browser loads the thumbnail from YouTube. No video or audio is downloaded for the lookup.
 - **Microphone**. Audio Transcriber requests access when you press **Record** and transcribes the recording on your device.
 - **Contact:** Reach out at `hello@tooldrawer.app` or visit [ToolDrawer support](https://tooldrawer.app/support).
 
@@ -160,7 +189,7 @@ Use `EDIT=1` to time a one-sentence revision after each Text to Speech run. Comp
 
 The eight newer panels use pinned upstream model revisions from Hugging Face. See [the image and document worker](src/tools/compact-worker.js) and [the sticker editor](src/tools/sticker.js). Run `npm run qa -- compact.spec everyday.spec` to exercise their sample flows. The R2 checks below cover the files listed in the mirror manifest.
 
-The public R2 Standard bucket `tooldrawer-models` keeps original model files and separate gzip copies where compression saves at least 32 KiB. The website deployment excludes the previous `public/models/` folder. Only public model data and license files belong in this bucket. Keep user data on device.
+The public R2 Standard bucket `tooldrawer-models` keeps original model files and separate gzip copies where compression saves at least 32 KiB. Only public model data and license files belong in this bucket. Keep user data on device.
 
 - `node scripts/models.mjs --verify` checks all object sizes, CORS and cache headers. The release preflight runs this check.
 - `npm run models` downloads the preferred representations (about 446 MB for 544 MB decoded) and checks SHA-256 for each file and each 4 MiB block against `src/tools/model-files.json`.
@@ -171,7 +200,8 @@ The app downloads only the selected model and voice. Inference workers retain ex
 - [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny.en/tree/79fb389fc764e7c395bd330e9531d9d32ada7049), [OR-MBG](https://huggingface.co/onnx-community/ormbg-ONNX/tree/034e2d884afbab897e10e78fc5bb566b29533fd6) and [English OCR data](https://www.npmjs.com/package/@tesseract.js-data/eng/v/1.0.0)
 - [Kokoro source](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) and [Apache 2.0 license](public/licenses/kokoro.txt)
 - [Moonshine Tiny source](https://huggingface.co/onnx-community/moonshine-tiny-ONNX/tree/a6da1241cd305dcd64eab1edbd615f2bb9aabb95) and [MIT license](public/licenses/moonshine.txt)
-- [MI-GAN source](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) for Erase, [TrOCR Small source](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) for Handwriting, and their [notices](public/licenses/compact.txt)
+- [MI-GAN source](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) for Erase, [TrOCR Small source](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) for Handwriting, [OPUS-MT Spanish to English source](https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480) for Translate Subtitles, [pyannote segmentation source](https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854) for Who Said What, and their [notices](public/licenses/compact.txt)
+- [RNNoise WASM 2025.1.5](https://www.npmjs.com/package/@shiguredo/rnnoise-wasm/v/2025.1.5) for Audio Enhancer: `dist/rnnoise.js`, mirrored unchanged with jsDelivr as its fallback, and its [notices](public/licenses/compact.txt)
 
 ## Development
 
@@ -183,6 +213,20 @@ npm ci
 npm run dev
 ```
 
+### Repo map
+
+| Path | Ships? | What it holds |
+| --- | --- | --- |
+| `src/` | Yes | Worker, site pages, tool panels and in-browser model runners |
+| `public/` | Yes | Static assets served with the site: fonts, icons, examples, licenses |
+| `packages/tooldrawer/` | Yes, to npm | The `tooldrawer` CLI and local stdio MCP server |
+| `plugin/`, `server.json` | Yes, as listings | Plugin manifest and MCP Registry manifest |
+| `art/` | No | Icon sources. `node scripts/render-tool-icons.mjs` renders the WebPs that ship |
+| `scripts/` | No | Build, release, model, benchmark, QA and analytics tooling. `render-brand.mjs` regenerates the favicons and share card from `src/brand.js` |
+| `tests/` | No | Offline tests (`npm test`) and Playwright browser QA (`npm run qa`) |
+| `prototypes/components/` | No | Component gallery for `npm run components` |
+| `docs/` | No | Design, process and runtime guides |
+
 Run the smoke test suite against local dev or a live deployment:
 
 ```bash
@@ -192,7 +236,7 @@ node tests/mcp-smoke.mjs https://tooldrawer.app
 
 ## Release workflow
 
-Work on `dev` with Node, Bun, and Wrangler installed. Push as often as useful. The local preview uses Wrangler. This repository has no hosted build on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
+Work on `dev` with Node and the Bun version in `.bun-version` installed. Run `npm ci` once: it installs the pinned Wrangler that the preview, check and release scripts use. Push as often as useful. GitHub Actions runs `npm run check` on pushes and pull requests to `dev` and `main`. Nothing deploys on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
 
 1. Run `npm run check` to run the offline tests, build the UI, dry-run the Worker bundle and smoke-test a temporary local Worker.
 2. Commit and push the reviewed work to `origin/dev`. Run `npm run release` for a preflight. The legacy `npm run deploy` command also defaults to a check. Neither command publishes without a commit argument.

@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { liveTools as tools, expectLiveRoutes } from "./live-tools.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 
-test("@telemetry all 44 opted-in website tool routes emit exact valid route events locally", async ({
+test("@telemetry all opted-in website tool routes emit exact valid route events locally", async ({
   page,
   baseURL,
 }) => {
-  const tools = TOOLS_CATALOG.filter((tool) => tool.status === "live");
-  expect(tools).toHaveLength(44);
+  expectLiveRoutes();
 
   const localOrigin = new URL(baseURL).origin;
   const batches = [];

@@ -100,9 +100,14 @@ test("@voice @keyboard edit, blanks, decimals, links, copy, error and retry", as
   await editor.fill(text);
   await editor.press("Escape");
   await expect(page.locator("#v-reader")).toHaveText(text);
+  // Escape returns focus to Edit text, not to the top of the page.
+  await expect(page.locator("#v-editBtn")).toBeFocused();
   await page.getByRole("button", { name: "Copy text" }).click();
   expect(await page.evaluate(() => window.copied)).toBe(text);
-  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Blocked"); }; });
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw Error("Blocked"); };
+    document.execCommand = () => false;
+  });
   await page.getByRole("button", { name: "Copy text" }).click();
   await expect(page.locator("#v-err")).toContainText("blocked");
   await page.locator("#v-editBtn").click();
@@ -147,19 +152,21 @@ test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async
   await playing(page);
 });
 
-test("@voice export before play, all twelve voices, cached selection and clear", async ({ page }) => {
+test("@voice export before play, all twelve voices from Kokoro and Kitten, cached selection and clear", async ({ page }) => {
   await open(page, "?text=Hello%20from%20the%20sea.&voice=Bella");
-  const keys = page.locator("#v-keys .key");
+  const allKeys = page.locator("#v-keys .key");
   await expect(page.locator("#v-voiceMeta")).toContainText("Bella");
   await page.locator(".voices summary").click();
-  await expect(keys).toHaveCount(12);
-  await keys.nth(1).press("ArrowLeft");
+  await expect(allKeys).toHaveCount(54);
+  const rows = await allKeys.all();
+  const keys = [...rows.slice(0, 8), ...rows.slice(-4)];
+  await keys[1].press("ArrowLeft");
   await fits(page);
   const urls = new Set();
   for (let i = 0; i < 12; i++) {
     if (i) await page.locator(".voices summary").click();
-    await keys.nth(i).click();
-    await expect(keys.nth(i)).toHaveAttribute("aria-checked", "true");
+    await keys[i].click();
+    await expect(keys[i]).toHaveAttribute("aria-checked", "true");
     const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
     expect(wav(bytes)).toBeGreaterThan(0.3);
     const take = await media(page);
@@ -168,7 +175,7 @@ test("@voice export before play, all twelve voices, cached selection and clear",
   }
   expect(urls.size).toBe(12);
   await page.locator(".voices summary").click();
-  await keys.nth(10).click();
+  await keys[10].click();
   expect((await media(page)).src).toBe([...urls][10]);
   await play(page);
   await playing(page);

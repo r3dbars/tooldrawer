@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import home from "../src/telemetry/controls/home.js";
 import atelier from "../src/telemetry/controls/atelier.js";
 import { CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { initTourClip } from "../src/ui/tour-clip.js";
+import { read } from "./helpers.mjs";
 
-const read = f => fs.readFileSync(new URL("../" + f, import.meta.url), "utf8");
 const clipSrc = read("src/ui/tour-clip.js");
 const pageSrc = read("public/in-chat/page.js");
 const audioSrc = read("src/tools/workflow-audio.js");

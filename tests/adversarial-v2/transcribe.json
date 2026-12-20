@@ -1,0 +1,10 @@
+[
+  "user has ./team_sync_2026-12-10.m4a and wants written meeting notes with timestamps",
+  "transcribe a recording offline, can't upload it to the cloud",
+  "convert a lecture recording to text and find when the professor mentioned the exam",
+  "transcibe dictation from microphone",
+  "need a verbatim of the witness interview audio for the case file",
+  "speak my notes into the mic and get them as typed text",
+  "speech recognition on interview_raw.wav, plain readable transcript, not subtitles",
+  "STT on a podcast episode so I can write show notes"
+]

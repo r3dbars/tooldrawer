@@ -1,5 +1,6 @@
 // A reader for pinned graphs only (Kokoro Q8, Moonshine Tiny Q8). The caller
-// must verify the model's SHA-256 first. This is not a loader for
+// must verify the model first. The progressive reader authenticates the
+// graph and each weight chunk separately before use. This is not a loader for
 // user-supplied ONNX files. `full` also keeps graph input and output names,
 // If branches and whole tensor attributes, which the Kokoro graph never uses.
 const utf8 = new TextDecoder();
@@ -113,7 +114,7 @@ function readInt64AsFloat32(buf, baseOffset, dv, start, end) {
   return out;
 }
 
-function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
+function parseTensor(bytes, buf, baseOffset, dv, start, end, initial, offsets) {
   let i = start;
   const s = [];
   let kind = -1;
@@ -219,6 +220,7 @@ function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
   }
 
   const tensor = { s, d };
+  offsets?.set(tensor, rawStart);
   if (initial) initial.set(decodeStr(bytes, nameStart, nameEnd), tensor);
   return tensor;
 }
@@ -366,7 +368,7 @@ function parseNode(bytes, buf, baseOffset, dv, start, end, index, last, full) {
   return { op: decodeStr(bytes, opStart, opEnd), attrs, inputs, outputs };
 }
 
-export function parseModel(bytes, full = false) {
+export function parseModel(bytes, full = false, offsets) {
   const buf = bytes.buffer;
   const baseOffset = bytes.byteOffset;
   const dv = new DataView(buf, baseOffset, bytes.byteLength);
@@ -406,7 +408,7 @@ export function parseModel(bytes, full = false) {
 
   if (graphStart === -1) throw Object.assign(TypeError("Missing Kokoro graph"), { code: "bad_format" });
 
-  return parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full);
+  return parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full, offsets);
 }
 
 // The name of a graph input or output (ValueInfoProto field 1).
@@ -440,7 +442,7 @@ function valueName(bytes, start, end) {
 
 // GraphProto initializers (field 5), nodes (field 1) and, in full mode,
 // input (11) and output (12) names.
-function parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full) {
+function parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full, offsets) {
   const initial = new Map(),
     last = new Map(),
     nodes = [];
@@ -466,7 +468,7 @@ function parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full) {
       i += size;
       const num = tag >>> 3;
       if (num === 5) {
-        parseTensor(bytes, buf, baseOffset, dv, fStart, i, initial);
+        parseTensor(bytes, buf, baseOffset, dv, fStart, i, initial, offsets);
       } else if (num === 1) {
         nodes.push(parseNode(bytes, buf, baseOffset, dv, fStart, i, nodes.length, last, full));
       } else if (full && num === 11) {

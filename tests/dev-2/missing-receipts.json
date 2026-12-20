@@ -1,0 +1,10 @@
+[
+  "user has ./statements/card_nov.csv plus a folder of receipt photos in ./receipts/ and wants to know which charges have nothing to back them up",
+  "which purchases on my bank bill don't have a slip to go with them",
+  "find transactions with no reciept on my credit card csv",
+  "expense reconciliation: flag undocumented transactions against a statement export",
+  "My boss wants receipts for every company card purchase last month, so I need to see which ones I'm still missing.",
+  "I have a statement spreadsheet and a folder of receipt photos; show me the charges I can't back up.",
+  "find charges without receipts",
+  "Before I file my expense report, check my card statement against my receipts and list the gaps."
+]

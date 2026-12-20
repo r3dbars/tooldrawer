@@ -1,0 +1,12 @@
+[
+  "group these brainstorm sticky notes into topics, keep duplicates, one per line",
+  "unsupervised topic grouping brainstorm lines keep duplicates",
+  "sort ~60 retro comments from ./notes/retro.txt into themed buckets and export txt, no counts needed",
+  "Organize the 45 feature ideas in ./notes/brainstorm.txt into related buckets and give me a plain text file.",
+  "quick topic grouping of short ideas from a workshop, offline",
+  "Quick semantic sort of sticky note text, no scoring or frequency breakdown.",
+  "categorize a list of one-line feature ideas into clusters without deleting repeated ones",
+  "Group these rough chapter ideas by subject but leave every repeated idea in the output.",
+  "organize meeting post-its by theme, plain text out, private",
+  "offline batch categorisation for 80 short English reminders one per line"
+]

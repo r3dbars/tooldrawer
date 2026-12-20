@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { listedCall } from "../src/tools/call-modes.js";
 import { guides } from "../src/guides.js";
 import { examples } from "../src/examples.js";
 
@@ -105,9 +106,11 @@ assert.ok(![index, full, JSON.stringify(json)].some(text => text.includes(marker
 for (const line of index.split("\n").filter(line => line.startsWith("- "))) {
   assert.match(line, /^- \[.+?\]\(https?:\/\/[^)]+\)/);
 }
-for (const { id, path, mcpToolName } of TOOLS_CATALOG.filter(t => t.status === "live")) {
+for (const entry of TOOLS_CATALOG.filter(t => t.status === "live")) {
+  const { id, path } = entry;
   const tool = json.tools.find(t => t.id === id);
-  assert.ok(skillText.includes("`" + mcpToolName + "`"));
+  // A tool absorbed into another call is named by that call (src/tools/call-modes.js).
+  assert.ok(skillText.includes("`" + listedCall(entry).name + "`"), id);
   const md = await (await get(path + ".md", "text/markdown")).text();
   const html = await get(path, "text/html", { accept: "text/html, text/markdown;q=0.5" });
   assert.match(html.headers.get("vary"), /accept/i);

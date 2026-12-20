@@ -63,7 +63,7 @@ test("weekly agent report distinguishes a ready take from blocked playback and l
 });
 
 test("nearest-rank latency keeps small tails explicit and rejects missing samples", async () => {
-  const {percentiles,benchmarkSummary} = await import("../scripts/voice-qa.mjs");
+  const {percentiles,benchmarkSummary} = await import("../scripts/voice/qa.mjs");
   assert.deepEqual(percentiles(Array.from({length:100},(_,i)=>100-i)),
     {n:100,p50:50,p90:90,p95:95,p99:99,max:100,p99_is_max:false});
   assert.equal(percentiles([1,4,3]).p99_is_max,true);
@@ -123,7 +123,7 @@ test("retry receipts need cancellation before any playback and a fresh six-part 
 });
 
 test("a browser grep that accidentally misses a required case cannot certify the suite", async () => {
-  const { verifySuite } = await import("../scripts/voice-qa.mjs");
+  const { verifySuite } = await import("../scripts/voice/qa.mjs");
   const data = {stats:{expected:1},suites:[{specs:[{title:"repeated navigation and click",tests:[
     {status:"expected",results:[{status:"passed"}]}]}]}]};
   assert.equal(verifySuite(data,"bench").passed,1);

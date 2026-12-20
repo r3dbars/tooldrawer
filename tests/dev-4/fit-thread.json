@@ -1,0 +1,12 @@
+[
+  "My chat with you about the kitchen remodel is huge. Pull out only the messages about cabinet sizes so I can start a fresh chat under 1,500 characters.",
+  "Pull the messages about pricing into 500 characters for a new chat.",
+  "Need to carry context into a new conversation but the old thread is way too long. Keep just the bits relevant to my visa question.",
+  "I'm starting over in another chat. Which parts of this conversation explain why we dropped the free trial? I've got 1,500 characters.",
+  "Trim this long Slack-style conversation down to the messages that matter for the pricing decision, small enough to paste into a new chat.",
+  "Pick out the most useful messages about the login bug that I can paste into a fresh chat under 4,000 characters.",
+  "Which messages from our 300-message thread actually matter for the database migration? I only have room for about 4,000 characters.",
+  "Give me 500 characters of this chat that would help another assistant figure out my travel dates.",
+  "Rank my old conversation by how relevant each message is to the wedding budget and keep the top ones within 500 characters.",
+  "Which messages from this group chat should I bring into a new conversation about who's paying for dinner? Limit is 1,500 characters."
+]

@@ -10,6 +10,7 @@ export const PREPARE_TARGETS = {
   transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
     "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
   cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
+  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
 };
 
 // Only explicit preparation copies verified fallback assets into the shared
@@ -25,7 +26,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   // Bundled runtimes: nothing to download.
   if (["clean-audio", "convert-image", "image-info"].includes(tool)) return { tool, cacheDir, hashes: [] };
   if (!Object.hasOwn(PREPARE_TARGETS, tool)) {
-    throw inputError("Choose speak, transcribe, cutout, clean-audio, ocr or redact. convert-image and image-info need no download.");
+    throw inputError("Choose speak, transcribe, cutout, upscale, clean-audio, ocr or redact. convert-image and image-info need no download.");
   }
   const [key, ...files] = PREPARE_TARGETS[tool];
   const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;

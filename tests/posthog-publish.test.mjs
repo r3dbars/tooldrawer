@@ -111,3 +111,61 @@ test("a read-only check writes nothing and a missing key stops before any reques
   assert.ok(api.calls.every(c => c.method === "GET" || c.path === "query/"));
   await assert.rejects(publish({ key: "", fetch: api.fetch, log: () => {} }), /POSTHOG_PERSONAL_API_KEY/);
 });
+
+test("parked charts stay in code with a reason and are never published", () => {
+  const { insights, parked } = plan();
+  assert.ok(parked.length > 0);
+  const published = new Set(insights.map(i => i.name));
+  for (const p of parked) {
+    assert.ok(!published.has(p.name), p.name);
+    assert.ok(p.reason.length > 20 && p.reason.length <= 400, p.name);
+    assert.ok(p.query, p.name);
+  }
+  // The MCP duration chart reads 0 under the Worker clock, so it is parked, not shown.
+  assert.ok(parked.some(p => p.name === "MCP · Processing time" && /Worker clock/.test(p.reason)));
+  // Transcription seconds sums a basic field, so it can have production data.
+  const seconds = insights.find(i => i.name === "ToolDrawer · Transcription seconds");
+  assert.equal(seconds.query.series[0].math_property, "audio_s");
+});
+
+test("a check counts the events behind each chart and names why a saved chart would change", async () => {
+  const parkedName = plan().parked[0].name;
+  const starts = plan().insights.find(i => i.name === "ToolDrawer · Starts by tool");
+  const p95 = plan().insights.find(i => i.query.series?.[0]?.math === "p95");
+  const api = fakePostHog([
+    { id: 7, name: starts.name, description: "old", query: saveable(starts.query), dashboards: [] },
+    { id: 8, name: parkedName, description: "x", query: {}, dashboards: [] },
+  ]);
+  const lines = [];
+  const r = await publish({ key: "k", apply: false, fetch: api.fetch, log: l => lines.push(l) });
+  const s = r.insights.find(i => i.name === starts.name);
+  assert.equal(s.action, "would update");
+  assert.deepEqual(s.why, ["description"]);
+  assert.equal(s.events, 2);
+  // A percentile chart is counted again with math total, so a flat zero is told apart from no events.
+  const q = r.insights.find(i => i.name === p95.name);
+  assert.equal(q.events, 2);
+  const totals = api.calls.filter(c => c.path === "query/").length;
+  assert.ok(totals > plan().insights.length, "percentile charts run a second, counting query");
+  assert.equal(r.parked.find(p => p.name === parkedName).action, "parked");
+  assert.match(lines.at(-1), /^\d+ published charts: \d+ with data, \d+ all zero, \d+ empty, 0 failed\. \d+ parked, 0 still on a dashboard\.$/);
+  assert.ok(api.calls.every(c => c.method === "GET" || c.path === "query/"), "a check writes nothing");
+});
+
+test("--prune takes a parked chart off managed dashboards only, and never deletes it", async () => {
+  const parkedName = plan().parked[0].name;
+  const api = fakePostHog();
+  await publish({ key: "k", apply: true, fetch: api.fetch, log: () => {} });
+  const board = api.dashboards[0].id;
+  api.insights.push({ id: 900, name: parkedName, description: "x", query: {}, dashboards: [board, 4242] });
+  const check = await publish({ key: "k", apply: false, fetch: api.fetch, log: () => {} });
+  assert.deepEqual(check.parked.find(p => p.name === parkedName).on, [board]);
+  assert.equal(check.parked.find(p => p.name === parkedName).action, "would detach");
+  const plain = await publish({ key: "k", apply: true, fetch: api.fetch, log: () => {} });
+  assert.equal(plain.parked.find(p => p.name === parkedName).action, "would detach", "--apply alone keeps parked tiles");
+  const pruned = await publish({ key: "k", apply: true, prune: true, fetch: api.fetch, log: () => {} });
+  assert.equal(pruned.parked.find(p => p.name === parkedName).action, "detached");
+  const kept = api.insights.find(i => i.id === 900);
+  assert.deepEqual(kept.dashboards, [4242], "keeps dashboards the publisher does not manage");
+  assert.ok(!api.calls.some(c => c.method === "DELETE"));
+});

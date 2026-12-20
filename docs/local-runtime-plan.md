@@ -23,18 +23,19 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
 | Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
 | OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |
-| Local CLI speech | `local/speech/engine.mjs` | onnxruntime-node | CPU | Q8, from `models.tooldrawer.app` |
+| CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU | Q8, from `models.tooldrawer.app` |
 
 Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library import once on `fastly.jsdelivr.net` and moves the WASM paths with it. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
 ## How the voice picks GPU or CPU (Exists)
 
-`supportsFastVoice()` in `src/tools/engine.js` decides. It returns CPU when any of these is true:
+`voiceBackend()` in `src/tools/engine.js` decides, with the page rules in `cpuPolicyReason()` (`src/telemetry/capabilities.js`). It returns CPU when any of these is true:
 
 - Data saver is on, or the connection reports 2g or 3g (`deferVoiceDownload`).
 - `navigator.deviceMemory` is below 8.
 - The user agent is Android, iPhone, iPad or iPod. Only the CPU-versus-GPU measurement page in `scripts/iphone-voice/` passes `allowIPhoneGPU`; Text to Speech never does. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
 - iPadOS in desktop mode (`MacIntel` with touch points).
+- Linux or ChromeOS (`Linux`, `X11` or `CrOS` in the platform or user agent). In December 2026, Chromium 153 on Mesa Vulkan drivers (Asahi Apple M1 Pro and RADV Radeon RX 580) produced the same unintelligible buzz from fp32 Kokoro, with a click at the start and a tone burst at the end. Transcription found no speech even after a 20 dB boost. The same model on SwiftShader WebGPU and on WASM matched the expected waveform. Turn the GPU back on for a Linux driver only after its WebGPU take transcribes correctly.
 - `navigator.gpu` is missing, `requestAdapter()` takes over 1.5 s or returns null, or the adapter is a software fallback.
 
 After that, `voice.js` can still choose the small CPU model:
@@ -52,13 +53,14 @@ Transcription never asks for the GPU. `canAccelerate()` returns false for every 
 In order, from `src/tools/engine.js`:
 
 1. **GPU fails.** The engine retries once in a fresh CPU runtime (`attempt 2`) and shows a "fallback" phase. It does not retry for quota errors, network errors or a stalled load (`retriesOnCpu`). A cancelled job never retries.
-2. **Blob worker blocked.** `makeWorker()` builds a module worker from a Blob URL. If it fails to start in 5 s, or throws, `directRuntime()` runs the same code on the page. Page runs cannot be terminated, so the next job waits for the old one to unwind.
-3. **WASM cannot compile.** `canCompile()` in `src/tools/capabilities.js` compiles an empty module. If that fails in a framed page, the panel is **restricted**. See the host table below.
-4. **Nothing local works.** Voice shows the alternate panel: device speech (`src/tools/device-speech.js`, local `SpeechSynthesis` voices only, no WAV), Copy text and Open in browser. Other tools show "Open in your browser" (`studio.js` `canOpen`, `transcribe.js` `canTranscribeHere`).
+2. **The network drops a cold download.** The engine retries the same file once, on the same backend, in a fresh worker (`attempt 2`, `retriesDownload`). This applies to `fetch_failed`, `connection_reset` and `truncated` before the model is ready. It never applies while the browser is offline, after the model loaded (a voice file outage keeps the model), or in a page whose voice frame runs the engine, because the frame retries on its own. A `TypeError` at `model_fetch` counts as `fetch_failed` (`failureCode`): the Fetch spec rejects every network failure with one, and iPhone WebKit words it after the network error ("cancelled", "Could not connect to the server."). Wording that reads like a bug in our code ("is not a function", "undefined") stays `unknown` and gets no retry. On iPhone a second load in the same visit worked every time this failed in the field.
+3. **Blob worker blocked.** `makeWorker()` builds a module worker from a Blob URL. If it fails to start in 5 s, or throws, `directRuntime()` runs the same code on the page. Page runs cannot be terminated, so the next job waits for the old one to unwind.
+4. **WASM cannot compile.** `canCompile()` in `src/tools/capabilities.js` compiles an empty module. If that fails in a framed page, the panel is **restricted**. See the host table below.
+5. **Nothing local works.** Voice shows the alternate panel: device speech (`src/tools/device-speech.js`, local `SpeechSynthesis` voices only, no WAV), Copy text and Open in browser. Other tools show "Open in your browser" (`studio.js` `canOpen`, `transcribe.js` `canTranscribeHere`).
 
 Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 2 for large integer matrix products. On a lost context, a shader failure or out of memory it switches to CPU kernels for good and records one `fallback` event. The math is the same either way.
 
-**Gap.** No code listens for a WebGPU `device.lost` event. A lost device shows up as an inference error, which then takes the CPU retry in step 1.
+A lost WebGPU device is watched for: while a GPU load runs, the runtime listens on the `lost` promise of each device the library asks for. A loss fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, which then takes the CPU retry in step 1. Before, a job could wait out the stall timer.
 
 ## Hosts and devices that need special handling (Exists)
 
@@ -133,7 +135,7 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 2. **Prove startup on phones.** On one device per host, run a fixed short sentence, a new sentence in that card, a fresh card in the same chat, a different chat and a fresh card after restarting the host. Record the build, bytes actually transferred, verified cache hits, tap to playback, errors and audible output. Keep missing byte counts unknown. A desktop stdio process cannot provide a storage partition for a mobile chat. Where the host denies storage, benchmark smaller verified assets and in-card reuse separately. Preserve the user's chosen voice.
 3. **Test the six workflows.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
 4. **Make extension repeatable.** Start with one new first-party workflow using the public JavaScript API. Declare it in the catalog, map CLI and MCP arguments, and require the same validation, cancellation, privacy and output checks. Test a second independently authored workflow before freezing an external API. Review permissions and packaging before enabling third-party code.
-5. **Close runtime gaps.** Handle WebGPU `device.lost` explicitly. Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
+5. **Close runtime gaps.** Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
 
 | Workflow | Evidence of a useful output |
 | --- | --- |

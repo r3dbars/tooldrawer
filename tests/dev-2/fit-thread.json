@@ -1,0 +1,12 @@
+[
+  "trim chat history for new session",
+  "user exported ./chat_export.txt, a 900-message conversation, and wants only the messages relevant to the database migration question that fit under 8000 characters to paste into a fresh chat",
+  "shorten my long conversation so a new assistant keeps the important bits",
+  "context window budget: select most relevant turns from long thread for handoff prompt",
+  "pick relevent messages from long convo to fit charcter limit",
+  "I have a huge chat history about my thesis and want to keep just the parts relevant to my methods chapter so I can paste them into a new chat.",
+  "trim long conversation for new chat",
+  "Pick out which messages from this long back-and-forth matter for my question about pricing, and keep it under a few thousand characters.",
+  "My assistant chat got too long, so I need to carry over only the important bits about planning my garden.",
+  "Which messages from this thread should I bring along to a fresh conversation about the budget?"
+]

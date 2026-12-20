@@ -9,14 +9,11 @@ const phrases = {
   "remove background": "cutout",
   "clean up audio": "clean-audio",
   "make my photo bigger": "upscale",
-  "spreadsheet": "spreadsheet",
-  "redact": "redact",
   "voiceover": "voice",
   "captions": null,
   "remove noise": "clean-audio",
   "upscale": "upscale",
   "transcirbe": "transcribe",
-  "spreadsheeet": "spreadsheet",
 };
 
 test("@site search returns the same top match on home, all tools and the switcher", async ({ page }) => {
@@ -44,13 +41,13 @@ test("@site search returns the same top match on home, all tools and the switche
     const [first] = tops[phrase];
     expect(tops[phrase], phrase).toEqual([want ?? first, want ?? first, want ?? first]);
   }
-  await search.fill("zqxj kettle");
-  await page.getByRole("button", { name: "Show all tools" }).click();
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(44);
   await search.fill("spreadsheet");
+  await page.getByRole("button", { name: "Show all tools" }).click();
+  await expect(page.locator("button.dr-item:visible")).toHaveCount(6);
+  await search.fill("transcribe");
   await search.press("Enter");
-  await expect(page).toHaveURL(/\/spreadsheet$/);
-  await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "spreadsheet");
+  await expect(page).toHaveURL(/\/transcribe$/);
+  await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "transcribe");
 });
 
 test("@site pressing Enter while search loads uses the final match", async ({ page }) => {
@@ -64,9 +61,9 @@ test("@site pressing Enter while search loads uses the final match", async ({ pa
   });
   await page.locator("#toolSwitch").click();
   const search = page.locator("#drawerSearch");
-  await search.fill("spreadsheeet");
+  await search.fill("transcirbe");
   await expect(page.getByText("Searching…", {exact: true})).toBeVisible();
   await search.press("Enter");
   release();
-  await expect(page).toHaveURL(/\/spreadsheet$/);
+  await expect(page).toHaveURL(/\/transcribe$/);
 });

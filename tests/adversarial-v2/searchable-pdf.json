@@ -1,0 +1,11 @@
+[
+  "ocr scans to searchable pdf",
+  "user has ./scans/lease_p1.jpg through lease_p9.jpg and wants one PDF where the words can be searched and copied",
+  "make my scanned pages into a PDF I can do ctrl-F in",
+  "combine scanned images into a text-searchable PDF offline, no upload",
+  "merge these phone photos of a contract into one PDF and add a hidden text layer so I can find clauses",
+  "paralegal needs scanned exhibits converted to a text-searchable PDF with an OCR layer",
+  "records clerk wants old paper files turned into selectable-text PDFs for the archive",
+  "private on-device OCR layer for a scanned PDF so I can copy text from it",
+  "photos of pages to one searchable pdf"
+]

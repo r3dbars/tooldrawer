@@ -1,6 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 import { escapeHtml, guides } from "../../../src/guides.js";
 import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
+import { listedCall } from "../../../src/tools/call-modes.js";
 
 const marker = "SecretX";
 
@@ -32,7 +33,7 @@ for (const tool of TOOLS_CATALOG.filter(tool => tool.status === "live")) {
     expect(markdown).toContain(question);
     expect(markdown).toContain(answer);
     expect(markdown.match(/https?:\/\/[^\s<>"'()`\]]+/g)).toContain(canonical);
-    expect(markdown).toMatch(new RegExp(`\\b${tool.mcpToolName}\\b`));
+    expect(markdown).toMatch(new RegExp(`\\b${listedCall(tool).name}\\b`));
 
     for (const query of ["", `?text=${marker}`]) {
       if (query) expect(await representation(request, tool.path + ".md" + query, "text/markdown")).toBe(markdown);

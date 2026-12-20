@@ -4,7 +4,9 @@
 // throws, waits on a person or changes a decision.
 //
 // Three `td_capability` actions:
-// - `snapshot`: once per page, on idle after the first reported tool open. Cheap probes only:
+// - `snapshot`: once per page, right after the first reported tool open, and
+//   in any case just before the first run start of each visit (metrics.js
+//   calls back here), so every run's visit has one. Cheap probes only:
 //   Wasm SIMD and threads, SharedArrayBuffer, a storage quota band, persisted
 //   storage and the recording formats the tools use. Never asks for a GPU.
 // - `adapter`: once per page, only when a tool asks for a WebGPU adapter.
@@ -12,7 +14,7 @@
 // - `backend`: once per tool and model, where the app chooses where a model
 //   runs, with `cpu_reason` when it chose the CPU, and again if a GPU
 //   failure moves it.
-import { metric, onDiagnostic } from "../ui/metrics.js";
+import { metric, onDiagnostic, beforeFirstRun } from "../ui/metrics.js";
 import { CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, GPU_VENDORS, MODEL_IDS, BACKENDS, STORAGE_BANDS } from "./vocab.js";
 
 const safe = fn => { try { return fn(); } catch { return undefined; } };
@@ -53,15 +55,22 @@ export function storageBand(quota) {
   return gb < 1 ? "lt1g" : gb < 10 ? "1g" : gb < 100 ? "10g" : "100g";
 }
 
-export async function storageFacts(nav = globalThis.navigator) {
+// An embedded view can leave a storage promise pending forever. Past this,
+// the snapshot goes without the storage facts rather than never.
+export const STORAGE_PROBE_MS = 1000;
+export async function storageFacts(nav = globalThis.navigator, ms = STORAGE_PROBE_MS) {
   const out = {};
   const storage = safe(() => nav?.storage);
   if (!storage) return out;
   // An opaque card may refuse both. Missing facts are left out, never guessed.
-  const [estimate, persisted] = await Promise.all([
-    Promise.resolve(safe(() => storage.estimate?.())).catch(() => undefined),
-    Promise.resolve(safe(() => storage.persisted?.())).catch(() => undefined),
-  ]);
+  const settle = fn => {
+    let timer;
+    return Promise.race([
+      Promise.resolve(safe(fn)).catch(() => undefined),
+      new Promise(r => { timer = setTimeout(r, ms); }),
+    ]).finally(() => clearTimeout(timer));
+  };
+  const [estimate, persisted] = await Promise.all([settle(() => storage.estimate?.()), settle(() => storage.persisted?.())]);
   const band = storageBand(estimate?.quota);
   if (band) out.storage_band = band;
   if (typeof persisted === "boolean") out.persisted = persisted;
@@ -121,6 +130,9 @@ export function cpuPolicyReason(nav = globalThis.navigator, { allowIPhoneGPU = f
     const ua = String(nav.userAgent || "");
     if ((nav.platform === "MacIntel" && nav.maxTouchPoints > 1) || /iPad/.test(ua)) return "ipad";
     if (/Android|iPhone|iPod/.test(ua) && !(allowIPhoneGPU && /iPhone/.test(ua))) return "mobile";
+    // fp32 Kokoro on Mesa Vulkan GPUs (Asahi M1, RADV RX 580) speaks an
+    // unintelligible buzz. SwiftShader and WASM give the right waveform.
+    if (/Linux|X11|CrOS/.test(String(nav.platform || "") + " " + ua)) return "linux";
     return undefined;
   });
 }
@@ -233,14 +245,18 @@ function flushBackends() {
   }
 }
 
+// The facts a page can read at once: Wasm features and recording formats.
+const quickFacts = scope => ({ ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...codecFlags(scope) });
+
 // Gather the cheap facts once. Never requests an adapter.
 export async function probeCapabilities(scope = globalThis) {
   const nav = safe(() => scope.navigator);
-  return { ...wasmFeatures(safe(() => scope.WebAssembly) ?? null, scope), ...codecFlags(scope), ...await storageFacts(nav) };
+  return { ...quickFacts(scope), ...await storageFacts(nav) };
 }
 
-// A tool open that was reported: send the page's snapshot on idle, and
-// anything held back while reporting was off. Nothing is probed until then.
+// A tool open that was reported: send the page's snapshot as soon as its
+// probes finish, and anything held back while reporting was off. Nothing is
+// probed until then.
 let watching = false;
 export function watchCapabilities(scope = globalThis) {
   if (watching) return;
@@ -248,6 +264,7 @@ export function watchCapabilities(scope = globalThis) {
   safe(() => onDiagnostic(e => {
     if (e.sent && e.event === "tool_opened") queueMicrotask(() => noteCapabilities(scope));
   }));
+  firstRunScope = scope;
 }
 
 export function noteCapabilities(scope = globalThis) {
@@ -255,18 +272,30 @@ export function noteCapabilities(scope = globalThis) {
     flushAdapter();
     flushBackends();
     if (sentOnce.has("snapshot") || snapshotTask) return;
-    snapshotTask = new Promise(resolve => {
-      const idle = safe(() => scope.requestIdleCallback);
-      if (typeof idle === "function") idle.call(scope, resolve, { timeout: 5000 });
-      else setTimeout(resolve, 2000);
-    })
-      .then(async () => { snapshot ??= await probeCapabilities(scope); })
-      .then(() => { if (sendCapability("snapshot", snapshot)) sentOnce.add("snapshot"); })
+    snapshotTask = probeCapabilities(scope)
+      .then(facts => {
+        snapshot ??= facts;
+        if (!sentOnce.has("snapshot") && sendCapability("snapshot", snapshot)) sentOnce.add("snapshot");
+      })
       .catch(() => {})
       .finally(() => { snapshotTask = undefined; });
   });
   return snapshotTask;
 }
+
+// Just before a visit's first run start (metrics.js), send the snapshot now
+// if this visit has none: every fact already gathered, else the quick ones.
+// The full snapshot still follows once if its probe is under way and this
+// page has not sent one yet.
+let firstRunScope = globalThis;
+export function snapshotBeforeRun(scope = firstRunScope) {
+  safe(() => {
+    flushAdapter();
+    flushBackends();
+    if (sendCapability("snapshot", snapshot ?? quickFacts(scope))) sentOnce.add("snapshot");
+  });
+}
+safe(() => beforeFirstRun(() => snapshotBeforeRun()));
 
 // Tests only: forget what this page already sent.
 export function resetCapabilities() {

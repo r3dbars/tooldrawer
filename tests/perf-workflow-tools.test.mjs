@@ -7,23 +7,44 @@ import { maskPattern } from "../src/tools/formats.js";
 // Copies of the previous implementations, kept verbatim so the faster code can
 // be checked for identical output.
 const base_simple = (s) => (s || "").toLowerCase().replace(/[^\p{L}\d]/gu, "");
-const base_amount = (s) =>
-  /^[\s$€£+-]*\d[\d,]*(?:\.\d{1,2})?\s*$/.test(s) ? Math.round(Number(s.replace(/[^\d.]/g, "")) * 100) : NaN;
+// The reference reconcile reads signed amounts and both day/month orders the
+// plain way, so the faster code can be checked for identical output.
+function base_amount(s) {
+  const m = /^\s*(\()?\s*([+-])?\s*[$€£]?\s*([+-])?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(\))?\s*$/.exec(s ?? "");
+  if (!m || !m[1] !== !m[5] || (m[2] && m[3])) return NaN;
+  const cents = Math.round(Number(m[4].replaceAll(",", "")) * 100);
+  return m[1] || (m[2] || m[3]) === "-" ? -cents : cents;
+}
 const base_currency = (s) =>
   s.match(/\b(USD|EUR|GBP|CAD|AUD)\b/i)?.[0].toUpperCase() ||
   (/[€]/.test(s) ? "EUR" : /£/.test(s) ? "GBP" : /\$/.test(s) ? "USD" : "");
-function base_dateKey(s) {
-  const a = s.trim().split(/[-/.]/);
-  if (a.length !== 3) return "";
-  const [year, month, day] = a[0].length === 4 ? a : [a[2], a[0], a[1]];
-  return [year, Number(month), Number(day)].join("/");
+function base_dateKey(s, dayFirst) {
+  const a = (s || "").trim().split(/[-/.]/);
+  if (a.length !== 3 || !a.every((p) => /^\d{1,4}$/.test(p))) return "";
+  let year, month, day;
+  if (a[0].length === 4) [year, month, day] = a.map(Number);
+  else {
+    [year, month, day] = [a[2], a[0], a[1]].map(Number);
+    if (a[2].length === 2) year += year < 70 ? 2000 : 1900;
+    if (month > 12 || (day <= 12 && dayFirst)) [month, day] = [day, month];
+  }
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? [year, month, day].join("/") : "";
 }
 function base_reconcile(headers, rows, receipts) {
   const [di, mi, ai, ci] = [/date/i, /merchant|description|vendor/i, /amount|total/i, /currency/i].map((re) =>
     headers.findIndex((h) => re.test(h)),
   );
   if (Math.min(di, mi, ai) < 0) throw Error("The CSV needs Date, Merchant and Amount columns.");
-  const matches = rows.map((row) => receipts.filter((r) => base_amount(row[ai]) === base_amount(r[3])));
+  const matches = rows.map((row) =>
+    base_amount(row[ai]) < 0 ? [] : receipts.filter((r) => base_amount(row[ai]) === base_amount(r[3])),
+  );
+  const loose = [...rows.map((row) => row[di]), ...receipts.map((r) => r[2])]
+    .map((s) => (s || "").trim().split(/[-/.]/))
+    .filter((a) => a.length === 3 && a.every((p) => /^\d{1,4}$/.test(p)) && a[0].length !== 4)
+    .map(([x, y]) => [Number(x), Number(y)]);
+  const dayFirst = loose.some(([x, y]) => x > 12 && y <= 12),
+    monthFirst = loose.some(([x, y]) => y > 12 && x <= 12);
+  const orders = dayFirst === monthFirst ? [false, true] : [dayFirst];
   return rows.map((row, i) => {
     const hits = matches[i],
       r = hits[0],
@@ -33,10 +54,10 @@ function base_reconcile(headers, rows, receipts) {
       matches.filter((m) => m.includes(r)).length === 1 &&
       base_simple(row[mi]) &&
       base_simple(row[mi]) === base_simple(r[1]) &&
-      base_dateKey(row[di]) &&
-      base_dateKey(row[di]) === base_dateKey(r[2]) &&
+      orders.every((o) => base_dateKey(row[di], o) && base_dateKey(row[di], o) === base_dateKey(r[2], o)) &&
       (!unit || unit === r[4]);
-    return [clear ? "Matched" : hits.length ? "Review" : "Missing", ...row, hits.map((h) => h[0]).join(" / ")];
+    const status = clear ? "Matched" : hits.length || base_amount(row[ai]) < 0 ? "Review" : "Missing";
+    return [status, ...row, hits.map((h) => h[0]).join(" / ")];
   });
 }
 function base_substitute(text, names) {
@@ -110,8 +131,8 @@ test("reconcile matches the previous version on random statements and receipts",
     ["Date", "Vendor", "Amount", "currency code", "Memo"],
     ["When", "Merchant", "Amount"],
   ];
-  const amounts = ["$32.95", "14.00", "14", "€9.50", "£1,200.00", "bad", "", " 7.5 ", "+3.10", "-3.10", "1,000", "0.999"];
-  const dates = ["2026-11-05", "11/05/2026", "2026.11.5", "5/11/2026", "", "2026-11"];
+  const amounts = ["$32.95", "14.00", "14", "€9.50", "£1,200.00", "bad", "", " 7.5 ", "+3.10", "-3.10", "(3.10)", "$-14", "1,000", "0.999"];
+  const dates = ["2026-11-05", "11/05/2026", "2026.11.5", "5/11/2026", "", "2026-11", "11/5/26", "25/11/2026", "11/25/2026", "13/13/2026"];
   const merchants = ["River Market", "river-market", "South Books", "Baker & Sons", "", "Café Lumen"];
   for (let t = 0; t < 400; t++) {
     const headers = pick(next, headerSets);

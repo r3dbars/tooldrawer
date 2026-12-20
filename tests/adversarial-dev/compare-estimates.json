@@ -1,0 +1,12 @@
+[
+  "compare builder estimates",
+  "user has ./reno/bid_acme_roofing.pdf, ./reno/bid_example_builders.pdf and a photo of a third handwritten-free printed quote and wants to see which items each roofer left out",
+  "which of these three repair prices is missing stuff the others include",
+  "line up quotes side by side offline, free, no account",
+  "compare these vendor proposals, show what's excluded from each, and help me spot hidden costs",
+  "compare plumbing estimtes for missing line items",
+  "bid leveling: scope gap analysis across three subcontractor proposals",
+  "see what the cheaper mechanic quote doesn't cover compared to the dealer one",
+  "user received four catering quotes as ./quotes/*.txt and wants to know which services each caterer omitted",
+  "quote comparison scope inclusions exclusions"
+]

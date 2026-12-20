@@ -5,18 +5,22 @@ import { canCompile } from "./capabilities.js";
 import { ChapterStream, continuity, onChapterProgress } from "./chapter-stream.js";
 import { Forecast } from "./voice-stream.mjs";
 import { encodeWav } from "./encode-wav.js";
-import { splitSentences } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
+import { ctl, editSession, markReported as reported } from "./workflow-kit.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
-import { infer } from "./inference.js";
+import { infer, fallbackFields } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
-import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { keepVoice } from "./voice-mix.js";
+import { quoteKey, indexTranscript, clipBounds } from "./quote-search.js";
+import { bookChapters, BOOK_CHARS, SENTENCE_PAUSE_S } from "./book-chapters.js";
+import { control, firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
+import { deliveredImport } from "./verified-import.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -47,32 +51,10 @@ function play(media) {
     playFailed(e);
   });
 }
-// An error this file already reported. studio.js skips it instead of reporting it again.
-const REPORTED = Symbol.for("td.reported");
-function reported(error) {
-  try { if (error && typeof error === "object") error[REPORTED] = true; } catch {}
-  return error;
-}
 const CLEAN = "clean-audio";
-// Telemetry for Caption and Clip presses: fixed control labels, counts, lengths
-// and positions only, never the words. Never throws.
-function ctl(ctx, id, data) {
-  try {
-    control(id, { tool: ctx.tool.id, ...data });
-  } catch {}
-}
-// One event per editing session: change fires once after a person edits a
-// field and leaves it. Programmatic value changes fire nothing.
-function editSession(input, onEdit) {
-  let before = input.value;
-  input.addEventListener("focus", () => (before = input.value));
-  input.addEventListener("change", () => {
-    try {
-      onEdit(editShape(before, input.value));
-    } catch {}
-    before = input.value;
-  });
-}
+// Telemetry for Caption and Clip presses (ctl): fixed control labels, counts,
+// lengths and positions only, never the words. An error reported here is marked
+// (reported) so studio.js skips it instead of reporting it again.
 const since = (start) => Math.round(performance.now() - start);
 function clearMedia(output) {
   for (const media of output.querySelectorAll("audio,video")) {
@@ -91,6 +73,249 @@ export function wav(samples, rate) {
   const out = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) out[i] = quantize(samples[i]);
   return encodeWav([out], rate);
+}
+
+// Hosts whose CSP blocks blob: media (ChatGPT, Grok) cannot play <audio src="blob:...">
+// and emit MEDIA_ERR_SRC_NOT_SUPPORTED (4) on load or NotSupportedError on play().
+// Fall back to direct Web Audio PCM playback using the 48 kHz samples already in memory,
+// keeping Original/Cleaned mid-word switching and Shortened playback intact.
+function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
+  const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+  const hasWebAudio = () => typeof AudioCtx() === "function";
+  let active = false, mediaReady = false, clearing = false;
+  let audioCtx = null, source = null, pairBuf = null, shortBuf = null, shortSamples = null;
+  let splitter = null, gains = null;
+  let mode = "clean";
+  let playing = false, ended = false, offset = 0, startCtxTime = 0, speed = 1, gen = 0;
+
+  const durationFor = (m) => (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
+  const currentTime = () => {
+    const dur = durationFor(mode);
+    if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
+    return Math.min(dur, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
+  };
+  const fire = (type) => {
+    try {
+      if (typeof player.dispatchEvent === "function" && typeof Event === "function") player.dispatchEvent(new Event(type));
+      else player.dispatch?.(type);
+    } catch {}
+  };
+  const stopNode = () => {
+    if (!source) return;
+    const node = source;
+    source = null;
+    node.onended = null;
+    try { node.stop(); } catch {}
+    try { node.disconnect(); } catch {}
+  };
+  const ensureGraph = () => {
+    if (audioCtx?.state === "closed") {
+      audioCtx = null;
+      pairBuf = shortBuf = splitter = gains = null;
+    }
+    if (!audioCtx) {
+      const Ctx = AudioCtx();
+      audioCtx = new Ctx();
+      splitter = audioCtx.createChannelSplitter(2);
+      gains = [1, 0].map((v, ch) => {
+        const g = audioCtx.createGain();
+        g.gain.value = v;
+        splitter.connect(g, ch);
+        g.connect(audioCtx.destination);
+        return g.gain;
+      });
+    }
+    if (!pairBuf) {
+      pairBuf = audioCtx.createBuffer(2, cleanSamples.length, rate);
+      pairBuf.copyToChannel(cleanSamples, 0);
+      pairBuf.copyToChannel(originalSamples, 1);
+    }
+    if (mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
+      shortBuf = audioCtx.createBuffer(1, shortSamples.length, rate);
+      shortBuf.copyToChannel(shortSamples, 0);
+    }
+  };
+  const setGains = (channel) => {
+    if (!gains || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    gains.forEach((g, i) => {
+      const target = Number(channel === i);
+      if (!playing) g.setValueAtTime(target, now);
+      else g.setTargetAtTime(target, now, 0.003);
+    });
+  };
+  const startNode = (myGen) => {
+    const buf = mode === "shortened" ? shortBuf : pairBuf;
+    const node = audioCtx.createBufferSource();
+    node.buffer = buf;
+    if (node.playbackRate) node.playbackRate.value = speed;
+    if (mode === "shortened") node.connect(audioCtx.destination);
+    else {
+      setGains(mode === "original" ? 1 : 0);
+      node.connect(splitter);
+    }
+    source = node;
+    startCtxTime = audioCtx.currentTime;
+    const startAt = Math.min(Math.max(0, offset), buf.duration);
+    node.onended = () => {
+      try { node.disconnect(); } catch {}
+      if (source !== node || !playing || myGen !== gen) return;
+      source = null;
+      playing = false;
+      offset = buf.duration;
+      ended = true;
+      fire("pause");
+      fire("ended");
+      if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+    };
+    node.start(0, startAt);
+  };
+  const fbPlay = () => {
+    if (playing) return Promise.resolve();
+    if (!hasWebAudio()) return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
+    const dur = durationFor(mode);
+    if (offset >= dur - 0.01) offset = 0;
+    ended = false;
+    try { ensureGraph(); } catch (err) { return Promise.reject(err); }
+    const myGen = ++gen;
+    const resuming = audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+      ? Promise.resolve(audioCtx.resume()) : Promise.resolve();
+    return resuming.then(() => {
+      if (myGen !== gen || !active) return;
+      playing = true;
+      startNode(myGen);
+      fire("play");
+      fire("playing");
+    });
+  };
+  const fbPause = () => {
+    if (!playing) return;
+    offset = currentTime();
+    gen++;
+    stopNode();
+    playing = false;
+    fire("pause");
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+  };
+  const fbSeek = (t) => {
+    const dur = durationFor(mode);
+    offset = Math.max(0, Math.min(dur, Number.isFinite(t) ? t : 0));
+    ended = false;
+    fire("seeking");
+    if (playing && audioCtx) {
+      const myGen = ++gen;
+      stopNode();
+      if (offset >= dur) {
+        playing = false;
+        ended = true;
+        fire("seeked");
+        fire("pause");
+        fire("ended");
+        return;
+      }
+      startNode(myGen);
+    }
+    fire("seeked");
+  };
+  const activate = () => {
+    if (active) return;
+    active = true;
+    clearing = true;
+    try {
+      const prevSrc = player.getAttribute?.("src");
+      player.pause();
+      if (prevSrc) {
+        if (prevSrc.startsWith("blob:")) URL.revokeObjectURL(prevSrc);
+        player.removeAttribute("src");
+        player.load?.();
+      }
+    } finally {
+      clearing = false;
+    }
+    player.dataset.stream = "1";
+    player.dataset.source = "clean-audio";
+    Object.defineProperties(player, {
+      paused: { configurable: true, get: () => !playing },
+      ended: { configurable: true, get: () => ended },
+      currentTime: { configurable: true, get: () => currentTime(), set: (t) => fbSeek(t) },
+      duration: { configurable: true, get: () => durationFor(mode) },
+      playbackRate: {
+        configurable: true,
+        get: () => speed,
+        set: (v) => {
+          const next = Number.isFinite(v) && v > 0 ? v : 1;
+          if (playing && audioCtx) {
+            offset = currentTime();
+            startCtxTime = audioCtx.currentTime;
+          }
+          speed = next;
+          if (source?.playbackRate) source.playbackRate.value = next;
+          fire("ratechange");
+        },
+      },
+      play: { configurable: true, writable: true, value: fbPlay },
+      pause: { configurable: true, writable: true, value: fbPause },
+    });
+    fire("loadedmetadata");
+  };
+
+  const nativePlay = player.play.bind(player);
+  player.play = () => nativePlay().catch((err) => {
+    if (!active && !mediaReady && err?.name === "NotSupportedError" && hasWebAudio()) {
+      activate();
+      return fbPlay();
+    }
+    throw err;
+  });
+
+  player.addEventListener("loadedmetadata", () => { if (!active) mediaReady = true; });
+  player.addEventListener("error", (event) => {
+    if (clearing || active) {
+      event?.stopImmediatePropagation?.();
+      return;
+    }
+    if (!mediaReady && player.error && player.error.code !== 3 && hasWebAudio()) {
+      event?.stopImmediatePropagation?.();
+      activate();
+    }
+  });
+  ctx.cleanup?.(() => {
+    gen++;
+    stopNode();
+    playing = false;
+    audioCtx?.close?.().catch?.(() => {});
+    audioCtx = null;
+  });
+
+  return {
+    get active() { return active; },
+    select(nextMode, nextSamples) {
+      if (nextMode === "shortened" && nextSamples) {
+        shortSamples = nextSamples;
+        shortBuf = null;
+      }
+      if (!active) {
+        mode = nextMode;
+        return false;
+      }
+      const prevMode = mode;
+      const wasPlaying = playing;
+      const switchingTimeline = prevMode === "shortened" || nextMode === "shortened";
+      mode = nextMode;
+      if (switchingTimeline) {
+        gen++;
+        stopNode();
+        playing = false;
+        offset = 0;
+        ended = false;
+        fire("loadedmetadata");
+        if (wasPlaying) fbPlay().catch((e) => playFailed(e));
+      } else {
+        setGains(nextMode === "original" ? 1 : 0);
+      }
+      return true;
+    },
+  };
 }
 
 // Both versions travel through the same decoder and clock. Split the preview
@@ -122,7 +347,7 @@ function comparison(ctx, player, clean, original) {
     idle();
     player.addEventListener("pause", idle);
     player.addEventListener("play", resume);
-    ctx.cleanup(() => {
+    ctx.cleanup?.(() => {
       player.removeEventListener("pause", idle);
       player.removeEventListener("play", resume);
       audio.close();
@@ -145,7 +370,9 @@ function comparison(ctx, player, clean, original) {
     audio?.close();
   }
 }
-export async function mono(file, rate) {
+// A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
+// holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
+export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer, data;
   try {
@@ -156,6 +383,8 @@ export async function mono(file, rate) {
     reportError(data ? "input_decode" : "input_read", error);
     throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
+  data = null;
+  if (buffer.length > rate * maxSeconds) throw Object.assign(new Error(tooLong), { code: "too_large" });
   try {
     return mixMono(buffer);
   } catch (error) {
@@ -165,21 +394,25 @@ export async function mono(file, rate) {
 }
 // firstDenoise: the fresh load's ID until its first frame is timed.
 let noiseModel, firstDenoise = false;
-const DENOISE_LABELS = modelLabels(null, null, "@shiguredo/rnnoise-wasm@2025.1.5");
+// The RNNoise weights are compiled into the pinned package's Wasm.
+const DENOISE_LABELS = modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled", "@shiguredo/rnnoise-wasm@2025.1.5");
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
+// The module is pinned in model-files.json ("rnnoise") and comes from the model
+// mirror, with its pinned jsDelivr URL as the fallback.
 async function loadNoiseModel() {
-  const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
   const timer = modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS });
+  const net = {};
   let stage = "model_fetch";
   try {
     timer.mark("start", { tool: CLEAN });
     timer.mark("fetch_start");
-    const { Rnnoise } = await import(url);
+    const { models } = await import("./model-manifest.js");
+    const { Rnnoise } = await deliveredImport(models.rnnoise, net);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await Rnnoise.load();
     timer.mark("session_created");
-    timer.done();
+    timer.done(net.mirror_fallback ? fallbackFields(net.fallback_reason ?? "other") : undefined);
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
@@ -201,7 +434,8 @@ async function denoise(ctx, pcm, model) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
-    out = new Float32Array(pcm.length);
+    out = new Float32Array(pcm.length),
+    voice = new Float32Array(Math.ceil(pcm.length / size));
   // Work in slices of a few milliseconds and let the page run between them: the panel shares its
   // thread with the page around it (a scroll, a story), which must not stall while it works.
   let slice = performance.now();
@@ -218,12 +452,15 @@ async function denoise(ctx, pcm, model) {
       const read = Math.min(size, pcm.length - i);
       for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
       if (read < size) frame.fill(0, Math.max(0, read));
-      state.processFrame(frame);
+      const heard = state.processFrame(frame);
       if (first) {
         first.mark("first_infer", { tool: CLEAN });
         first = null;
       }
-      if (i >= delay) for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
+      if (i >= delay) {
+        for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
+        if ((i - delay) / size < voice.length) voice[(i - delay) / size] = heard || 0;
+      }
       const progress = i % (size * 300) === 0;
       if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
       if (progress || performance.now() - slice > 8) {
@@ -238,13 +475,14 @@ async function denoise(ctx, pcm, model) {
   } finally {
     state.destroy();
   }
+  keepVoice(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
     let file, encodeMs;
     return {
-      name, plot: waveform(samples), label: "Save " + name + " WAV",
+      name, samples, plot: waveform(samples), label: "Save " + name + " WAV",
       get file() {
         if (file) return file;
         const start = performance.now();
@@ -268,9 +506,12 @@ async function denoise(ctx, pcm, model) {
   const clean = version(out, "clean"), original = version(pcm, "original");
   const player = el("audio"), display = line(clean.plot);
   player.playsInline = true;
-  const mix = comparison(ctx, player, out, pcm);
-  if (mix) original.src = mix.src;
-  player.src = clean.src = mix?.src ?? ctx.url(clean.file);
+  // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
+  // load switches cleanly without emitting a spurious unsupported_format error.
+  const fallback = pcmFallback(ctx, player, out, pcm, 48000);
+  // The interleaved comparison doubles the preview's memory. Build it the first time
+  // someone asks for Original, so a listen-and-save run never holds it.
+  let mix, mixed = false;
   let shortened, selected = clean;
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
@@ -299,17 +540,29 @@ async function denoise(ctx, pcm, model) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
-    // Only the shortened edit has a different timeline. Native-only players
-    // also need to change files, so preserve their last known position.
-    if (next.src !== selected.src) {
-      const from = pending ?? { time: player.currentTime, playing: !player.paused };
-      const time = selected === shortened || next === shortened ? 0 : from.time;
-      player.src = next.src ??= ctx.url(next.file);
-      pending = { time, playing: from.playing };
-      if (time) seekTo(player, time);
-      if (from.playing) play(player);
+    if (!fallback.select(next.name, next.samples)) {
+      const playing = selected.src;
+      if (next === original && !mixed) {
+        mixed = true;
+        mix = comparison(ctx, player, out, pcm);
+        if (mix) {
+          original.src = clean.src = mix.src;
+          // Safari needs resume inside the tap, before the asynchronous play event.
+          if (!player.paused) mix.resume();
+        }
+      }
+      // Only the shortened edit has a different timeline. Native-only players
+      // also need to change files, so preserve their last known position.
+      if (next.src !== playing) {
+        const from = pending ?? { time: player.currentTime, playing: !player.paused };
+        const time = selected === shortened || next === shortened ? 0 : from.time;
+        player.src = next.src ??= ctx.url(next.file);
+        pending = { time, playing: from.playing };
+        if (time) seekTo(player, time);
+        if (from.playing) play(player);
+      }
+      mix?.select(next === original ? 1 : 0);
     }
-    mix?.select(next === original ? 1 : 0);
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
@@ -363,6 +616,7 @@ async function denoise(ctx, pcm, model) {
       report(action);
     },
   });
+  player.src = clean.src = ctx.url(clean.file);
   deck.append(result);
   const more = el("details", "more");
   more.ontoggle = () => { if (more.open) report("more_opened"); };
@@ -378,10 +632,16 @@ async function denoise(ctx, pcm, model) {
   firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
   ctx.show(compare, deck, keys, more);
 }
+// Cleaning keeps the original, the result and a comparison at 48 kHz in memory.
+// Same length limit as the audio edits in workflow-audio.js.
+export const CLEAN_MAX_SECONDS = 600;
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";
+  // RNNoise runs in Wasm on every path, cold or with the model already loaded,
+  // so the run names its backend either way.
+  if (clean) setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
-    mono(file, clean ? 48000 : 16000),
+    clean ? mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean.") : mono(file, 16000),
     clean && (noiseModel ??= loadNoiseModel().catch(error => {
       noiseModel = null;
       throw error;
@@ -400,42 +660,6 @@ export async function soundTool(ctx, file) {
 function deferRow(row, height) {
   row.style.contentVisibility = "auto";
   row.style.containIntrinsicBlockSize = "auto " + height + "px";
-}
-
-const normalize = (text) => text.toLowerCase().replace(/[^a-z0-9' ]/g, "");
-
-function indexTranscript(words) {
-  const offsets = [0];
-  const text = words
-    .map((word) => {
-      const part = normalize(word.text);
-      offsets.push(offsets.at(-1) + part.length + 1);
-      return part;
-    })
-    .join(" ");
-
-  return (query) => {
-    const count = query.split(/\s+/).length;
-    const hits = [];
-    // Keep the first occurrence at or after each window's start. A match
-    // must fit inside the same timed word window as the original search.
-    let match = -1;
-    for (let i = 0; i < words.length; i++) {
-      if (match < offsets[i]) match = text.indexOf(query, offsets[i]);
-      if (match === -1) break;
-      const end = Math.min(i + count, words.length);
-      if (match + query.length > offsets[end] - 1) continue;
-      hits.push({
-        start: words[i].start,
-        end: words[end - 1].end,
-        text: words
-          .slice(Math.max(0, i - 3), end + 3)
-          .map((word) => word.text)
-          .join(" "),
-      });
-    }
-    return hits;
-  };
 }
 
 function clip(ctx, pcm, words) {
@@ -535,8 +759,9 @@ function clip(ctx, pcm, words) {
   }
   function choose(a, b) {
     player.pause();
-    start.value = Math.max(0, a - 0.12).toFixed(2);
-    end.value = (Math.floor(Math.min(b + 0.16, duration) * 100) / 100).toFixed(2);
+    const span = clipBounds(a, b, duration);
+    start.value = span.start;
+    end.value = span.end;
     sync();
     seekTo(player, from);
   }
@@ -563,7 +788,7 @@ function clip(ctx, pcm, words) {
     mark(selected, true);
   }
   function render() {
-    const q = normalize(search.value).trim();
+    const q = quoteKey(search.value).trim();
     list.scrollTop = 0;
     const previous = hits;
     if (q !== lastQuery) {
@@ -752,7 +977,8 @@ export function narrate(ctx, text) {
     voice = select("Narrator", Object.fromEntries(KOKORO_VOICES.map(v => [v.id, v.name])));
   const output = el("div", "chapters"),
     count = el("div", "note");
-  const engine = createEngine("voice", { tool: "audiobook" });
+  // The narrator's model loads belong to the tool that narrates (Audiobook or Listening Queue).
+  const engine = createEngine("voice", { tool: ctx.tool?.id === "listening-queue" ? "listening-queue" : "audiobook" });
   engine.setSmallModel(true);
   // One audio clock for every chapter that plays before its WAV is ready.
   const sound = {};
@@ -763,7 +989,7 @@ export function narrate(ctx, text) {
   // LOOKAHEAD_S of speech. Kept in memory for the same sentences and narrator.
   const LOOKAHEAD_S = 30;
   let ahead = null, aheadTimer, aheadFailed = false;
-  ctx.cleanup(() => {
+  ctx.cleanup?.(() => {
     clearTimeout(aheadTimer);
     stopStreams();
     engine.clear();
@@ -791,7 +1017,7 @@ export function narrate(ctx, text) {
           if (k && (ahead !== entry || entry.stop || narrating || !matches(entry, k + 1) ||
               seconds >= LOOKAHEAD_S || plan.canStart(seconds, 1, 0))) return;
           const part = await rendered(texts[k], voiceId, (e) => entry.report?.(e));
-          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * 0.18)) / rate;
+          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * SENTENCE_PAUSE_S)) / rate;
           plan.record(length, part.compute / 1000, false);
           entry.parts.push(part);
           seconds += length;
@@ -917,7 +1143,7 @@ export function narrate(ctx, text) {
             job.signal.throwIfAborted();
             const { out } = part;
             rate = out.sampling_rate;
-            const pause = new Uint8Array(Math.round(rate * 0.18) * 2);
+            const pause = new Uint8Array(Math.round(rate * SENTENCE_PAUSE_S) * 2);
             item.audio.push(out.audio, pause);
             // The sentence queue plays 24 kHz. Anything else waits for its WAV.
             if (rate === 24000) item.stream.add(out.audio, pause.byteLength / 2, part.compute / 1000);
@@ -939,7 +1165,7 @@ export function narrate(ctx, text) {
           throw error;
         } finally {
           narrating = area.readOnly = voice.disabled = false;
-          generate.disabled = !chapters.length || area.value.length > 30000;
+          generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
         }
         if (items.length > 1)
           output.prepend(
@@ -951,19 +1177,10 @@ export function narrate(ctx, text) {
     true,
   );
   const update = () => {
-    chapters = [];
-    let length = 0;
-    for (const s of splitSentences(area.value)) {
-      if (!chapters.length || length + s.length > 2400 || /^chapter\s/i.test(s)) {
-        chapters.push([]);
-        length = 0;
-      }
-      chapters.at(-1).push(s);
-      length += s.length;
-    }
-    generate.disabled = !chapters.length || area.value.length > 30000;
+    chapters = bookChapters(area.value);
+    generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
     count.textContent =
-      area.value.length > 30000
+      area.value.length > BOOK_CHARS
         ? "Select up to 30,000 characters per book part."
         : chapters.length +
           (chapters.length === 1 ? " chapter" : " chapters") +

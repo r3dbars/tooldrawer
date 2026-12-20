@@ -1,17 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import atelier from "../src/telemetry/controls/atelier.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
+import { read as readRepo } from "./helpers.mjs";
 
-const read = f => fs.readFileSync(new URL("../src/ui/" + f, import.meta.url), "utf8");
+const read = f => readRepo("src/ui/" + f);
 const html = { "atelier/in-chat.html": read("atelier/in-chat.html"), "atelier/home.html": read("atelier/home.html") };
 const js = Object.fromEntries(
   ["atelier/chat-search.js", "atelier/home.client.js", "atelier/walk.js", "craft/commands.js", "craft/directory.js"]
     .map(f => [f, read(f)]),
 );
 // The story page script (bundled with chat-search.js) also sends atelier labels.
-const page = fs.readFileSync(new URL("../public/in-chat/page.js", import.meta.url), "utf8");
+const page = readRepo("public/in-chat/page.js");
 const tagged = src => [...src.matchAll(/data-td-control="([^"]+)"|dataset\.tdControl = "([^"]+)"/g)].map(m => m[1] || m[2]);
 const called = src => [...src.matchAll(/"(atelier\.[a-z0-9_.]+)"/g)].map(m => m[1]);
 
@@ -58,11 +58,11 @@ test("atelier control calls pass only fixed fields, never text, links or names",
 
 test("search and sample failures report the original error before the existing fallback", () => {
   const search = js["atelier/chat-search.js"];
-  assert.match(search, /\.catch\(err => \{\n\s+reportError\("network", err\);\n\s+searchDataP = null;/);
-  assert.match(search, /takeAudio\(\)\.catch\(err => reportError\("storage", err\)\)/);
+  assert.match(search, /\.catch\(err => \{\n\s+reportError\("network", err, \{ err_site: "chat_search" \}\);\n\s+searchDataP = null;/);
+  assert.match(search, /takeAudio\(\)\.catch\(err => reportError\("storage", err, \{ err_site: "file_handoff" \}\)\)/);
   const home = js["atelier/home.client.js"];
   assert.match(home, /reportError\("playback", error, \{ tool: d\.id \}\);\n\s+clear\(\);/);
-  assert.match(home, /reportError\("storage", err, \{ tool: "transcribe" \}\);\n\s+notify\(/);
+  assert.match(home, /reportError\("storage", err, \{ tool: "transcribe", err_site: "file_handoff" \}\);\n\s+notify\(/);
   assert.match(home, /reportError\("output", err\);\n\s+metric\("action_taken", "copy_failed"/);
   assert.match(js["atelier/walk.js"], /reportError\("output", err, \{ tool: d\.id \}\);/);
 });

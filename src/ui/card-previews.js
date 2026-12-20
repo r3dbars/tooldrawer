@@ -32,7 +32,7 @@ export function initPreviews(group, stopDemo, toast) {
     const fail = err => {
       if (audio !== active?.audio) return;
       // A media error event has no error object; report the element's MediaError.
-      reportError("playback", err instanceof Error ? err : audio.error || err, { tool: cardTool(button) });
+      reportError("playback", err instanceof Error ? err : audio.error || err, { tool: cardTool(button), err_site: "card_preview" });
       stop();
       toast("Couldn’t play this example. Try again.");
     };
@@ -118,7 +118,7 @@ export function initPreviews(group, stopDemo, toast) {
   for (const image of group.querySelectorAll(".comparison img")) {
     const unavailable = () => {
       const card = image.closest(".app-card");
-      reportError("network", new Error("Preview image failed to load"), { tool: cardTool(image) });
+      reportError("network", new Error("Preview image failed to load"), { tool: cardTool(image), err_site: "preview_image" });
       card.querySelector(".card-preview").hidden = true;
       card.classList.remove("feature");
     };

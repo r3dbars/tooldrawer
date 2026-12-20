@@ -1,0 +1,12 @@
+[
+  "Isolate the bass line in my demo song so I can learn it",
+  "Save just the singing from this concert recording as a WAV",
+  "Take the drums out of a pop track for practice",
+  "Separate the band rehearsal MP3 into four stems",
+  "Give me a karaoke backing track for a jazz tune",
+  "Can I mute the singer on this dance song?",
+  "I need the instrumental version of my demo song",
+  "Solo the percussion on this concert recording",
+  "vocal remover / stem separation: split ./music/demo_song.wav into vocals, drums, bass for karaoke track",
+  "remove vocals from a stereo song and give me the instrumental backing track"
+]

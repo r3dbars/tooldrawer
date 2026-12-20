@@ -7,6 +7,7 @@ import { parseCaptions, youtubeResponse } from "../src/worker/youtube.js";
 import { agentIndex, fullReference, toolMarkdown, agentLinks } from "../src/worker/discovery.js";
 import { serverCard, aiCatalog, serverCardJson, aiCatalogJson } from "../src/worker/server-card.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { publicAssets, withBuildFiles } from "./build-output.mjs";
 
 // Work both before and after `npm run build:ui` by stubbing html.generated.js only if absent.
 const workerDir = new URL("../src/worker/", import.meta.url);
@@ -23,24 +24,18 @@ if (!existsSync(generatedUrl)) {
     APP_BUILD: JSON.stringify("0123456789ab"),
     ENGINE_PATH: JSON.stringify("/voice-engine-aabbccddeeff.js"),
     DIRECTORY_HASH: JSON.stringify("dir12345"),
-    DIRECTORY_HTML: JSON.stringify("<!doctype html><script>/*dir*/</script>"),
-    CHUNKS: JSON.stringify({
-      "/voice-engine-aabbccddeeff.js": "export const engine = 'ok';",
-      "/kokoro-local-112233445566.js": "export const kokoro = 'ok';",
-      "/chunk-abcdef12.js": "export const chunk = 'ok';",
-    }),
-    GUIDE_JS: JSON.stringify("export const guide = 1;"),
+    DIRECTORY_HTML_JSON: JSON.stringify(JSON.stringify("<!doctype html><script>/*dir*/</script>")),
     GUIDE_VERSION: JSON.stringify("guide1234567"),
     STORY_HTML: JSON.stringify("<section>story</section>"),
-    HOME_CSS: JSON.stringify("body{margin:0}"),
     HOME_VERSION: JSON.stringify("home12345678"),
-    CLIENT_JS: JSON.stringify("console.log('home');"),
-    TOOLS_JS: JSON.stringify("console.log('tools');"),
     JS_VERSION: JSON.stringify("jsversion123"),
-    TOOLS_CSS: JSON.stringify(".studio{display:block}"),
     CSS_VERSION: JSON.stringify("cssversion12"),
+    STATIC_ASSETS: JSON.stringify({
+      "/tools.js": { version: "jsversion123", file: "/static/jsversion123/tools.js", type: "js" },
+      "/tools.css": { version: "cssversion12", file: "/static/cssversion12/tools.css", type: "css" },
+    }),
     UI_HASH: JSON.stringify("ui123456"),
-    UI_HTML: JSON.stringify("<!doctype html><html><body><script>/*ui*/</script></body></html>"),
+    UI_HTML_JSON: JSON.stringify(JSON.stringify("<!doctype html><html><body><script>/*ui*/</script></body></html>")),
     STANDALONE_HTML: JSON.stringify(
       '<!doctype html><html><head><title>ToolDrawer</title><meta name="description" content="desc"><link rel="icon" href="/favicon.png"></head><body><header id="topbar" aria-label="ToolDrawer" hidden></header><div class="intro" id="intro" hidden><h1></h1><p></p></div><!--TOOL_GUIDE--></body></html>'
     ),
@@ -66,7 +61,20 @@ if (!existsSync(generatedUrl)) {
 }
 
 const { default: worker } = await import("../src/worker/index.js");
-const generatedMod = await import("../src/worker/html.generated.js");
+const built = existsSync(generatedUrl);
+const generatedRaw = await import("../src/worker/html.generated.js");
+const generatedMod = built ? withBuildFiles(generatedRaw) : { ...generatedRaw, UI_HTML: JSON.parse(generatedRaw.UI_HTML_JSON) };
+// The ASSETS binding: public/ after a build, or a stand-in file per stubbed asset.
+const assetsEnv = {
+  ASSETS: {
+    async fetch(request) {
+      if (built) return publicAssets.fetch(request);
+      const { pathname } = new URL(request.url);
+      const known = Object.values(generatedRaw.STATIC_ASSETS).some(a => a.file === pathname);
+      return known ? new Response("/* " + pathname + " */") : new Response("Not Found", { status: 404 });
+    },
+  },
+};
 
 // Reference implementations for mathematical equivalence testing
 function refPrefersMarkdown(accept) {
@@ -201,7 +209,7 @@ test("youtubeResponse extracts INNERTUBE_API_KEY after decoys in large HTML and 
   const res = await youtubeResponse(id, fakeFetch);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
-  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
   assert.deepEqual(await res.json(), {
     title: "Large Page Test",
     language: "en-US",
@@ -238,17 +246,16 @@ test("server-card and discovery exports preserve exact payloads and bounded orig
 
 test("Worker hot routes return fresh readable responses with exact headers, redirects, HEAD, and ETag 304", async () => {
   const origin = "https://tooldrawer.app";
-  const chunkPath = Object.keys(generatedMod.CHUNKS).find(
-    (p) => p !== generatedMod.ENGINE_PATH && !p.startsWith("/kokoro-local-")
-  );
+  // The Worker reads each version from STATIC_ASSETS.
+  const jsVersion = generatedRaw.STATIC_ASSETS["/tools.js"].version;
+  const cssVersion = generatedRaw.STATIC_ASSETS["/tools.css"].version;
   const paths = [
     ["/health", 200, "application/json"],
-    [`/tools.js?v=${generatedMod.JS_VERSION}`, 200, "text/javascript; charset=utf-8"],
+    [`/tools.js?v=${jsVersion}`, 200, "text/javascript; charset=utf-8"],
     ["/tools.js?v=stale", 200, "text/javascript; charset=utf-8"],
-    [`/tools.js?extra=1&v=${generatedMod.JS_VERSION}`, 200, "text/javascript; charset=utf-8"],
-    [`/tools.css?v=${generatedMod.CSS_VERSION}`, 200, "text/css; charset=utf-8"],
-    [generatedMod.ENGINE_PATH, 200, "text/javascript; charset=utf-8"],
-    ...(chunkPath ? [[chunkPath, 200, "text/javascript; charset=utf-8"]] : []),
+    [`/tools.js?extra=1&v=${jsVersion}`, 200, "text/javascript; charset=utf-8"],
+    [`/tools.css?v=${cssVersion}`, 200, "text/css; charset=utf-8"],
+    ["/tools.js", 200, "text/javascript; charset=utf-8"],
     ["/voice-engine.html", 200, "text/html; charset=utf-8"],
     ["/", 200, "text/html; charset=utf-8"],
     ["/voice", 200, "text/html; charset=utf-8"],
@@ -269,9 +276,9 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   ];
 
   for (const [path, status, ct] of paths) {
-    const r1 = await worker.fetch(new Request(origin + path), {});
-    const r2 = await worker.fetch(new Request(origin + path), {});
-    const head = await worker.fetch(new Request(origin + path, { method: "HEAD" }), {});
+    const r1 = await worker.fetch(new Request(origin + path), assetsEnv);
+    const r2 = await worker.fetch(new Request(origin + path), assetsEnv);
+    const head = await worker.fetch(new Request(origin + path, { method: "HEAD" }), assetsEnv);
     assert.equal(r1.status, status, path);
     assert.equal(r2.status, status, path);
     assert.equal(head.status, status, `HEAD ${path}`);
@@ -283,15 +290,66 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
     assert.equal(await head.text(), "", `HEAD ${path} empty body`);
   }
 
-  // Immutable vs no-store cache headers for versioned static assets
-  const curJs = await worker.fetch(new Request(`${origin}/tools.js?v=${generatedMod.JS_VERSION}`), {});
+  // Versioned static assets: immutable at the exact version, five minutes with
+  // an ETag at the bare address, never cached under another version.
+  const jsTag = `"${jsVersion}"`;
+  const curJs = await worker.fetch(new Request(`${origin}/tools.js?v=${jsVersion}`), assetsEnv);
   assert.equal(curJs.headers.get("cache-control"), "public, max-age=31536000, immutable");
-  const curJsMulti = await worker.fetch(new Request(`${origin}/tools.js?foo=1&v=${generatedMod.JS_VERSION}`), {});
+  assert.equal(curJs.headers.get("etag"), jsTag);
+  const curJsMulti = await worker.fetch(new Request(`${origin}/tools.js?foo=1&v=${jsVersion}`), assetsEnv);
   assert.equal(curJsMulti.headers.get("cache-control"), "public, max-age=31536000, immutable");
-  const staleJs = await worker.fetch(new Request(`${origin}/tools.js?v=stale`), {});
+  const staleJs = await worker.fetch(new Request(`${origin}/tools.js?v=stale`), assetsEnv);
   assert.equal(staleJs.headers.get("cache-control"), "no-store");
-  const engineChunk = await worker.fetch(new Request(origin + generatedMod.ENGINE_PATH), {});
-  assert.equal(engineChunk.headers.get("access-control-allow-origin"), "*");
+  assert.equal(staleJs.headers.get("etag"), null);
+  assert.equal(await staleJs.text(), await curJs.text(), "a stale version gets today's file");
+  for (const bare of ["/tools.js", "/tools.js?foo=1"]) {
+    const res = await worker.fetch(new Request(origin + bare), assetsEnv);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=300", bare);
+    assert.equal(res.headers.get("etag"), jsTag, bare);
+  }
+  for (const inm of [jsTag, `W/${jsTag}`, `"other", ${jsTag}`, "*"]) {
+    const res = await worker.fetch(new Request(origin + "/tools.js", { headers: { "if-none-match": inm } }), assetsEnv);
+    assert.equal(res.status, 304, inm);
+    assert.equal(await res.text(), "");
+    assert.equal(res.headers.get("etag"), jsTag);
+  }
+  const changed = await worker.fetch(new Request(origin + "/tools.js", { headers: { "if-none-match": '"other"' } }), assetsEnv);
+  assert.equal(changed.status, 200);
+  // A missing file is a 404, not an empty script.
+  assert.equal((await worker.fetch(new Request(origin + "/tools.js"), {})).status, 404);
+
+  // Hashed chunks are static files with their own headers, never Worker routes.
+  assert.equal((await worker.fetch(new Request(origin + generatedMod.ENGINE_PATH), assetsEnv)).status, 404);
+  const rules = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local"]) {
+    const block = rules.split(/\n\n+/).find(b => b.split("\n").includes(`/${prefix}-*`));
+    assert.ok(block?.includes("Cache-Control: public, max-age=31536000, immutable"), prefix);
+    assert.equal(block.includes("Access-Control-Allow-Origin: *"), !["chunk", "panel"].includes(prefix), prefix);
+  }
+  if (built) {
+    for (const path of generatedRaw.CHUNK_PATHS) {
+      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local)-[\w-]+\.js$/, path);
+      assert.ok(existsSync(new URL("../public" + path, import.meta.url)), path);
+    }
+  }
+
+  // Tool pages and the Claude directory pages revalidate by ETag instead of no-store.
+  for (const page of ["/voice", "/claude/home", "/voice?comparison=1"]) {
+    const res = await worker.fetch(new Request(origin + page), {});
+    assert.equal(res.headers.get("cache-control"), "no-cache", page);
+    const tag = res.headers.get("etag");
+    assert.match(tag, /^"\w{8,16}"$/, page);
+    const again = await worker.fetch(new Request(origin + page, { headers: { "if-none-match": tag } }), {});
+    assert.equal(again.status, 304, page);
+    assert.equal(await again.text(), "", page);
+    assert.equal(again.headers.get("etag"), tag, page);
+    const head = await worker.fetch(new Request(origin + page, { method: "HEAD" }), {});
+    assert.equal(head.headers.get("etag"), tag, `HEAD ${page}`);
+  }
+  const voice = await worker.fetch(new Request(origin + "/voice"), {});
+  assert.equal(voice.headers.get("cross-origin-embedder-policy"), "require-corp");
+  assert.equal(voice.headers.get("vary"), "Accept");
+  assert.equal((await worker.fetch(new Request(origin + "/claude/home"), {})).headers.get("etag"), `"${generatedMod.DIRECTORY_HASH}"`);
 
   // Redirects: www -> apex, trailing slash -> canonical
   const www = await worker.fetch(new Request("https://www.tooldrawer.app/voice?a=1"), {});
@@ -437,9 +495,9 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.equal(batchJson[2].id, "b3");
   assert.equal(batchJson[2].error.code, -32601);
 
-  // Empty batch
+  // Empty batch is an Invalid Request (JSON-RPC 2.0 section 6)
   const emptyBatch = await (await post([])).json();
-  assert.deepEqual(emptyBatch, []);
+  assert.deepEqual(emptyBatch, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 });
 
 test("a warm landing page shows the new year after New Year's Eve", async () => {
@@ -492,4 +550,35 @@ test("install page uses a canonical local URL and never forwards request data to
     assert.match(res.headers.get("content-type"), /^text\/html/);
     assert.equal(await res.text(), method === "HEAD" ? "" : '<link rel="canonical" href="' + origin + '/install">');
   }
+});
+
+test("site HTML sets security headers and only voice-engine stays framable by hosts", async () => {
+  const origin = "https://tooldrawer.app";
+  const env = { ASSETS: { fetch: async () => new Response("<html></html>", { status: 200 }) } };
+  const sitePages = ["/", "/voice", "/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/install", "/claude/home"];
+  for (const path of sitePages) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await worker.fetch(new Request(origin + path, { method }), env);
+      assert.equal(res.status, 200, `${method} ${path}`);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+      assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+      assert.equal(res.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains", path);
+      assert.equal(res.headers.get("content-security-policy"), "frame-ancestors 'self'; object-src 'none'; base-uri 'self'", path);
+    }
+  }
+  const compare = await worker.fetch(new Request(origin + "/compare-apps", { method: "HEAD" }), env);
+  assert.match(compare.headers.get("content-security-policy"), /frame-ancestors 'self'/);
+  // Tool pages keep cross-origin isolation for the in-browser models.
+  const tool = await worker.fetch(new Request(origin + "/voice"), env);
+  assert.equal(tool.headers.get("cross-origin-embedder-policy"), "require-corp");
+  // ChatGPT frames the voice engine from its sandbox origin: no frame-ancestors there.
+  const engine = await worker.fetch(new Request(origin + "/voice-engine.html"), env);
+  const engineCsp = engine.headers.get("content-security-policy");
+  assert.doesNotMatch(engineCsp, /frame-ancestors/);
+  assert.match(engineCsp, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.equal(engine.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(engine.headers.get("x-content-type-options"), "nosniff");
+  // Markdown for agents is not a page and keeps its own headers.
+  const md = await worker.fetch(new Request(origin + "/", { headers: { accept: "text/markdown" } }), env);
+  assert.equal(md.headers.get("content-security-policy"), null);
 });

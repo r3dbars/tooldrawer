@@ -18,14 +18,14 @@ const queue = files.flatMap(([name, file]) => {
   return quick && file.gzip ? [preferred, { ...preferred, gzip: undefined }] : [preferred];
 });
 const count = queue.length;
-async function request(key) {
+async function request(key, encoding) {
   // A dropped HEAD request should not restart the whole inventory. Never
   // retry bad metadata or a failed integrity check.
   for (let attempt = 1; ; attempt++) {
     try {
       return await fetch("https://models.tooldrawer.app/v1/" + key, {
         method: quick ? "HEAD" : "GET",
-        headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": "gzip" },
+        headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": encoding },
         signal: AbortSignal.timeout(quick ? 10000 : 300000),
       });
     } catch (error) {
@@ -40,7 +40,8 @@ async function verify() {
     const { name, bytes, sha256, parts, gzip } = queue.shift();
     assert.match(sha256, /^[a-f0-9]{64}$/);
     const key = sha256 + (name.endsWith(".gz") ? "/" + name : gzip ? ".bin.gz" : ".bin");
-    const response = await request(key);
+    // An edge may dynamically gzip JavaScript even on HEAD. Measure the pinned representation.
+    const response = await request(key, !gzip && /\.m?js$/.test(name) ? "identity" : "gzip");
     assert.equal(response.status, 200, "Missing R2 file " + name);
     assert.equal(Number(response.headers.get("content-length")), gzip || bytes, "Wrong size " + key);
     if (gzip) {
@@ -48,6 +49,8 @@ async function verify() {
       assert.match(response.headers.get("cache-control") || "", /no-transform/);
     }
     assert.equal(response.headers.get("access-control-allow-origin"), "*", "Missing CORS " + name);
+    // A runtime module keeps a script type, so a page that refuses blob: modules can import it.
+    if (/\.m?js$/.test(name)) assert.match(response.headers.get("content-type") || "", /javascript/, "Missing script type " + key);
     assert.match(response.headers.get("cache-control") || "", /immutable/);
     if (quick) continue;
     const destination = "dist/qa-models/" + sha256 + ".bin";

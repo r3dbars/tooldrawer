@@ -7,6 +7,8 @@ import { errors, maskScores, audioStats, noisy, snr, cleanupScores } from "../sc
 test("benchmark inventory covers each current tool and shared model", () => {
   const tools = Object.fromEntries(TOOL_REGISTRY.map(t => [t.id, t.model]));
   assert.deepEqual(tools, {
+    "split-song": "HTDemucs v4",
+    "depth-pop": "Depth Anything V2",
     youtube: "Public captions",
     "find-source": "BGE Micro",
     "private-copy": "Ettin",

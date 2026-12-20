@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { parseModel } from "../src/tools/kokoro-js/model.js";
 import { runGraph } from "../src/tools/moonshine-js/graph.js";
-import { decodeTokens, prepareModels, readTokenizer, transcribe } from "../src/tools/moonshine-js/transcriber.js";
+import { decodeTokens, maxLength, prepareModels, readTokenizer, transcribe } from "../src/tools/moonshine-js/transcriber.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
 
 const run = steps => {
@@ -21,6 +21,13 @@ const one = (op, args, attrs, extra = new Map()) => {
   const names = args.map((_, i) => "x" + i);
   return run(runGraph(graph([node(op, names, ["y"], attrs)], names, ["y"], extra), Object.fromEntries(names.map((n, i) => [n, args[i]])))).y;
 };
+
+test("Moonshine gives a short clip room for a few words and rounds partial seconds up", () => {
+  assert.equal(maxLength(8000), 9, "half a second still allows 8 new tokens, not 1");
+  assert.equal(maxLength(15999), 9);
+  assert.equal(maxLength(16000 * 1.5), 10, "1.5 s rounds up to 9 tokens, not floored to 6");
+  assert.equal(maxLength(16000 * 11), 67, "whole seconds keep 6 tokens per second");
+});
 
 test("Moonshine decoding follows the tokenizer: specials skipped, bytes fused, one leading space stripped", () => {
   const tokenizer = readTokenizer({

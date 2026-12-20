@@ -1,5 +1,11 @@
 import { test, expect, download, fits } from "./fixture.mjs";
 
+// The web /youtube panel and the full /mcp edition still ship YouTube
+// Transcript; the Claude directory edition does not (src/edition.js,
+// tests/directory-edition.test.mjs). Every caption lookup here is
+// route-mocked: /api/youtube/* replies come from page.route and thumbnails
+// are aborted, so these flows never reach YouTube. The video id is synthetic.
+
 const id = "abcDE123_-4";
 const endpoint = "**/api/youtube/" + id;
 const cues = [{ ms: 1250, text: "Hello <b>world</b>." }, { ms: 65500, text: "A bright lemon." }];
@@ -15,7 +21,7 @@ test("@youtube @transcribe search, jump, export full captions and return to loca
   await expect(page.locator("#yt-url")).toHaveValue("https://www.youtube.com/watch?v=" + id);
   expect(lookups).toBe(0);
   await page.locator("#yt-submit").click();
-  await expect(page.locator(".yt-heading")).toContainText("Auto captions");
+  await expect(page.locator(".yt-heading")).toContainText("English · Auto captions");
   expect(lookups).toBe(1);
   await expect(page.locator(".yt-list b")).toHaveCount(0);
   await page.getByPlaceholder("Search transcript").fill("LEMON");
@@ -50,9 +56,11 @@ test("@youtube invalid links, missing captions, cancelled lookup and file fallba
   await input.press("Enter");
   await expect(page.locator("#tx-err")).toContainText("HTTPS link");
   expect(hits).toBe(0);
-  await input.fill("https://youtu.be/" + id + "?si=private");
+  // A link typed without https:// still finds the video.
+  await input.fill("youtu.be/" + id + "?si=private");
   await input.press("Enter");
   await expect(page.locator("#yt-issue")).toContainText("No public captions");
+  await expect(input).toHaveValue("https://www.youtube.com/watch?v=" + id);
   await page.locator("#yt-submit").click();
   await expect.poll(() => hits).toBe(2);
   await page.locator("#tx-cancel").click();
@@ -95,7 +103,25 @@ test("@youtube blocked lookup offers local timestamped import, full export and s
   await fits(page);
 });
 
-test("@youtube @mobile pasted timestamps become searchable locally without a lookup", async ({ page }) => {
+test("@youtube pasted transcript names the limit it passed, apart from an empty paste", async ({ page }) => {
+  await page.goto("/transcribe#youtube=" + id);
+  await page.locator("#yt-import summary").click();
+  const paste = page.locator("#yt-paste"), issue = page.locator("#yt-issue");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("Paste the transcript text first.");
+  await paste.fill("0:00\n0:05");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("No transcript words found. Paste the words, with or without timestamps.");
+  await paste.evaluate(el => { el.value = "Line.\n".repeat(15000); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript reaches the 15,000-line limit. Paste a shorter part.");
+  await paste.evaluate(el => { el.value = "x".repeat(500001); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript is over 500,000 characters. Paste a shorter part.");
+  await expect(page.locator("#tx-result")).toBeHidden();
+});
+
+test("@youtube @mobile pasted timestamps become searchable locally without a lookup",async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: undefined });
   });

@@ -1,6 +1,8 @@
 import { workflows } from "./tools/workflow-list.js";
 export const examples = {
   ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),
+  "split-song": "Split a song into vocals, drums and bass and save the result for review.",
+  "depth-pop": "Turn my photo into a 3D tilting view and save the result for review.",
   attention: "Predict attention on my landing page. Save the heatmap for your design review.",
   charts: "Extract charts from a PDF report. Save a single PNG or download all the crops together.",
   grab: "Tap to cut out one object in my photo. Check the edges against the grid and save a transparent PNG.",

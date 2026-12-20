@@ -11,9 +11,11 @@ import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { gzipSync } from "node:zlib";
 import { chromium, webkit } from "playwright";
-import { CHUNKS } from "../src/worker/html.generated.js";
+import * as generated from "../src/worker/html.generated.js";
+import { withBuildFiles } from "./build-output.mjs";
 import lock from "../src/tools/model-files.json" with { type: "json" };
 
+const { CHUNKS } = withBuildFiles(generated);
 const files = lock["Kokoro-82M-v1.0-ONNX"].files;
 const script = Object.keys(CHUNKS).find(k => /^\/kokoro-local-\w+\.js$/.test(k));
 const sha = data => createHash("sha256").update(data).digest("base64");

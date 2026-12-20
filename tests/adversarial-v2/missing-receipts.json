@@ -1,0 +1,10 @@
+[
+  "user has ./statements/visa_nov.csv plus a folder of receipt photos in ./receipts/ and wants a list of every charge that has no matching receipt",
+  "reconcile card statement against receipts offline, no upload",
+  "find charges without receipts and export them, then flag the totals for expense report follow-up",
+  "match reciepts to card transactions find missing ones",
+  "expense audit: identify unsubstantiated card transactions lacking supporting documentation",
+  "bookkeeper needs to chase down undocumented corporate card spend from last quarter's CSV export",
+  "private local check of which bank card lines have no receipt attached",
+  "company card csv vs receipt pdfs, what's missing"
+]

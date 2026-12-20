@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Inter; src: url("../../public/fonts/inter.woff2") format("woff2"); font-weight: 100 900; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1280px; height: 640px; overflow: hidden; }
+body {
+  font-family: Inter, -apple-system, system-ui, sans-serif;
+  background:
+    radial-gradient(900px 520px at 18% 12%, #1f1f23 0%, rgba(31,31,35,0) 70%),
+    radial-gradient(700px 500px at 88% 100%, #19171f 0%, rgba(25,23,31,0) 70%),
+    #121214;
+  color: #f4f1ea;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+}
+.left { position: absolute; left: 88px; top: 76px; width: 640px; }
+.brand { display: flex; align-items: center; gap: 18px; }
+.brand svg { width: 64px; height: 64px; display: block; }
+.brand span { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; color: #ececee; }
+h1 {
+  margin-top: 64px;
+  font-size: 78px; line-height: 0.98; font-weight: 750; letter-spacing: -0.045em;
+  color: #f4f1ea;
+}
+h1 em { font-style: normal; color: #f3c443; }
+p.sub {
+  margin-top: 28px; width: 600px;
+  font-size: 25px; line-height: 1.36; font-weight: 450; letter-spacing: -0.01em;
+  color: #b4b4bb;
+}
+.pills { position: absolute; left: 88px; bottom: 72px; display: flex; gap: 14px; }
+.pill {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 20px; font-weight: 500; color: #ececee;
+  padding: 12px 18px; border-radius: 14px;
+  background: #1c1c1f; border: 1.5px solid #34343a;
+}
+.pill b { color: #8e8e96; font-weight: 500; margin-right: 10px; font-family: Inter, sans-serif; font-size: 17px; letter-spacing: 0.02em; text-transform: uppercase; }
+
+/* Cabinet */
+.cab {
+  position: absolute; right: 88px; top: 92px; width: 400px; height: 460px;
+  border-radius: 30px; background: linear-gradient(180deg, #1e1e21, #18181b);
+  border: 1.5px solid #303035;
+  box-shadow: 0 40px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.04);
+  padding: 22px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.drawer {
+  flex: 1; border-radius: 16px; position: relative;
+  background: linear-gradient(180deg, #232327, #1d1d20);
+  border: 1.5px solid #2e2e33;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.035);
+}
+.drawer::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 76px; height: 12px;
+  transform: translate(-50%, -50%); border-radius: 6px; background: #45454d;
+}
+.drawer.ghost { visibility: hidden; }
+
+/* Open drawer pulled toward the viewer */
+.open {
+  position: absolute; right: 60px; top: 218px; width: 456px; z-index: 2;
+}
+.tray {
+  height: 166px; margin: 0 22px; position: relative;
+  border-radius: 14px 14px 0 0;
+  background: linear-gradient(180deg, #0d0d0f 0%, #141417 100%);
+  border: 1.5px solid #2e2e33; border-bottom: none;
+  padding: 20px 20px 0;
+  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px;
+  clip-path: polygon(0 0, 100% 0, 104% 100%, -4% 100%);
+}
+.chip {
+  font-size: 17px; font-weight: 560; color: #e6e6e9; letter-spacing: -0.005em;
+  padding: 9px 13px; border-radius: 10px;
+  background: #222226; border: 1.5px solid #36363c;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.chip i { width: 9px; height: 9px; border-radius: 50%; background: #7a7a83; display: inline-block; }
+.chip.more { background: transparent; border-style: dashed; color: #a2a2aa; }
+.chip.on { border-color: #f3c443; color: #f4f1ea; }
+.chip.on i { background: #f3c443; }
+.front {
+  height: 112px; border-radius: 18px; position: relative;
+  background: linear-gradient(180deg, #2a2a2f, #222226);
+  border: 1.5px solid #3a3a41;
+  box-shadow: 0 26px 50px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.front::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 92px; height: 14px;
+  transform: translate(-50%, -50%); border-radius: 7px; background: #f3c443;
+}
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="brand">
+      <svg viewBox="0 0 218 218" fill="#ececee" aria-hidden="true"><rect width="218" height="218" rx="51" fill="#17171a"/><rect x="3" y="3" width="212" height="212" rx="48" fill="none" stroke="#45454d" stroke-width="6"/><g transform="translate(109 41)"><path d="M-61 0H61Q71 0 71 10V29Q71 39 61 39H23V132Q23 142 13 142H-13Q-23 142 -23 132V39H-61Q-71 39 -71 29V10Q-71 0 -61 0Z"/><path fill="#f3c443" stroke="#f3c443" stroke-width="4" d="M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z"/></g></svg>
+      <span>ToolDrawer</span>
+    </div>
+    <h1>Give your AI<br>a tool drawer.</h1>
+    <p class="sub">Voiceovers, transcripts, cleaner audio, cutouts and redaction that run on your device.<br>No account. No API key.</p>
+  </div>
+  <div class="pills">
+    <div class="pill"><b>MCP</b>tooldrawer.app/mcp</div>
+    <div class="pill"><b>CLI</b>npx -y tooldrawer</div>
+  </div>
+
+  <div class="cab">
+    <div class="drawer"></div>
+    <div class="drawer ghost" style="flex:2.3"></div>
+    <div class="drawer"></div>
+  </div>
+  <div class="open">
+    <div class="tray">
+      <span class="chip on"><i></i>Text to Speech</span>
+      <span class="chip"><i></i>Transcribe</span>
+      <span class="chip"><i></i>Clean Audio</span>
+      <span class="chip"><i></i>Cutout</span>
+      <span class="chip"><i></i>Redact</span>
+      <span class="chip more">+ 39 more</span>
+    </div>
+    <div class="front"></div>
+  </div>
+</body>
+</html>

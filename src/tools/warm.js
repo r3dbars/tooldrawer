@@ -5,33 +5,60 @@
 import { reportError } from "../ui/metrics.js";
 
 const idle = new Map();
-const crashed = (event, code) => {
-  try { reportError("worker", { name: "ErrorEvent", message: event?.message || "Worker error", code }); } catch {}
+// The fixed labels a worker's own reports carry ({tool, model_id, backend}),
+// set by whoever spawned or kept it.
+const tagsOf = new WeakMap();
+// An ErrorEvent message can quote the script or a file, so only the fixed
+// code is reported. A parked worker crashing costs the person nothing: the
+// next job starts a fresh one, so the report is marked as a recovery.
+const crashed = (code, worker) => {
+  try { reportError("worker", { name: "ErrorEvent", code }, { ...tagsOf.get(worker), fallback: true }); } catch {}
 };
 
 function park(key, worker) {
   // An engine that runs its own library worker (OCR) watches that worker itself.
   if (worker.ready) return idle.set(key, worker);
+  // A parked worker posts nothing a job waits for. Its preparation notes
+  // ({prepare: true}) and cache notes reach listeners that whoever spawned it
+  // added (watch in prepare(), watchWorker in inference.js), which outlive this.
   worker.onmessage = null;
   worker.onerror = (event) => {
     event.preventDefault();
-    crashed(event, "worker_crashed");
-    if (idle.get(key) === worker) idle.set(key, null);
-    worker.terminate();
+    crashed("worker_crashed", worker);
+    if (!discard(key, worker)) worker.terminate();
+  };
+  // A message that cannot be read is a broken worker too.
+  worker.onmessageerror = () => {
+    crashed("worker_failed", worker);
+    if (!discard(key, worker)) worker.terminate();
   };
   idle.set(key, worker);
 }
 
-export function prepare(key, spawn, message) {
+// Drop an idle worker that can no longer serve a job, such as one whose
+// preparation failed. A job that already claimed it handles it itself.
+export function discard(key, worker) {
+  if (idle.get(key) !== worker) return false;
+  idle.set(key, null);
+  worker.terminate();
+  return true;
+}
+
+// watch(worker, discard), optional: called once the worker exists, before the
+// prepare message, to listen for its preparation notes. tags label reports
+// about this worker.
+export function prepare(key, spawn, message, { watch, tags } = {}) {
   if (idle.has(key)) return;
   idle.set(key, null);
   Promise.resolve().then(spawn).then((worker) => {
     if (idle.get(key) !== null) return worker.terminate();
+    if (tags) tagsOf.set(worker, tags);
     park(key, worker);
+    try { watch?.(worker, () => discard(key, worker)); } catch {}
     worker.postMessage(message);
   }, (error) => {
     // A blocked worker leaves normal on-demand loading in place.
-    try { reportError("worker", error); } catch {}
+    try { reportError("worker", error, { ...tags, fallback: true }); } catch {}
     if (idle.get(key) === null) idle.delete(key);
   });
 }
@@ -67,11 +94,12 @@ export function claim(key) {
 // started before the prepared worker arrived has loaded the model and may hold
 // per-input state, so it replaces an idle worker that has never run a job.
 const used = new WeakSet();
-export function keep(key, worker) {
+export function keep(key, worker, tags) {
   const current = idle.get(key);
   if (current === undefined || (current && used.has(current))) return false;
   current?.terminate();
   used.add(worker);
+  if (tags) tagsOf.set(worker, tags);
   park(key, worker);
   return true;
 }

@@ -6,10 +6,11 @@ import app from "../src/telemetry/controls/app.js";
 import { classifyError } from "../src/telemetry/vocab.js";
 import { reportError, diagnosticLog } from "../src/ui/metrics.js";
 
-// src/ui/app.js reads the page at import time, so these checks read its
-// source: every app.* label it emits is registered, and every registered
-// label is used.
-const source = await readFile(new URL("../src/ui/app.js", import.meta.url), "utf8");
+// The shell (src/ui/app.js, boot.js and drawer.js) reads the page at import
+// time, so these checks read its source: every app.* label it emits is
+// registered, and every registered label is used.
+const source = (await Promise.all(["app.js", "boot.js", "drawer.js"].map(f =>
+  readFile(new URL("../src/ui/" + f, import.meta.url), "utf8")))).join("\n");
 
 test("app control IDs are valid, sorted and registered", () => {
   assert.ok(app.length > 0);

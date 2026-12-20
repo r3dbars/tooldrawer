@@ -109,8 +109,8 @@ test("keeping one duplicate apart does not hide a third match", () => {
 });
 test("duplicate charges and currencies require manual review", () => {
   const fields = ["Date", "Merchant", "Amount", "Currency"],
-    row = ["2026-11-05", "Shop", "20", "USD"];
-  const slips = [["receipt", "Shop", "11/05/2026", "20.00", "USD"]];
+    row = ["2026-11-15", "Shop", "20", "USD"];
+  const slips = [["receipt", "Shop", "11/15/2026", "20.00", "USD"]];
   assert.equal(reconcile(fields, [row], slips)[0][0], "Matched");
   assert.deepEqual(
     reconcile(fields, [row, row], slips).map((r) => r[0]),
@@ -118,6 +118,38 @@ test("duplicate charges and currencies require manual review", () => {
   );
   assert.equal(reconcile(fields, [[...row.slice(0, 3), "EUR"]], slips)[0][0], "Review");
   assert.equal(reconcile(fields, [row], [])[0][0], "Missing");
+});
+test("refunds keep their sign and never match a receipt", () => {
+  const fields = ["Date", "Merchant", "Amount"];
+  const slips = [["river.pdf", "River Market", "2026-11-05", "32.95", "USD"]];
+  const status = (amount) => reconcile(fields, [["2026-11-05", "River Market", amount]], slips)[0];
+  assert.equal(status("32.95")[0], "Matched");
+  assert.equal(status("$32.95")[0], "Matched");
+  for (const refund of ["-32.95", "-$32.95", "$-32.95", "(32.95)", "($32.95)"]) {
+    assert.deepEqual([status(refund)[0], status(refund).at(-1)], ["Review", ""], refund);
+  }
+  // Unbalanced parentheses or doubled signs are not amounts.
+  assert.equal(status("(32.95")[0], "Missing");
+  assert.equal(status("--32.95")[0], "Missing");
+});
+test("statement dates follow the order the dates themselves reveal", () => {
+  const fields = ["Date", "Merchant", "Amount"];
+  const slip = (date) => ["lake.pdf", "Lake Books", date, "18.50", "USD"];
+  const run = (dates, receiptDate) =>
+    reconcile(fields, dates.map((d, i) => [d, i ? "Shop " + i : "Lake Books", i ? "1.0" + i : "18.50"]), [slip(receiptDate)])[0][0];
+  // Two-digit years match four-digit ones.
+  assert.equal(run(["11/15/26"], "2026-11-15"), "Matched");
+  assert.equal(run(["2026-11-15"], "11/15/26"), "Matched");
+  // A day over 12 anywhere in the column shows the statement is day-first.
+  assert.equal(run(["05/11/2026", "25/11/2026"], "2026-11-05"), "Matched");
+  assert.equal(run(["05/11/2026", "25/11/2026"], "2026-05-11"), "Review");
+  assert.equal(run(["11/05/2026", "11/25/2026"], "2026-11-05"), "Matched");
+  // With no telling date, an order-dependent pair needs review rather than a guess.
+  assert.equal(run(["05/11/2026"], "2026-11-05"), "Review");
+  assert.equal(run(["05/11/2026"], "2026-05-11"), "Review");
+  // Identical text agrees under either order.
+  assert.equal(run(["12/11/2026"], "12/11/2026"), "Matched");
+  assert.equal(run(["12/11/2026"], "11/12/2026"), "Review");
 });
 test("caption conversion keeps cue identifiers, milliseconds and VTT hours", () => {
   const cues = parseCues("WEBVTT\n\n17\n00:02.250 --> 00:05.000 align:start\nBuenos días");
@@ -151,4 +183,17 @@ test("audio cuts coalesce overlapping words and preserve untouched samples", () 
   assert.equal(cut.length, 8000);
   assert.equal(cut[3000], pcm[9000]);
   assert.equal(cut.at(-1), pcm.at(-1));
+});
+test("audio cuts closer than both fades join, so no sample fades twice", () => {
+  const pcm = new Float32Array(16000).fill(1);
+  // 100 samples apart: the fade after the first cut and before the second would overlap.
+  const near = editPCM(pcm, [{ start: 0.25, end: 0.3 }, { start: 0.30625, end: 0.35 }], "cut");
+  assert.equal(near.length, 16000 - (5600 - 4000));
+  // One fade out and one fade in around the joined cut, nothing faded twice.
+  const fade = Array.from({ length: 64 }, (_, j) => j / 64);
+  assert.deepEqual(Array.from(near.subarray(4000 - 64, 4000 + 64)), [...fade.toReversed(), ...fade]);
+  assert.equal(near.filter((x) => x < 1).length, 128);
+  // Far enough apart, the kept gap stays.
+  const far = editPCM(pcm, [{ start: 0.25, end: 0.3 }, { start: 0.3125, end: 0.35 }], "cut");
+  assert.equal(far.length, 16000 - 800 - 600);
 });

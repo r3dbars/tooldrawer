@@ -35,9 +35,8 @@ for (const [surface, { path, open, items, message }] of Object.entries(surfaces)
     expect(await visible()).not.toContain("clean-contacts");
 
     await search.fill("convert a PDF to Word");
-    // The drawer switcher shows its own empty state; the other two offer Copy Text.
-    const expected = message ? ["extract"] : [];
-    await expect.poll(visible).toEqual(expected);
+    // Copy Text is outside the six website tools.
+    await expect.poll(visible).toEqual([]);
     if (message) await expect(message(page)).toContainText("can't make Word files");
 
     await search.fill("compress a pdf");

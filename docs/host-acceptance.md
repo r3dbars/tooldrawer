@@ -15,6 +15,8 @@ Use `QA_SEED=826 npm run qa:connectors` to reproduce a run. For a faster routing
 
 ## Signed-in checks
 
+What each host lets us see (client name, panel, outcome model context, call-ID join) on web, desktop and phone is in the [host visibility matrix](host-visibility.md). Fill a cell after a signed-in check with `npm run host:visibility -- --packet` and the refresh command it prints.
+
 Run `npm run verify:connectors -- --status` to see the latest manual result for each client and surface at the checkout commit. Run one check at a time from the live commit, for example `npm run verify:connectors -- grokbot mac`. Choose `claude`, `chatgpt` or `grokbot` and `web`, `mac`, `windows` or `iphone`. Web means a desktop browser. Use the actual installed app for each other target and a physical phone for iPhone. Mark unavailable apps as unavailable. These are test targets, not support claims.
 
 Use an authorized account with synthetic content. Check natural discovery before naming ToolDrawer. Test inline library, audible speech, exported WAV, copied sample transcript, privacy and a fresh chat. Record a browser handoff separately. The command checks the release before and after, saves one private manual report in `dist/connector-acceptance/`, and exits unsuccessfully for incomplete checks. These are tester observations. They cannot establish the identity of a remote client or prove which cached panel ran. Keep the deeper checks below for debugging.

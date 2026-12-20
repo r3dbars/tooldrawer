@@ -1,0 +1,12 @@
+[
+  "autofill pdf forms",
+  "user has ./intake_form.pdf, ./consent.pdf and ./emergency_contact.pdf, all fillable, and wants name, address and date of birth entered once across all three",
+  "type my details into the boxes on several pdf paperwork packets without retyping",
+  "fill fillable pdfs locally, no account, don't upload personal info",
+  "complete the school enrollment PDFs with the same parent info for Dana Whitfield and save the filled copies so I can print them",
+  "reuse answers acros fillable pdf feilds",
+  "populate interactive form fields across a batch of PDFs from one set of client data for an intake packet",
+  "same name and address in 5 pdf forms",
+  "new hire onboarding packet of fillable PDFs, enter employee info once and fill every form",
+  "stop retyping repeated fields in pdf application forms"
+]

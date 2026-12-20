@@ -1,8 +1,10 @@
 import ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
+import { heicError } from "./image.mjs";
 
 const MODEL_KEY = "ormbg-ONNX";
 const MODEL_FILE = "onnx/model_quantized.onnx";
@@ -124,10 +126,10 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       message: "Initializing background removal model",
       progress: 0.4,
     });
-    const session = await ort.InferenceSession.create(asset.path, {
+    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path, {
       executionProviders: ["cpu"],
       logSeverityLevel: 3,
-    });
+    }));
     cachedSession = session;
     return { session, cachedModel: Boolean(asset.cached) };
   })();
@@ -177,6 +179,7 @@ export async function cutout({
   trim = false,
   square,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -186,6 +189,10 @@ export async function cutout({
   const squareSize = parseSquare(square);
   const shouldTrim = Boolean(trim);
   const absInput = await ensureReadableFile(inputPath);
+  const targetPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "png", "-cutout"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
   signal?.throwIfAborted();
 
   emitProgress(onProgress, {
@@ -209,6 +216,8 @@ export async function cutout({
     height = decoded.info.height;
   } catch (err) {
     if (signal?.aborted) throw err;
+    const heic = heicError(err, absInput);
+    if (heic) throw heic;
     throw inputError(
       `Could not decode image: ${err?.message || err}`,
       "Provide a valid PNG, JPEG, WebP, AVIF, TIFF, or GIF image.",
@@ -242,7 +251,7 @@ export async function cutout({
   const inputName = session.inputNames[0] || "pixel_values";
   const outputName = session.outputNames[0] || "alphas";
   const inputTensor = buildInputTensor(rgb1024);
-  const outputs = await session.run({ [inputName]: inputTensor });
+  const outputs = await stageStep("model_infer", () => session.run({ [inputName]: inputTensor }));
   signal?.throwIfAborted();
 
   const alphaTensor = outputs[outputName];
@@ -289,7 +298,8 @@ export async function cutout({
       const i = rowOffset + x;
       const p = i * 4;
       const origAlpha = origRgba[p + 3];
-      const predAlpha = maskFull[i];
+      // Match the web app: a faint 1 to 4 becomes clear and 251 to 254 solid.
+      const predAlpha = maskFull[i] < 5 ? 0 : maskFull[i] > 250 ? 255 : maskFull[i];
       const combinedAlpha =
         origAlpha === 255 ? predAlpha : Math.round((origAlpha * predAlpha) / 255);
       origRgba[p + 3] = combinedAlpha;
@@ -423,8 +433,7 @@ export async function cutout({
 
   signal?.throwIfAborted();
 
-  const targetPath = resolveOutputPath(absInput, outputPath, "png", "-cutout");
-  const outPath = await atomicWriteFile(targetPath, pngBuf);
+  const outPath = await writeOutputFile(targetPath, pngBuf, { overwrite, inputPaths: [absInput] });
 
   emitProgress(onProgress, {
     stage: "done",

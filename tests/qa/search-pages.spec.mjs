@@ -1,0 +1,43 @@
+import { SEARCH_PATHS } from "../../src/search-paths.js";
+import { test, expect, download } from "./fixture.mjs";
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+for (const [path, [id]] of Object.entries(SEARCH_PATHS)) {
+  test(`@site @search-pages ${path} opens the ${id} panel on a phone`, async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(path + "?via=hn");
+    const panel = page.locator("main:visible");
+    await expect(panel).toHaveAttribute("data-panel", id);
+    await expect(panel.getByRole("button").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", async ({ page }) => {
+  await page.goto("/upscale-small-image");
+  const panel = page.locator('main[data-panel="upscale"]:visible');
+  const icon = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#008877";
+    g.fillRect(32, 32, 64, 64);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "square.png", mimeType: "image/png", buffer: Buffer.from(icon, "base64"),
+  });
+  const save = panel.getByRole("button", { name: "Save PNG", exact: true });
+  await expect(save).toBeEnabled({ timeout: 120_000 });
+  const png = await download(page, save, /enlarged-3x\.png$/);
+  const result = await page.evaluate(async data => {
+    const image = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
+    const g = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    g.drawImage(image, 0, 0);
+    return [image.width, image.height, g.getImageData(0, 0, 1, 1).data[3], g.getImageData(192, 192, 1, 1).data[3]];
+  }, png.toString("base64"));
+  expect(result).toEqual([384, 384, 0, 255]);
+});

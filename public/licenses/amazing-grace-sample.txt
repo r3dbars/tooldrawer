@@ -1,0 +1,5 @@
+Sample audio: public/examples/amazing-grace-jazz.mp3
+Work: "Amazing Grace" (traditional hymn, public domain composition)
+Performance: United States Air Force Band (jazz vocal version, excerpt 0:36.2–0:49.9)
+Source: https://commons.wikimedia.org/wiki/File:Amazing_Grace_(USAFB_jazz_vocal).ogg
+License: Public Domain (work of the United States Federal Government, 17 U.S.C. § 105)

@@ -1,0 +1,12 @@
+[
+  "My contacts export has the same people listed two or three times with different spellings. Merge them?",
+  "Merge duplicate people in my address book CSV.",
+  "dedupe this address book CSV",
+  "I exported my contacts and some people appear three times with slightly different names. Can you tidy it up?",
+  "I combined Gmail and Outlook contacts and now there's tons of duplicates like Dana Whitlock and Dana Whitlok",
+  "Find entries that share an email address and combine them in this contact list.",
+  "clean up repeated entries in my contacts.csv and tell me what got merged",
+  "Get my mailing list down to one row per person and show me what got merged.",
+  "Our club member list CSV has duplicates with slightly different emails, can you consolidate it",
+  "My phone imported everyone's details twice. Can you fix the CSV?"
+]

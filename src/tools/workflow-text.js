@@ -1,48 +1,23 @@
 import { el, editor, button, line, select } from "./controls.js";
-import { parseCSV } from "./workflow-tables.js";
-import { field, note, check, report, ordered } from "./workflow-kit.js";
-import { mask, maskPattern } from "./formats.js";
+import { parseCSV } from "./csv-rows.js";
+import { field, note, check, report, ordered, coded, trackEdits } from "./workflow-kit.js";
+import { mask } from "./formats.js";
+import { substitute, suggestedNames, nameList } from "./private-names.js";
 import { readPDF, raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
-import { groupNotes, groupedText, noteLines } from "./notes.js";
+import { groupNotes, noteLines, replyColumn, surveyReplies, themeTitles, themeReport } from "./note-groups.js";
 import { narrate } from "./sound.js";
+import { queueText } from "./book-chapters.js";
+import { passagesOf, searchPassages } from "./passage-search.js";
+import { estimateItems, itemList, compareLines } from "./estimate-compare.js";
+import { ticketReport } from "./ticket-report.js";
+
+export { compareLines };
 import { control, reportError } from "../ui/metrics.js";
-import { editShape } from "../telemetry/vocab.js";
+import { unknownWorkflow } from "./workflow-list.js";
 
-// One control event per editing session: the length change between focus and the
-// committed change (blur). Never the words themselves.
-export function trackEdits(area, id, data) {
-  let before = area.value;
-  area.addEventListener("focus", () => (before = area.value));
-  area.addEventListener("change", () => {
-    try {
-      control(id, { ...data?.(), ...editShape(before, area.value) });
-      before = area.value;
-    } catch {}
-  });
-  return area;
-}
+export { substitute };
 
-export function substitute(text, names) {
-  const map = new Map();
-  let number = 1;
-  // Aliases already in the text, found in one pass rather than one search each.
-  const taken = new Set(text.match(/\[Private \d+\]/g));
-  const terms = [...new Set(names.map((s) => s.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
-  const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
-  const contacts = maskPattern(text).source;
-  const pattern = new RegExp([contacts, ...terms.map(esc)].join("|"), "gi");
-  const copy = text.replace(pattern, (match) => {
-    const key = match.toLowerCase();
-    if (!map.has(key)) {
-      while (taken.has("[Private " + number + "]")) number++;
-      map.set(key, { alias: "[Private " + number + "]", match });
-      number++;
-    }
-    return map.get(key).alias;
-  });
-  return { copy, changes: [...map.values()] };
-}
 async function privateCopy(ctx, pages) {
   const text = pages.map((p) => p.text).join("\n\n");
   const detected = await infer(
@@ -52,20 +27,21 @@ async function privateCopy(ctx, pages) {
   ).catch((e) => {
     ctx.signal.throwIfAborted();
     // The person sees "Name detection unavailable"; keep the original reason.
-    reportError("model_infer", e, { tool: ctx.tool.id });
+    // A failed model load was already reported by its load timer.
+    if (!e?.[Symbol.for("td.reported")]) reportError("model_infer", e, { tool: ctx.tool.id });
     return null;
   });
   ctx.measure?.("private_copy_names", new Set(detected?.flat()).size, detected === null ? 1 : 0);
   const tool = ctx.tool.id;
   const names = trackEdits(
-    editor([...new Set(detected?.flat())].join("\n"), "Names to hide, one per line"),
+    editor(suggestedNames(detected), "Names to hide, one per line"),
     "text_tools.private_names_edit",
     () => ({ tool }),
   );
   const results = el("div", "wf-list");
   names.oninput = () => results.replaceChildren();
   function review() {
-    const { copy, changes } = substitute(text, names.value.split("\n"));
+    const { copy, changes } = substitute(text, nameList(names.value));
     if (!changes.length) {
       results.replaceChildren(note("No replacements yet. Add a name above."));
       return 0;
@@ -96,66 +72,18 @@ async function privateCopy(ctx, pages) {
   review();
 }
 
-export function compareLines(pages, items, suggestions) {
-  // Split and lowercase each page once rather than once per item.
-  const split = pages.map((p) => p.text.split(/\n/).map((l) => [l, l.toLowerCase()]));
-  return items
-    .map((term) => {
-      const tokens = term.toLowerCase().split(/\s+/);
-      return [
-        term,
-        ...pages.map((p, k) => {
-          const lines = split[k]
-            .filter(([, l]) => tokens.every((t) => l.includes(t)))
-            .map(([l]) => l);
-          const suggested = suggestions?.get(term)?.get(p);
-          if (!lines.length && suggested) return p.name + " — Possible match · " + suggested;
-          return (
-            p.name +
-            " — " +
-            (lines.length
-              ? lines
-                  .map((l) => {
-                    const status = /\b(exclud\w*|not included|not covered|by owner|omit\w*|extra)\b/i.test(l)
-                      ? "Excluded or extra"
-                      : /(?:\d|included|covered)/i.test(l)
-                        ? "Listed"
-                        : "Unclear";
-                    return status + " · " + l.trim();
-                  })
-                  .join("\n")
-              : "Unclear")
-          );
-        }),
-      ].join("\n");
-    })
-    .join("\n\n");
-}
 const unclear = (text) => (text.match(/ — Unclear$/gm) || []).length;
 function estimates(ctx, pages) {
-  const defaults = pages
-    .flatMap((p) => p.text.split("\n"))
-    .filter((l) => /[$€£\d]|includ|exclud/i.test(l))
-    .map((l) =>
-      l
-        .split(/[-:$€£\d]| (?:not |exclud|includ|extra)/i)[0]
-        .trim()
-        .toLowerCase(),
-    )
-    .filter(Boolean);
   const tool = ctx.tool.id;
   const terms = trackEdits(
-    editor([...new Set(defaults)].slice(0, 24).join("\n"), "Items to compare, one per line"),
+    editor(estimateItems(pages).join("\n"), "Items to compare, one per line"),
     "text_tools.estimate_items_edit",
     () => ({ tool }),
   );
   const result = el("div");
   const itemCount = () => terms.value.split("\n").filter((t) => t.trim()).length;
   function compare() {
-    const items = terms.value
-      .split("\n")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    const items = itemList(terms.value);
     if (!items.length) return result.replaceChildren();
     const text = compareLines(pages, items);
     ctx.measure?.("estimate_lines", items.length * pages.length, unclear(text));
@@ -164,10 +92,7 @@ function estimates(ctx, pages) {
   const related = button("Related wording", () => {
     control("text_tools.estimate_related", { tool, count: itemCount() });
     return ctx.run(async (job) => {
-      const items = terms.value
-        .split("\n")
-        .map((t) => t.trim())
-        .filter(Boolean);
+      const items = itemList(terms.value);
       const lines = pages
         .flatMap((p) => p.text.split("\n").map((text) => ({ p, text: text.trim() })))
         .filter((l) => l.text);
@@ -246,20 +171,10 @@ function assemble(ctx, pages) {
       const empty = pages.filter((p) => p.keep && !p.area.value.trim()).length;
       if (!ticket) ctx.measure?.("queue_sections", chosen.length, empty);
       if (!ticket)
-        return narrate(ctx, chosen.map((p, i) => "Chapter " + (i + 1) + ".\n" + p.area.value).join("\n\n"));
-      const steps = chosen.map((p, i) => i + 1 + ". " + p.area.value);
-      const errors = steps
-        .join("\n")
-        .split("\n")
-        .filter((s) => /error|fail|exception|denied|timeout/i.test(s));
+        return narrate(ctx, queueText(chosen.map((p) => p.area.value)));
+      const { errors, text } = ticketReport(chosen.map((p) => p.area.value));
       ctx.measure?.("ticket_steps", chosen.length, errors.length ? 0 : 1);
-      result.replaceChildren(
-        report(
-          ctx,
-          "Steps to reproduce\n" + steps.join("\n\n") + "\n\nObserved\n" + errors.join("\n") + "\n\nExpected\n",
-          true,
-        ),
-      );
+      result.replaceChildren(report(ctx, text, true));
     },
     true,
   );
@@ -286,7 +201,7 @@ export async function feedback(ctx, file) {
   const rows = [];
   const [fields, ...records] = parseCSV(text, rows);
   const column = select("Response column", fields.map((name, i) => [i, name.trim() || "Column " + (i + 1)]));
-  const suggested = fields.findIndex(name => /comment|feedback|response|reply|answer|review/i.test(name));
+  const suggested = replyColumn(fields);
   if (suggested >= 0) column.selectedIndex = suggested;
   const count = note("");
   count.role = "status";
@@ -296,14 +211,7 @@ export async function feedback(ctx, file) {
     return ctx.run(job => groupFeedback(job, noteLines(replies.join("\n")), positions));
   }, true);
   column.onchange = () => {
-    replies = [];
-    positions = [];
-    records.forEach((record, i) => {
-      const reply = record[column.selectedIndex].replace(/[\r\n]+/g, " ").trim();
-      if (!reply) return;
-      replies.push(reply);
-      positions.push(rows[i + 1]);
-    });
+    ({ replies, positions } = surveyReplies(records, rows, column.selectedIndex));
     group.disabled = replies.length < 2 || replies.length > 120;
     count.textContent = group.disabled ? "Choose a column with 2 to 120 replies." :
       replies.length + " replies. Only this column will be grouped.";
@@ -322,9 +230,10 @@ async function groupFeedback(ctx, notes, positions) {
     list = el("div", "wf-list");
   const enabled = notes.map(() => true);
   const tool = ctx.tool.id;
+  const titles = themeTitles(notes, groups);
   const labels = groups.map((g, i) => {
     const title = trackEdits(
-      field("Theme " + (i + 1), groupedText(notes, [g]).split("\n")[0].slice(2)),
+      field("Theme " + (i + 1), titles[i]),
       "text_tools.feedback_theme_edit",
       () => ({ tool, index: i }),
     );
@@ -347,23 +256,7 @@ async function groupFeedback(ctx, notes, positions) {
     return title;
   });
   function refresh() {
-    const merged = new Map();
-    groups.forEach((group, i) => {
-      const name = labels[i].value.trim() || "Theme " + (i + 1);
-      merged.set(name, [...(merged.get(name) || []), ...group]);
-    });
-    const text = [...merged]
-      .map(([title, rows]) => {
-        const quotes = rows.filter((j) => enabled[j]);
-        return quotes.length
-          ? [
-              title + " · " + rows.length + (rows.length === 1 ? " response" : " responses"),
-              ...quotes.map((j) => "Row " + positions[j] + " · " + notes[j]),
-            ].join("\n")
-          : "";
-      })
-      .filter(Boolean)
-      .join("\n\n");
+    const text = themeReport(notes, positions, groups, labels.map((l) => l.value), enabled);
     out.replaceChildren(...(text ? [report(ctx, text)] : []));
   }
   list.onchange = refresh;
@@ -380,57 +273,19 @@ function search(ctx, pages) {
   const query = trackEdits(field("Search for words or ask a question"), "text_tools.search_query_edit", () => ({ tool })),
     list = el("div", "wf-list"),
     out = el("div");
-  // Overlap adjacent chunks so a match across a boundary remains quotable.
-  // Lowercase each passage once, not on every search.
-  const passages = [],
-    lower = [];
-  for (const p of pages) {
-    for (let i = 0; i < p.text.length; i += 540) {
-      const text = p.text.slice(i, i + 640).trim();
-      if (text) {
-        passages.push({ ...p, text });
-        lower.push(text.toLowerCase());
-      }
-      if (i + 640 >= p.text.length) break;
-    }
-  }
+  // Overlapping passages, each lowercased once (passage-search.js).
+  const { passages, lower } = passagesOf(pages);
   let vectors;
   const find = async (job, semantic) => {
-    const q = query.value.toLowerCase().trim();
-    if (!q) throw Error("Enter a search phrase.");
-    const terms =
-      q
-        .match(/[\p{L}\d]+/gu)
-        ?.filter(
-          (w) =>
-            !["which", "of", "these", "is", "what", "the", "in", "and", "to", "a", "my", "does", "where"].includes(
-              w,
-            ),
-        ) || [];
-    let target;
-    if (semantic) {
-      if (passages.length > 250)
-        throw Error("Use exact search or select fewer than 250 passages for related wording.");
+    const ranked = await searchPassages(passages, lower, query.value, semantic && (async (q) => {
       vectors ??= await infer(
         job,
         "cluster",
         passages.map((p) => p.text),
       );
-      [target] = await infer(job, "cluster", [q]);
-    }
-    const ranked = passages
-      .map((p, i) => {
-        const s = lower[i];
-        const score = semantic
-          ? vectors[i].reduce((sum, v, j) => sum + v * target[j], 0)
-          : s.includes(q)
-            ? 2
-            : terms.filter((t) => s.includes(t)).length / Math.max(terms.length, 1);
-        return { ...p, score };
-      })
-      .filter((p) => p.score >= (semantic ? 0.35 : 0.4))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 25);
+      const [target] = await infer(job, "cluster", [q]);
+      return { vectors, target };
+    }));
     job.measure?.(semantic ? "search_related" : "search_words", passages.length, ranked.length ? 0 : 1);
     const selection = new Map();
     list.replaceChildren(
@@ -504,7 +359,7 @@ function search(ctx, pages) {
 }
 export async function textWorkflow(ctx, pages) {
   if (!pages.some((p) => p.text.trim()))
-    throw Object.assign(Error("No readable words. Try a clearer page."), { code: "empty_input" });
+    throw coded("No readable words. Try a clearer page.", "empty_input");
   switch (ctx.tool.id) {
     case "private-copy":
       return privateCopy(ctx, pages);
@@ -513,7 +368,10 @@ export async function textWorkflow(ctx, pages) {
     case "support-ticket":
     case "listening-queue":
       return assemble(ctx, pages);
-    default:
+    case "find-source":
+    case "find-screenshot":
       return search(ctx, pages);
+    default:
+      throw unknownWorkflow(ctx.tool.id);
   }
 }

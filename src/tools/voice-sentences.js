@@ -2,7 +2,6 @@ import { continuesSentence } from "./voice-boundary.js";
 
 const WS_RE = /\s{2,}|[^\S ]/g;
 const SENT_END_RE = /[.!?]+["'”’)\]]*(?= |$)/g;
-const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
 const HAS_SPOKEN_RE = /[\p{L}\p{N}]/u;
 
 export const normalizeText = s => s.replace(WS_RE, " ").trim();
@@ -18,7 +17,7 @@ export function splitSentences(text) {
     if (b > a && clean.charCodeAt(b - 1) === 32) b--;
     if (b > a) {
       const part = clean.slice(a, b);
-      if (ASCII_ALNUM_RE.test(part) || HAS_SPOKEN_RE.test(part)) out.push(part);
+      if (HAS_SPOKEN_RE.test(part)) out.push(part);
     }
   };
   const push = (from, to) => {
@@ -40,7 +39,7 @@ export function splitSentences(text) {
     if (m[0] === "." && idx && idx + 1 < clean.length) {
       const p = clean.charCodeAt(idx - 1);
       if ((p >= 128 || (p >= 65 && p <= 90) || p === 114 || p === 115 || p === 102 || p === 116 || clean.charCodeAt(idx - 2) === 46) &&
-          continuesSentence(clean.slice(Math.max(0, idx - 24), idx + 3), Math.min(idx, 24))) continue;
+          continuesSentence(clean.slice(Math.max(0, idx - 24), idx + 12), Math.min(idx, 24))) continue;
     }
     const end = idx + m[0].length;
     push(start, end);

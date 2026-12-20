@@ -3,14 +3,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
+import { read, readJson } from "./helpers.mjs";
 
-function readJson(path) {
-  return JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
-}
-
-const app = readJson("../package.json");
-const plugin = readJson("../plugin/plugin.json");
-const { mcpServers } = readJson("../plugin/mcp.json");
+const app = readJson("package.json");
+const plugin = readJson("plugin/plugin.json");
+const { mcpServers } = readJson("plugin/mcp.json");
 const ui = plugin.extensions["com.openai"].interface;
 
 test("plugin identity and website match the app", () => {
@@ -40,8 +37,8 @@ test("logo and composer icon reference the PNG included by the packager", () => 
 test("plugin starters and CLI examples match the submission and setup guides", async () => {
   const { CLI_COMMANDS, firstRun } = await import("../src/connectors.js");
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
-  const submission = readFileSync(new URL("../docs/connector-submission.md", import.meta.url), "utf8");
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const submission = read("docs/connector-submission.md");
+  const readme = read("README.md");
   assert.ok(ui.shortDescription.trim() && ui.shortDescription.length <= 30);
   assert.ok(submission.includes(ui.shortDescription));
   assert.equal(ui.defaultPrompt.length, 3);

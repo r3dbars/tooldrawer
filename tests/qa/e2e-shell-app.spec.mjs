@@ -100,7 +100,7 @@ test("@e2e @mcp detached resource: Add to your AI opens the site's setup dialog"
   clean(events);
 });
 
-test("@e2e website: Show all tools clears a dead-end search and opens a tool outside the featured six", async ({ page }) => {
+test("@e2e website: Show all tools clears a dead-end search and opens a tool from the restored list", async ({ page }) => {
   const events = await website(page, "/voice");
   await page.locator("#toolSwitch").click();
   const featured = await page.locator(".dr-item").count();
@@ -112,15 +112,15 @@ test("@e2e website: Show all tools clears a dead-end search and opens a tool out
   await reset.click();
   await expect(page.locator("#drawerSearch")).toHaveValue("");
   await expect(page.locator("#drawerSearch")).toBeFocused();
-  await expect.poll(() => page.locator(".dr-item").count()).toBeGreaterThan(featured);
-  const redact = page.locator('.dr-item[data-tool="redact"]');
-  await expect(redact).toBeVisible();
-  await redact.click();
-  await expect(page.locator('main[data-panel="redact"]')).toBeVisible();
-  await expect(page.locator("#toolSwitchName")).toHaveText("Redact");
+  await expect.poll(() => page.locator(".dr-item").count()).toBe(featured);
+  const cutout = page.locator('.dr-item[data-tool="cutout"]');
+  await expect(cutout).toBeVisible();
+  await cutout.click();
+  await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
+  await expect(page.locator("#toolSwitchName")).toHaveText("Background Remover");
 
   await expect.poll(() => controls(events, "app.drawer_show_all").length).toBe(1);
-  await expect.poll(() => controls(events, "app.drawer_tool").map(e => e.tool)).toEqual(["redact"]);
+  await expect.poll(() => controls(events, "app.drawer_tool").map(e => e.tool)).toEqual(["cutout"]);
   clean(events, "qzxvkj", "plover");
 });
 

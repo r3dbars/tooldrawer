@@ -19,8 +19,8 @@ button.td-sound {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.td-sound[aria-pressed="true"] path:last-child,
-.td-sound[aria-pressed="false"] path:nth-child(2) {
+.td-sound[aria-pressed="true"] .mute,
+.td-sound[aria-pressed="false"] .waves {
   display: none;
 }
 @media (hover: hover) {

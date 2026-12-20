@@ -21,6 +21,7 @@ for (const [id, action, expected] of [
       expect(bytes.toString()).toMatch(/Check company[\s\S]*Contoso Ltd/);
       await page.evaluate(() => {
         navigator.clipboard.writeText = async () => { throw Error("Blocked by host"); };
+        document.execCommand = () => false;
       });
       await panel.getByRole("button", { name: "Copy", exact: true }).click();
       const report = panel.getByLabel("Report text");

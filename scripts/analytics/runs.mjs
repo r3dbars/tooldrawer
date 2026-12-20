@@ -2,6 +2,14 @@
 // returns aggregate counts per allowlisted tool and surface: no visit, run or event ids,
 // no free-form strings. Events that cannot be attributed unambiguously are left out of
 // the rows and only counted in `excluded`.
+//
+// A run with no ending is `unknown`. The page's last word on it says why, as a subset of
+// `unknown` (docs/telemetry-reference.md, Runs that stop without finishing):
+//   interrupted  the next website load found it cut off without pagehide (td_run_interrupted)
+//   closed       pagehide or a host app closing the card (td_run_closed)
+//   hidden       it went hidden and was never heard from again (td_run_hidden only): on a
+//                card, the closest sign of a host app or the system killing it
+// `hidden_stages` splits `hidden` by the stage the run had reached when it went hidden.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema } from "../../src/worker/observability.js";
 import { eventTime, qselect, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
@@ -10,6 +18,8 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const SURFACES = new Set(eventSchema.options.surface);
 const STARTS = new Set(eventSchema.actions.run_started);
 const ENDINGS = new Set(eventSchema.actions.run_finished);
+const MARKS = { td_run_hidden: "hidden", td_run_closed: "closed", td_run_interrupted: "interrupted" };
+const MARK_STAGES = new Set(eventSchema.actions.run_hidden);
 const FAILURES = new Set(["failed", "timeout", "blocked"]);
 const SUCCESSES = new Set(["ready", "step_complete"]);
 export const LIVE_TOOLS = Object.freeze(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));
@@ -48,10 +58,24 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
   // Runs with an otherwise valid event for a tool outside the allowlist. Their tool is
   // contested, so a narrower allowlist must not turn them into unknown or orphan runs.
   let disallowed = null;
+  // Why a run stopped, by visit and run: {hidden: stage, closed, interrupted}. Only read
+  // for runs that started here and have no ending.
+  const marks = new Map();
 
   for (let idx = 0; idx < listIn.length; idx++) {
     const e = listIn[idx];
     const kind = e?.event;
+    const mark = MARKS[kind];
+    if (mark) {
+      const p = e.properties;
+      if (p && typeof p === "object" && isUuid(e.distinct_id) && isUuid(p.run) && SURFACES.has(p.surface)) {
+        const key = e.distinct_id + "|" + p.run;
+        const m = marks.get(key) ?? {};
+        m[mark] = mark === "hidden" ? (MARK_STAGES.has(p.action) ? p.action : "other") : true;
+        marks.set(key, m);
+      }
+      continue;
+    }
     if (kind !== "td_run_started" && kind !== "td_run_finished") continue;
     const p = e.properties;
     const visit = e.distinct_id;
@@ -161,6 +185,10 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
         empty: 0,
         cancelled: 0,
         unknown: 0,
+        interrupted: 0,
+        closed: 0,
+        hidden: 0,
+        hidden_stages: {},
         duplicate_endings: 0,
         retries: 0,
         recovered: 0,
@@ -218,6 +246,15 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     }
     if (outcome === "timeout" || outcome === "blocked") outcome = "failed";
     r[outcome]++;
+    if (outcome === "unknown" && marks.size) {
+      const m = marks.get(run.visit + "|" + run.runId);
+      if (m?.interrupted) r.interrupted++;
+      else if (m?.closed) r.closed++;
+      else if (m?.hidden) {
+        r.hidden++;
+        r.hidden_stages[m.hidden] = (r.hidden_stages[m.hidden] || 0) + 1;
+      }
+    }
     if (ending && SUCCESSES.has(ending.action) && ending.ms !== undefined) r._ms.push(ending.ms);
     if (ending && run.tool === "transcribe")
       r.transcription_minutes += (ending.processed_ms ?? (ending.processed_s ?? 0) * 1000) / 60000;

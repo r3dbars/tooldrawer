@@ -1,6 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 import { guides } from "../../../src/guides.js";
 import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
+import { listedCall } from "../../../src/tools/call-modes.js";
 
 const marker = "PrivateQuery7a93";
 
@@ -28,7 +29,7 @@ test("@design @site the full agent index includes every live guide and MCP call"
     expect(full, tool.id).toContain(question);
     expect(full, tool.id).toContain(answer);
     // A route like /redact alone doesn't identify the MCP call.
-    expect(full, tool.id).toMatch(new RegExp(`(?:\`|\\b(?:Call|MCP(?: tool| call)?):? +)${tool.mcpToolName}\\b`, "i"));
+    expect(full, tool.id).toMatch(new RegExp(`(?:\`|\\b(?:Call|MCP(?: tool| call)?):? +)${listedCall(tool).name}\\b`, "i"));
   }
 });
 

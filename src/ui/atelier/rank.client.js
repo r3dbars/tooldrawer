@@ -127,7 +127,14 @@ export function rank(tools, query, { suggest: loose = false } = {}) {
   // A job no tool can finish (PDF to Word) lists nothing. The list carries
   // boundary = { message, instead } so the page can say so and offer a related tool.
   const boundary = searchBoundary(query);
-  if (boundary) return Object.assign([], { boundary });
+  if (boundary) {
+    // Avoid promising a related tool outside this catalog.
+    if (boundary.instead.length && !tools.some(t => boundary.instead.includes(t.id))) {
+      boundary.message = boundary.message.split(". ")[0] + ".";
+      boundary.instead = [];
+    }
+    return Object.assign([], { boundary });
+  }
   const words = q.split(" ").filter((w) => !stop.test(w));
   const indexed = tools.map((tool) => {
     const phrases = [tool.id, ...(tool.tags ?? []), ...(aliases[tool.id] ?? [])].map(normalize);

@@ -1,0 +1,224 @@
+// More jobs no ToolDrawer tool can finish, checked by find_tool after the
+// rules in search-boundary.js. They live here, outside the browser bundles,
+// to keep the self-contained chat panel under its size budget. Same rule shape:
+// a fixed id, a plain message that starts "ToolDrawer can't", related tools
+// in `instead`, and a test over the lowercased words of the request.
+// `sideJob: true` marks a rule that often names only a side request ("and
+// summarize it", "for a collage") or a phrasing a real job can share ("explain
+// these steps", "look up a line"): find_tool lets a strong sign of a tool's own
+// job win over it when the word model agrees (src/worker/find-tool-search.js).
+
+// Words that show a request is about a file or recording the person has.
+const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
+const boundaryVideo = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|film|movie|reels?|vlogs?)\b/;
+
+// What a tool in a rule's `instead` list makes, said so an agent reads it as a
+// different result, not a way to do the request. find_tool shows it as `makes`.
+export const relatedResults = {
+  extract: "Plain text copied from a PDF, scan, photo or screenshot. It makes no Word, DOCX or other document file.",
+  "translate-subtitles": "An English SRT or WebVTT file translated from Spanish subtitles. It translates no other text, document or language.",
+};
+
+const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
+
+export const moreBoundaryRules = [
+  {
+    id: "duplicate-files",
+    message: "ToolDrawer can't find or delete duplicate files or photos.",
+    instead: [],
+    test: (q) => /\b(?:find|delete|remove|clean up) (?:\w+ ){0,3}duplicate (?:photos|pictures|images|files|songs|videos)\b/.test(q),
+  },
+  {
+    id: "file-format",
+    message: "ToolDrawer can't convert file formats.",
+    instead: [],
+    test: (q) => {
+      const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?|contacts?)){0,2} (?:(?:in)?to|as) (?:an? )?(${boundaryDataFile}|pdf)\b`));
+      return Boolean(pair && pair[1] !== pair[2]) || /\b(?:cad|dwg|dxf|autocad)\b/.test(q);
+    },
+  },
+  {
+    id: "pdf-pages",
+    message: "ToolDrawer can't split, rotate, sign or unlock PDFs, or change their pages.",
+    instead: [],
+    test: (q) =>
+      /\b(?:pdfs?|documents?|contract|agreement|pages?)\b/.test(q) &&
+      /\b(?:split (?:the |this |a |my )?(?:\w+ )?pdfs?|split (?:\w+ ){0,5}into (?:separate|individual|single) (?:files|pages|pdfs)|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|(?:add|insert|put) (?:\w+ ){0,2}page numbers?|number the pages|bates|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
+      !/\b(?:redact|black out|hide|mask|cover|blur|listen\w*|hear|aloud|audio|narrat\w*|wav|mp3|commute)\b/.test(q),
+  },
+  {
+    id: "photo-edit",
+    sideJob: true,
+    message: "ToolDrawer can't resize, crop, filter or retouch photos.",
+    instead: [],
+    test: (q) =>
+      /\b(?:resiz\w*|crop|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
+      !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
+  },
+  {
+    id: "media-edit",
+    message: "ToolDrawer can't add effects to video or audio, such as speed changes, transitions, music or stabilizing.",
+    instead: [],
+    test: (q) =>
+      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
+      /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
+      (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
+        /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
+      !/\b(?:dumpling|selfie|face|expressions?|sticker)\b/.test(q),
+  },
+  {
+    id: "make-audio",
+    message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
+    instead: [],
+    test: (q) =>
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model) of my voice|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+  },
+  {
+    id: "make-image",
+    message: "ToolDrawer can't generate images, logos or art.",
+    instead: [],
+    test: (q) =>
+      /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
+      !/\b(?:depth (?:map|image)|colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
+  },
+  {
+    id: "writing",
+    sideJob: true,
+    message: "ToolDrawer can't write, summarize or proofread text.",
+    instead: [],
+    test: (q) =>
+      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
+      !/\b(?:themes?|counts?|survey|feedback|reviews|responses|what customers (?:are saying|say)|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
+  },
+  {
+    id: "file-repair",
+    message: "ToolDrawer can't repair or recover damaged files.",
+    instead: [],
+    test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
+  },
+  {
+    id: "subtitle-timing",
+    message: "ToolDrawer can't shift or retime existing subtitles.",
+    instead: [],
+    test: (q) =>
+      /\b(?:shift|offset|delay|retime|re ?sync|move|nudge) (?:\w+ ){0,4}(?:timestamps?|timings?|time ?codes?|cues?|subtitles?|captions?|subs)\b/.test(q) &&
+      /\b(?:forward|back|backward|later|earlier|by \d|seconds?|ms|milliseconds?)\b/.test(q),
+  },
+  {
+    id: "spreadsheet-edit",
+    message: "ToolDrawer can't edit spreadsheets, merge workbooks or write formulas.",
+    instead: [],
+    test: (q) =>
+      (/\b(?:excel|sheets?) formulas?|formulas? (?:in|for) (?:excel|sheets|a spreadsheet)|vlookup|xlookup|pivot tables?|macros?\b/.test(q) ||
+        /\b(?:merge|join|combine|append|split) (?:\w+ ){0,3}(?:excel|workbooks?|spreadsheets?|sheets|xlsx|tabs)\b/.test(q)) &&
+      !/\b(?:receipts?|scan\w*|photo\w*|pictures?|images?|pdfs?|printed|contacts?|duplicates?|dupes|address book)\b/.test(q),
+  },
+  {
+    id: "file-security",
+    message: "ToolDrawer can't add or remove passwords or encryption on files.",
+    instead: [],
+    test: (q) => /\b(?:password protect\w*|(?:add|put|set) (?:a )?password (?:on|to)|encrypt\w*|decrypt\w*|(?:remove|crack|bypass) (?:the |a )?password|unlock (?:\w+ ){0,2}(?:file|pdf|spreadsheet|workbook|zip|document|excel))\b/.test(q),
+  },
+  {
+    id: "metadata",
+    message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
+    instead: [],
+    test: (q) => /\b(?:exif|metadata|meta data|creation date|last modified|date modified|file author|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
+  },
+  {
+    id: "video-trim",
+    message: "ToolDrawer can't trim, cut or export video files.",
+    instead: [],
+    test: (q) =>
+      boundaryVideo.test(q) &&
+      /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,9}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
+      /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
+      !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|sentences?|fillers?|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
+  },
+  {
+    id: "media-format",
+    message: "ToolDrawer can't convert audio or video formats or save a video's whole audio track.",
+    instead: [],
+    test: (q) =>
+      /\b(?:extract|rip|pull|strip|separate|get|save|export|grab) (?:\w+ ){0,2}(?:audio|sound)(?: track)? (?:from|out of|off) /.test(q) &&
+      /\b(?:mp3|m4a|wav|aac|audio file|audio track|soundtrack)\b/.test(q) &&
+      !/\b(?:transcri\w*|quotes?|text|words|captions?|subtitles?|noise|clean|moment|part|bit|line|sentence|clip)\b/.test(q),
+  },
+  {
+    id: "make-chart",
+    message: "ToolDrawer can't make charts, graphs or infographics from data.",
+    instead: [],
+    test: (q) =>
+      /\binfographics?\b/.test(q) ||
+      /\b(?:make|create|build|draw|plot|generate|design|chart|graph|visuali[sz]e) (?:me )?(?:an? |some |the )?(?:\w+ ){0,2}(?:charts?|graphs?|plots?|dashboards?)? ?(?:from|of|for|with|showing|using) (?:\w+ ){0,3}(?:data|numbers|csv|spreadsheet|excel|xlsx|values|sales|stats|statistics|metrics|results|figures)\b/.test(q) &&
+      /\b(?:charts?|graphs?|plots?|dashboards?|visuali[sz]e|chart|graph)\b/.test(q) &&
+      !/\b(?:pdfs?|report|paper|pages?|document|scans?|out of|images? of|as (?:images?|pictures?|pngs?))\b/.test(q),
+  },
+  {
+    id: "shopping",
+    sideJob: true,
+    message: "ToolDrawer can't shop, book or compare prices online.",
+    instead: [],
+    test: (q) =>
+      /^ (?:please |can you |could you |help me |pls )?(?:buy|purchase|order(?! (?:my|these|them|this|those|it|our|by)\b)|reorder|book|reserve|shop for|find (?:me )?(?:an? |the )?(?:cheap|cheapest|best (?:deal|price)))\b/.test(q) ||
+      /\b(?:compare|find|check|cheapest|lowest|best) (?:\w+ ){0,2}prices? (?:for|of|on) (?:an? |new |used )/.test(q),
+  },
+  {
+    id: "question",
+    sideJob: true,
+    message: "ToolDrawer can't answer general questions, explain topics or do math.",
+    instead: [],
+    test: (q) =>
+      /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|how (?:do|can|should) i (?:clean|wash|boil|cook|repair|unclog|get (?:\w+ ){0,3}stains? out)|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
+      !boundaryHasInput.test(q) ||
+      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q),
+  },
+  {
+    id: "code",
+    message: "ToolDrawer can't write or fix code.",
+    instead: [],
+    test: (q) =>
+      /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
+      !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket|messages|chat|conversation|thread|context)\b/.test(q),
+  },
+  {
+    id: "make-video",
+    message: "ToolDrawer can't turn scripts into videos or assemble slideshows.",
+    instead: [],
+    test: (q) =>
+      /\b(?:generate|create|make|produce|render) (?:\w+ ){0,3}(?:slideshows?|videos? (?:from|using|based on) (?:\w+ ){0,3}(?:script|text|prompt))\b/.test(q) ||
+      /\b(?:turn|convert) (?:\w+ ){0,5}(?:script|text|prompt|slides?) (?:in)?to (?:\w+ ){0,3}(?:videos?|slideshows?)\b/.test(q),
+  },
+  // An input noun alone can look like a perfect match. Check the requested
+  // action first, without treating a later destination as the job itself.
+  {
+    id: "external-action",
+    message: "ToolDrawer can't send, schedule, publish or manage files in other services.",
+    instead: [],
+    test: (q) =>
+      /^ (?:(?:please|can you|could you|would you|help me) ){0,2}(?:(?:schedule|reschedule|cancel|pay|subscribe|notify|remind|invite|sync|crawl)\b|back up (?:\w+ ){1,6}(?:to|onto|on|in) (?:\w+ ){0,3}(?:cloud|drive|folder|server|storage|disk)\b|scrape (?!.*\b(?:cc|captions?|subtitles?|transcript)\b)|(?:send|email|upload|publish|post) (?:\w+ ){1,5}(?:to|on|into) )/.test(q) &&
+      !/\b(?:but|before|first|so i can|so we can)\b/.test(q),
+  },
+  {
+    id: "file-management",
+    message: "ToolDrawer can't rename, move, archive or delete files on your device.",
+    instead: [],
+    test: (q) =>
+      /\b(?:rename|move|delete|zip|unzip|archive|organize|organise|sort) (?:\w+ ){0,4}(?:files|folders|directories|into folders|by (?:date|size|extension))\b/.test(q),
+  },
+  {
+    id: "document-statistics",
+    message: "ToolDrawer can't count words or characters in a file.",
+    instead: [],
+    test: (q) => /\b(?:count (?:all |the )?(?:words|characters) in|(?:word|character) count (?:of|for)|how many (?:words|characters) are in)\b/.test(q),
+  },
+  {
+    id: "analysis",
+    message: "ToolDrawer can't predict outcomes, identify people or perform statistical analysis.",
+    instead: [],
+    test: (q) =>
+      /\b(?:forecast|predict|project|estimate) (?:\w+ ){0,3}(?:sales|revenue|prices?|demand|profits?|expenses|weather|traffic|attendance|growth|budget|costs?)\b/.test(q) ||
+      /\b(?:sentiment (?:analysis|scores?|of|for|in)|analy[sz]e (?:\w+ ){0,3}sentiment|classify (?:\w+ ){0,3}by sentiment|linear regression|correlation (?:between|matrix)|standard deviation|confidence intervals?|facial recognition|face recognition|identify (?:\w+ ){0,2}(?:people|person|species|breed|plant|bird|landmark)|who is (?:this|in this) (?:photo|picture|image))\b/.test(q),
+  },
+];

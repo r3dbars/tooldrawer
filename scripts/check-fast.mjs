@@ -21,7 +21,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
-import { appendScores, score } from "./loop/contracts.mjs";
+import { score } from "./loop/contracts.mjs";
+import { writeGateScores } from "./loop/gate-scores.mjs";
 
 const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,6 +45,10 @@ export const GENERATED = {
   "dist/home.js": ["src/ui/home.js"],
 };
 
+const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
+// Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
+export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"];
+
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).
 // `worker: true` checks run against one local Worker, started once.
@@ -54,17 +59,23 @@ export const CHECKS = [
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
-  { id: "discovery", run: [["node", "tests/discovery-bench.mjs", "--check"], ["node", "tests/discovery-bench.mjs", "--check", "--holdout"]],
-    roots: ["tests/discovery-bench.mjs"], paths: ["tests/queries/", "tests/holdout/"] },
+  { id: "discovery", run: DISCOVERY_SET_NAMES.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]),
+    roots: ["tests/discovery-bench.mjs"], paths: DISCOVERY_SET_NAMES.map(set => `tests/${set}/`) },
+  { id: "search-model", run: [["node", "scripts/build-search-model.mjs", "--check"]],
+    roots: ["scripts/build-search-model.mjs"], paths: [...DISCOVERY_SET_NAMES.map(set => `tests/${set}/`), "src/tools/search-terms.js"] },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
   { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },
   { id: "mcp-smoke", worker: true, run: [["node", "tests/mcp-smoke.mjs", "$BASE"]],
-    roots: ["tests/mcp-smoke.mjs"], paths: ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"] },
-  { id: "mcp-client", worker: true, run: [["node", "tests/mcp-client.mjs", "$BASE"]], roots: ["tests/mcp-client.mjs"] },
-  { id: "directory-acceptance", worker: true, run: [["node", "tests/directory-acceptance.mjs", "$BASE"]], roots: ["tests/directory-acceptance.mjs"] },
-  { id: "search-smoke", worker: true, run: [["node", "tests/search-smoke.mjs", "$BASE"]], roots: ["tests/search-smoke.mjs"] },
-  { id: "agent-smoke", worker: true, run: [["node", "tests/agent-smoke.mjs", "$BASE"]], roots: ["tests/agent-smoke.mjs"] },
+    roots: ["tests/mcp-smoke.mjs"], paths: WORKER_PATHS },
+  { id: "mcp-client", worker: true, run: [["node", "tests/mcp-client.mjs", "$BASE"]],
+    roots: ["tests/mcp-client.mjs"], paths: WORKER_PATHS },
+  { id: "directory-acceptance", worker: true, run: [["node", "tests/directory-acceptance.mjs", "$BASE"]],
+    roots: ["tests/directory-acceptance.mjs"], paths: WORKER_PATHS },
+  { id: "search-smoke", worker: true, run: [["node", "tests/search-smoke.mjs", "$BASE"]],
+    roots: ["tests/search-smoke.mjs"], paths: WORKER_PATHS },
+  { id: "agent-smoke", worker: true, run: [["node", "tests/agent-smoke.mjs", "$BASE"]],
+    roots: ["tests/agent-smoke.mjs"], paths: WORKER_PATHS },
 ];
 
 // ---- Static scan ---------------------------------------------------------------------------
@@ -261,6 +272,41 @@ export function plan({ changed, graph, unitTests, all = false, checks = CHECKS }
   };
 }
 
+// ---- Sealed paths --------------------------------------------------------------------------
+
+// loop:fix names the paths its agent may not read (a target's held-out guard sets) in this
+// variable (scripts/loop/fix.mjs SEALED_ENV). The agent's sandbox denies reading them, so a test
+// or check that opens one would only fail there, or print what it scored. With the variable set,
+// check:fast skips those and says how many; the runner's own check:fast, the gate, runs them all.
+export const SEALED_ENV = "LOOP_FIX_SEALED";
+export const sealedFrom = (env = process.env) => String(env[SEALED_ENV] ?? "").split(",").map(s => s.trim()).filter(Boolean);
+const sealedToken = p => p.replace(/\/$/, "").split("/").pop();
+
+// Remove from a plan the unit tests that are or reach a sealed file, or name a sealed path's last
+// part ("guards.mjs", "holdout-v3") in their own source, and the check commands that name one.
+// source(file) -> text. Returns the plan with sealed: { paths, tests, commands }.
+export function sealPlan(p, sealed, { graph, files, source, checks = CHECKS }) {
+  if (!sealed.length) return p;
+  const tokens = [...new Set(sealed.map(sealedToken).filter(Boolean))];
+  const under = f => sealed.some(s => s.endsWith("/") ? f.startsWith(s) : f === s);
+  const reach = affected(graph, files.filter(under));
+  const named = f => { try { const t = source(f); return tokens.some(k => t.includes(k)); } catch { return false; } };
+  const tests = p.tests.filter(t => under(t.file) || reach.has(t.file) || named(t.file));
+  const byId = new Map(checks.map(c => [c.id, c]));
+  let commands = 0;
+  const kept = [];
+  for (const c of p.checks) {
+    const run = (c.run ?? byId.get(c.id)?.run ?? []).filter(args => {
+      const hit = args.some(a => tokens.includes(a) || sealed.some(s => a.startsWith(s.replace(/\/$/, ""))) || tokens.some(k => a.endsWith("/" + k)));
+      if (hit) commands++;
+      return !hit;
+    });
+    if (run.length) kept.push({ ...c, run });
+  }
+  return { ...p, tests: p.tests.filter(t => !tests.includes(t)), checks: kept,
+    sealed: { paths: sealed, tests: tests.length, commands } };
+}
+
 // ---- Repo access ---------------------------------------------------------------------------
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -386,8 +432,10 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   }
 
   const byId = new Map(CHECKS.map(c => [c.id, c]));
-  const local = p.checks.map(c => byId.get(c.id)).filter(c => c && !c.worker);
-  const remote = p.checks.map(c => byId.get(c.id)).filter(c => c?.worker);
+  // A sealed plan (sealPlan) carries the commands it kept.
+  const chosen = p.checks.map(c => byId.get(c.id) && { ...byId.get(c.id), ...(c.run && { run: c.run }) });
+  const local = chosen.filter(c => c && !c.worker);
+  const remote = chosen.filter(c => c?.worker);
   for (const c of local) {
     if (c.id === "package-tests" && !existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
       log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
@@ -442,6 +490,7 @@ function printPlan(p, changed, info) {
   if (shown.length < p.tests.length) log(`  … and ${p.tests.length - shown.length} more`);
   log(`Checks (${p.checks.length}):`);
   for (const c of p.checks) log(`  ${c.id}  ← ${c.why}`);
+  if (p.sealed) log(`Sealed (${SEALED_ENV}): skipped ${p.sealed.tests} unit test file(s) and ${p.sealed.commands} check command(s) that read a held-out guard set. The loop:fix runner runs them after you stop.`);
   if (p.uncovered.length) {
     log("Not covered by any unit test or check (verify these another way):");
     for (const f of p.uncovered) log("  " + f);
@@ -473,7 +522,8 @@ async function main() {
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
   const unitTests = files.filter(isUnitTest).sort();
-  const p = plan({ changed: info.files, graph, unitTests, all: opts.all });
+  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all }), sealedFrom(),
+    { graph, files, source: f => readFileSync(path.join(ROOT, f), "utf8") });
   if (!opts.files && !info.base) p.reasons.push("no origin/dev or dev ref found: only working-tree changes are mapped");
   const summary = { changed: info.files, base: info.base, against: info.against, ...p };
   if (opts.json && opts.dryRun) { console.log(JSON.stringify(summary, null, 2)); return; }
@@ -485,7 +535,7 @@ async function main() {
   const counted = steps.filter(s => !s.summary);
   const failed = counted.filter(s => !s.ok).map(s => s.name);
   let scoreFile = null;
-  if (opts.scores) scoreFile = appendScores(runScores(steps, duration));
+  if (opts.scores) scoreFile = writeGateScores("check-fast", runScores(steps, duration)).files[0] ?? null;
   if (opts.json) console.log(JSON.stringify({ ...summary, steps, failed, duration_ms: duration, scores: scoreFile }, null, 2));
   else {
     console.log(`\ncheck:fast ${failed.length ? "FAILED" : "passed"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +

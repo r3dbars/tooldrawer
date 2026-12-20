@@ -1,0 +1,12 @@
+[
+  "remove ums from recording",
+  "user has ./podcast_ep12.wav and wants to delete the false starts and every 'you know' so the file ends up shorter",
+  "snip the stumbles out of my voice memo by editing the words",
+  "cut filler words from audio offline, no upload",
+  "delete two flubbed sentences from ./interview.m4a, export the shorter wav, and keep the edited transcript",
+  "remove filer words from audio by editing transcript",
+  "text-based audio editing, ripple delete the flubs",
+  "user recorded ./lecture.mp4 and wants to strike an off-topic tangent from the text and save the trimmed audio",
+  "tighten the podcast edit by cutting uhs and repeated phrases",
+  "private on-device way to remove a sentence from a voice recording by crossing it out in the transcript"
+]

@@ -67,13 +67,49 @@ test("invalid GPU output retries once and keeps a working CPU model", async t =>
   assert.deepEqual(requests.map(r => r.gpu), [true, false, false]);
 });
 
-test("a network error does not start a second model download", async t => {
+test("a network error retries the same download once and never starts a CPU download", async t => {
   const { requests } = harness(t, w => w.reply({ error: "Failed to fetch" }));
   const engine = createEngine("voice");
   await assert.rejects(engine.run(voice), /fetch/);
-  assert.equal(requests.length, 1);
+  assert.deepEqual(requests.map(r => r.gpu), [true, true]);
   assert.equal(engine.backend, "WebGPU");
 });
+
+// iPhone WebKit words a dropped download after the network error, such as
+// "cancelled". It is still a TypeError, so it is a download failure, not a model
+// that stopped, and one more try of the same file usually works.
+for (const gpu of [false, true]) {
+  test("an iPhone download TypeError " + (gpu ? "on WebGPU" : "on the CPU") + " retries the same file once", async t => {
+    const { requests } = harness(t, w => requests.length === 1
+      ? w.reply({ error: "cancelled", errorName: "TypeError", errorStage: "model_fetch", errorAsset: "weights" })
+      : w.reply({ result: "ok" }), gpu ? {} : { gpu: null });
+    const engine = createEngine("voice");
+    assert.equal(await engine.run(voice), "ok");
+    assert.deepEqual(requests.map(r => r.gpu), [gpu, gpu]);
+  });
+}
+
+test("a download TypeError that keeps failing asks the person to check the connection", async t => {
+  const { requests } = harness(t, w =>
+    w.reply({ error: "Could not connect to the server.", errorName: "TypeError", errorStage: "model_fetch" }), { gpu: null });
+  await assert.rejects(createEngine("voice").run(voice), error => {
+    assert.match(modelError(error), /Check your connection.*\(Code: fetch_failed\)$/);
+    return true;
+  });
+  assert.equal(requests.length, 2);
+});
+
+for (const [label, device, message] of [
+  ["a bug in our own code", {}, "undefined is not an object (evaluating 'a.b')"],
+  ["an offline phone", { onLine: false }, "cancelled"],
+]) {
+  test("a download TypeError from " + label + " is not retried", async t => {
+    const { requests } = harness(t, w =>
+      w.reply({ error: message, errorName: "TypeError", errorStage: "model_fetch" }), { gpu: null, ...device });
+    await assert.rejects(createEngine("voice").run(voice));
+    assert.equal(requests.length, 1);
+  });
+}
 
 test("Moonshine receives the original PCM and stays on WASM", async t => {
   const { requests } = harness(t, (w, { input }) => w.reply({ result: input[1] }));
@@ -132,7 +168,8 @@ test("cancelling a preload stops its worker and the next job loads again", async
 });
 
 for (const device of [{ gpu: null }, { connection: { saveData: true } }, { userAgent: "Android" },
-  { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 }]) {
+  { platform: "MacIntel", maxTouchPoints: 5 }, { deviceMemory: 4 },
+  { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }, { platform: "Linux aarch64" }]) {
   test("smaller model for " + JSON.stringify(device), async t => {
     harness(t, (w, { gpu }) => w.reply({ result: gpu }), device);
     assert.equal(await createEngine("voice").run(voice), false);

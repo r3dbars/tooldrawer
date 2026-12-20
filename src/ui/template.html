@@ -461,6 +461,8 @@ details.voices{margin:0 var(--pad) 14px}
   #tx-sendBtn{grid-column:1/-1}
 }
 .tx-deck-acts{display:flex;align-items:center;gap:4px}
+.tx-out .tx-at{font:inherit;color:var(--soft);background:none;border:0;border-radius:4px;padding:6px 2px;margin:-6px -2px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;font-variant-numeric:tabular-nums}
+.tx-out .tx-at:hover{color:var(--text)}
 .tx-out{
   font:400 17px/1.55 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;
   max-height:220px;overflow-y:auto;-webkit-user-select:text;user-select:text;
@@ -510,7 +512,7 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 .add-btn:active{transform:translateY(1px);box-shadow:0 1px 0 #a23209}
 .intro{--tile:clamp(52px,10vw,68px);min-width:0;padding:20px 0}
 .hd .intro{padding:0}
-.intro h1{font-size:clamp(24px,6.8vw,38px);line-height:1.08;font-weight:790;letter-spacing:-.055em;margin:0}
+.intro :is(h1,h2){font-size:clamp(24px,6.8vw,38px);line-height:1.08;font-weight:790;letter-spacing:-.055em;margin:0}
 .intro p{margin:8px 0 0;color:var(--mute);font-size:16px;letter-spacing:-.02em;line-height:1.4;text-wrap:pretty}
 .intro p:empty{display:none}
 @media(min-width:600px){
@@ -813,7 +815,7 @@ button.dr-item:hover,.dr-item.kb{
   .tb-link{display:none}
   .add-btn{height:44px;padding:0 12px;font-size:14px}
   body:not(.standalone) .intro{--tile:44px}
-  body:not(.standalone) .intro h1{font-size:clamp(21px,6vw,28px)}
+  body:not(.standalone) .intro :is(h1,h2){font-size:clamp(21px,6vw,28px)}
   .intro p{font-size:15px;line-height:1.45}
   .tb-back{display:none}
   .standalone-bar{padding-inline:4px;margin-top:12px}
@@ -1004,7 +1006,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   body.standalone{--gutter:clamp(12px,3vw,24px)}
   .topbar{height:56px}
   :where(.standalone) .intro{padding:6px 3px 10px;--tile:46px}
-  :where(.standalone) .intro h1{font-size:clamp(22px,6.5vw,30px)}
+  :where(.standalone) .intro :is(h1,h2){font-size:clamp(22px,6.5vw,30px)}
   :where(.standalone) .intro p{margin-top:0;font-size:15px}
   .tb-back{min-height:44px;margin:0}
   body.standalone .hd{padding:10px 14px}
@@ -1017,7 +1019,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 @media(max-width:560px) and (max-height:615px), (max-height:480px){
   :where(.standalone) .app:has([data-panel="voice"]:not([hidden])) .intro p{display:none}
   :where(.standalone) .intro{display:flow-root;padding-block:3px 6px;--tile:44px}
-  :where(.standalone) .intro h1{font-size:23px}
+  :where(.standalone) .intro :is(h1,h2){font-size:23px}
   :where(.standalone) #v-waveBox{height:36px}
   body.standalone .deck{padding-block:6px}
 }

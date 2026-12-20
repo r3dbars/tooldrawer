@@ -69,7 +69,7 @@
   .standalone .intro {
     --tile: 42px;
   }
-  .standalone .intro h1 {
+  .standalone .intro :is(h1, h2) {
     font-size: clamp(17px, 4vw, 20px);
     font-weight: 550;
     letter-spacing: -0.025em;

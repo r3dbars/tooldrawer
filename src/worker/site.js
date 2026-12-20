@@ -1,5 +1,8 @@
 import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
+import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
+import { TOOLS_CATALOG } from "./catalog.js";
+import { hostedMcpOmits } from "../edition.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
 import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
@@ -10,8 +13,7 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 ).join("");
 
 // The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
-export const HOME_DESCRIPTION = "Free AI tools for audio, images and documents. Every tool runs in your browser, so your files stay on your device. " +
-  "No account needed. Use them right here, or add them to ChatGPT or Claude.";
+export const HOME_DESCRIPTION = "Free AI tools for audio and images. Open a tool here or in chat. Your files stay on your device. No account needed.";
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 
@@ -85,7 +87,7 @@ const examples = [
 // Any other live tool opens the way an AI opens one by name: open_tool with only
 // its id. No visitor text, files or other arguments are ever passed on.
 const opener = id => [id, "open_tool", "", { tool_id: id }];
-const liveIds = new Set(tools.map(t => t.id));
+const liveIds = new Set(TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id));
 const panelExample = id => examples.find(([key]) => key === id) || (liveIds.has(id) ? opener(id) : null);
 const demoPanelCache = new Map();
 // Room for every live tool at one origin; the oldest entry goes first beyond that.
@@ -112,13 +114,21 @@ async function demoPanel(url, worker, example) {
     if (error || !result) throw Error("Preview could not load " + method);
     return result;
   }
-  const offer = await rpc("tools/call", { name, arguments: args });
-  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || build.UI_HTML;
+  // The hosted endpoint omits these (src/edition.js), but the website keeps them,
+  // so the homepage demo opens the website panel with the offer open_tool used to send.
+  const offer = hostedMcpOmits.includes(key) ? browserOffer(url, key) : await rpc("tools/call", { name, arguments: args });
+  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || JSON.parse(build.UI_HTML_JSON);
   const panelHtml = withDemoSettings(baseHtml);
   const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
   if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);
   demoPanelCache.set(cacheKey, entry);
   return entry;
+}
+
+function browserOffer(url, id) {
+  const tool = TOOLS_CATALOG.find(t => t.id === id);
+  const structuredContent = { tab: id, webUrl: url.origin + tool.path, note: "No file has been processed yet." };
+  return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent };
 }
 
 // A same-origin demo, never a proxy for arbitrary MCP arguments or files.
@@ -173,6 +183,7 @@ export async function compareApps(url, worker) {
       "x-robots-tag": "noindex",
       "cross-origin-embedder-policy": "require-corp",
       "cross-origin-opener-policy": "same-origin",
+      ...SITE_HTML_SECURITY_HEADERS,
     },
   });
 }

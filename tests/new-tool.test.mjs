@@ -64,7 +64,7 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "src/tools/studio.js"), /case "paper-lantern": return \(await import\("\.\/paper-lantern\.js"\)\)\.run\(ctx, files\);/);
     assert.match(read(root, "src/guides.js"), /"paper-lantern": \{/);
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
-    for (const folder of ["queries", "holdout"]) {
+    for (const folder of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"]) {
       const phrases = JSON.parse(read(root, `tests/${folder}/paper-lantern.json`));
       assert.equal(new Set(phrases.map((p) => p.toLowerCase())).size, 10);
     }
@@ -107,8 +107,8 @@ test("a workflow gets its route, sample, guide, QA case and count, then removes 
     assert.equal(workflows.at(-1).accept, "audio/*,video/*");
     const { workflowGuides } = await import(join(root, "src/workflow-guides.js"));
     assert.ok(workflowGuides["night-ferry"].limit);
-    assert.match(read(root, "src/tools/workflows.js"), /case "night-ferry":\n      return \(await import\("\.\/night-ferry\.js"\)\)\.run\(ctx, files\);/);
-    assert.match(read(root, "src/tools/workflows.js"), /case "night-ferry":\n      return examples\("clip", ctx\);/);
+    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": async \(ctx, files\) => \(await import\("\.\/night-ferry\.js"\)\)\.run\(ctx, files\),\n/);
+    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": \(ctx\) => examples\("clip", ctx\),\n/);
     assert.match(read(root, "tests/qa/workflows.spec.mjs"), /case "night-ferry":/);
     const count = (src) => Number(src.match(/workflows\.length, (\d+)\)/)[1]);
     assert.equal(count(read(root, "tests/workflows.test.mjs")), count(before["tests/workflows.test.mjs"]) + 1);

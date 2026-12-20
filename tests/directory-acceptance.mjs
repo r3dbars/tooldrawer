@@ -9,8 +9,9 @@
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { directoryIds } from "../src/edition.js";
+import { directoryIds, hostedMcpOmits } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { listedCall } from "../src/tools/call-modes.js";
 
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
 const UI_MIME = "text/html;profile=mcp-app";
@@ -75,7 +76,7 @@ function checkAnnotations(tool, label) {
   check(a.readOnlyHint === true, `${label}: ${tool.name} readOnlyHint must be true`);
   check(a.destructiveHint === false, `${label}: ${tool.name} destructiveHint must be explicitly false`);
   check(typeof a.idempotentHint === "boolean", `${label}: ${tool.name} idempotentHint must be explicit`);
-  check(a.openWorldHint === (tool.name === "youtube_transcript"), `${label}: ${tool.name} unexpected openWorldHint ${a.openWorldHint}`);
+  check(a.openWorldHint === false, `${label}: ${tool.name} unexpected openWorldHint ${a.openWorldHint}`);
   check(tool.inputSchema?.type === "object" && tool.inputSchema.additionalProperties === false,
     `${label}: ${tool.name} schema must reject undeclared inputs`);
   for (const key of ["file", "url", "attachment", "path"])
@@ -148,7 +149,7 @@ async function claudeEdition() {
   const init = await rpc(path, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "directory-qa", version: "1" } }, UA.claude);
   check(init.serverInfo?.name && init.capabilities?.tools, `${label}: initialize must advertise tools`);
   const { tools } = await rpc(path, "tools/list", {}, UA.claude);
-  const expected = [...directoryIds.map(id => byId(id).mcpToolName), "find_tool", "open_tool"];
+  const expected = [...new Set(directoryIds.map(id => listedCall(byId(id)).name)), "find_tool", "open_tool"];
   deepStrictEqual(tools.map(t => t.name).sort(), [...expected].sort(), `${label}: tools/list must match src/edition.js`);
   check(tools.length === expected.length, `${label}: expected ${expected.length} tools, got ${tools.length}`);
   for (const tool of tools) checkAnnotations(tool, label);
@@ -219,6 +220,17 @@ async function chatgptReview() {
     if (rank !== 1) warnings.push(`${label}: find_tool ranks ${id} at ${rank} for "${c.prompt}"`);
     console.log(`  case "${c.description}": ${tool.name} panel=${id} find_tool rank=${rank}`);
   }
+  // §3.5: no third-party lookups. YouTube Transcript stays on the website and CLI (hostedMcpOmits).
+  check(!JSON.stringify(tools).toLowerCase().includes("youtube"), `${label}: tools/list must not mention YouTube`);
+  for (const id of hostedMcpOmits) {
+    await expectRejected(path, byId(id).mcpToolName, {}, "a tool the hosted endpoint omits", UA.chatgpt);
+    await expectRejected(path, "open_tool", { tool_id: id }, "an omitted tool_id", UA.chatgpt);
+  }
+  const yt = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: "Get the transcript of this YouTube video." } }, UA.chatgpt)).structuredContent;
+  check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && yt.note.includes(ORIGIN + "/youtube"),
+    `${label}: find_tool must send a YouTube request to the browser link`);
+  const csp = (await rpc(path, "resources/list", {}, UA.chatgpt)).resources[0]._meta["openai/widgetCSP"];
+  check(![...csp.connect_domains, ...csp.resource_domains].includes("https://i.ytimg.com"), `${label}: CSP must not list i.ytimg.com`);
   const voice = (await rpc(path, "tools/call", { name: "read_aloud", arguments: { text: "The red kite sailed over the dunes." } }, UA.chatgpt)).structuredContent;
   check(!new URL(voice.webUrl).search.includes("kite"), `${label}: narration text must stay out of the fallback query string`);
   console.log(`${label}: ${positive.length} positive cases, ${negative.length} negative cases (host-only), resource ${uri}`);

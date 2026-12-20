@@ -1,0 +1,7 @@
+<g transform="translate(60 60)">
+  <rect x="-32" y="-24" width="52" height="44" rx="10" fill="url(#soft)" opacity=".65" transform="translate(8 -6) skewY(-6)"/>
+  <rect x="-26" y="-18" width="52" height="44" rx="10" fill="url(#main)" transform="translate(-4 4) skewY(-6)"/>
+  <circle cx="-11" cy="-2" r="7" fill="url(#accent)"/>
+  <path d="M-24 19 L-6 1 L7 13 L15 5 L24 18 L24 24 Q24 28 19 28 L-19 28 Q-24 28 -24 23 Z" fill="url(#base)" opacity=".32" transform="translate(-4 4) skewY(-6)"/>
+  <path d="M22 -24 L26 -14 L36 -10 L26 -6 L22 4 L18 -6 L8 -10 L18 -14 Z" fill="url(#accent)"/>
+</g>

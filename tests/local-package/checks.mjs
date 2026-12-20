@@ -360,6 +360,25 @@ export function syntheticVoice(sampleRate, seconds) {
   return out;
 }
 
+// A sung vowel with formants and a syllable rhythm. Unlike syntheticVoice,
+// RNNoise hears it as a voice, so it can check that a voice survives cleaning
+// without any speech model, the same on every machine.
+export function syntheticVowel(sampleRate, seconds) {
+  const out = new Float32Array(Math.round(sampleRate * seconds));
+  for (let i = 0; i < out.length; i++) {
+    const t = i / sampleRate, f0 = 140 + 30 * Math.sin(2 * Math.PI * 3 * t);
+    const phase = 140 * t - (30 / (6 * Math.PI)) * Math.cos(6 * Math.PI * t);
+    let v = 0;
+    for (let h = 1; h < 30; h++) {
+      const f = h * f0;
+      v += (Math.exp(-((f - 700) ** 2) / 2e5) + 0.6 * Math.exp(-((f - 1200) ** 2) / 3e5)
+        + 0.3 * Math.exp(-((f - 2500) ** 2) / 5e5)) * Math.sin(2 * Math.PI * h * phase);
+    }
+    out[i] = 0.08 * v * Math.max(0, Math.sin(5 * Math.PI * t)) ** 0.5;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- time codes
 
 export const SRT_RANGE = /\d{2}:\d{2}:\d{2},\d{3}\s+-->\s+\d{2}:\d{2}:\d{2},\d{3}/;

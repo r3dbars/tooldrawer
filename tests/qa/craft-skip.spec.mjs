@@ -10,7 +10,12 @@ const focused = (page) =>
     return {
       body: !el || el === document.body,
       link: el?.matches("a[href]") && /^skip\b/i.test(el.textContent.trim()),
-      inNav: !!el?.closest('nav,[role="navigation"]'),
+      // Site navigation: the header's links and any nav outside main. The
+      // home page's tool shortcuts are a nav inside main, which is the
+      // content the skip link should reach.
+      inNav: !!el?.closest('header,[role="banner"]') ||
+        !!el?.closest('nav,[role="navigation"]') && !el.closest('main,[role="main"]'),
+      inMain: !!el?.closest('main,[role="main"]'),
       seen: !!box && box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight,
     };
   });
@@ -34,6 +39,7 @@ for (const path of ["/", "/tools", "/voice"]) {
     }
     expect(after.body || after.link, "focus left the skip link").toBe(false);
     expect(after.inNav, "focus skipped the navigation").toBe(false);
+    if (path === "/") expect(after.inMain, "focus reached the home page content").toBe(true);
     expect(after.seen, "focused control is on screen").toBe(true);
     expect(new URL(page.url()).pathname).toBe(new URL(before).pathname);
   });

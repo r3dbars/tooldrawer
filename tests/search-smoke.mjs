@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { SEARCH_PATHS } from "../src/search-paths.js";
 
 const base = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787");
 const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
@@ -105,7 +106,8 @@ for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", 
 }
 const xml = await discovery("/sitemap.xml", "application/xml");
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
-const pages = ["/", "/tools", "/docs", "/install", "/privacy", "/terms", ...live.map(t => t.path)];
+const tasks = Object.keys(SEARCH_PATHS);
+const pages = ["/", "/tools", "/docs", "/install", "/privacy", "/terms", ...live.map(t => t.path), ...tasks];
 assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort());
 const home = await discovery("/", "text/html");
 const graph = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)?.[1]);
@@ -116,8 +118,8 @@ console.log("Verified search crawler declarations, sitemap and homepage listing.
 
 const titles = new Set();
 const descriptions = new Set();
-for (const tool of live) {
-  const canonical = new URL(tool.path, base).href;
+for (const path of [...live.map(t => t.path), ...tasks]) {
+  const canonical = new URL(path, base).href;
   let url = canonical;
   try {
     const original = await inspect(url, canonical);
@@ -127,9 +129,9 @@ for (const tool of live) {
     descriptions.add(original.description);
     url += "?utm_source=smoke&utm_medium=test&gclid=123";
     assert.deepEqual(await inspect(url, canonical), original, "Tracking changed page metadata");
-    console.log(`PASS ${tool.path}`);
+    console.log(`PASS ${path}`);
   } catch (error) {
     throw new Error(`${url}: ${error.message}`, { cause: error });
   }
 }
-console.log(`Search smoke passed for ${live.length} live tools with and without tracking parameters.`);
+console.log(`Search smoke passed for ${live.length} live tools and ${tasks.length} task pages with and without tracking parameters.`);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
+import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 function spec(id, status, control) {
@@ -24,7 +25,7 @@ test("QA keeps skipped and flaky cases separate and only credits controls from a
   assert.throws(()=>browserMatrix({specs:[spec("a","expected","unknown.text")]}));
 });
 test("QA never infers tool coverage from an empty, partial or skipped report",()=>{
-  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.length*2+1);
+  assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.filter(t=>!hostedMcpOmits.includes(t.id)).length*2+1);
   assert(protocolMatrix("").rows.every(r=>r.qa_status==="blocked"));
   assert.equal(stdioMatrix("").rows.length,9);
   assert.equal(stdioMatrix("ok 1 - runs cutout on a synthetic PNG # SKIP").rows.find(r=>r.tool==="cutout").qa_status,"skipped");
@@ -74,4 +75,15 @@ test("QA receipts reuse the runner's QA run id so they join its audit events",()
     const fresh=eventsFor(data,"browser","0.5.2","mac_arm64",bad);
     assert.match(fresh[0].properties.qa_run,/^[0-9a-f-]{36}$/);
   }
+});
+
+test("hosted omissions still require website coverage and local stdio checks", () => {
+  const {rows} = fullMatrix({}, {});
+  for (const tool of hostedMcpOmits) {
+    assert(rows.some(r => r.tool === tool && r.qa_surface === "web" && r.qa_status === "blocked"));
+    assert(!rows.some(r => r.tool === tool && r.qa_surface === "panel"));
+    assert(!protocolMatrix("").rows.some(r => r.tool === tool));
+  }
+  assert(stdioMatrix("").rows.some(r => r.tool === "youtube_transcript" && r.qa_status === "blocked"));
+  assert.equal(protocolMatrix("").rows.filter(r => r.tool === "redact").length, 2);
 });

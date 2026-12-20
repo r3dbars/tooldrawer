@@ -1,0 +1,12 @@
+[
+  "two-person interview recording label host vs guest, keep only guest's answers ./audio/podcast_ep12.mp3",
+  "offline two person diarization isolate interviewee",
+  "diarize 2 speakers short english clip, export just interviewer lines, offline",
+  "Separate the interviewer from the guest in ./notes/a.m4a and let me keep just the guest's side.",
+  "I have a 4 min phone interview between Dana Reyes and Omar Pike in ./calls/interview.m4a — need to know who said what and pull out only Omar's parts, no cloud upload",
+  "Who talks when in this 90-second English phone call? Need A/B labels with time ranges.",
+  "who spoke when in a short duet convo video, strip out the other person's turns",
+  "free local speaker seperation for a short recorded dialogue, drop my questions but keep their answers",
+  "seperate two voices in a brief job interview recording and keep candidate side only, private",
+  "Mark each change of talker in ./research/pair-07.mp4 so I can pull out the participant's contributions without uploading the session."
+]

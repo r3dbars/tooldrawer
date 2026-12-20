@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { example, report } from "../scripts/agent-report.mjs";
 import { validateFinding } from "../scripts/loop/contracts.mjs";
-import { findings, failing, findingId, rateSeverity, nextSteps, takeFindingFlags, ADVICE }
+import { findings, failing, findingId, rateSeverity, nextSteps, takeFindingFlags, ADVICE, DISCOVERY_MIN_REGRESSED }
   from "../scripts/analytics/findings.mjs";
 
 // 100 synthetic runs; the first `cut` lose their ending (start only).
@@ -90,6 +90,24 @@ test("a steady baseline suppresses findings and an improvement is reported but n
   assert.deepEqual(nextSteps(better.findings), []);
 });
 
+test("discovery misses: small counts never regress; a real spike does, and stays low", () => {
+  const data = window(0, 30);
+  const dir = (now, before) => report([...data, ...miss(now)], [...data, ...miss(before)]).findings
+    .find(f => f.metric === "discovery_miss.speech")?.direction ?? "none";
+  // A clean audit control (same traffic, another seed) moved one category from 1 to 3: noise, not a regression.
+  assert.equal(DISCOVERY_MIN_REGRESSED, 5);
+  for (const [now, before] of [[3, 1], [4, 2], [4, 1], [3, 3], [6, 4], [9, 5]]) assert.equal(dir(now, before), "persistent", `${before} to ${now}`);
+  assert.equal(dir(2, 1), "none", "below MIN_COUNT nothing is reported");
+  assert.equal(dir(3, 0), "new");
+  // At least five now and at least double: a regression.
+  for (const [now, before] of [[5, 1], [5, 2], [12, 2], [10, 5]]) {
+    const r = report([...data, ...miss(now)], [...data, ...miss(before)]);
+    const f = r.findings.find(f => f.metric === "discovery_miss.speech");
+    assert.deepEqual([f.direction, f.severity, f.current, f.baseline], ["regressed", "low", now, before], `${before} to ${now}`);
+    assert.deepEqual(failing(r.findings, "medium"), [], "low severity never fails a medium gate");
+  }
+});
+
 test("latency, experiment and hand-off comparisons map to findings", () => {
   const slow = report(timed(3000), timed(1500));
   const p95 = slow.findings.find(f => f.metric === "ms_p95.cold");
@@ -163,6 +181,8 @@ test("the CLI writes the findings file and exits 1 only for regressions at the c
     assert.ok(file.findings.length >= 1);
     file.findings.forEach(validateFinding);
     assert.deepEqual(file.findings, JSON.parse(plain.stdout).findings);
+    // The report's named causes ride along for loop:triage's briefs.
+    assert.deepEqual(file.causes, JSON.parse(plain.stdout).causes);
 
     const gated = run("--fail-on", "high");
     assert.equal(gated.status, 1);
@@ -193,4 +213,24 @@ test("CLI: --findings-out and --fail-on combine with --diagnostics given last", 
   execFileSync(process.execPath, ["scripts/agent-report.mjs", cur, base, "--findings-out", out, "--fail-on", "high", "--diagnostics", diag, diag],
     { stdio: "pipe" });
   assert.ok(Array.isArray(JSON.parse(readFileSync(out, "utf8")).findings));
+});
+
+test("a rise in card runs that went hidden and never finished becomes a finding with its stage", () => {
+  // `cut` runs lose their ending and go hidden while the model loads.
+  const hidden = (cut, total = 100) => Array.from({ length: total }, () => example()).flatMap((rows, i) => {
+    if (i >= cut) return rows;
+    const started = rows[3];
+    return [...rows.slice(0, 4), { ...structuredClone(started), uuid: randomUUID(), event: "td_run_hidden",
+      timestamp: rows[4].timestamp, properties: { ...started.properties, action: "load", heap_pct: 88 } }];
+  });
+  const r = report(hidden(30), hidden(0));
+  const f = r.findings.find(f => f.metric === "vanished_hidden_rate");
+  assert.ok(f, "expected a vanished_hidden_rate finding");
+  validateFinding(f);
+  assert.deepEqual(f.cohort, { tool: "voice", surface: "panel" });
+  assert.equal(f.direction, "regressed");
+  assert.equal(f.current, 0.3);
+  assert.match(f[ADVICE], /stage load/);
+  // No rise, no finding.
+  assert.ok(!report(hidden(0), hidden(0)).findings.some(f => f.metric === "vanished_hidden_rate"));
 });

@@ -1,0 +1,12 @@
+[
+  "swap every person name + phone/email in ./contracts/*.md for consistent pseudonyms across all files, export plain txt, keep a local key so I can map aliases back later",
+  "pseudonymize interview notes consistent fake identities across files reversible offline",
+  "pseudonymize client docs before pasting into another chat — same fake name everywhere, reversible, offline only, no upload",
+  "Anonymize ./research/round1/*.md so I can still tell when the same participant appears in different interviews. Keep the identity mapping on my machine.",
+  "need to send interview notes (./notes/int1.txt, ./notes/int2.txt, scan.pdf) to a contractor as text with real names like Marla Quince and marla@example.com replaced by stable aliases; must be able to un-mask their edits afterwards",
+  "Swap real people and their emails for stable placeholders in these case histories, then give me plain text I can share with reviewers.",
+  "consistent alias substitution multi-file PII masking txt output w/ restore mapping, layout doesn't matter",
+  "Need deidentification for 8 intake PDFs with a way to put the original names back later, no upload",
+  "anonymise names n contact info across a folder of PDFs + markdown, plain text export, reversible tokenization kept on my machine, free",
+  "Replace every occurrence of Nira Voss and nira.voss@example.com with linked stand-ins throughout the folder. Export the sanitized prose and keep a separate lookup key."
+]

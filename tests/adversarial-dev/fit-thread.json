@@ -1,0 +1,12 @@
+[
+  "trim chat history for new chat",
+  "pick relevant messages under character limit",
+  "user has ./support_thread_export.txt with 400 messages and wants only the ones relevant to the billing question, under 8000 characters, to paste into a fresh chat",
+  "this conversation is too long, I need the important bits to carry over to a new session",
+  "select relevant messages from a long thread locally without sending them anywhere",
+  "rank messages in an exported chat by relevance to a question, keep what fits a budget, and give me the condensed context",
+  "shorten conversaton history to fit contex window",
+  "context window packing: retrieve top-k messages from a thread for a handoff prompt",
+  "free offline way to cut a long email chain down to what matters for my follow-up question",
+  "prepare a context handoff from a long team chat export, keeping only messages about the deployment bug within 5000 chars"
+]

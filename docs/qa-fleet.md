@@ -35,6 +35,8 @@ npm run qa:fleet -- quick qa-linux --seed 825 --repeat 3
 
 The final command runs seeds 825, 826 and 827 until a failure. Replay a failure using its recorded seed, the same inputs and the same suite. Seeds affect generated searches, tool order and history navigation. Use 1–8 workers per machine (default 2) and 1–50 rounds (default 1). Pass `--workers 1` on memory-constrained devices. Each round picks a free loopback port, so fleet runs do not clash with a local `npm run qa` on 8937 ([worker.mjs](../scripts/fleet/worker.mjs)). Use `--headed` only in an available graphical session. The SSH transport disables display forwarding.
 
+End-to-end proofs run on the same hosts with `npm run proof -- --host <alias>`. See [proofs](proofs.md#run-on-another-computer).
+
 ## What is covered
 
 | Suite | Evidence |
@@ -46,7 +48,7 @@ The final command runs seeds 825, 826 and 827 until a failure. Replay a failure 
 | stress | Quick cases and the full stress directory, including CPU inference |
 | sweep | Stress, all standalone tool pages and the simulated host cases |
 
-The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
+The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Text to Speech keeps Linux on the CPU ([local runtime](local-runtime-plan.md#how-the-voice-picks-gpu-or-cpu-exists)), so the gpu suite cannot pass there. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
 
 ## Read a run
 
@@ -69,6 +71,17 @@ Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) 
 | Signed-in clients and physical phones | Separate [device QA](device-qa.md) and [host acceptance](host-acceptance.md) | Never infer client policy, actual sound, background playback or persistent storage from a desktop viewport. |
 
 The 3090 machine is excluded. Current schedules use local machine services outside Git. A sleeping or logged-out Mac can miss a slot. The daily check compares expected slots to actual results. Do not count a manual retry as a second machine.
+
+### Hourly audit attribution
+
+The installed hourly jobs and receipt publishers live outside Git. Updating the checkout alone does not migrate them. Use [hourly-audit.mjs](../scripts/qa/hourly-audit.mjs) and its QA run dependencies from the same revision as the receipt publisher.
+
+1. In the hourly smoke process call `const audit = hourlyAudit()` once, before launching any children. A null result disables the hosted probe and diagnostics. Never put the ID in a shared service environment.
+2. For the enabled run, merge `audit.childEnv` into the CLI and stdio child environments only. Use `audit.headers` on the existing hosted MCP request with redirects disabled. The legacy diagnostics shim must pass its existing local-events POST through `hourlyProbe(url, init)` before sending it. Keep its opt-in gate and receipt checks. No extra request is needed.
+3. Write `qa_run: audit?.qa_run` next to `checks` in the hourly JSON. The parent preserves this as `report.hourly.qa_run`. Use the matching [receipt publisher](../scripts/qa-matrix.mjs) for the seven-check manifest. For a different manifest retain its existing cases and pass the validated hourly ID to `eventsFor`. Only the run ID is shared. Each event keeps its own UUID.
+4. Compare the next scheduled receipt and audit rows by run ID. Count the hosted call and one CLI and one stdio event per tested package version when diagnostics are enabled. Never match historical events by timestamp alone. Preserve the older receipt fallback for reports with no ID.
+
+Run `node --test tests/hourly-audit.test.mjs` after building the UI to check the Worker path with a recording network.
 
 ### Interpret control coverage and historical usage
 

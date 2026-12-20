@@ -1,0 +1,12 @@
+[
+  "transcribe ./notes/standup_0412.m4a into text for meeting notes, timestamps optional",
+  "offline m4a meeting audio to verbatim notes",
+  "speech to text from mic live for a dictation session, keep it on device",
+  "Turn ./notes/a.m4a into a readable record of everything said, with occasional time markers for reference.",
+  "convert a voice memo recording to a plain transcript i can copy, no subtitles needed",
+  "live mic dictation to plain text private no cloud",
+  "meeting recording -> transcript w/ timestamps, private, no cloud upload, single file ./rec/sync.wav",
+  "Need a written copy of this three-person conference call in one continuous document, no speaker attribution.",
+  "transcribe podcast episode audio file to readable text doc (one recording)",
+  "free speech recognition for ./recordings/standup.wav, let me copy the resulting text"
+]

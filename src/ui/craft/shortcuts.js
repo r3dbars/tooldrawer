@@ -15,3 +15,7 @@ const MAP = {
 export function shortcutsFor(panel) {
   return (MAP[panel] || []).map(([keys, label]) => [keys, label]);
 }
+
+// A key hint as aria-keyshortcuts: "⌘ K" -> "Meta+K", "Ctrl K" -> "Control+K".
+export const ariaKeys = (keys) =>
+  keys.split(" ").map((k) => ({ "⌘": "Meta", Ctrl: "Control", "⇧": "Shift" })[k] || k).join("+");

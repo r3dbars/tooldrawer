@@ -26,7 +26,7 @@ body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]
     align-items: center;
     padding: calc(var(--pad) - 6px) var(--pad) 8px;
   }
-  #intro h1 {
+  #intro :is(h1, h2) {
     font-size: clamp(17px, 4vw, 21px);
     font-weight: 610;
     letter-spacing: -.035em;

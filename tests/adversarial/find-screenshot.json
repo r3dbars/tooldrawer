@@ -1,0 +1,12 @@
+[
+  "search screenshots by text",
+  "user has ~/Pictures/Screenshots with about 400 PNGs and remembers one said 'confirmation code 4417'; find which image and copy that text",
+  "I took a picture of my screen with a delivery tracking number somewhere in my camera roll, help me dig it out by the words on it",
+  "find the screenshot that mentions 'refund approved' on-device, no cloud",
+  "locate the screen grab of the error message containing 'quota exceeded' and copy its text so I can paste it into a note",
+  "find screenshoot containing the words 'wifi password'",
+  "grep my screen caps folder for the one with the order number, like a full-text index over the PNGs",
+  "which of these ./captures/*.png images shows the message from Dana saying 'meet at 7 instead'",
+  "look through a pile of phone screenshots for one showing a recipe with 'brown butter', offline",
+  "serch images for remembered phrase"
+]

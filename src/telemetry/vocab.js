@@ -4,7 +4,8 @@
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { MODEL_REVS, RUNTIME_LABELS } from "./model-labels.js";
+import { PHONON_VOICE_IDS } from "../tools/phonon-voice-ids.js";
+import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
 // Error constructor or DOMException names we expect. Anything else is "other".
 export const ERROR_NAMES = [
@@ -57,6 +58,10 @@ export const ERROR_CODES = [
   "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
   // Local package: a command's arguments or input were not usable.
   "invalid_input",
+  // A media element failed with no MediaError code; a same-origin script error
+  // or a rejected promise with no thrown value; the browser's benign
+  // ResizeObserver loop notice, kept apart so it can be filtered out.
+  "media_failed", "script_no_value", "promise_no_value", "resize_loop",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -66,6 +71,24 @@ export const ERROR_STAGES = [
   "host", "panel", "mcp", "worker", "storage", "network", "ui", "script", "promise",
 ];
 
+// Where in our own code a caught error was reported (`err_site`), and the code
+// it gets when nothing in the error itself says why (a bare TypeError from a
+// storage API, an Error with an unmatched message). One fixed id per catch
+// site, chosen by the developer; never derived from the error or the input.
+export const ERROR_SITE_CODES = {
+  // Media elements: a tool's own player, the homepage samples and previews.
+  review_player: "media_failed", story_player: "media_failed", tour_clip: "media_failed", card_preview: "media_failed",
+  // Web storage, Cache Storage and IndexedDB.
+  recent_tools: "storage_blocked", find_handoff: "storage_blocked", intro_seen: "storage_blocked",
+  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
+  file_handoff: "idb_failed", sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
+  // Code and data the page loads on demand, and lookups it makes.
+  lazy_chunk: "module_load_failed", site_search: "module_load_failed", chat_search: "module_load_failed",
+  studio_runner: "module_load_failed", studio_warm: "module_load_failed", caption_lookup: "fetch_failed",
+  preview_image: "fetch_failed", tool_icon: "fetch_failed",
+};
+export const ERROR_SITES = Object.keys(ERROR_SITE_CODES);
+
 // Model loading milestones. Used as the action of `td_model_load`.
 export const MODEL_STAGES = [
   "start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
@@ -74,8 +97,8 @@ export const MODEL_STAGES = [
 
 // Model families and files we ship. Keep in step with src/tools/model-files.json.
 export const MODEL_IDS = [
-  "kokoro", "kokoro_compact", "kitten", "moonshine", "whisper", "parakeet", "silero_vad",
-  "denoise", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
+  "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
+  "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
   "yamnet", "ner", "translate", "diarize", "handwriting", "face", "other",
 ];
 
@@ -94,16 +117,32 @@ export const HOST_APPS = [
   "grok", "cursor", "vscode", "codex", "t3", "other",
 ];
 
+// How a website visit arrived (`ref_cat` on the first page_viewed of a visit).
+// Computed in the browser from the referrer's host name; the name itself never
+// leaves the page. See src/telemetry/entry.js.
+export const REF_CATS = ["direct", "internal", "search", "ai_chat", "github", "npm", "mcp_dir", "social", "other"];
+// Labels our own listing links carry as `?via=<label>` (`via` on the same
+// page_viewed). Anything not in this list is dropped in the browser and refused
+// by the collector. Add a label here before a listing uses it.
+export const VIA_LABELS = [
+  "glama", "mcp_registry", "awesome_remote", "awesome_mcp", "docker", "cline", "mcpservers", "mcp_so",
+  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "npm", "github", "producthunt", "hn", "reddit",
+  "newsletter", "demo",
+];
+
 // Voice labels the speech tools ship. Device voices are always "device": a
 // system voice name can be personal and never becomes a label.
 export const VOICE_IDS = [
   ...KOKORO_VOICES.map((v) => v.id),
+  ...PHONON_VOICE_IDS,
   "quick_luna", "quick_jasper", "quick_rosie", "quick_bruno",
   "device", "other",
 ];
 
 // Where a model runs. Anything else the page reports becomes "other".
-export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other"];
+// `none`: the run finished without computing anything (a cached or recorded
+// take), unlike `other`, a backend the page could not name.
+export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none"];
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
@@ -111,7 +150,7 @@ export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "ot
 // Which Kokoro file served the model (`compact`): the compact file (`used`),
 // browser storage (`cached`), or why the original downloaded. `guard` comes
 // only from older builds.
-export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory"];
+export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"];
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.
@@ -126,19 +165,26 @@ export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm"
 import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
 export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
 // Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
-// names a file pinned in src/tools/model-files.json and `runtime` an inference
-// library version pinned in src, both generated into model-labels.js.
-// `tooldrawer-js` is the in-repo JavaScript engine (Kokoro, Moonshine), whose
-// version is the app build. `model_variant` is the weight file the session
-// loaded: its dtype, or `compact` for a decoded compact download.
-export const MODEL_REV_LABELS = [...Object.values(MODEL_REVS), "other"];
+// names a file pinned in src/tools/model-files.json or pinned in source, and
+// `runtime` an inference library version pinned in src, all generated into
+// model-labels.js. `tooldrawer-js` is the in-repo JavaScript engine (Kokoro,
+// Moonshine), whose version is the app build. `model_variant` is the weight
+// file the session loaded: its dtype, `compact` for a decoded compact
+// download, `mixed` when one session loads files of two precisions (EdgeTAM:
+// FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
+// into the runtime package, so the package version is the only choice.
+// The story shell only tracks navigation. Its embedded panel runs the
+// models in a separate bundle with the complete revision table.
+const REVS = typeof __STORY_SHELL__ !== "undefined" ? {} : Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
+export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
-export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "other"];
-// The three labels for one load: a manifest key, a variant and a pinned
-// `package@version` (or `tooldrawer-js`). Unknown keys leave a label out.
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
+// The three labels for one load: a manifest key or a source pin key (see
+// SOURCE_REVS), a variant and a pinned `package@version` (or `tooldrawer-js`).
+// Unknown keys leave a label out.
 export function modelLabels(repo, model_variant, runtime) {
   const out = {};
-  if (MODEL_REVS[repo]) out.model_rev = MODEL_REVS[repo];
+  if (Object.hasOwn(REVS, repo)) out.model_rev = REVS[repo];
   if (MODEL_VARIANTS.includes(model_variant)) out.model_variant = model_variant;
   const lib = RUNTIME_LABELS[runtime] ?? (RUNTIMES.includes(runtime) ? runtime : undefined);
   if (lib) out.runtime = lib;
@@ -151,11 +197,27 @@ export function modelLabels(repo, model_variant, runtime) {
 export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
+// Why a card's run does or does not carry the server's random call ID
+// (`call_link` on a card's run_started; src/ui/metrics.js). `linked`: it does.
+// `late_detailed`: a detailed Read Aloud run linked after opt-in. `no_result`:
+// no tool result reached the card first (opened from the card itself, or the
+// run began before the result). `no_meta`: the result carried no call ID.
+// `edited`: the person changed the request (text, voice or a sample) since.
+// `other_tool`: the call was for another tool, or the person switched tools.
+// `stale`: a newer request superseded the result. `busy`: the result came
+// while recording, so it was not applied. `consumed`: an earlier run in the
+// card already used the call. `cancelled`: the host cancelled the call.
+// `reset`: reporting restarted after the result (off and on, or detailed
+// opt-in). `other`: anything else, such as a refused launch.
+export const CALL_LINKS = [
+  "linked", "late_detailed", "no_result", "no_meta", "edited", "other_tool", "stale", "busy", "consumed",
+  "cancelled", "reset", "other",
+];
 // Device capabilities (`td_capability`, src/telemetry/capabilities.js).
 export const CAPABILITY_ACTIONS = ["snapshot", "adapter", "backend"];
 // Why the app ran a model on the CPU (`cpu_reason`), at the decision point.
 export const CPU_REASONS = [
-  "low_ram", "mobile", "ipad", "save_data", "slow_net", "no_webgpu", "no_adapter",
+  "low_ram", "mobile", "ipad", "linux", "save_data", "slow_net", "no_webgpu", "no_adapter",
   "gpu_failed", "small_model", "cpu_only", "policy_other",
 ];
 // Power-of-two bands for WebGPU adapter limits (`gpu_buf`, `gpu_bind`).
@@ -201,6 +263,9 @@ const MESSAGE_RULES = [
   [/webgl.*(not |un)(available|supported)|(create|get) (a )?webgl/i, "webgl_unavailable"],
   [/quota|storage full|not enough (disk )?space|disk is full/i, "quota_exceeded"],
   [/err_blocked_by_client|blocked by (an )?(extension|client)/i, "blocked_by_client"],
+  // A policy that blocks WebAssembly compilation: Chrome, Safari and Firefox wording. Without this
+  // rule the CSP rule below calls it csp_blocked, which the engine files under model_fetch.
+  [/refused to (compile or instantiate|create a) webassembly|wasm-unsafe-eval|webassembly\.\w+\(\)[^\n]*blocked by csp/i, "wasm_compile"],
   [/content security policy|\bcsp\b|refused to (connect|load)|err_blocked_by_csp/i, "csp_blocked"],
   [/\bcors\b|cross-origin|access-control|err_blocked_by_response/i, "cors_blocked"],
   [/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|failed to load module script|loading chunk/i, "module_load_failed"],
@@ -266,6 +331,12 @@ const NAME_RULES = {
   VoiceSynthesisError: "inference_failed",
 };
 
+// HTMLMediaElement error codes: 1 aborted, 2 network, 3 decode, 4 source not
+// supported. A media element's `error` is a MediaError with only this number
+// and an often empty, browser-worded message.
+const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
+export const mediaErrorCode = (code) => MEDIA_CODES[code] || "media_failed";
+
 export function classifyError(err) {
   if (err == null) return "unknown";
   const status = errorStatus(err);
@@ -274,6 +345,7 @@ export function classifyError(err) {
   const message = String(err.message ?? (typeof err === "string" ? err : ""));
   const name = errorName(err);
   if (typeof err.code === "string" && ERROR_CODES.includes(err.code)) return err.code;
+  if (name === "MediaError" && typeof err.code === "number") return mediaErrorCode(err.code);
   if (name === "AbortError" && /cancel/i.test(message)) return "cancelled";
   if (globalThis.navigator && globalThis.navigator.onLine === false && /fetch|network|load/i.test(message)) return "offline";
   for (const [re, code] of MESSAGE_RULES) if (re.test(message)) return code;

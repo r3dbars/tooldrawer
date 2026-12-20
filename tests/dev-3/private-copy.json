@@ -1,0 +1,11 @@
+[
+  "user has ./interviews/notes_1.txt, notes_2.txt and notes_3.md and wants every person's name and email swapped for consistent fake aliases before sharing with a contractor, keeping a key to undo it",
+  "anonimize customer names and phone numbers in several documents with stand-in names I can reverse later",
+  "replace personal details with placeholders across my files locally with a restore key, nothing uploaded",
+  "de-identify the case files with consistent pseudonyms for the research dataset, keep the re-identification key on my machine, and export the masked text",
+  "replace names with fake ones in my files",
+  "Before sharing these interview notes with a researcher, swap every person's name and phone number for a consistent alias but let me undo it later.",
+  "I need to anonymize customer emails across several text files so the same person gets the same placeholder each time.",
+  "mask contact info across documents",
+  "I'm sending my therapy group's meeting notes to a coordinator and want everyone's names and addresses replaced with stand-ins, keeping a key so I can map them back."
+]

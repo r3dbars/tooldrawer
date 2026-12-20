@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { errorCode } from "../src/core/reasons.mjs";
+
+// A cache folder that is really a file must fail with a fixed code, not "unknown", so a run
+// report can say the cache, not the network, was the problem.
+test("a cache path that is a file fails the lookup with cache_unavailable", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "td-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cache = join(dir, "cache");
+  writeFileSync(cache, "not a folder");
+  const saved = { cache: process.env.TOOLDRAWER_CACHE_DIR, qa: process.env.QA_MODEL_DIR };
+  process.env.TOOLDRAWER_CACHE_DIR = cache;
+  process.env.QA_MODEL_DIR = join(dir, "none");
+  t.after(() => {
+    for (const [k, v] of [["TOOLDRAWER_CACHE_DIR", saved.cache], ["QA_MODEL_DIR", saved.qa]]) v === undefined ? delete process.env[k] : process.env[k] = v;
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw Error("no network in this test"); };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { fetchAsset } = await import("../src/core/assets.mjs");
+  const err = await fetchAsset("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", { allowFallbackCache: false }).then(() => null, e => e);
+  assert.ok(err, "the lookup must fail");
+  assert.equal(errorCode(err), "cache_unavailable");
+});

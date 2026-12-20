@@ -1,0 +1,1248 @@
+{
+ "source": "tools/list from https://tooldrawer.app/mcp on 2026-12-18, the text the directory scored at 2026-12-18T16:55Z. Scores copied from the public listing.",
+ "directory": {
+  "overall": 3.2,
+  "overallTier": "B",
+  "descriptionQuality": 3.4,
+  "meanTdqs": 3.8,
+  "minTdqs": 2.8,
+  "coherence": {
+   "disambiguation": 3,
+   "naming_consistency": 3,
+   "tool_count": 2,
+   "completeness": 3
+  }
+ },
+ "tools": [
+  {
+   "name": "read_aloud",
+   "title": "Text to Speech",
+   "description": "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "The text to read aloud using Kokoro voice."
+     },
+     "voice": {
+      "type": "string",
+      "enum": [
+       "af_heart",
+       "af_bella",
+       "af_nova",
+       "af_sky",
+       "am_michael",
+       "am_adam",
+       "bf_emma",
+       "bm_george"
+      ],
+      "description": "Optional voice ID (default: af_heart)."
+     }
+    },
+    "required": [
+     "text"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "transcribe_audio",
+   "title": "Transcribe Audio",
+   "description": "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only. For YouTube links use youtube_transcript.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "youtube_transcript",
+   "title": "YouTube Transcript",
+   "description": "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "youtube_url": {
+      "type": "string",
+      "description": "Optional HTTPS YouTube video link."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+   }
+  },
+  {
+   "name": "find_source",
+   "title": "Find the Source",
+   "description": "Find a passage in your files and see which page it’s on. Choose images, PDFs, TXT or Markdown files in the panel. Files are processed locally. Related wording can disagree with your question. Read the entire passage.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "private_copy",
+   "title": "Private Copy",
+   "description": "Replace names and contact details across your files. Choose images, PDFs, TXT or Markdown files in the panel. Files are processed locally. Names can be missed. The restore key disappears when you start over.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "clip_proof",
+   "title": "Clip the Proof",
+   "description": "Save a spoken quote with the audio around it. Choose an audio or video file in the panel. Files are processed locally. English speech. Listen to the original before citing a quote.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "missing_receipts",
+   "title": "Missing Receipts",
+   "description": "See which charges on your card are missing receipts. Choose a card CSV and its receipts together in the panel. Files are processed locally. Use Date, Merchant and Amount headers. Use one currency or specify a Currency column.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "blur_faces",
+   "title": "Blur Faces",
+   "description": "Hide faces in a set of photos and choose who stays visible. Choose one or more photos in the panel. Files are processed locally. Inspect every photo. Use solid blocks for sensitive material.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "support_ticket",
+   "title": "Support Ticket",
+   "description": "Turn screenshots into a step-by-step bug report. Choose images, PDFs, TXT or Markdown files in the panel. Files are processed locally. Only text is included. Check account details before sharing.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "compare_estimates",
+   "title": "Compare Estimates",
+   "description": "Compare bids to see what each one leaves out. Choose images, PDFs, TXT or Markdown files in the panel. Files are processed locally. Review two to four estimates. Unclear items may have a cost.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "speaker_turns",
+   "title": "Who Said What",
+   "description": "See who spoke when and keep one side of a conversation. Choose an audio or video file in the panel. Files are processed locally. Two speakers, short English clips. Speaker labels are estimates and can switch.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "product_photos",
+   "title": "Product Photos",
+   "description": "Center products on matching white squares for a shop. Choose one or more photos in the panel. Files are processed locally. One product per photo. Check transparent items and fine edges.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "searchable_pdf",
+   "title": "Searchable PDF",
+   "description": "Combine scans into a PDF with selectable words. Choose images or scanned PDFs in the panel. Files are processed locally. English OCR may miss words. This preserves visible content and is unsuitable for redaction.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "bleep",
+   "title": "Bleep Audio",
+   "description": "Mute or bleep sensitive words in a recording. Choose an audio or video file in the panel. Files are processed locally. Review the full audio before sharing. Automatic timing may miss speech.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "clean_contacts",
+   "title": "Clean Contacts",
+   "description": "Merge duplicate contacts and choose which details to keep. Choose a CSV file with column headings in the panel. Files are processed locally. Use a header row with a name or email column. Suggestions may refer to different people.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "feedback",
+   "title": "Feedback Themes",
+   "description": "Group survey replies by theme and keep the original quotes. Choose a CSV with headings, or a TXT or Markdown file in the panel. Files are processed locally. Use 2 to 120 English responses. Choose a CSV column or paste one reply per line.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "translate_subtitles",
+   "title": "Translate Subtitles",
+   "description": "Translate Spanish captions to English and keep the timing. Choose a Spanish SRT or VTT subtitle file in the panel. Files are processed locally. Use Spanish SRT or WebVTT with up to 150 cues. Review any idioms.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "edit_audio",
+   "title": "Edit by Words",
+   "description": "Tap words in the transcript to cut them from your recording. Choose an audio or video file in the panel. Files are processed locally. English only. Check the joins around short or overlapping words.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "fill_forms",
+   "title": "Fill Forms",
+   "description": "Reuse answers across fillable PDF forms. Choose fillable PDF forms in the panel. Files are processed locally. Standard text fields only. Signatures, scanned forms and submission are excluded.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "find_screenshot",
+   "title": "Find a Screenshot",
+   "description": "Find a screenshot by the words you remember. Choose one or more photos in the panel. Files are processed locally. Search uses recognized English text. Colors and shapes alone are insufficient.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "handwriting",
+   "title": "Read Handwriting",
+   "description": "Turn handwriting into text you can check and copy. Choose a photo of one handwritten line in the panel. Files are processed locally. Use clear English handwriting. Crop one horizontal line at a time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "listening_queue",
+   "title": "Listening Queue",
+   "description": "Pick sections from different files and hear them in order. Choose images, PDFs, TXT or Markdown files in the panel. Files are processed locally. English speech. Keep each section short for faster playback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "find_sound",
+   "title": "Find a Sound",
+   "description": "Find applause, laughter or other sounds in a recording. Choose an audio or video file in the panel. Files are processed locally. Sound labels are predictions. Check by ear before using a clip.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "redact",
+   "title": "Redact",
+   "description": "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "clean_audio",
+   "title": "Audio Enhancer",
+   "description": "Reduce fan noise, hiss and background sounds in speech. In the local panel, choose audio or video, optionally select Shorten pauses and save a mono WAV. For a transcript use transcribe_audio.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "cutout",
+   "title": "Background Remover",
+   "description": "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "extract",
+   "title": "Extract",
+   "description": "Copy printed text from a screenshot, photo or scanned PDF using local OCR. In the panel, use Check a quote to compare wording with the extracted text. For rows and columns use spreadsheet.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "spreadsheet",
+   "title": "Spreadsheet",
+   "description": "Open a spreadsheet to convert receipts or photographed tables to editable rows and CSV. Call with {} before the user picks images or PDFs locally. Receipts yield one total per page. For plain text use extract.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "caption",
+   "title": "Caption",
+   "description": "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "audiobook",
+   "title": "Audiobook",
+   "description": "Narrate a PDF, article or long draft in chapters and export WAV audio. Pick a file locally or use text already in chat. For a short script use read_aloud.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional article or book text already in chat to narrate."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "clip",
+   "title": "Clip",
+   "description": "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "upscale",
+   "title": "Image Upscaler",
+   "description": "Enlarge a small photo to 3× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "cluster",
+   "title": "Note Sorter",
+   "description": "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "attention",
+   "title": "Attention Heatmap",
+   "description": "See what might catch the eye first. Choose a screenshot, poster or photo. Adjust the overlay to compare hot spots with your headline or call to action. Warm colors indicate stronger predicted attention. This estimate cannot measure eye movements or clicks. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "charts",
+   "title": "Pull the Charts",
+   "description": "Save figures and tables from a PDF as images. Choose an unlocked PDF with up to 30 pages. Review the figures in page order. Check each crop. The detector can miss figures or their captions. Table images keep the original layout as pixels. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "grab",
+   "title": "Grab Anything",
+   "description": "Tap one object to lift it out of a photo. Open a photo containing the object you want. Tap inside the object. Use Choose another to try a different point. Choose a clear object. Fine details and overlapping items can merge into the selection. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "whiteboard",
+   "title": "Whiteboard Rescue",
+   "description": "Straighten a board photo and soften shadows. Choose a photo with the whole board visible. Drag the four corners to the board edges. Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "takes",
+   "title": "Keep That Take",
+   "description": "Find video takes marked with a thumbs-up. Open a video with a thumbs-up after each good take. Choose a take and adjust its start and end in seconds. Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "trace",
+   "title": "Trace My Toy",
+   "description": "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "erase",
+   "title": "Erase a Distraction",
+   "description": "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "compare",
+   "title": "What Changed?",
+   "description": "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional source text already in chat. Omit for private work."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "client_check",
+   "title": "Wrong Client Check",
+   "description": "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional source text already in chat. Omit for private work."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "fit_thread",
+   "title": "Fit This Thread",
+   "description": "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Optional source text already in chat. Omit for private work."
+     }
+    },
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "dumpling",
+   "title": "Dumpling Double",
+   "description": "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "find_tool",
+   "title": "Find a Local Tool in ToolDrawer",
+   "description": "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "What the user wants to do, or leave empty to list all tools."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "open_tool",
+   "title": "Open a ToolDrawer Tool",
+   "description": "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "tool_id": {
+      "type": "string",
+      "description": "Use home for the interactive library, or a tool ID from find_tool."
+     },
+     "text": {
+      "type": "string",
+      "description": "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel."
+     },
+     "voice": {
+      "type": "string",
+      "description": "Optional voice ID or name (for voice)."
+     }
+    },
+    "required": [
+     "tool_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   }
+  }
+ ],
+ "scores": {
+  "attention": {
+   "tdqs": 4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "audiobook": {
+   "tdqs": 3.9,
+   "purpose_clarity": 5,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 3,
+   "conciseness_structure": 5,
+   "contextual_completeness": 3
+  },
+  "bleep": {
+   "tdqs": 3.4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 1,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 3
+  },
+  "blur_faces": {
+   "tdqs": 3.5,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "caption": {
+   "tdqs": 4.1,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "charts": {
+   "tdqs": 3.7,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "clean_audio": {
+   "tdqs": 4.3,
+   "purpose_clarity": 5,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "clean_contacts": {
+   "tdqs": 4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 3
+  },
+  "client_check": {
+   "tdqs": 3.2,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 2,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "clip": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "clip_proof": {
+   "tdqs": 3.2,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 1,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "cluster": {
+   "tdqs": 3.7,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "compare": {
+   "tdqs": 3.3,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 3,
+   "conciseness_structure": 3,
+   "contextual_completeness": 3
+  },
+  "compare_estimates": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "cutout": {
+   "tdqs": 4.4,
+   "purpose_clarity": 5,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "dumpling": {
+   "tdqs": 3.5,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "edit_audio": {
+   "tdqs": 3.7,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "erase": {
+   "tdqs": 2.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 1,
+   "parameter_semantics": 3,
+   "conciseness_structure": 3,
+   "contextual_completeness": 2
+  },
+  "extract": {
+   "tdqs": 4.2,
+   "purpose_clarity": 5,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "feedback": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "fill_forms": {
+   "tdqs": 4.1,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "find_screenshot": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "find_sound": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 3
+  },
+  "find_source": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "find_tool": {
+   "tdqs": 4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "fit_thread": {
+   "tdqs": 3.2,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 2,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "grab": {
+   "tdqs": 3.5,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "handwriting": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "listening_queue": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "missing_receipts": {
+   "tdqs": 4.3,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 5,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "open_tool": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "private_copy": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "product_photos": {
+   "tdqs": 4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 3
+  },
+  "read_aloud": {
+   "tdqs": 4.4,
+   "purpose_clarity": 5,
+   "usage_guidelines": 5,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 3,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "redact": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "searchable_pdf": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "speaker_turns": {
+   "tdqs": 3.7,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "spreadsheet": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 4,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  },
+  "support_ticket": {
+   "tdqs": 3.8,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "takes": {
+   "tdqs": 3.2,
+   "purpose_clarity": 4,
+   "usage_guidelines": 2,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 3,
+   "contextual_completeness": 3
+  },
+  "trace": {
+   "tdqs": 3.4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 3
+  },
+  "transcribe_audio": {
+   "tdqs": 4.5,
+   "purpose_clarity": 5,
+   "usage_guidelines": 5,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "translate_subtitles": {
+   "tdqs": 3.7,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 4
+  },
+  "upscale": {
+   "tdqs": 3.4,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 4,
+   "conciseness_structure": 4,
+   "contextual_completeness": 2
+  },
+  "whiteboard": {
+   "tdqs": 3.3,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 3,
+   "parameter_semantics": 3,
+   "conciseness_structure": 4,
+   "contextual_completeness": 2
+  },
+  "youtube_transcript": {
+   "tdqs": 3.9,
+   "purpose_clarity": 4,
+   "usage_guidelines": 3,
+   "behavioral_transparency": 4,
+   "parameter_semantics": 4,
+   "conciseness_structure": 5,
+   "contextual_completeness": 4
+  }
+ }
+}

@@ -1,0 +1,12 @@
+[
+  "trim a spoken quote out of ./audio/keynote.wav by searching the transcript, export just that excerpt",
+  "audio soundbite by exact spoken phrase",
+  "find where the guest says 'we shipped it in three weeks' in ./pod/ep12.mp3 and cut only that bit as audio, tight, no surrounding context",
+  "Pull just the sentence 'We broke even in April' from ./interviews/founder.m4a and give me an audio file with no lead-in.",
+  "search speech by words and extract a short soundbite from a long interview, local only",
+  "search podcast dialogue and export a tight bite offline",
+  "pull a one-line quote from an mp4 lecture as an audio snippet for a promo, no padding before or after",
+  "I need the part where Mira says 'that's the whole point' from this MP4, audio only, with the cut right up against the words.",
+  "transcript-based audio excerpt tool, locate phrase + crop, offline",
+  "locate speach by transcript and trim to selected line"
+]

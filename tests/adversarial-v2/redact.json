@@ -1,0 +1,12 @@
+[
+  "black out PII pdf",
+  "user has ./lease_signed.pdf and must hide the tenant's phone number and email before sending it to a contractor",
+  "scribble over personal info in a screenshot before posting it online",
+  "hide account numbers on a bank statement image locally, no upload",
+  "cover the SSN and home address on a scanned form and save a flattened copy to share",
+  "redcat email addresses in pdf",
+  "apply redaction boxes to an exhibit before production",
+  "censor the names in this text snippet before I share it",
+  "mask sensitive details in a PDF with solid boxes, then flatten so they can't be recovered",
+  "box over the client contact details on an invoice image before forwarding it"
+]

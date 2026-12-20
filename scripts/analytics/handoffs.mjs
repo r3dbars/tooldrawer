@@ -1,6 +1,7 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
-import { eventSchema } from "../../src/worker/observability.js";
+import { eventSchema, MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
+import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
@@ -12,8 +13,8 @@ import { isDiagnostic } from "./diagnostic-events.mjs";
 // tools is dropped and counted under `dropped`, never guessed.
 
 // The MCP protocol distinguishes individual clients within host families.
-const mcpClients = new Set([...eventSchema.options.client, "claude-code", "claude-desktop",
-  "chatgpt", "github-copilot", "vscode", "windsurf"]);
+// Every label the Worker can record (src/worker/observability.js MCP_CLIENT_NAMES).
+const mcpClients = new Set([...eventSchema.options.client, ...MCP_CLIENT_NAMES]);
 export const mcpClient = name => mcpClients.has(name) ? name : "unknown";
 
 export const MAX_EVENTS = 200_000;
@@ -28,6 +29,10 @@ const toolId = /^[a-z0-9_-]{1,64}$/;
 const LINK_TOOLS = new Set(["voice"]);
 // host.linked is queued with its run_started; a split or retried batch can land apart.
 export const LINK_SKEW_MS = 10_000;
+// Why a card run has, or lacks, its call ID (`call_link` on td_run_started).
+// `not_sent`: a card build from before the label; `invalid`: not a known label.
+const CALL_LINK_SET = new Set(CALL_LINKS);
+export const linkReason = v => v === undefined || v === null ? "not_sent" : CALL_LINK_SET.has(v) ? v : "invalid";
 
 const validUuid = (v) => (typeof v === "string" && v.length === 36 && uuid.test(v) ? v : undefined);
 const validTool = (v) => (typeof v === "string" && v.length >= 1 && v.length <= 64 && toolId.test(v) ? v : undefined);
@@ -78,6 +83,9 @@ export function handoffs(events) {
     contexts: { context_sent: 0, context_failed: 0 },
     dropped: {},
     by_client_tool: [],
+    // Every card run start, with or without a call ID, and the unlinked ones by
+    // the card's own reason. Counts only.
+    card_runs: { started: 0, with_call_id: 0, unlinked: {} },
   };
   if (!Array.isArray(events)) return out;
 
@@ -238,6 +246,11 @@ export function handoffs(events) {
         }
       }
     } else if (ev === "run_started") {
+      if (p.surface === "panel") {
+        out.card_runs.started++;
+        if (validUuid(p.call_id)) out.card_runs.with_call_id++;
+        else bump(out.card_runs.unlinked, linkReason(p.call_link));
+      }
       const visit = checkVisit(raw.distinct_id ?? p.distinct_id);
       const tool = checkTool(p.tool);
       const rawRun = p.run;

@@ -324,6 +324,7 @@ test("ChatGPT: a Read Aloud result accepted before opt-in links only the first r
   const [linked, started] = post.events.slice(-2);
   assert.equal(linked.call_id, CALL_A);
   assert.equal(started.call_id, CALL_A);
+  assert.equal(started.call_link, "late_detailed", "the start says it was linked late, after opt-in");
   assert.equal(linked.run, started.run);
   assert.equal(linked.tool, "voice");
   const [viewed] = events();

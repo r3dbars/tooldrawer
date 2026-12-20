@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
+import { read } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
-const read = (path) => readFileSync(new URL(path, PUBLIC), "utf8");
-const html = read("install.html");
-const js = read("install/install.js");
-const logic = read("install/logic.js");
-const css = read("install/install.css");
+const html = read("public/install.html");
+const js = read("public/install/install.js");
+const logic = read("public/install/logic.js");
+const css = read("public/install/install.css");
 
 const decode = (text) =>
   text
@@ -26,28 +27,33 @@ const pre = (id) => {
   return copyText(decode(match[1]));
 };
 
+// Directories that link back to the site need this page to link to them.
+const GLAMA_LISTING_URL = "https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer";
+const MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest";
+
 // Published release these commands were run against on December 18, 2026.
-const RELEASE = "0.5.2";
-// `npx -y tooldrawer@0.5.2 list --json` on that date.
+const RELEASE = "0.6.0";
+// `npx -y tooldrawer@0.6.0 list --json` on that date.
 const PUBLISHED_TOOLS = [
   { mcpName: "speak", cliName: "speak" },
   { mcpName: "transcribe", cliName: "transcribe" },
   { mcpName: "cutout", cliName: "cutout" },
   { mcpName: "clean_audio", cliName: "clean-audio" },
+  { mcpName: "upscale", cliName: "upscale" },
   { mcpName: "ocr", cliName: "ocr" },
   { mcpName: "redact", cliName: "redact" },
   { mcpName: "youtube_transcript", cliName: "youtube" },
   { mcpName: "convert_image", cliName: "convert-image" },
   { mcpName: "image_info", cliName: "image-info" },
 ];
-const CLIENTS = ["claude-code", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
+const CLIENTS = ["claude-code", "claude-desktop", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
 const STDIO = { command: "npx", args: ["-y", "tooldrawer", "mcp"] };
 const COMMANDS = {
   "cmd-claude-code": "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp",
   "cmd-codex": "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp",
   "cmd-gemini": "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp",
   "cmd-openclaw": `openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60`,
-  "cmd-cli": 'npx -y tooldrawer redact --text "Email ana@example.com or call 555-019-2834" --json',
+  "cmd-cli": 'npx -y tooldrawer youtube --paste "0:00 The train arrives at nine." --format text',
   "cmd-stdio": "npx -y tooldrawer mcp",
 };
 
@@ -102,12 +108,13 @@ test("every asset is local and exists", () => {
     assert.match(from, /^\.\/[\w-]+\.js$/);
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
-  // Outbound links only, never resources: npm and the two chat apps' connector settings.
-  const outbound = ["https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
+  // Outbound links only, never resources: the listings (Glama, the MCP Registry, npm)
+  // and the two chat apps' connector settings.
+  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
-test("all eight clients have a tab and a panel, in order", () => {
+test("all nine clients have a tab and a panel, in order", () => {
   const tabs = [...html.matchAll(/role="tab" id="tab-([\w-]+)" aria-controls="([\w-]+)"/g)];
   assert.deepEqual(tabs.map((m) => m[1]), CLIENTS);
   assert.deepEqual(tabs.map((m) => m[2]), CLIENTS);
@@ -131,7 +138,7 @@ test("editor config files register the same stdio server", () => {
   const vscode = JSON.parse(pre("cmd-vscode"));
   assert.deepEqual(Object.keys(vscode), ["mcpServers"]);
   assert.deepEqual(vscode.mcpServers["tooldrawer-local"], { type: "stdio", ...STDIO, tools: ["*"] });
-  for (const id of ["cmd-cursor", "cmd-windsurf"]) {
+  for (const id of ["cmd-cursor", "cmd-windsurf", "cmd-claude-desktop"]) {
     const config = JSON.parse(pre(id));
     assert.deepEqual(config, { mcpServers: { "tooldrawer-local": STDIO } }, id);
   }
@@ -140,12 +147,21 @@ test("editor config files register the same stdio server", () => {
   assert.match(html, /~\/\.config\/devin\/mcp_config\.json/);
 });
 
-test("first results are fast and say what to expect", () => {
-  assert.match(pre("ask-redact"), /^Use ToolDrawer to redact "Email ana@example\.com or call 555-019-2834"\.$/);
-  assert.match(html, /Email \[redacted\] or call \[redacted\]/);
+test("first results use the homepage tools and say what to expect", () => {
+  assert.ok(html.includes("[00:00] The train arrives at nine."));
   assert.match(pre("ask-speak"), /hello\.wav/);
-  assert.match(html, /example\.com/);
-  assert.doesNotMatch(html, /@(?!example\.com)[a-z0-9-]+\.(?:com|net|org|io)\b/i, "only example addresses");
+  assert.match(html, /Image Upscaler<\/th><td><code>upscale<\/code>/);
+});
+
+test("all six homepage tools have CLI and stdio commands in the checkout", () => {
+  const rows = [...html.matchAll(/<tr><th scope="row">([^<]+)<\/th>/g)];
+  assert.deepEqual(rows.map(m => m[1]), Object.values(websiteApps));
+  assert.deepEqual(LOCAL_TOOLS.slice(0, rows.length).map(t => t.title), Object.values(websiteApps));
+  for (const id of Object.keys(websiteApps)) {
+    const cli = id === "voice" ? "speak" : id;
+    const local = LOCAL_TOOLS.find(t => t.cliName === cli);
+    assert.equal(local?.mcpName, id === "youtube" ? "youtube_transcript" : cli.replaceAll("-", "_"));
+  }
 });
 
 test("release and tool list match the published package", () => {
@@ -153,7 +169,8 @@ test("release and tool list match the published package", () => {
   const rows = [...html.replace(/<wbr>/g, "").matchAll(/<tr><th scope="row">[^<]+<\/th><td><code>([\w-]+)<\/code><\/td><td><code>([\w-]+)<\/code><\/td>/g)];
   assert.deepEqual(
     rows.map((m) => [m[1], m[2]]),
-    PUBLISHED_TOOLS.map((tool) => [tool.mcpName, tool.cliName])
+    PUBLISHED_TOOLS.filter(t => ["speak", "transcribe", "cutout", "clean-audio", "upscale", "youtube"].includes(t.cliName))
+      .map((tool) => [tool.mcpName, tool.cliName])
   );
   // The checkout may hold tools newer than the release, never fewer or renamed ones.
   for (const tool of PUBLISHED_TOOLS) {
@@ -161,7 +178,7 @@ test("release and tool list match the published package", () => {
     assert.ok(local, `${tool.mcpName} is still in the catalog`);
     assert.equal(local.cliName, tool.cliName);
   }
-  assert.match(html, /nine local tools/i);
+  assert.match(html, /ten local tools/i);
 });
 
 test("tab keys wrap and jump like a native tab list", () => {
@@ -221,4 +238,12 @@ test("the site's coding-agent commands are the ones verified here", () => {
     assert.equal(SETUP[host].steps.length, 3, host);
     assert.match(SETUP[host].phone, /^On a phone, /, host);
   }
+});
+
+test("the footer says where ToolDrawer is listed, after setup", () => {
+  const foot = html.match(/<footer class="foot">([\s\S]*?)<\/footer>/)?.[1];
+  assert.ok(foot, "footer");
+  assert.match(decode(foot), /Listed on Glama, the MCP Registry and npm/);
+  for (const url of [GLAMA_LISTING_URL, MCP_REGISTRY_URL]) assert.ok(foot.includes(`href="${url}"`), url);
+  assert.ok(html.indexOf("Listed on") > html.indexOf('id="chat-apps"'), "below every setup step");
 });

@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { benchmarkSummary } from "../scripts/voice-qa.mjs";
-import { gate, main, requiredPasses, checkLatency } from "../scripts/voice-gate.mjs";
+import { benchmarkSummary } from "../scripts/voice/qa.mjs";
+import { gate, main, requiredPasses, checkLatency } from "../scripts/voice/gate.mjs";
 
 // Offline only: Git state, file reads and the clock are injected. No receipts on disk.
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -50,10 +50,10 @@ test("one fresh quick, sweep and bench receipt for the clean HEAD passes", () =>
   assert.ok(check(files().reverse()).ok, "order of paths does not matter");
 });
 
-test("required counts come from voice-qa.mjs, so a receipt under an older list fails", () => {
+test("required counts come from scripts/voice/qa.mjs, so a receipt under an older list fails", () => {
   const [quick, sweep, bench] = ["quick", "sweep", "bench"].map(requiredPasses);
   assert.ok(bench >= 1 && quick >= 1 && sweep > quick);
-  fails(check(files({ sweep: { required: sweep - 1 } })), /sweep\): covers \d+ required passes; voice-qa\.mjs now requires \d+\. Rerun: npm run qa:voice$/);
+  fails(check(files({ sweep: { required: sweep - 1 } })), /sweep\): covers \d+ required passes; scripts\/voice\/qa\.mjs now requires \d+\. Rerun: npm run qa:voice$/);
   fails(check(files({ quick: { passed: quick - 1 } })), /quick\): records passed=\d+; needs a whole number of at least \d+/);
   fails(check(files({ bench: { passed: "1" } })), /bench\): records passed="1"; needs a whole number of at least 1/);
   assert.throws(() => requiredPasses("full"), /Unknown Voice QA mode/);
@@ -143,7 +143,7 @@ test("CLI reports every problem with its file, exits 1 on failure and 2 on usage
     [...paths, "--max-age-hours", "-1"], [...paths, "--max-age-hours=soon"], [...paths, "--force"]]) {
     const r = cli(argv, { git: untouched });
     assert.equal(r.code, 2, argv.join(" "));
-    assert.match(r.err, /Usage: node scripts\/voice-gate\.mjs/);
+    assert.match(r.err, /Usage: node scripts\/voice\/gate\.mjs/);
   }
   assert.equal(cli([...paths, "--max-age-hours=48"]).code, 0);
   assert.equal(cli(["--help"], { git: untouched }).code, 0);
@@ -154,8 +154,54 @@ test("CLI reports every problem with its file, exits 1 on failure and 2 on usage
 });
 
 test("the script runs as a CLI and stops on usage before touching Git", () => {
-  const script = fileURLToPath(new URL("../scripts/voice-gate.mjs", import.meta.url));
+  const script = fileURLToPath(new URL("../scripts/voice/gate.mjs", import.meta.url));
   const r = spawnSync(process.execPath, [script, "only-one.json"], { encoding: "utf8", env: { ...process.env, PATH: "" } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Expected 3 receipt paths, got 1\./);
+});
+
+test("the score collector never imports the Voice sweep script it is loaded from", async () => {
+  // scripts/voice/qa.mjs imports the collector while it runs. If the collector's static imports
+  // lead back to it, the sweep never settles and exits with code 13.
+  const { readFileSync } = await import("node:fs");
+  const { dirname, resolve } = await import("node:path");
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const seen = new Set();
+  const walk = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, spec] of readFileSync(file, "utf8").matchAll(/^\s*(?:import|export)\s[^;]*?from\s+"(\.{1,2}\/[^"]+)"/gm)) {
+      walk(resolve(dirname(file), spec));
+    }
+  };
+  walk(resolve(root, "scripts/loop/collect.mjs"));
+  walk(resolve(root, "scripts/loop/gate-scores.mjs"));
+  walk(resolve(root, "scripts/loop/contracts.mjs"));
+  assert.ok(seen.has(resolve(root, "scripts/voice/gate.mjs")), "walk reaches the gate");
+  assert.equal(seen.has(resolve(root, "scripts/voice/qa.mjs")), false);
+});
+
+test("the Voice sweep starts, loads its score collector and reports a failed browser run", async () => {
+  // Runs the real script with a stand-in npm that fails at once, so no browser starts.
+  // An import cycle back to the script exits with code 13; a missing name throws.
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "voice-qa-"));
+  try {
+    const bin = join(home, "bin");
+    (await import("node:fs")).mkdirSync(bin);
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(bin, "npm"), 0o755);
+    const script = fileURLToPath(new URL("../scripts/voice/qa.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [script, "--quick"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", timeout: 60_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, QA_PORT: "1",
+        TOOLDRAWER_SCORES_DIR: join(home, "scores"), TOOLDRAWER_LOOP_HOME: join(home, "loop") },
+    });
+    assert.doesNotMatch(run.stderr, /ReferenceError|unsettled top-level await/);
+    assert.equal(run.status, 3, run.stderr);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

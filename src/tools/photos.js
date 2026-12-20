@@ -2,6 +2,10 @@ import { el, button, line, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { infer } from "./inference.js";
+import { lumaDiff, applyDetail, traceThreshold, TRACE_DETAIL, UPSCALE_DETAIL } from "./photo-detail.js";
+import { eraseGrow, keepMask, composite, paintMarks } from "./erase-mask.js";
+// Re-exported for existing callers; the logic lives in erase-mask.js.
+export { composite };
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -141,7 +145,7 @@ async function traceSheet(ctx, file, step) {
       ctx.signal?.throwIfAborted?.();
       photo = fit(original, 512, 8);
     } finally {
-      original.width = original.height = 0;
+      vision.release(original);
     }
     const { width, height } = photo;
     step("model_infer");
@@ -220,15 +224,15 @@ async function traceSheet(ctx, file, step) {
     }
     let dirtyFull = false,
       disposed = false;
-    const detail = range("Detail", 1, 95, 55, draw, ctx, "photos.trace_detail"),
+    const detail = range("Detail", 1, 95, TRACE_DETAIL, draw, ctx, "photos.trace_detail"),
       ink = range("Ink", 20, 100, 90, draw, ctx, "photos.trace_ink");
     function draw() {
       if (disposed || ctx.signal?.aborted || !outline.width || !outline.height) return;
       const rawDetail = Number(detail.field?.value),
         rawInk = Number(ink.field?.value);
-      const detailVal = Number.isFinite(rawDetail) ? rawDetail : 55;
+      const detailVal = Number.isFinite(rawDetail) ? rawDetail : TRACE_DETAIL;
       const inkVal = Number.isFinite(rawInk) ? rawInk : 90;
-      const threshold = 0.86 - detailVal * 0.006;
+      const threshold = traceThreshold(detailVal);
       if (u32) {
         clampByte[0] = 255 - inkVal * 2.55;
         const full32 = GRAY32[clampByte[0]];
@@ -380,59 +384,6 @@ async function traceSheet(ctx, file, step) {
   }
 }
 
-// MI-GAN uses a white keep mask. Expand its working area but apply the
-// generated pixels only to the user's original selection, including taps.
-export function composite(data, output, mask, measure) {
-  const n = mask.length >>> 2;
-  const n2 = n + n;
-  const mask32 =
-    LE && mask.buffer instanceof ArrayBuffer && (mask.byteOffset & 3) === 0
-      ? new Uint32Array(mask.buffer, mask.byteOffset, n)
-      : null;
-  if (measure) {
-    let marked = 0, changed = 0;
-    if (mask32) {
-      for (let i = 0; i < n; i++) {
-        if (!(mask32[i] >>> 24)) continue;
-        marked++;
-        const p = i << 2;
-        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
-        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
-        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
-        data[p] = v0;
-        data[p + 1] = v1;
-        data[p + 2] = v2;
-      }
-    } else {
-      for (let i = 0, p = 0; i < n; i++, p += 4) {
-        if (!mask[p + 3]) continue;
-        marked++;
-        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
-        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
-        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
-        data[p] = v0;
-        data[p + 1] = v1;
-        data[p + 2] = v2;
-      }
-    }
-    measure("erase_unchanged_selection", 1, marked && changed / marked < 0.05 ? 1 : 0);
-  } else if (mask32) {
-    for (let i = 0; i < n; i++) {
-      if (!(mask32[i] >>> 24)) continue;
-      const p = i << 2;
-      data[p] = output[i];
-      data[p + 1] = output[i + n];
-      data[p + 2] = output[i + n2];
-    }
-  } else {
-    for (let i = 0, p = 0; i < n; i++, p += 4) {
-      if (!mask[p + 3]) continue;
-      data[p] = output[i];
-      data[p + 1] = output[i + n];
-      data[p + 2] = output[i + n2];
-    }
-  }
-}
 export async function erase(ctx, file) {
   let source;
   try {
@@ -441,8 +392,12 @@ export async function erase(ctx, file) {
     failed(ctx, "input_decode", err);
     throw err;
   }
-  const photo = fit(source, 1600);
-  source.width = 0;
+  let photo;
+  try {
+    photo = fit(source, 1600);
+  } finally {
+    vision.release(source);
+  }
   const { width, height } = photo;
   const preview = canvas(width, height),
     mask = canvas(width, height);
@@ -470,13 +425,7 @@ export async function erase(ctx, file) {
     return ctx.run(apply);
   }, true);
   function draw(extra = 0) {
-    m.clearRect(0, 0, width, height);
-    m.strokeStyle = "#ff582f";
-    m.lineCap = m.lineJoin = "round";
-    for (const { path, r } of strokes) {
-      m.lineWidth = r + extra;
-      m.stroke(path);
-    }
+    paintMarks(m, strokes, width, height, extra);
     if (extra) return;
     g.drawImage(photo, 0, 0);
     g.globalAlpha = 0.65;
@@ -532,17 +481,8 @@ export async function erase(ctx, file) {
   async function apply(job) {
     const original = pixels(photo),
       selection = pixels(mask);
-    draw(Math.max(6, Math.ceil(Math.max(width, height) / 512) * 6));
-    const expanded = pixels(mask).data;
-    const n = width * height;
-    const keep = new Uint8Array(n);
-    keep.fill(255);
-    if (LE && (expanded.byteOffset & 3) === 0) {
-      const exp32 = new Uint32Array(expanded.buffer, expanded.byteOffset, n);
-      for (let i = 0; i < n; i++) if (exp32[i] >>> 24) keep[i] = 0;
-    } else {
-      for (let i = 0, p = 3; i < n; i++, p += 4) if (expanded[p]) keep[i] = 0;
-    }
+    draw(eraseGrow(width, height));
+    const keep = keepMask(pixels(mask).data);
     draw();
     let result;
     try {
@@ -603,13 +543,13 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-    const n = p.length >>> 2;
     let baseDiff = null;
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
-    const detail = range("Detail", 0, 100, 50, draw, ctx, "photos.upscale_detail");
+    viewport.setAttribute("data-focus-result", "");
+    const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -667,43 +607,9 @@ async function enlarge(ctx, file, step) {
       g.putImageData(original ? base : adjusted, 0, 0);
     }
     function draw() {
-      // Replace only luminance. Keep interpolated chroma and transparency,
-      // fading the correction at translucent edges to avoid a dark fringe.
-      const strength = Number(detail.field.value) / 100;
-      if (!baseDiff) {
-        baseDiff = new Float64Array(n);
-        for (let i = 0, k = 0; i < n; i++, k += 4) {
-          const r = p[k], g0 = p[k + 1], b = p[k + 2], a = p[k + 3];
-          const bd = ((luma[i] - (0.299 * r + 0.587 * g0 + 0.114 * b)) * a) / 255;
-          baseDiff[i] = bd;
-          const delta = bd * strength;
-          q[k] = r + delta;
-          q[k + 1] = g0 + delta;
-          q[k + 2] = b + delta;
-          q[k + 3] = a;
-        }
-      } else if (strength === 0) {
-        q.set(p);
-      } else {
-        const n2 = n & ~1;
-        let i = 0, k = 0;
-        for (; i < n2; i += 2, k += 8) {
-          const d0 = baseDiff[i] * strength;
-          const d1 = baseDiff[i + 1] * strength;
-          q[k] = p[k] + d0;
-          q[k + 1] = p[k + 1] + d0;
-          q[k + 2] = p[k + 2] + d0;
-          q[k + 4] = p[k + 4] + d1;
-          q[k + 5] = p[k + 5] + d1;
-          q[k + 6] = p[k + 6] + d1;
-        }
-        if (i < n) {
-          const d0 = baseDiff[i] * strength;
-          q[k] = p[k] + d0;
-          q[k + 1] = p[k + 1] + d0;
-          q[k + 2] = p[k + 2] + d0;
-        }
-      }
+      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
+      baseDiff ??= lumaDiff(p, luma);
+      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
       show(false);
     }
     draw();
@@ -711,8 +617,8 @@ async function enlarge(ctx, file, step) {
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
       dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { photo.width = 0; baseDiff = null; });
+    ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
   } finally {
-    source.width = 0;
+    vision.release(source);
   }
 }

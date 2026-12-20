@@ -1,0 +1,12 @@
+[
+  "read aloud sections from multiple pdfs",
+  "user wants to hear section 3 of ./reports/q3.pdf, then the summary in ./notes/plan.md, back to back",
+  "make me a playlist of bits from different documents read out loud",
+  "on-device narration of chosen sections from several files, no upload",
+  "narrate the intros of three papers in order, save them as wav chapters, and let me reorder them",
+  "text to speach queue across multiple documents",
+  "build a narrated running order from excerpts of my lecture note PDFs for exam review",
+  "listen to selected paragraphs from five articles in a set order",
+  "convert highlighted sections from 3 docs to speech one after another",
+  "free private tool to turn the methods sections of several research PDFs into one narrated sequence"
+]

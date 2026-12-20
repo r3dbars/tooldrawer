@@ -47,3 +47,10 @@ test("another worker and cache-only warmup cannot join a pending GET", async () 
   await Promise.all([a, b]);
   assert.equal(calls, 2);
 });
+
+test("bytes rebuilt from the cache give each overlapping caller its own body", async () => {
+  const scope = { fetch: () => assert.fail("no network for a rebuilt file") };
+  installDelivery({ test: { revision: "pinned", files: { voice } } }, scope, undefined, async () => new TextEncoder().encode("voice"));
+  const [a, b] = await Promise.all([scope.fetch(url), scope.fetch(url)]);
+  assert.deepEqual([await a.text(), await b.text()], ["voice", "voice"]);
+});

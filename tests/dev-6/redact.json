@@ -1,0 +1,12 @@
+[
+  "black out emails and phone numbers in ./exports/invoice_0423.pdf and save a flattened copy, no upload",
+  "black out PII on invoice scans locally preserve page layout",
+  "redact SSNs and account numbers from a scanned bank statement image w/ solid boxes before sending to accountant",
+  "Put opaque rectangles over the account and routing numbers in ./bank/june.pdf and give me a flattened copy I can share.",
+  "cover the names Dana Whitlow and Marcus Pell in this screenshot ./shots/chat.png with opaque black bars, flatten so it can't be undone",
+  "Need a free offline way to permanently obscure the email addresses in this screenshot without changing the rest of the image",
+  "permanent redaction tool offline: pdf, box over PII (names, emails like r.okafor@example.com, phone #s), export flat pdf",
+  "mask patient identifiers on these intake forms with black bars, keep the clinical notes visible",
+  "need to hide the customer's address and card last-4 in a pdf receipt, keep page layout as-is, black rectangles not aliases",
+  "Cover Mira Venn and mira.venn@example.com wherever they appear in ./exports/correspondence.pdf so nobody can select the hidden text underneath."
+]

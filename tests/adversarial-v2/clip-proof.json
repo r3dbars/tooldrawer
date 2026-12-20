@@ -1,0 +1,11 @@
+[
+  "user has ./council_meeting.mp3 and needs the exact moment the speaker promised a budget increase, with a few seconds before and after and the timestamp, as evidence",
+  "grab what they said in the recording plus a bit around it so nobody can say I took it out of context",
+  "extract spoken quote with surrounding audio offline, private recording, no upload",
+  "find where the landlord said the deposit would be returned in ./call_recording.m4a, save the clip with context, and give me the timestamped quote",
+  "save a qoute with the audio around it as proof",
+  "pull a timestamped soundbite with pre-roll and post-roll for the record, like a journalist backing up a quote",
+  "prove someone said something in a recording",
+  "free local way to save evidence of a spoken statement from ./depo_audio.wav with timestamp",
+  "get the part of the interview video where she says the product was recalled, including the lead-in, with the time it happens"
+]

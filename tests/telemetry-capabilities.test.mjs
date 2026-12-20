@@ -135,6 +135,9 @@ test("the CPU policy names its reason, first match first", async t => {
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)", platform: "iPad" }, "ipad"],
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (Linux; Android 14)", platform: "Linux armv8l" }, "mobile"],
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)", platform: "iPhone" }, "mobile"],
+    [{ ...DESKTOP, userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }, "linux"],
+    [{ ...DESKTOP, userAgent: "Mozilla/5.0 (X11; CrOS x86_64 16093.0.0)", platform: "Linux x86_64" }, "linux"],
+    [{ ...DESKTOP, platform: "Linux aarch64" }, "linux"],
   ];
   for (const [nav, reason] of cases) {
     assert.equal(cpuPolicyReason(nav), reason, JSON.stringify(nav));
@@ -188,23 +191,33 @@ test("the snapshot never asks for a GPU adapter", async () => {
   });
 });
 
-test("the snapshot is gathered on idle, once, and records only fixed fields", async t => {
+test("the snapshot is gathered at once, once, and records only fixed fields", async t => {
   const log = capture(t);
   resetCapabilities();
   t.after(resetCapabilities);
-  let idle = 0;
+  let probes = 0;
   const scope = {
-    requestIdleCallback(fn) { idle++; fn(); },
-    navigator: { storage: { estimate: async () => ({ quota: 2e11 }) } },
+    requestIdleCallback() { throw new Error("the snapshot no longer waits for idle"); },
+    navigator: { storage: { estimate: async () => { probes++; return { quota: 2e11 }; } } },
     WebAssembly,
   };
   await Promise.all([noteCapabilities(scope), noteCapabilities(scope)]);
-  assert.equal(idle, 1, "concurrent opens share one probe");
+  assert.equal(probes, 1, "concurrent opens share one probe");
   const [snapshot] = log.capability("snapshot");
   assert.deepEqual(snapshot, { wasm_simd: true, wasm_threads: true, sab: false, rec_audio: false, rec_mp4: false, rec_webm: false,
     canvas_stream: false, storage_band: "100g" });
   // A page without WebAssembly reports no features instead of borrowing this one's.
   assert.equal((await probeCapabilities({})).wasm_simd, false);
+});
+
+test("a storage probe that never settles cannot hold the snapshot back", async () => {
+  const stuck = { storage: { estimate: () => new Promise(() => {}), persisted: () => new Promise(() => {}) } };
+  const started = Date.now();
+  assert.deepEqual(await storageFacts(stuck, 20), {});
+  assert.ok(Date.now() - started < 1000);
+  // One fact that settles is still kept.
+  assert.deepEqual(await storageFacts({ storage: { estimate: () => new Promise(() => {}), persisted: async () => true } }, 20),
+    { persisted: true });
 });
 
 for (const [label, nav, reason] of [

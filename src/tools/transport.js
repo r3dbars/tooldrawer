@@ -1,6 +1,8 @@
 import { el, line, button, scrollSafe } from "./controls.js";
 import { control, reportError } from "../ui/metrics.js";
+import { mediaErrorCode } from "../telemetry/vocab.js";
 import { watchPlayback } from "./playback.js";
+import { formatTime as clock } from "../ui/components/clock.js";
 
 // Telemetry for the shared scrubber. Only positions, distances and timings,
 // never the media itself. One drag is one event, never one per pointermove.
@@ -58,18 +60,15 @@ export function trackScrub(seek, media, emit = control, quiet = 800) {
   seek.addEventListener("pointercancel", () => { gesture = null; });
 }
 
-// A media element error as a fixed message and code. Browser messages can
-// carry codec and source details, so they stay out.
-const MEDIA_ERRORS = {
-  1: ["Media playback aborted", "aborted"],
-  2: ["Media network error", "fetch_failed"],
-  3: ["Media decode error", "decode_failed"],
-  4: ["Media source not supported", "unsupported_format"],
+// A media element error as a fixed message and code (mediaErrorCode in
+// vocab.js). Browser messages can carry codec and source details, so they stay out.
+const MEDIA_MESSAGES = {
+  1: "Media playback aborted", 2: "Media network error", 3: "Media decode error", 4: "Media source not supported",
 };
 export function mediaError(error) {
-  const [message, code] = MEDIA_ERRORS[error?.code] || ["Media playback error", "unknown"];
-  const err = new Error(message);
-  err.code = code;
+  const err = new Error(MEDIA_MESSAGES[error?.code] || "Media playback error");
+  err.name = "MediaError";
+  err.code = mediaErrorCode(error?.code);
   return err;
 }
 // play() rejections. AbortError means a pause or new source interrupted it.
@@ -80,10 +79,6 @@ export function playFailed(err, report = reportError) {
     if (err?.name === "NotAllowedError") err = { name: err.name, message: err.message, code: "autoplay_blocked" };
     report("playback", err);
   } catch { /* Best effort. */ }
-}
-
-function clock(seconds) {
-  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
 export function waveform(data, bars = 120) {

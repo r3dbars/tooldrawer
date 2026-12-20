@@ -1,0 +1,11 @@
+[
+  "user has interview_notes_01.md through interview_notes_05.md and wants every participant name and email swapped for consistent fake names, keeping a key to reverse it later",
+  "change the people's names in my notes to fake ones everywhere so I can share them",
+  "consistent pseudonymization with reversible mapping, PII masking across a document set",
+  "replace client contact info with aliases offline before pasting into a chatbot, keep restore key local",
+  "Swap out all the customer names and phone numbers in these documents for fake ones, but let me change them back later.",
+  "I want to share my research interview notes with a classmate without anyone's real names or emails showing up.",
+  "replace names with aliases in my files",
+  "Before I send these support emails to a consultant, I need every person's name and contact info replaced with consistent placeholders across all the files.",
+  "Anonymize the tenants' details in these letters so the same person always gets the same stand-in name."
+]

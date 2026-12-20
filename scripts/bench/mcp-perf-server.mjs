@@ -75,7 +75,7 @@ export async function buildCases(worker) {
       add(`tools/call:${name}:noargs`, "tools/call", { name, arguments: {} });
       const withArgs = {};
       if ("text" in props) withArgs.text = LONG_TEXT;
-      if ("youtube_url" in props) withArgs.youtube_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+      if ("youtube_url" in props) withArgs.youtube_url = "https://www.youtube.com/watch?v=abcDE123_-4";
       if ("hint" in props) withArgs.hint = "Meeting notes";
       if (Object.keys(withArgs).length) add(`tools/call:${name}:args`, "tools/call", { name, arguments: withArgs });
     }

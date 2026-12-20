@@ -1,6 +1,6 @@
 import { actionsFor } from "./actions.js";
 import { glyph } from "./glyph.js";
-import { shortcutsFor } from "./shortcuts.js";
+import { shortcutsFor, ariaKeys } from "./shortcuts.js";
 import { installFeedback } from "./feedback.js";
 import { installSkip } from "./skip.js";
 import { control } from "../metrics.js";
@@ -79,6 +79,8 @@ export function install() {
         option.id = "td-option-" + i;
         option.setAttribute("role", "option");
         option.setAttribute("aria-label", name);
+        // The label hides the key hint, so name the shortcut for screen readers.
+        if (keys) option.setAttribute("aria-keyshortcuts", ariaKeys(keys));
         option.textContent = name;
         const hint = document.createElement("kbd");
         hint.textContent = keys || "↵";

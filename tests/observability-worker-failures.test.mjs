@@ -157,10 +157,17 @@ test("an MCP request from the audit connector reports a failure in the Sentry au
   const batchNull = await worker.fetch(new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" },
     body: "[null]" }), env, c);
   assert.equal(batchNull.status, 200);
-  // A real handler failure still reaches Sentry in the audit environment.
-  const request = new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
-  request.json = async () => { const x = { jsonrpc: "2.0", id: 1 }; Object.defineProperty(x, "method", { get() { throw new TypeError("boom"); } }); return x; };
+  // A real handler failure still reaches Sentry in the audit environment. The
+  // Worker parses the capped body text itself, so the failing message comes from JSON.parse.
+  const text = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { marker: "handler-failure" } });
+  const request = new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" }, body: text });
+  const parse = JSON.parse;
+  t.mock.method(JSON, "parse", (source, ...rest) => {
+    if (source !== text) return parse(source, ...rest);
+    const x = { jsonrpc: "2.0", id: 1 };
+    Object.defineProperty(x, "method", { get() { throw new TypeError("boom"); } });
+    return x;
+  });
   await assert.rejects(worker.fetch(request, env, c), TypeError);
   await c.settle();
   const items = sent.filter(isSentry).map((b) => envelope(b.body).item);

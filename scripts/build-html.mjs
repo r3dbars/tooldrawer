@@ -335,6 +335,34 @@ parentPort.on("message", async (jobs) => {
 });
 `;
 
+// Static files the build writes into public/. Bun names chunks by content hash,
+// so public/_headers can mark them immutable. Versioned scripts and styles go
+// under public/static/<version>/, where the Worker reads them through ASSETS to
+// answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local)-[\w-]+\.js$/;
+export const STATIC_DIR = "static";
+
+export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
+  for (const name of fs.readdirSync(publicDir)) {
+    if (GENERATED_CHUNK.test(name)) fs.rmSync(path.join(publicDir, name));
+  }
+  fs.rmSync(path.join(publicDir, STATIC_DIR), { recursive: true, force: true });
+  for (const [name, code] of Object.entries(chunks)) {
+    if (!GENERATED_CHUNK.test(name.slice(1))) throw Error(`Unexpected chunk name ${name}`);
+    fs.writeFileSync(path.join(publicDir, name.slice(1)), code);
+  }
+  const { assets = {}, ...rest } = design;
+  const staticAssets = {};
+  for (const [route, { version, data, type }] of Object.entries({ ...versioned, ...assets })) {
+    if (!/^[0-9a-f]{12}$/.test(version)) throw Error(`Unexpected version for ${route}`);
+    const file = `/${STATIC_DIR}/${version}${route}`;
+    fs.mkdirSync(path.dirname(path.join(publicDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(publicDir, file), data);
+    staticAssets[route] = { version, file, type };
+  }
+  return { design: rest, staticAssets };
+}
+
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
   const digest = crypto.createHash("sha256");
@@ -354,6 +382,36 @@ async function runBuild() {
 
   try {
     const modelFilesRaw = JSON.parse(fs.readFileSync(path.join(root, "src/tools/model-files.json"), "utf8"));
+    // Source patches and import swaps fail the build when their target is gone,
+    // so a reformat or rename can't silently ship unpruned code. patch checks
+    // its text even when apply is false.
+    function patch(src, file, from, to, apply = true) {
+      if (!(typeof from === "string" ? src.includes(from) : from.test(src)))
+        throw Error(`build-html: ${file} no longer contains ${from}. Update scripts/build-html.mjs.`);
+      return apply ? src.replace(from, to) : src;
+    }
+    // Swap an import for a module that re-exports `keep` from the real file and
+    // leaves `drop` undefined, so the bundler can tree-shake the dropped code.
+    // Every swap registered must fire in some build (checked after the builds).
+    const swaps = new Map(), swapped = new Set();
+    function swapImport(build, importer, spec, keep, drop) {
+      const key = importer + " -> " + spec;
+      swaps.set(key, { real: path.join(root, path.dirname(importer), spec), keep, drop });
+      const filter = new RegExp("^" + spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$");
+      build.onResolve({ filter }, args => {
+        if (!args.importer.replaceAll("\\", "/").endsWith("/" + importer)) return;
+        swapped.add(key);
+        return { path: key, namespace: "swapped-import" };
+      });
+      build.onLoad({ filter: /.*/, namespace: "swapped-import" }, ({ path: k }) => {
+        const { real, keep, drop } = swaps.get(k);
+        return {
+          contents: (keep.length ? `export { ${keep.join(", ")} } from ${JSON.stringify(real)};\n` : "") +
+            (drop.length ? `export const ${drop.map(name => name + " = undefined").join(", ")};\n` : ""),
+          loader: "js",
+        };
+      });
+    }
     const packedManifestCache = new Map();
     function buildPackedManifest(subset, key) {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
@@ -379,10 +437,14 @@ async function runBuild() {
         setup(build) {
           if (stripExamplePrompt) {
             // The app picker never displays the server's sample prompts.
-            build.onLoad({ filter: /\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => ({
-              contents: (await fs.promises.readFile(p, "utf8")).replace("    examplePrompt,", ""),
-              loader: "js",
-            }));
+            // Drop the field and every entry's prompt text, which the minifier
+            // keeps because it sits in an options object.
+            build.onLoad({ filter: /\/src\/tools\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => {
+              let src = patch(await fs.promises.readFile(p, "utf8"), p, "    examplePrompt,\n", "");
+              src = patch(src, p, /^[ \t]*examplePrompt: "(?:[^"\\\n]|\\.)*",\n/gm, "");
+              if (/examplePrompt:/.test(src)) throw Error(`build-html: ${p} has an examplePrompt the app build could not strip.`);
+              return { contents: src, loader: "js" };
+            });
           }
           build.onLoad({ filter: /\/model-files\.json$/ }, () => ({ contents, loader: "js" }));
         },
@@ -406,6 +468,7 @@ async function runBuild() {
     }
     const q8Name = "onnx/model_quantized.onnx";
     kokoroLocalFiles[q8Name].parts = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].parts;
+    kokoroLocalFiles[q8Name].compact = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].compact;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,
@@ -434,6 +497,7 @@ async function runBuild() {
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
     if (anyInDir(["cutout", "product-photos"])) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
     if (dirSet.has("erase")) dirModels.migan = modelFilesRaw.migan;
+    if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     if (anyInDir(["caption", "clip", "clip-proof", "speaker-turns", "bleep", "edit-audio"])) dirModels["whisper-tiny.en"] = modelFilesRaw["whisper-tiny.en"];
     if (anyInDir(["extract", "spreadsheet", "redact", "missing-receipts", "support-ticket", "compare-estimates", "searchable-pdf", "find-screenshot"])) dirModels.tesseract = modelFilesRaw.tesseract;
     const dirManifest = manifestPlugin(dirModels, "directory");
@@ -447,67 +511,25 @@ async function runBuild() {
         // behavior instead of the SDK protocol layer and its schema library.
         // tests/directory-app.test.mjs compares the two.
         build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
-        build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("voice")) {
-            src = src
-              .replace(/^import \{ createVoiceTool \} from "\.\/voice\.js";\n/m, "")
-              .replace("mount: createVoiceTool,", "mount: null,");
-          }
-          return { contents: src, loader: "js" };
-        });
+        if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
-          if (!anyInDir(["attention", "charts", "grab", "whiteboard", "takes"])) {
-            src = src.replace('if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);', "");
-          }
-          if (!anyInDir(["upscale", "trace", "erase"])) {
-            src = src.replace('const photo = await import("./photos.js");', "const photo = null;");
-          }
-          if (!dirSet.has("dumpling")) {
-            src = src.replace('case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "");
-          }
-          if (!anyInDir(["clean-audio", "caption", "clip", "audiobook"])) {
-            src = src
-              .replace(/case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "")
-              .replace('return (await import("./sound.js")).soundTool(ctx, file);', "");
-          }
-          if (!dirSet.has("cutout")) {
-            src = src.replace('return (await import("./local-vision.js")).cutout(ctx, file);', "");
-          }
+          src = patch(src, p, 'if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);', "",
+            !anyInDir(["attention", "charts", "grab", "whiteboard", "takes"]));
+          src = patch(src, p, 'const photo = await import("./photos.js");', "const photo = null;", !anyInDir(["upscale", "trace", "erase"]));
+          src = patch(src, p, 'case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "", !dirSet.has("dumpling"));
+          const sound = !anyInDir(["clean-audio", "caption", "clip", "audiobook"]);
+          src = patch(src, p, /case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "", sound);
+          src = patch(src, p, 'return (await import("./sound.js")).soundTool(ctx, file);', "", sound);
+          src = patch(src, p, 'return (await import("./local-vision.js")).cutout(ctx, file);', "", !dirSet.has("cutout"));
           return { contents: src, loader: "js" };
         });
-        build.onLoad({ filter: /\/src\/tools\/workflow-text\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("listening-queue")) {
-            src = src
-              .replace(/^import \{ narrate \} from "\.\/sound\.js";\n/m, "")
-              .replace(/return narrate\([^)]*\);/, "");
-          }
-          return { contents: src, loader: "js" };
-        });
-        build.onLoad({ filter: /\/src\/tools\/workflows\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          if (!dirSet.has("edit-audio")) {
-            src = src
-              .replace(/^import \{ editSample, sampleRate \} from "\.\/edit-sample\.js";\n/m, "")
-              .replace("const [take] = await editSample(await response.arrayBuffer());", "const [take] = [];")
-              .replace("encodeWav([take], sampleRate)", "new ArrayBuffer(0)");
-          }
-          if (!anyInDir(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound", "translate-subtitles"])) {
-            src = src
-              .replace(/^import \{ audioWorkflow, subtitlesWorkflow \} from "\.\/workflow-audio\.js";\n/m, "")
-              .replace("return audioWorkflow(ctx, files[0]);", "")
-              .replace("return subtitlesWorkflow(ctx, files[0]);", "");
-          }
-          if (!anyInDir(["searchable-pdf", "handwriting", "blur-faces", "product-photos"])) {
-            src = src
-              .replace('import { images, forms, formSample, searchable } from "./workflow-images.js";', 'import { forms, formSample } from "./workflow-images.js";')
-              .replace("return searchable(ctx, files);", "")
-              .replace("return images(ctx, files);", "");
-          }
-          return { contents: src, loader: "js" };
-        });
+        if (!dirSet.has("listening-queue")) swapImport(build, "src/tools/workflow-text.js", "./sound.js", [], ["narrate"]);
+        if (!dirSet.has("edit-audio")) swapImport(build, "src/tools/workflows.js", "./edit-sample.js", [], ["editSample", "sampleRate"]);
+        if (!anyInDir(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound", "translate-subtitles"]))
+          swapImport(build, "src/tools/workflows.js", "./workflow-audio.js", [], ["audioWorkflow", "subtitlesWorkflow"]);
+        if (!anyInDir(["searchable-pdf", "handwriting", "blur-faces", "product-photos"]))
+          swapImport(build, "src/tools/workflows.js", "./workflow-images.js", ["forms", "formSample"], ["images", "searchable"]);
       },
     };
 
@@ -541,8 +563,9 @@ async function runBuild() {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
+        // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
+        define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
       });
     };
 
@@ -560,42 +583,31 @@ async function runBuild() {
     const splitWebsiteTools = {
       name: "split-website-tools",
       setup(build) {
+        // app.js and drawer.js share one app-extras instance; swap it for the lazy one in both.
         build.onResolve({ filter: /^\.\/app-extras\.js$/ }, ({ importer }) => {
-          if (importer.replaceAll("\\", "/").endsWith("/src/ui/app.js")) {
+          if (/\/src\/ui\/(app|drawer)\.js$/.test(importer.replaceAll("\\", "/"))) {
             return { path: path.join(root, "src/ui/app-extras-lazy.js") };
           }
         });
-        build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
-          let src = await fs.promises.readFile(p, "utf8");
-          src = src
-            .replace(/^import \{ intentFor \} from "\.\/intent\.js";\n/m, "")
-            .replace(/^import \{ mountDrawer \} from "\.\/studio\.js";\n/m, "")
-            .replace(/^import \{ createVoiceTool \} from "\.\/voice\.js";\n/m, "")
-            .replace(/^import \{ createTranscribeTool \} from "\.\/transcribe\.js";\n/m, "")
-            .replace(/mount: createVoiceTool,/g, "mount: null,")
-            .replace(/mount: createTranscribeTool,/g, "mount: null,")
-            .replace("mount: options => mountDrawer(tool, options),", "mount: null,")
-            .replace("intent = intentFor(query)", "intent = null")
-            .replace(
-              /export function loadTool\(\) \{\s*return Promise\.resolve\(\);\s*\}/,
-              `const _loads = new Map();
-export function loadTool(id) {
-  const def = toolById(id);
-  if (!def || def.mount) return Promise.resolve();
-  const kind = id === "voice" ? "voice" : (id === "transcribe" || id === "youtube") ? "transcribe" : "studio";
-  if (!_loads.has(kind)) {
-    const p = kind === "voice"
-      ? import("./voice.js").then(m => { const v = toolById("voice"); if (v) v.mount = m.createVoiceTool; })
-      : kind === "transcribe"
-      ? import("./transcribe.js").then(m => { for (const k of ["transcribe", "youtube"]) { const t = toolById(k); if (t) t.mount = m.createTranscribeTool; } })
-      : import("./studio.js").then(m => { for (const t of TOOL_REGISTRY) { if (t.id !== "voice" && t.id !== "transcribe" && t.id !== "youtube") t.mount = opts => m.mountDrawer(t, opts); } });
-    _loads.set(kind, p.catch(err => { _loads.delete(kind); throw err; }));
-  }
-  return _loads.get(kind);
-}`
-            );
-          return { contents: src, loader: "js" };
+        // registry.js mounts every tool up front through registry-mounts.js.
+        // Here it gets registry-mounts-lazy.js, which loads each tool on first use.
+        build.onResolve({ filter: /^\.\/registry-mounts\.js$/ }, ({ importer }) => {
+          if (!importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) return;
+          swapped.add("lazy registry mounts");
+          return { path: path.join(root, "src/tools/registry-mounts-lazy.js") };
         });
+      },
+    };
+
+    // src/version.js reads the root package.json. Swap it for a constant so the
+    // rest of package.json never ships to the page.
+    const appVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+    const inlineVersion = {
+      name: "inline-version",
+      setup(build) {
+        build.onResolve({ filter: /\/version\.js$/ }, args =>
+          path.resolve(path.dirname(args.importer), args.path) === path.join(root, "src/version.js") ? { path: "version", namespace: "inline-version" } : undefined);
+        build.onLoad({ filter: /.*/, namespace: "inline-version" }, () => ({ contents: `export const VERSION=${JSON.stringify(appVersion)};`, loader: "js" }));
       },
     };
 
@@ -610,7 +622,7 @@ export function loadTool(id) {
       setup(build) {
         build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
         build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
-          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,beforeFirstRun=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
           loader: "js",
         }));
       },
@@ -620,30 +632,30 @@ export function loadTool(id) {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [compactManifest, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
-        plugins: [compactManifest, panelLightApp, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, panelLightApp, splitWebsiteTools],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         naming: { chunk: "panel-[hash].js" },
         define: { __SITE_BUILD__: "undefined", __PANEL_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
-        plugins: [kokoroManifest, frameMetrics],
+        plugins: [inlineVersion, kokoroManifest, frameMetrics],
         target: "browser", minify: true, write: false,
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/tools/kokoro-js/worker.js")],
-        plugins: [kokoroLocalManifest],
+        plugins: [inlineVersion, kokoroLocalManifest],
         target: "browser", minify: true, write: false,
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/tools/moonshine-js/worker.js")],
-        plugins: [moonshineLocalManifest],
+        plugins: [inlineVersion, moonshineLocalManifest],
         target: "browser", minify: true, write: false,
       }),
       buildChat({}),
@@ -699,6 +711,8 @@ export function loadTool(id) {
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
     if (!dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
+    for (const key of [...swaps.keys(), "lazy registry mounts"])
+      if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
@@ -866,9 +880,10 @@ export function loadTool(id) {
     const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, compactHtml, {
       panelHtml, panelFrameHtml, panelToolChunks, panelCss, panelCssVersion, panelJs, panelJsVersion, panelPreloads,
     });
-    const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
+    const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
+    const homeVersion = crypto.createHash("sha256").update(homeCSS + home).digest("hex").slice(0, 12);
 
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a
@@ -909,13 +924,34 @@ export function loadTool(id) {
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.firstElementChild)return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     const standalone = shell
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`)
+      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`)
       .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
+    // Hashed chunks and versioned scripts and styles ship as static files
+    // (wrangler.toml [assets]), so the Worker never parses them on a cold start.
+    const { design: workerDesign, staticAssets } = writeStaticFiles({
+      chunks, design,
+      versioned: {
+        "/tools.js": { version: jsVersion, data: js, type: "js" },
+        "/tools.css": { version: version, data: siteCss, type: "css" },
+        "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
+        "/home.js": { version: homeVersion, data: home, type: "js" },
+        "/home.css": { version: homeVersion, data: homeCSS, type: "css" },
+      },
+    });
+    // The chat resources go out as JSON strings in resources/read. Encode them once here.
+    const exports = {
+      DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,
+      DIRECTORY_HTML_JSON: JSON.stringify(directoryHtml), DIRECTORY_HASH: directoryHash,
+      CHUNK_PATHS: Object.keys(chunks), STATIC_ASSETS: staticAssets, SITE_TOOL_CHUNKS: siteToolChunks,
+      GUIDE_VERSION: guideVersion, STORY_HTML: storyHtml, HOME_VERSION: homeVersion,
+      JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
+      UI_HTML_JSON: JSON.stringify(html), STANDALONE_HTML: standalone,
+    };
     fs.writeFileSync(
       path.join(root, "src/worker/html.generated.js"),
-      `export const DESIGN = ${JSON.stringify(design)};\nexport const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const SITE_TOOL_CHUNKS = ${JSON.stringify(siteToolChunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+      Object.entries(exports).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join("")
     );
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);
