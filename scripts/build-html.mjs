@@ -815,7 +815,7 @@ async function runBuild() {
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
       // The embedded script is JSON encoded twice. Single quotes avoid escaped delimiters.
       ...topOpts, format: { quote_style: 1 }, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true });
+    })).code, { minSavings: 1, dataKeys: true, optionalMembers: true });
 
     await Promise.all(workerPromises);
 
