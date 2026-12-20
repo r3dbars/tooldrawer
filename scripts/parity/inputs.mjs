@@ -105,6 +105,24 @@ export async function buildInputs(tools, dir) {
   return out;
 }
 
+// Chrome MediaRecorder emits a live WebM with an unknown segment size and no
+// duration. Takes needs a finite duration before it can seek. Only accept the
+// fixture recorder's Info layout (one-byte size, millisecond timecode scale).
+export function timedRecording(bytes, milliseconds) {
+  const info = bytes.indexOf(Buffer.from("1549a966", "hex"));
+  const size = bytes[info + 4], end = info + 5 + (size & 127);
+  if (info < 0 || size < 128 || size + 11 >= 255 ||
+      bytes.subarray(info + 5, info + 12).toString("hex") !== "2ad7b1830f4240" ||
+      bytes.subarray(end, end + 4).toString("hex") !== "1654ae6b" ||
+      !(milliseconds > 0 && Number.isFinite(milliseconds))) throw Error("Unexpected WebM fixture header");
+  const duration = Buffer.alloc(11);
+  duration.writeUInt16BE(0x4489);
+  duration[2] = 0x88;
+  duration.writeDoubleBE(milliseconds, 3);
+  return Buffer.concat([bytes.subarray(0, info + 4), Buffer.from([size + 11]),
+    bytes.subarray(info + 5, end), duration, bytes.subarray(end)]);
+}
+
 // The seeded second case of each website-and-panel tool (scripts/parity/seeded.mjs). Writes
 // <dir>/<tool>/<file name> for each file and returns { tool: [{ path, sha256, bytes }] }, in the
 // order the files are chosen.
@@ -120,7 +138,10 @@ export async function buildSeeded(tools, dir) {
       const page = await inputPage(browser);
       for (const tool of inBrowser) {
         const files = await page.evaluate(async tool => (await import("/seeded-page.mjs")).seededFiles(tool), tool);
-        made[tool] = files.map(f => ({ name: f.name, bytes: Buffer.from(f.b64, "base64") }));
+        made[tool] = files.map(f => {
+          const bytes = Buffer.from(f.b64, "base64");
+          return { name: f.name, bytes: tool === "takes" ? timedRecording(bytes, f.durationMs) : bytes };
+        });
       }
     } finally {
       await browser.close();

@@ -162,7 +162,7 @@ async function takesVideo() {
   rec.start(250); src.start();
   await new Promise(r => setTimeout(r, (seconds + 0.4) * 1000));
   rec.stop(); await done; await audio.close();
-  return { name: "Rehearsal.webm", type: "video/webm", b64: await b64(new Blob(chunks, { type: "video/webm" })) };
+  return { name: "Rehearsal.webm", durationMs: (seconds + 0.4) * 1000, type: "video/webm", b64: await b64(new Blob(chunks, { type: "video/webm" })) };
 }
 
 // Receipts as photos plus the card statement that should match them. The last two charges have no

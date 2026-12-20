@@ -229,3 +229,13 @@ test("parity compares the content of each stored batch member and requires unkno
   assert.equal(await match({ "web.zip": archive("two", 1), "panel.zip": archive("bad", 1) }), 0);
   assert.equal(await match({ "web.bin": "one", "panel.bin": "two" }), 0);
 });
+
+test("Takes gives the recorded fixture a finite duration without changing its tracks", async () => {
+  const { timedRecording } = await import("../scripts/parity/inputs.mjs");
+  const live = Buffer.from("1549a966872ad7b1830f42401654ae6b", "hex");
+  const timed = timedRecording(live, 6400);
+  assert.equal(timed[4], 0x92);
+  assert.equal(timed.readDoubleBE(15), 6400);
+  assert.deepEqual(timed.subarray(-4), live.subarray(-4));
+  assert.throws(() => timedRecording(Buffer.alloc(0), 6400), /header/);
+});
