@@ -102,7 +102,9 @@ Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/ser
 
 **Refresh before testing.** The local entry removes YouTube Transcript from hosted discovery. Copy the revised entry to the fork and repeat validation before the Desktop test. The recorded result below covers the earlier entry. The entry is committed on the fork branch [r3dbars/mcp-registry `add-tooldrawer`](https://github.com/r3dbars/mcp-registry/tree/add-tooldrawer) (commit `6bbb032`, on top of `docker/mcp-registry` `main` at `7acac06`). No pull request is open.
 
-**Validator, December 18, 2026.** `go run ./cmd/validate --name tooldrawer` (Go 1.27.5) on that branch:
+**Local validation, December 19, 2026.** The catalog validator accepted the revised entry using Go 1.27.5 in a temporary copy of the catalog. It checked the YAML, remote configuration, icon and empty tool list. It skipped the license check for this remote server. The fork still contains the earlier version.
+
+**Fork validator, December 18, 2026.** `go run ./cmd/validate --name tooldrawer` (Go 1.27.5) on that branch:
 
 ```text
 ✅ Name is valid
