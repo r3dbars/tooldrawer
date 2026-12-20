@@ -190,7 +190,27 @@ Measured December 18, 2026 on the shared M5 Max. The question: can a better mode
 - **BiRefNet lite is much better on photos.** It keeps the retriever's eyes (OR-MBG: 2 false holes, 0.72% of the dog), keeps mug bodies solid where OR-MBG clears a third of a white mug, and drops the bed, ground and railing that OR-MBG keeps. Paired against fp16 on the held-out photos, the int8 copy ties (mean IoU change +0.0017, 95% interval −0.0012 to +0.0046, 5th percentile −0.0003).
 - **But it does not fit in a tab.** Its input is fixed at 1024 × 1024, and the deformable convolutions in its first decoder block build 784 MiB intermediate tensors. ONNX Runtime peaks at 10.4 GB in Node with the memory arena off (12.9 GB with it), against 1.07 GB for OR-MBG. In Chrome 159 on a 12 MP photo the page crashed with the int8 file on WASM (4 GB limit) and on WebGPU, and with the 4-bit file on WASM. The fp16 file runs the same graph and was not tried in Chrome. Shrinking the weights does not change this.
 - **It opens flat cartoon features.** On a flat drawn dog (the `pet-flat` fixture), BiRefNet lite cut out both eyes and the nose on white, grey, blue and rug backdrops; OR-MBG and full-size BiRefNet kept them. The fixture now gates `false_holes` at 0.
-- **OR-MBG's eye holes are fragile.** They appear on the original 1321 × 2049 retriever photo but not when the same photo is resized to 640–1400 px, and no synthetic drawing reproduced them, so the bench cannot gate them yet.
+- **OR-MBG's eye holes come from the model, not the resize.** Every resized copy that kept the retriever's eyes was under 1024 px wide, so the model saw a softened picture. The resize method makes no difference. Exact area averaging, Lanczos, the CLI's cubic resize and the browser canvas all leave both eyes open. The holes are already in the 1024 × 1024 mask, so a better mask upscale cannot remove them. No synthetic drawing reproduced them, so the bench cannot gate them yet.
+
+### Input and post-processing changes tried for the eye holes
+
+Measured December 18, 2026 in Node with the shipped q8 file, on the 22 held-out photos and on 12 full-size pet photos (CC0, 1321 × 2049 to 4096 px). Two of the pet photos show eye holes: the retriever (both eyes) and a grey cat (one eye). None of these changes is safe to ship.
+
+| Change to OR-MBG's input or mask | Held-out IoU | Boundary F | False holes (photos) | Retriever eyes | Cat eye | Cost |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| Shipped CLI resize (cubic) | 0.762 | 0.643 | 34 (7) | 2 holes | hole | — |
+| Exact area average | 0.757 | 0.647 | 36 (7) | 2 holes | hole | — |
+| Browser canvas resize (bilinear) | 0.757 | 0.644 | 34 (7) | 2 holes | hole | — |
+| Gaussian blur σ 0.6 at 1024 px | 0.772 | 0.653 | 42 (8) | fixed | hole | ~20 ms |
+| Mirror and average (two runs) | 0.766 | 0.668 | 45 (8) | 1 hole | hole | 2× run |
+| Letterbox to square | 0.43–0.88 on the retriever alone | | | 3–4 holes | | — |
+| Gamma, lift or lower contrast | | | | 2–3 holes | hole | — |
+| IS-Net general-use fp32 (Apache-2.0), same size and input | 0.869 | 0.841 | 20 (10) | fixed | fixed | 179 MB fp32 |
+
+- **Blur and mirroring are unstable.** On full-size photos, σ 0.6 cleared about 37% of a cat lying on a bed and part of a dog's head. Gamma or contrast changes did the same to the dog photo. The model is brittle to small input changes, so a pre-filter trades one hole for a missing animal.
+- **A refill cannot tell an eye from a real gap.** Holes enclosed by a thick, solid ring include both eyes and gaps in a bike frame, a headphone band and a chair. Colour does not separate them: the retriever's eye is 3 RGB levels from the nearest background pixels, a dark bookcase. A rule that fills dark holes would also fill a white mug's handle against a dark wall.
+- **IS-Net general-use is the closest same-cost option, but not a clean swap.** It is the same architecture and input as OR-MBG, at about the same speed (0.5 s per photo in Node). It keeps both eyes and makes glass, mugs and a teapot nearly exact (IoU 0.62–0.75 → 0.99). But it turns the bodies of a long-haired black dog and a grey French bulldog puppy half transparent (IoU 0.965 → 0.599 on the black dog). It cuts new holes in a greyhound and a terrier. It needs its own quantized file, a mirror upload and the paired check in [model compression](model-compression.md) before it could ship.
+- **IS-Net as a second opinion inside holes is the strongest lead.** Keep OR-MBG's mask, but fill an enclosed hole (up to 2% of the subject) where IS-Net's mean alpha is at least 0.5. On the held-out photos, false holes fall from 34 to 9. Real holes stay at 102 in total: one headphone gap filled, one bike gap gained. IoU rises from 0.762 to 0.766 and boundary F from 0.643 to 0.649. It closes both eye cases and leaves the black dog and the bulldog as OR-MBG drew them. It costs a second model run (about 5 s more on the website) and a second download. This was measured with the fp32 file only.
 
 ## Repeat runs and first downloads
 
