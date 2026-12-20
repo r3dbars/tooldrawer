@@ -52,7 +52,10 @@ for (const width of [320, 390, 1280]) {
     const portrait = note.locator("img");
     await portrait.scrollIntoViewIfNeeded();
     await portrait.evaluate(image => image.decode());
-    expect(await portrait.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(portrait).toHaveAccessibleName(/Hi, I’m Justin/);
+    const size = await portrait.boundingBox();
+    expect(size.width).toBeGreaterThanOrEqual(200);
+    expect(size.width / size.height).toBeCloseTo(1.5);
     const profiles = page.locator('main a[rel="me"]');
     await expect(profiles).toHaveCount(2);
     for (const profile of await profiles.all()) {

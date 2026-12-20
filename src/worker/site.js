@@ -78,8 +78,8 @@ function startPage(site) {
         </nav>
       </section>
       <section class="info founder" id="why">
-        <img class="portrait" src="/art/justin-headphones.webp" width="96" height="96" loading="lazy" decoding="async" alt="Justin wearing gold headphones">
         <h2>Why I built ToolDrawer</h2>
+        <img class="portrait" src="/art/justin-gpu.webp" width="720" height="480" loading="lazy" decoding="async" alt="Justin holds a graphics card and says “Hi, I’m Justin”">
         <p>I think some of the most exciting work in AI right now is happening with open-weight models.</p>
         <p>Every week, I see something on Hugging Face and think, <em>Oh, that’s really cool. I know exactly what I’d use that for.</em></p>
         <p>Then I start figuring out how to actually use it.</p>
