@@ -14,6 +14,7 @@ import { engineScript } from "../../src/tools/engine-runtime.js";
 import { workflowModels } from "../../src/tools/workflow-models.js";
 import { visualWorker, sources } from "../../src/tools/visual-model.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
+import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
 import { benchScores } from "./scores.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { SHIPPED } from "./tool-metrics.mjs";
@@ -187,21 +188,7 @@ async function measure(browser, row, voice) {
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
-  const pending = new Set();
-  const bodies = [];
-  const startRequest = req => {
-    const url = new URL(req.url());
-    if (url.protocol === "https:") pending.add(req);
-  };
-  context.on("request", startRequest);
-  context.on("requestfinished", req => {
-    if (!pending.has(req)) return;
-    pending.delete(req);
-    bodies.push(req.sizes().then(s => s.responseBodySize).catch(() => null));
-  });
-  context.on("requestfailed", req => {
-    if (pending.delete(req)) bodies.push(Promise.resolve(null));
-  });
+  const transfers = trackTransfers(context);
   row.baseMiB = await sample(cdp);
   row.peakMiB = row.baseMiB;
   let active = true;
@@ -214,15 +201,11 @@ async function measure(browser, row, voice) {
   })();
   try {
     Object.assign(row, await page.evaluate(() => window.bench.first()));
-    context.off("request", startRequest);
-    for (let i = 0; pending.size && i < 20; i++) await delay(50);
-    const sizes = await Promise.all(bodies);
-    row.coldBytes = !pending.size && (sizes.length || OFFLINE.has(row.task)) && sizes.every(n => Number.isFinite(n) && n >= 0)
-      ? sizes.reduce((a, b) => a + b, 0) : null;
-    row.requests = sizes.length + pending.size;
-    if (row.coldBytes > 120e6) throw Error("Unexpected cold transfer over 120 MB");
+    Object.assign(row, await transfers.read(OFFLINE.has(row.task)));
+    checkTransferBudget(row);
     Object.assign(row, await page.evaluate(() => window.bench.repeat()));
   } finally {
+    transfers.detach();
     active = false;
     await monitor;
     row.deltaMiB = row.baseMiB && row.peakMiB ? row.peakMiB - row.baseMiB : null;
