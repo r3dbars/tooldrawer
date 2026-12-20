@@ -135,6 +135,19 @@ test("the small image page explains all three limits before the picker", async (
   assert.ok(html.includes("Export width"));
 });
 
+test("audio and image guides describe the checks and exports available in the browser", async () => {
+  for (const [path, details] of [
+    ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz mono"]],
+    ["/free-transcription", ["Short clips may have no timestamps", "Download TXT", "play the original"]],
+    ["/upscale", ["Export width", "2×", "3×", "Save PNG"]],
+  ]) {
+    for (const suffix of ["", ".md"]) {
+      const content = await (await get(path + suffix)).text();
+      for (const detail of details) assert.ok(content.includes(detail), path + suffix + " explains " + detail);
+    }
+  }
+});
+
 test("the five free tools have a worked example in the initial HTML with a direct sample link", async () => {
   for (const [path, tool, check] of [
     ["/remove-background-noise", "clean-audio", "Save clean WAV"],

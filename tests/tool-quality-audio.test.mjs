@@ -51,6 +51,14 @@ test("the audio panels and the benchmark share the same modules", () => {
   }
   // book-chapters.js imports these, so the page must serve them too.
   for (const dep of ["voice-sentences.js", "voice-boundary.js"]) assert.ok(run.includes('"' + dep + '"'), "run.mjs serves " + dep);
+  // The audio task imports verified-import.js on both virtual fixture origins.
+  // Its parent-relative imports resolve outside the flat /tools module mapping.
+  for (const [, dep] of read("src/tools/verified-import.js").matchAll(/from "\.\.\/([^"]+)"/g)) {
+    for (const loader of ["scripts/bench/run.mjs", "scripts/parity/inputs.mjs"]) {
+      assert.ok(read(loader).includes(`path === "${dep}"`) && read(loader).includes(`path: "src/${dep}"`),
+        loader + " serves " + dep);
+    }
+  }
   // The panels no longer keep their own copies of the shared logic.
   assert.ok(!/function indexTranscript|area\.value\.length > 30000|> 2400/.test(read("src/tools/sound.js")));
   assert.ok(!/export function editPCM|yamnet\.tflite|maxResults: 4/.test(read("src/tools/workflow-audio.js")));

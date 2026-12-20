@@ -138,6 +138,8 @@ async function measure(browser, row, voice) {
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
+    // /verified-import.js imports this shared, side-effect-free reason mapper.
+    if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });

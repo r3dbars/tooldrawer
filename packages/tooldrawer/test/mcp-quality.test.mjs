@@ -202,6 +202,10 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       cutout: "cutout", upscale: "upscale",
     };
     for (const [name, route] of Object.entries(routes)) {
+      const entry = LOCAL_TOOLS.find(t => t.mcpName === name);
+      assert.deepEqual(entry.mcpEmptyInput, { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/" + route });
+      if (name !== "speak") assert.deepEqual(entry.jsonSchema.input.required, ["inputPath"], "CLI still requires a file");
+      assert.deepEqual(tools.find(tool => tool.name === name).inputSchema.required ?? [], []);
       const call = args => client.request("tools/call", { name, arguments: args });
       const result = await call({});
       assert.ok(!result.isError, name);

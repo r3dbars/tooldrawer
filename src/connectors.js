@@ -104,7 +104,7 @@ export const LOCAL_CLI_COMMANDS = [
 
 export const LOCAL_CLI_EXAMPLES = Object.freeze({
   voice: 'npx -y tooldrawer speak "Your script here" -o voiceover.wav --json',
-  transcribe: "npx -y tooldrawer transcribe ./recording.wav --format srt --json",
+  transcribe: "npx -y tooldrawer transcribe ./recording.wav --format text -o transcript.txt --json",
   cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",

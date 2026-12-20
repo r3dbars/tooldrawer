@@ -741,11 +741,22 @@ async function main() {
       if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`MCP lists ${names.join(", ")}; catalog has ${expected.join(", ")}.`);
       const problems = [];
       for (const tool of tools) {
-        const entry = catalog.find((item) => item.mcpName === tool.name).jsonSchema.input;
+        const { jsonSchema, mcpEmptyInput } = catalog.find((item) => item.mcpName === tool.name);
+        const entry = jsonSchema.input;
         const keys = (schema) => Object.keys(schema.properties ?? {}).sort().join(",");
         if (keys(tool.inputSchema) !== keys(entry)) problems.push(`${tool.name}: properties ${keys(tool.inputSchema)} vs catalog ${keys(entry)}`);
         const req = (schema) => [...(schema.required ?? [])].sort().join(",");
-        if (req(tool.inputSchema) !== req(entry)) problems.push(`${tool.name}: required ${req(tool.inputSchema)} vs catalog ${req(entry)}`);
+        // The CLI requires a file to process. An MCP call with no arguments
+        // can instead ask for a browser link. Verify that exception on the installed package.
+        const expectedRequired = mcpEmptyInput && req(entry) === "inputPath" ? "" : req(entry);
+        if (req(tool.inputSchema) !== expectedRequired) problems.push(`${tool.name}: required ${req(tool.inputSchema)} vs catalog ${expectedRequired}`);
+        if (mcpEmptyInput) {
+          const result = await client.callTool(tool.name, {}, { timeoutMs: 30_000 });
+          const data = result.structuredContent;
+          if (result.isError || data?.status !== "awaiting_input" || data.completed !== false ||
+              data.webUrl !== mcpEmptyInput.webUrl || !data.webUrl?.startsWith("https://tooldrawer.app/") || data.path)
+            problems.push(`${tool.name}: empty input must return only guidance for the advertised browser tool`);
+        }
         if (!tool.description) problems.push(`${tool.name}: no description`);
       }
       if (problems.length) throw new Error(problems.join("\n"));

@@ -121,15 +121,15 @@ export const SEARCH_PAGES = [
     tool: "transcribe",
     title: "Free Audio Transcription Without Uploading | ToolDrawer",
     description:
-      "Transcribe MP3, M4A, WAV or video to text for free, right in your browser. The recording never leaves your device. Copy the text or save a TXT file.",
+      "Transcribe English speech from MP3, M4A, WAV or video for free in your browser. Replay the original to check a quote, then copy the words or save a TXT file.",
     h1: "Free transcription that never uploads your file",
-    lede: "Turn a voice memo, interview or video into text in your browser. The recording stays on this device.",
+    lede: "Choose an English voice memo, interview or video. Check the words against the recording and save a TXT file. No account or upload needed.",
     sections: [
       {
         h: "Check a quote from a podcast",
         steps: [
           "Open [Speech to Text with an English recording](/transcribe#example) and choose Try a podcast sample.",
-          "Find the word “studio” in the transcript. Play the recording and compare the words on either side of it. If the transcript misses a word, use the recording to check the quote.",
+          "Find “studio” in the transcript. Replay the original and listen for the words on either side of it.",
           "Save the TXT file. Open it in a text editor and correct any differences before quoting the speaker.",
         ],
       },
@@ -138,7 +138,7 @@ export const SEARCH_PAGES = [
         steps: [
           "Choose an audio or video file, or press Record to use your microphone.",
           "Keep this tab open while your device transcribes the English speech.",
-          "Check the text against the recording, then copy it or save a TXT file.",
+          "Replay the original to check names and numbers. Copy the text or choose Download TXT.",
         ],
       },
       {
@@ -168,6 +168,7 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
+      { q: "How do I replay part of a recording?", a: "If a paragraph starts with a timestamp, select it to play the original from that point. Short clips may have no timestamps. Use the playback bar to go back a few seconds." },
       { q: "Is my audio uploaded?", a: "No. The speech model runs in your browser, and your recording stays on this device." },
       { q: "Which languages does it transcribe?", a: "English only." },
       { q: "What do I get at the end?", a: "Text you can select and copy, or a TXT file." },
@@ -223,16 +224,16 @@ export const SEARCH_PAGES = [
     tool: "clean-audio",
     title: "Remove Background Noise From Audio Free, No Upload | ToolDrawer",
     description:
-      "Reduce hum, fan and room noise in a voice recording for free in your browser. Compare before and after, then save a WAV. The file never leaves your device.",
+      "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a voice memo, interview or video up to 10 minutes long. Compare the original with the cleaned version and save a WAV. Nothing is uploaded.",
+    lede: "Choose a voice memo, interview or video up to 10 minutes long. You can start even if someone speaks from the first second. No upload or account needed.",
     sections: [
       {
         h: "How to check a voice recording for fan noise",
         steps: [
           "Open [Audio Enhancer with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
-          "Play Original. Find a pause where you can hear the background, then listen to the first word after it. Replay that stretch with Cleaned selected.",
-          "Listen for a quieter pause and a clear first syllable. If a soft word fades or sounds muffled, keep the original. Otherwise choose Save clean WAV and replay the file.",
+          "Press Play. Switch between Original and Cleaned as the speaker talks. Listen for the fan between words and for the first syllable after a pause.",
+          "If a soft word fades or sounds muffled, keep the original. Otherwise select Cleaned, choose Save clean WAV and replay the file.",
         ],
       },
       {
@@ -243,7 +244,7 @@ export const SEARCH_PAGES = [
       },
       {
         h: "What you keep",
-        p: ["A 48 kHz mono WAV of the version you chose. Keep your original file too, in case you want to try again."],
+        p: ["Save clean WAV gives you a 48 kHz mono recording. Leave Shorten pauses off to keep the original timing. Keep the source file too."],
       },
       {
         h: "Limits",
@@ -254,6 +255,7 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
+      { q: "Do I need a separate noise sample?", a: "No. Audio Enhancer works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
       { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
       { q: "Will my recording stay in stereo?", a: "No. Audio Enhancer exports one channel. Keep the original stereo file if you need separate channels for editing." },
@@ -296,7 +298,7 @@ export const SEARCH_PAGES = [
       {
         h: "What happens to a transparent background?",
         p: [
-          "The PNG keeps transparency. To isolate a subject first, use [Background Remover](/remove-background). For cutouts up to 1,024 pixels per side, it offers to enlarge the transparent PNG and shows any resizing needed first.",
+          "The PNG keeps transparency. Place it over a contrasting color to check the edges. To isolate a subject first, use [Background Remover](/remove-background). For cutouts up to 1,024 pixels per side, it offers to enlarge the transparent PNG and shows any resizing needed first.",
         ],
       },
     ],

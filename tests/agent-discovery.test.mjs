@@ -225,10 +225,17 @@ test("the five local recipes match stdio schemas and link the output checks from
   for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {
     const { call, check } = localRecipe;
     const tool = LOCAL_TOOLS.find(t => t.mcpName === call.name);
-    assert.equal(cliCommands(cliCommand)[0][0], tool.cliName);
+    const [argv] = cliCommands(cliCommand);
+    assert.equal(argv[0], tool.cliName);
     const schema = tool.jsonSchema.input;
     const args = call.arguments;
     assert.ok(args.outputPath && args.outputPath !== args.inputPath);
+    assert.ok(argv.includes("-o") && argv[argv.indexOf("-o") + 1] === args.outputPath, id + " saves the same file via CLI and stdio");
+    if (id === "transcribe") {
+      assert.equal(args.format, "text");
+      assert.match(args.outputPath, /\.txt$/);
+      assert.ok(argv.includes("--format") && argv[argv.indexOf("--format") + 1] === args.format);
+    }
     assert.ok(id === "voice" ? args.text : args.inputPath);
     assert.equal(args.overwrite, undefined);
     for (const key of schema.required ?? []) assert.ok(key in args, id + " requires " + key);
