@@ -516,8 +516,8 @@ const caps = {
 const flags = new Set(["on", "drag", "cache", "fallback", "mirror_fallback"]);
 const enums = {
   direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
-  requested: ["auto", "fast", "small", "quick", "recording"],
-  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  requested: ["auto", "fast", "small", "quick", "phonon", "recording"],
+  model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
   asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
 };
