@@ -435,6 +435,7 @@ test("a brief keeps the repro plan's runnable QA commands and drops shell tricks
 
 // Edge sources: fake pulls that exit like telemetry:pull (0 pulled, 1 failed, 2 no credential) and
 // fake readers that write their findings file.
+const gone = () => sentryFinding({ direction: "gone", window: WINDOW, current: 0, baseline: 10, n: 0, lower: -15, upper: -3, severity: "low" });
 const EDGE_WINDOW = { from: "2026-12-17T00:00:00Z", to: "2026-12-18T00:00:00Z" };
 const sentryFinding = (over = {}) => ({ v: 1, id: "sentry-issue-101", source: "sentry", metric: "sentry.new_issue_events_per_day",
   cohort: { tool: "voice", err_code: "gpu_lost", release: "abc1234" }, current: 40, baseline: 0, lower: 23, upper: 59, n: 40,
@@ -522,7 +523,7 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   const skipped = run(ctx, edgeSteps({ sentry: 2 }), { releaseOf });
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "released", "released, but not verified");
   assert.ok(skipped.next.some(n => /Could not check sentry-issue-101: its source \(sentry\) did not run/.test(n)));
-  run(ctx, edgeSteps(), { releaseOf });
+  run(ctx, edgeSteps({ findings: { sentry: [gone()] } }), { releaseOf });
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });
 
@@ -601,23 +602,23 @@ test("a fixed finding that is still reported as new or persistent is not verifie
 
     // The window saved for sync says so too, so loop:ledger sync does not verify it either.
     const w = JSON.parse(readFileSync(join(ctx.dir, "home", "field-window.json"), "utf8"));
-    assert.equal(w.v, 2);
+    assert.equal(w.v, 3);
     assert.ok(!w.regressed.includes("sentry-issue-101") && w.still.includes("sentry-issue-101"), direction);
     const synced = await syncLedger({ ledger: ctx.ledger, now: NOW, facts: syncFacts(ctx.ledger) });
     assert.deepEqual(synced.moves, [], direction);
     assert.match(synced.notes.join("\n"), /sentry-issue-101: still reported after live-2026-12-01, so it is not verified/, direction);
 
     // Gone from the next window: now it verifies.
-    r = run(ctx, edgeSteps(), { releaseOf: released });
+    r = run(ctx, edgeSteps({ findings: { sentry: [gone()] } }), { releaseOf: released });
     assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field", direction);
   }
-  // An improved reading is not a sighting of the problem: the fix may verify.
+  // A label alone cannot turn a recurring issue into a verified fix.
   const ctx = setup();
   run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
   markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
   run(ctx, edgeSteps({ findings: { sentry: [sentryFinding({ direction: "improved", severity: "low" })] } }),
     { releaseOf: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) });
-  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "released");
 });
 
 test("a fresh checkout builds the UI before the repro step lists QA flows", () => {
@@ -685,4 +686,75 @@ test("an audit fault keeps its stage and QA run without opening a field finding"
   assert.equal(ledger.get(id).fault, faultFinding.fault);
   assert.equal(ledger.has(faultFinding.id), false);
   assert.equal(existsSync(fieldWindowPath(ctx.ledger)), false);
+});
+
+test("filtered Sentry recurrences and sparse windows cannot verify through triage or sync", async () => {
+  const { sentryFindings } = await import("../scripts/analytics/sentry-issues.mjs");
+  for (const [current, baseline, days, expected] of [[1, 0, 7, false], [3, 3, 7, false], [1, 100, 7, false],
+    [0, 0, 7, false], [0, 3, 7, false], [0, 100, 1, false], [0, 100, 7, true]]) {
+    const ctx = setup(), id = "sentry-issue-101";
+    run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+    markFinding({ ledger: ctx.ledger, id, status: "fixed", commit: "abc1234" });
+    const window = { ...(days === 7 ? WINDOW : EDGE_WINDOW), baseline_from: "2026-12-04T00:00:00Z",
+      baseline_to: days === 7 ? WINDOW.from : EDGE_WINDOW.from };
+    const rows = [{ issue_id: "101", period: "current", events: current }, { issue_id: "101", period: "baseline", events: baseline },
+      { issue_id: "202", period: "current", events: 2 }].filter(r => r.events);
+    const { findings } = sentryFindings({ window, days, baseline_days: 7, rows });
+    const r = run(ctx, edgeSteps({ findings: { sentry: findings } }), {
+      releaseOf: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) });
+    assert.equal(readLedger(ctx.ledger).get(id).status, expected ? "verified_in_field" : "released");
+    if (!expected) {
+      assert.match(r.next.join(" "), /Insufficient evidence/);
+      const synced = await syncLedger({ ledger: ctx.ledger, now: NOW, facts: syncFacts(ctx.ledger) });
+      assert.deepEqual(synced.moves, []);
+      assert.match(synced.notes.join(" "), /insufficient evidence/);
+    }
+  }
+});
+
+test("diagnostics require a complete pair and measured improvement for the same cohort", async () => {
+  for (const mode of ["missing", "empty", "partial", "stale", "different", "improved"]) {
+    const ctx = setup(), id = "diag.error_rate.browser:firefox";
+    const initial = finding({ id, metric: "error_rate", cohort: { browser: "firefox" } });
+    // Older diagnostic rate findings carried the id without a source label.
+    run(ctx, fakeSteps({ findings: [initial] }));
+    markFinding({ ledger: ctx.ledger, id, status: "fixed", commit: "abc1234" });
+    const better = { ...initial, source: "diagnostics", direction: "improved", current: 0, baseline: 0.2, lower: -0.3, upper: -0.1 };
+    if (mode === "different") { better.id = "diag.error_rate.browser:safari"; better.cohort = { browser: "safari" }; }
+    const steps = fakeSteps({ available: { pullDataset: ds => mode !== "missing" && ds.startsWith("diagnostics-") },
+      findings: mode === "empty" ? [] : [better], window: WINDOW });
+    const pull = steps.pull;
+    steps.pull = (ds, out) => {
+      if (ds.startsWith("diagnostics-")) writeFileSync(out.replace(/\.json$/, ".meta.json"), JSON.stringify({
+        dataset: ds, complete: mode !== "partial", fetched_at: mode === "stale" ? "2026-12-17T00:00:00Z" : WINDOW.to,
+        window: { days: 7, offset_days: ds.endsWith("baseline") ? 7 : 0 } }));
+      return pull(ds, out);
+    };
+    const r = run(ctx, steps, { releaseOf: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) });
+    assert.equal(readLedger(ctx.ledger).get(id).status, mode === "improved" ? "verified_in_field" : "released", mode);
+    if (mode === "improved") {
+      const saved = syncFacts(ctx.ledger).fieldWindow();
+      assert.deepEqual(saved.improved, [id]);
+      continue;
+    }
+    assert.match(r.next.join(" "), /Insufficient evidence/);
+    const facts = syncFacts(ctx.ledger);
+    const saved = facts.fieldWindow();
+    for (const window of [saved, { ...saved, v: 2, improved: [id] }]) {
+      const synced = await syncLedger({ ledger: ctx.ledger, now: NOW, facts: { ...facts, fieldWindow: () => window } });
+      assert.deepEqual(synced.moves, []);
+      assert.match(synced.notes.join(" "), /insufficient evidence/);
+    }
+  }
+});
+
+test("sync can credit measured improvement after the release tag becomes available", async () => {
+  const ctx = setup(), id = "sentry-issue-101";
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+  markFinding({ ledger: ctx.ledger, id, status: "fixed", commit: "abc1234" });
+  run(ctx, edgeSteps({ findings: { sentry: [gone()] } }));
+  assert.equal(readLedger(ctx.ledger).get(id).status, "merged");
+  await syncLedger({ ledger: ctx.ledger, now: NOW, facts: { ...syncFacts(ctx.ledger),
+    release: () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" }) } });
+  assert.equal(readLedger(ctx.ledger).get(id).status, "verified_in_field");
 });

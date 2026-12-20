@@ -336,7 +336,7 @@ Every field finding and every hill-climb score target has one ledger entry. It m
 
 Allowed moves are `TRANSITIONS` in `scripts/loop/ledger.mjs`; any other move is refused, and so is a move without a `ref`. A field finding ends `verified_in_field`, a target ends `verified`. If a fixed or verified finding regresses again in a window that ran the fix, triage reopens it (`brief_written` or `open`, with note `regressed again after <tag>`) and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
 
-A fixed finding still reported as `new` or `persistent` is not verified either, by triage or by sync: Sentry and Cloudflare report an issue that keeps firing at the same rate as `new`, never `regressed`. Triage keeps it waiting (a release that contains the fix is still recorded) and says it is still reported; sync reads the same fact from `field-window.json` (`still`).
+Triage and sync keep a finding open when its direction is `new` or `persistent`. Sentry and diagnostics can omit recurring errors below their reporting thresholds. For these sources, a missing alert leaves the finding at `released` with insufficient evidence. Diagnostics need a significant improvement for the same metric and cohort, both complete aggregate exports and their matching metadata. Sentry needs a statistically significant decline to zero occurrences over at least seven days against the preceding week, with other events confirming that the stream ran. A shorter pull remains useful for detection. For verification use `npm run telemetry:pull -- sentry-issues --since 7d --out <dir>/sentry-issues.json --allow-empty` alongside the agent and diagnostics pairs, then `npm run loop:triage -- --exports <dir>`. Check affected traffic separately before attributing a change to the fix.
 
 Ledgers written before these statuses still read; see [Older shapes](#older-shapes-and-unreadable-lines).
 
@@ -572,6 +572,12 @@ The kept `loop:auto` fixes so far, checked on their own commits (`--base <fix>^ 
 
 #86's new test in `tests/drawers.test.mjs` holds 6 tuning receipt values (a tuning receipt's merchant, date and totals); tests are not read, and its rule in `formats.js` holds none.
 
+### Preserving transcript and subtitle text
+
+For Transcribe and Translate Subtitles, the fixer cannot read the output tests while working. After the fixer stops, the runner checks deliberate repetition in both the transcript preview and the final chunk. It also reads back SRT and VTT exports and checks that distinct spellings, ambiguous translations and cue timings survive. These checks supply synthetic model responses. They complement the separate held-out model scores.
+
+The same tests run when a fix changes the transcription panel, chunk helpers, subtitle codec or audio workflow. A failed assertion stops the proposal at `text-output` before it can open a PR. The runner records only a fixed reason in the ledger.
+
 ### Timing noise in fixer runs
 
 Measure the base and the proposed fix in the same session. The first `find_tool` search was only 0.05 ms apart on a quiet machine but took 11.5 and 19.4 ms under load. Even when repeats agree, a change in machine load can look like an improvement.
@@ -665,7 +671,7 @@ npm run loop:ledger -- track <target-id> [--check discovery --metric top1_rate [
 
 - `fix_pr_open`: merged into `dev` moves to `merged` with the merge commit; closed without merging moves back to `brief_written`; merged into another branch stays, with a note.
 - `merged`: the earliest `live-*` tag that contains the merge commit moves it to `released`, with the tag, its time and its commit.
-- `released` finding: reads `field-window.json`, which every field `loop:triage` run writes next to the ledger (`{v: 2, window: {from, to}, regressed: [ids], still: [ids], sources: [posthog|sentry|cloudflare], findings, at}`; `still` lists findings reported as `new` or `persistent`). A window that began after the release, in which the finding's source ran and the finding was neither regressed nor still reported, moves it to `verified_in_field`. A v1 window, written before `still`, cannot say whether a fix is still firing, so sync waits for the next triage run.
+- For a `released` finding, sync reads `field-window.json` beside the ledger. Triage saves the time range, sources, regressed IDs and IDs still reported. Version 3 adds `improved`, the IDs with direct evidence of improvement. Sync requires a post-release window with source coverage and no continuing finding. Sentry and diagnostics also require the ID in `improved`. Earlier windows lack this evidence, so these findings wait for fresh triage.
 - `released` target: scores at the release commit come first, then any later commit on `origin/dev` that contains it. The check and metric come from `scripts/loop/targets.mjs` (`TARGETS`) when it has the id, otherwise from the entry's `target`. Scores come from `dist/scores` (`--scores-dir`) and the score store. The pre-fix base is the entry's `base_commit` (`loop:fix` records it) or the merge commit's first parent.
 
 It exits 0, or 2 when a fact could not be read (it still applies what it could). Run it after merges and releases, or on the loop's schedule.

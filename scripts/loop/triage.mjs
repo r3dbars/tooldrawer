@@ -21,7 +21,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
 import { causesFromFindings } from "../analytics/fault-signatures.mjs";
-import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf, FIELD_WINDOW_VERSION } from "./ledger.mjs";
+import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf, needsImprovement, FIELD_WINDOW_VERSION } from "./ledger.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { CAPTURE_ROOT, capturePath } from "./audit-cohort.mjs";
 
@@ -406,6 +406,21 @@ export function renderBrief(f, { plan, planNote, note, causes, scoreAvailable = 
 
 const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
+// Diagnostics aggregates carry no timestamps. Confirm both pulls describe the same
+// seven complete days as the report before crediting a drop to the released code.
+function diagnosticWindow(files) {
+  if (files.length !== 2) return null;
+  try {
+    const [current, baseline] = files.map(file => readJson(file.replace(/\.json$/, ".meta.json")));
+    if (current.complete !== true || baseline.complete !== true || current.dataset !== "diagnostics-current" ||
+        baseline.dataset !== "diagnostics-baseline" || current.window?.days !== 7 || baseline.window?.days !== 7 ||
+        baseline.window.offset_days !== 7 || current.window.offset_days) return null;
+    const end = Math.floor(Date.parse(current.fetched_at) / DAY) * DAY;
+    if (end !== Math.floor(Date.parse(baseline.fetched_at) / DAY) * DAY) return null;
+    return { from: end - 7 * DAY, to: end };
+  } catch { return null; }
+}
+
 // steps: { available: {pull, pullDataset, find, repro, score, read}, pull(ds, out), find(cur, base, out), repro(file),
 //          read(source, file, out) }
 // Each run returns { status, stdout, stderr }. Dependencies are injected so tests need no network.
@@ -560,7 +575,16 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   // window started, so the whole window ran the fixed code. With no findings, the window is the
   // report's own; only a report without one falls back to the clock.
   const reportFrom = Date.parse(findDoc?.window?.from), reportTo = Date.parse(findDoc?.window?.to);
-  const windowFrom = findings.length ? Math.min(...findings.map(f => Date.parse(f.window.from)))
+  const diagnostics = diagnosticWindow(pulledDiagnostics);
+  const improved = new Set(findings.filter(f => {
+    if (!(f.upper < 0 && f.current != null && f.current < f.baseline)) return false;
+    const from = Date.parse(f.window.from), to = Date.parse(f.window.to);
+    if (f.source === "sentry") return f.direction === "gone" && f.current === 0 && to - from >= 7 * DAY;
+    return f.source === "diagnostics" && f.direction === "improved" && f.n > 0 && diagnostics &&
+      diagnostics.from <= from && from <= to && to <= diagnostics.to;
+  }).map(f => f.id));
+  const windowFrom = findings.length ? Math.min(...findings.map(f =>
+    f.source === "diagnostics" && diagnostics ? Math.min(diagnostics.from, Date.parse(f.window.from)) : Date.parse(f.window.from)))
     : Number.isFinite(reportFrom) ? reportFrom : now.getTime() - settleDays * DAY;
   const windowTo = findings.length ? Math.max(...findings.map(f => Date.parse(f.window.to)))
     : Number.isFinite(reportTo) ? reportTo : now.getTime();
@@ -607,9 +631,8 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   }
 
   const pending = [];
-  // Absence proves a fix only when the finding's source ran this time. A finding still reported as
-  // new or persistent is not absent: Sentry and Cloudflare report an issue that keeps firing at the
-  // same rate as new, never regressed, so it must not verify the fix.
+  // A source can run while suppressing stable or sparse results. For Sentry and diagnostics
+  // require positive evidence. New and persistent findings always block verification.
   const ran = new Set([...(posthog ? ["posthog"] : []),
     ...EDGE_SOURCES.filter(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")).map(e => e.source)]);
   const stillSeen = new Map(findings.filter(f => STILL_SEEN.includes(f.direction)).map(f => [f.id, f]));
@@ -624,6 +647,9 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
       // Still reported: the release can still be recorded, but the fix does not verify.
       pending.push({ ...prev, release: rel?.tag ?? prev.release, still: still.direction, live: !!rel?.live });
       update(prev.id, null, { ...relPatch(prev.id), last_seen: stamp }, released(prev, prev.id));
+    } else if (needsImprovement(prev) && !improved.has(prev.id) && rel?.live) {
+      pending.push({ ...prev, insufficient: true });
+      if (!prev.release) update(prev.id, null, relPatch(prev.id), released(prev, prev.id));
     } else if (rel?.live) {
       update(prev.id, null, { ...relPatch(prev.id), verified: stamp }, [...released(prev, prev.id), ["verified_in_field", windowRef]]);
     } else {
@@ -651,12 +677,13 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   // The field window sync verifies field findings against; an audit run is not one.
   // `still` lists findings reported as new or persistent: still there, so sync must not verify them.
   if (!audit) writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: FIELD_WINDOW_VERSION, at: stamp, window: { from: new Date(windowFrom).toISOString(),
-    to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], still: [...stillSeen.keys()], sources: [...ran] }) + "\n");
+    to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], still: [...stillSeen.keys()], improved: [...improved], sources: [...ran] }) + "\n");
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage --${audit ? " --cohort audit" : ""} --mark ${b.id} fixed --commit <sha>`);
   for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.`
+    : p.insufficient ? `Insufficient evidence of improvement for ${p.id}. Check source coverage, cohort counts and the full post-release window.`
     : p.still && p.live ? `${p.id} is still reported (${p.still}) in a window after ${p.release}, so it is not verified. Check that the fix covers this cohort.`
     : p.still ? `${p.id} is still reported (${p.still}). Waiting for ${p.release ? "a full field window after " + p.release : "a release that contains " + (p.fix_commit ?? p.merge_commit)} before it can verify.`
     : p.release
