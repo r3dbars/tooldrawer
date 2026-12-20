@@ -1,6 +1,6 @@
 import { test, expect, download } from "./fixture.mjs";
 
-test("@depth-pop runs the sample, switches modes and saves real PNGs", async ({ page }) => {
+test("@depth-pop website runs the sample, switches modes and saves real PNGs", async ({ page }) => {
   await page.goto("/depth-pop");
   const panel = page.locator('[data-panel="depth-pop"]');
   await panel.getByText("Try a sample", { exact: true }).click();

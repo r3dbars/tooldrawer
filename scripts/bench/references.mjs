@@ -38,30 +38,31 @@ export const HARD_SPEECH = [
 export const speechText = (clip) => SPEECH_TEXTS[clip.split("-").at(-1)];
 
 // Spreadsheet: a purchase table with fictional merchants and items.
-const MERCHANTS = ["Juniper Hardware", "Brightwell Market", "Copper Kettle Cafe", "Northgate Office Supply",
+export const MERCHANTS = ["Juniper Hardware", "Brightwell Market", "Copper Kettle Cafe", "Northgate Office Supply",
   "Willow Lane Books", "Harbor Paint Co"];
-const ITEMS = ["Paper towels", "Desk lamp", "Printer ink", "Coffee beans", "Packing tape", "Notebooks",
+export const ITEMS = ["Paper towels", "Desk lamp", "Printer ink", "Coffee beans", "Packing tape", "Notebooks",
   "Extension cord", "Paint roller", "Light bulbs", "Sticky notes", "Batteries", "Hand soap"];
-export function tableReference(seed, rows) {
+// A guard set (scripts/bench/guards.mjs) passes its own merchants and items.
+export function tableReference(seed, rows, { merchants = MERCHANTS, items = ITEMS } = {}) {
   const r = rng(seed);
   const out = [["Date", "Merchant", "Item", "Qty", "Amount"]];
   for (let i = 0; i < rows; i++) {
     const day = 1 + Math.floor(r() * 28), month = 1 + Math.floor(r() * 12);
     const date = "2026-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
-    out.push([date, pick(r, MERCHANTS), pick(r, ITEMS), String(1 + Math.floor(r() * 12)), money(150 + Math.floor(r() * 19850))]);
+    out.push([date, pick(r, merchants), pick(r, items), String(1 + Math.floor(r() * 12)), money(150 + Math.floor(r() * 19850))]);
   }
   return out;
 }
 
 // Missing receipts: one receipt per merchant, with the fields the tool extracts.
-export function receiptReferences(seed, count) {
+export function receiptReferences(seed, count, { merchants = MERCHANTS, items = ITEMS } = {}) {
   const r = rng(seed);
   return Array.from({ length: count }, (_, i) => {
-    const lines = Array.from({ length: 2 + Math.floor(r() * 3) }, () => [pick(r, ITEMS), 150 + Math.floor(r() * 4850)]);
+    const lines = Array.from({ length: 2 + Math.floor(r() * 3) }, () => [pick(r, items), 150 + Math.floor(r() * 4850)]);
     const subtotal = lines.reduce((t, [, c]) => t + c, 0), tax = Math.round(subtotal * 0.08);
     const day = 1 + Math.floor(r() * 28), month = 1 + Math.floor(r() * 12);
     return {
-      merchant: MERCHANTS[(i + Math.floor(r() * MERCHANTS.length)) % MERCHANTS.length],
+      merchant: merchants[(i + Math.floor(r() * merchants.length)) % merchants.length],
       date: String(month).padStart(2, "0") + "/" + String(day).padStart(2, "0") + "/2026",
       lines: lines.map(([item, c]) => [item, money(c)]),
       subtotal: money(subtotal), tax: money(tax), total: money(subtotal + tax),
@@ -170,12 +171,12 @@ export function dialogueTurns(seed, turns = 12) {
 
 // Clean Contacts: fictional people, some listed more than once with the variations a merged
 // address book has. person is the true identity of each row; the panel never sees it.
-const FIRST = ["Avery", "Jordan", "Riley", "Morgan", "Casey", "Quinn", "Harper", "Rowan", "Emerson", "Sawyer",
+export const FIRST = ["Avery", "Jordan", "Riley", "Morgan", "Casey", "Quinn", "Harper", "Rowan", "Emerson", "Sawyer",
   "Marlowe", "Tatum", "Linden", "Sutton", "Kendall", "Blair", "Hollis", "Ellery", "Peyton", "Reese"];
-const LAST = ["Abbott", "Brennan", "Calloway", "Delacroix", "Ellison", "Fairbanks", "Galloway", "Holloway",
+export const LAST = ["Abbott", "Brennan", "Calloway", "Delacroix", "Ellison", "Fairbanks", "Galloway", "Holloway",
   "Iverson", "Jardine", "Kingsley", "Lockwood", "Merriweather", "Northcott", "Oakley", "Pemberton", "Quillon",
   "Radcliffe", "Stanhope", "Thornbury"];
-const CITIES = ["Dover", "York", "Bristol", "Salem", "Auburn", "Fairview", "Milton", "Clayton"];
+export const CITIES = ["Dover", "York", "Bristol", "Salem", "Auburn", "Fairview", "Milton", "Clayton"];
 const DOMAINS = ["example.com", "example.org", "example.net"];
 const VARIANTS = {
   // Same email, the name written another way.
@@ -191,20 +192,22 @@ const VARIANTS = {
   order: (c) => [c.last + " " + c.first, c.first.toLowerCase() + "." + c.last.toLowerCase() + "@" + c.domain2, c.city],
 };
 // lookalikes adds that many different people whose name is one letter off someone listed.
-export function contactList(seed, { people, duplicates, variants, lookalikes = 0 }) {
+// A guard set passes its own first names, last names and cities.
+export function contactList(seed, { people, duplicates, variants, lookalikes = 0, first: firsts = FIRST, last: lasts = LAST,
+  cities = CITIES }) {
   const r = rng(seed), used = new Set(), list = [];
   while (list.length < people) {
-    const first = pick(r, FIRST), last = pick(r, LAST);
+    const first = pick(r, firsts), last = pick(r, lasts);
     if (used.has(first + last)) continue;
     used.add(first + last);
     const domain = pick(r, DOMAINS);
     list.push({ first, last, email: first.toLowerCase() + "." + last.toLowerCase() + "@" + domain,
-      domain2: pick(r, DOMAINS.filter((d) => d !== domain)), city: pick(r, CITIES) });
+      domain2: pick(r, DOMAINS.filter((d) => d !== domain)), city: pick(r, cities) });
   }
   for (let k = 0; k < lookalikes; k++) {
     const c = list[k], i = 1 + Math.floor(r() * (c.last.length - 1)), letter = pick(r, [..."aeioulnrst"].filter((l) => l !== c.last[i]));
     const last = c.last.slice(0, i) + letter + c.last.slice(i + 1);
-    list.push({ ...c, last, email: c.first.toLowerCase() + "." + last.toLowerCase() + "@" + c.domain2, city: pick(r, CITIES) });
+    list.push({ ...c, last, email: c.first.toLowerCase() + "." + last.toLowerCase() + "@" + c.domain2, city: pick(r, cities) });
   }
   const rows = list.map((c, person) => ({ person, cells: [c.first + " " + c.last, c.email, c.city] }));
   for (let k = 0; k < duplicates; k++) {

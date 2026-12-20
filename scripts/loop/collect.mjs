@@ -128,13 +128,13 @@ export function fromMcpPerf(report, { commit } = {}) {
   if (report.moduleInit) add("module_init.median_ms", report.moduleInit.medianMs, "ms");
   for (const [path, cases] of Object.entries(report.server ?? {})) {
     const ep = endpoint(path);
-    const calls = [];
+    const calls = [], queries = [];
     for (const [key, c] of Object.entries(cases)) {
       if (!isObject(c) || !isObject(c.bytes)) bad("mcp-perf case " + key, "missing timings or bytes");
       const call = /^tools\/call:([a-z0-9_]+):(.+)$/.exec(key);
       if (call) {
         calls.push(c);
-        if (call[2].startsWith("q=")) continue; // find_tool query variants: pooled below
+        if (call[2].startsWith("q=")) { queries.push({ tool: call[1], c }); continue; } // query variants: pooled below
         const variant = slug(call[2], "case");
         add(`server.${ep}.call_${variant}.median_ms`, c.medianMs, "ms", call[1]);
         maybe(`server.${ep}.call_${variant}.cold_ms`, c.coldMs, "ms", call[1]);
@@ -146,6 +146,14 @@ export function fromMcpPerf(report, { commit } = {}) {
       add(`server.${ep}.${method}.p95_ms`, c.p95Ms, "ms");
       maybe(`server.${ep}.${method}.cold_ms`, c.coldMs, "ms");
       add(`server.${ep}.${method}.gzip_bytes`, c.bytes.gzip, "bytes");
+    }
+    // Search queries pooled per tool (the query text never leaves the report): median of the
+    // per-query warm medians and of the first calls in a fresh process.
+    for (const tool of [...new Set(queries.map(q => q.tool))]) {
+      const mine = queries.filter(q => q.tool === tool).map(q => q.c);
+      const mid = xs => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+      add(`server.${ep}.call_query.median_ms`, mid(mine.map(c => num(c.medianMs, "mcp-perf medianMs"))), "ms", tool, { n: mine.length });
+      maybe(`server.${ep}.call_query.median_cold_ms`, mid(mine.map(c => c.coldMs)), "ms", tool, { n: mine.length });
     }
     if (calls.length) {
       add(`server.${ep}.tools_call.max_median_ms`, Math.max(...calls.map(c => num(c.medianMs, "mcp-perf medianMs"))), "ms", null, { n: calls.length });

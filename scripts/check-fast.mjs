@@ -272,6 +272,41 @@ export function plan({ changed, graph, unitTests, all = false, checks = CHECKS }
   };
 }
 
+// ---- Sealed paths --------------------------------------------------------------------------
+
+// loop:fix names the paths its agent may not read (a target's held-out guard sets) in this
+// variable (scripts/loop/fix.mjs SEALED_ENV). The agent's sandbox denies reading them, so a test
+// or check that opens one would only fail there, or print what it scored. With the variable set,
+// check:fast skips those and says how many; the runner's own check:fast, the gate, runs them all.
+export const SEALED_ENV = "LOOP_FIX_SEALED";
+export const sealedFrom = (env = process.env) => String(env[SEALED_ENV] ?? "").split(",").map(s => s.trim()).filter(Boolean);
+const sealedToken = p => p.replace(/\/$/, "").split("/").pop();
+
+// Remove from a plan the unit tests that are or reach a sealed file, or name a sealed path's last
+// part ("guards.mjs", "holdout-v3") in their own source, and the check commands that name one.
+// source(file) -> text. Returns the plan with sealed: { paths, tests, commands }.
+export function sealPlan(p, sealed, { graph, files, source, checks = CHECKS }) {
+  if (!sealed.length) return p;
+  const tokens = [...new Set(sealed.map(sealedToken).filter(Boolean))];
+  const under = f => sealed.some(s => s.endsWith("/") ? f.startsWith(s) : f === s);
+  const reach = affected(graph, files.filter(under));
+  const named = f => { try { const t = source(f); return tokens.some(k => t.includes(k)); } catch { return false; } };
+  const tests = p.tests.filter(t => under(t.file) || reach.has(t.file) || named(t.file));
+  const byId = new Map(checks.map(c => [c.id, c]));
+  let commands = 0;
+  const kept = [];
+  for (const c of p.checks) {
+    const run = (c.run ?? byId.get(c.id)?.run ?? []).filter(args => {
+      const hit = args.some(a => tokens.includes(a) || sealed.some(s => a.startsWith(s.replace(/\/$/, ""))) || tokens.some(k => a.endsWith("/" + k)));
+      if (hit) commands++;
+      return !hit;
+    });
+    if (run.length) kept.push({ ...c, run });
+  }
+  return { ...p, tests: p.tests.filter(t => !tests.includes(t)), checks: kept,
+    sealed: { paths: sealed, tests: tests.length, commands } };
+}
+
 // ---- Repo access ---------------------------------------------------------------------------
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -397,8 +432,10 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   }
 
   const byId = new Map(CHECKS.map(c => [c.id, c]));
-  const local = p.checks.map(c => byId.get(c.id)).filter(c => c && !c.worker);
-  const remote = p.checks.map(c => byId.get(c.id)).filter(c => c?.worker);
+  // A sealed plan (sealPlan) carries the commands it kept.
+  const chosen = p.checks.map(c => byId.get(c.id) && { ...byId.get(c.id), ...(c.run && { run: c.run }) });
+  const local = chosen.filter(c => c && !c.worker);
+  const remote = chosen.filter(c => c?.worker);
   for (const c of local) {
     if (c.id === "package-tests" && !existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
       log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
@@ -453,6 +490,7 @@ function printPlan(p, changed, info) {
   if (shown.length < p.tests.length) log(`  … and ${p.tests.length - shown.length} more`);
   log(`Checks (${p.checks.length}):`);
   for (const c of p.checks) log(`  ${c.id}  ← ${c.why}`);
+  if (p.sealed) log(`Sealed (${SEALED_ENV}): skipped ${p.sealed.tests} unit test file(s) and ${p.sealed.commands} check command(s) that read a held-out guard set. The loop:fix runner runs them after you stop.`);
   if (p.uncovered.length) {
     log("Not covered by any unit test or check (verify these another way):");
     for (const f of p.uncovered) log("  " + f);
@@ -484,7 +522,8 @@ async function main() {
   const files = repoFiles();
   const { graph, scanned, cached } = loadGraph(files);
   const unitTests = files.filter(isUnitTest).sort();
-  const p = plan({ changed: info.files, graph, unitTests, all: opts.all });
+  const p = sealPlan(plan({ changed: info.files, graph, unitTests, all: opts.all }), sealedFrom(),
+    { graph, files, source: f => readFileSync(path.join(ROOT, f), "utf8") });
   if (!opts.files && !info.base) p.reasons.push("no origin/dev or dev ref found: only working-tree changes are mapped");
   const summary = { changed: info.files, base: info.base, against: info.against, ...p };
   if (opts.json && opts.dryRun) { console.log(JSON.stringify(summary, null, 2)); return; }

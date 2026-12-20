@@ -17,6 +17,7 @@ export const BETTER = ["higher", "lower", "none"];
 export const SOURCES = ["local", "fleet", "ci", "field", "device", "host"];
 export const SEVERITIES = ["high", "medium", "low"];
 // persistent: still above the evidence threshold with no measurable move from the baseline.
+export const TRAFFIC = ["field", "audit"];
 export const DIRECTIONS = ["regressed", "improved", "new", "gone", "persistent"];
 // Cohort dimensions a finding may slice by. Values are telemetry labels, never free text.
 export const COHORT_KEYS = ["tool", "surface", "host_app", "client", "platform", "device_class", "browser",
@@ -167,6 +168,8 @@ export const scoreKey = r => [r.check, r.tool ?? "-", r.metric, r.env.host ?? r.
 //   cohort   { [COHORT_KEYS]: label } describing who is affected
 //   current/baseline  rates or values over the two windows; lower/upper are confidence bounds
 //   repro    { qa_flow, device_profile, url_path, host_app } as far as known; all labels or paths
+//   traffic  optional: "audit" when the finding comes from synthetic audit traffic
+//            (loop:triage --cohort audit), with qa_runs naming the runs. Absent means field data.
 export function validateFinding(f) {
   if (!f || typeof f !== "object") fail("finding", "not an object");
   if (f.v !== VERSION) fail("finding.v", "expected " + VERSION);
@@ -187,6 +190,12 @@ export function validateFinding(f) {
   if (!f.window) fail("finding.window", "missing");
   iso(f.window.from, "finding.window.from");
   iso(f.window.to, "finding.window.to");
+  if (f.traffic !== undefined) oneOf(f.traffic, TRAFFIC, "finding.traffic");
+  if (f.qa_runs !== undefined) {
+    if (f.traffic !== "audit" || !Array.isArray(f.qa_runs) || !f.qa_runs.length || f.qa_runs.length > 20)
+      fail("finding.qa_runs", "expected 1-20 QA run ids on an audit finding");
+    f.qa_runs.forEach((r, i) => label(r, "finding.qa_runs." + i));
+  }
   if (f.repro != null) {
     const allowed = ["qa_flow", "device_profile", "url_path", "host_app"];
     for (const [k, v] of Object.entries(f.repro)) {
