@@ -338,3 +338,24 @@ test("gate commands never inherit the runner's own supervision variables", () =>
   finally { if (saved === undefined) delete process.env.LOOP_FIX_WORKER; else process.env.LOOP_FIX_WORKER = saved; }
   assert.equal(readFileSync(join(dir, "x.log"), "utf8").trim(), "worker=none");
 });
+
+test("text targets seal the panel checks and reject output loss before scoring or opening a PR", () => {
+  const file = "tests/loop-text-output.test.mjs";
+  assert.ok(GATE_PATHS.includes(file));
+  for (const target of ["bench.transcribe-hard/wer_hard", "bench.translate-subtitles/chrf.hard"]) {
+    const deps = fakeDeps({ model: { tune: 1, guard: 1 } });
+    const sh = deps.sh;
+    deps.sh = (cmd, opts) => {
+      if (cmd !== "node --test " + file) return sh(cmd, opts);
+      assert.equal(deps.calls.agent.length, 1);
+      assert.ok(deps.calls.agent[0].env[SEALED_ENV].split(",").includes(file));
+      return { status: 1 };
+    };
+    const r = run(setup(), deps, { target });
+    assert.equal(r.step, "text-output");
+    assert.equal(r.verdict, "revert");
+    assert.equal(r.gates.text_output, "fail");
+    assert.equal(r.pr, null);
+    assert.equal(r.compare, null);
+  }
+});
