@@ -74,11 +74,17 @@ function startPage(site) {
       <section class="info founder" id="why">
         <img class="portrait" src="/art/justin-headphones.webp" width="96" height="96" loading="lazy" decoding="async" alt="Justin wearing gold headphones">
         <h2>Why I built ToolDrawer</h2>
-        <p>Every week I find an open-weight model on Hugging Face and think, <em>Oh, that’s cool. I know exactly what I’d use that for.</em></p>
-        <p>Then I start reading the setup instructions. Do I need Python? Will it run in Ollama? Do I have to build an app just to try it?</p>
+        <p>I think some of the most exciting work in AI right now is happening with open-weight models.</p>
+        <p>Every week, I see something on Hugging Face and think, <em>Oh, that’s really cool. I know exactly what I’d use that for.</em></p>
+        <p>Then I start figuring out how to actually use it.</p>
+        <p>Do I need to set up Python? Can I run it with Ollama? Has somebody built an app for this, or am I going to have to build one myself?</p>
+        <p>Honestly, it’s a bit of a mess. And I think it’s keeping a lot of people from using some really incredible technology.</p>
         <p>So I started building the little apps I wish came with these models. I put them all in one place and called it ToolDrawer.</p>
-        <p>Now I can send you a link and say, <em>Try this.</em> Your browser runs the model right on your phone or computer.</p>
-        <p>I love the idea that the phone you own today could do more a year from now, simply because the models got better.</p>
+        <p>You open a tool, and your browser downloads the model and runs it on your own hardware. Thanks to a technology called WebGPU, your browser can even use your device’s graphics chip to run these models. Many of them work on the phone you already have in your pocket.</p>
+        <p>My goal is to find the best open models, make them small enough to run on everyday devices and build an interface around each one that anyone can use.</p>
+        <p>I’m also bringing these tools to ChatGPT, Claude, Muse, Grok Bot, your favorite AI coding tools and as many other AI agents as I can.</p>
+        <p>I want you to be able to use ToolDrawer wherever you’re already working.</p>
+        <p>And I love the idea that the phone or computer you own today could be more capable a year from now, simply because the models got better.</p>
         <nav class="profiles" aria-label="Find Justin">
           <a href="https://x.com/betkerbuilds" rel="me">X @betkerbuilds</a>
           <a href="https://github.com/r3dbars" rel="me">GitHub @r3dbars</a>
