@@ -21,6 +21,18 @@ export function directLink(r) {
     )
   );
 }
+// Check IDs as well as totals so a foreign or mislabelled row cannot replace a missing case.
+export function validateRows(rows, tasks) {
+  const expected = new Map(tasks.map(t => [t.id, t]));
+  const variants = new Set();
+  for (const row of rows) {
+    const task = expected.get(row.id);
+    if (!task || row.tool !== task.tool || row.split !== task.split) throw Error("Unexpected case " + row.id);
+    variants.add(JSON.stringify([row.hash, row.model, row.version, Boolean(row.skill)]));
+  }
+  if (variants.size > 1) throw Error("Mixed benchmark configurations");
+}
+
 export function summarize(rows, planned = 120) {
   const latest = [...new Map(rows.map((r) => [r.id, r])).values()];
   const answered = latest.filter((r) => r.status === "answered");
@@ -52,6 +64,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!runs.length || !runs.every((r) => /^[a-z0-9-]+$/.test(r))) throw Error("Pass one or more run names");
   const out = join(ROOT, "dist/installed");
   const report = [];
+  const tasks = [
+    ...JSON.parse(readFileSync(join(ROOT, "tests/organic-100.json"))),
+    ...JSON.parse(readFileSync(join(ROOT, "tests/agent-trials/tasks-cannot.json"))).tasks.map(t => ({
+      id: t.id, tool: null, split: "control",
+    })),
+  ];
   for (const run of runs) {
     for (const setup of ["local", "remote"]) {
       const file = join(out, run, setup + "-ordinary.jsonl");
@@ -60,7 +78,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         .split("\n")
         .filter(Boolean)
         .map((s) => JSON.parse(s));
-      if (new Set(rows.map((r) => r.hash)).size > 1) throw Error("Mixed benchmark in " + file);
+      validateRows(rows, tasks);
       for (const group of [
         "all",
         "public",
@@ -75,6 +93,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           run,
           setup,
           group,
+          skill: Boolean(rows[0]?.skill),
           ...summarize(
             rows.filter((r) => group === "all" || r.tool === group || r.split === group),
             { all: 120, public: 75, holdout: 25 }[group] ?? 20,

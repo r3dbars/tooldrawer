@@ -1,6 +1,6 @@
 # Listing drafts for MCP directories
 
-Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). Nothing here has been submitted. Submitting, opening a pull request elsewhere or creating an account needs the owner.
+Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20. See the [publish packet](publish-packet.md) before taking further action. Submitting, opening a pull request elsewhere or creating an account needs the owner.
 
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose, plus README badges
 - [Publish packet](publish-packet.md): status, ranked plan and the owner's steps for every channel
@@ -75,7 +75,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release. The footer of `/install` also links Glama, the MCP Registry and npm.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. The live page linked to the connector on December 20. The footer of `/install` also links Glama, the MCP Registry and npm.
 
 Entry, alphabetical under **Multimedia**:
 
