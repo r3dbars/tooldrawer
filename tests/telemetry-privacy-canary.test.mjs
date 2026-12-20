@@ -30,6 +30,7 @@ import { ERROR_NAMES, ERROR_STAGES, FALLBACK_REASONS, isScrubbedMessage, scrubMe
 import { BASIC_FIELD_SET, BASIC_HOST_ACTIONS, basicEvent } from "../src/telemetry/basic.js";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
 import { validQaRun } from "../src/telemetry/qa-run.js";
+import { LOCAL_EVENT_MAX_BYTES } from "../src/worker/local-events.js";
 
 // ---- Canaries. Fictional people, example domains, made-up words. ----
 
@@ -209,6 +210,8 @@ const WORKER_KEYS = {
   $mcp_listed_tool_names: "static_list", $mcp_resource_name: "label",
   ok: "flag", version: "version", os: "label", agent: "label", return_band: "label", fallback_reason: "label",
   hits: "number", attempts: "number", bytes: "number", ms: "number",
+  // Local package cohort labels: architecture, Node and OS majors, failed step and the per-process random ID.
+  arch: "label", node_major: "number", os_major: "number", stage: "label", process: "id",
 };
 const WORKER_PATTERNS = [
   [/^arg_[a-z0-9_]+_type$/, "label"], [/^arg_[a-z0-9_]+_band$/, "band"], [/_ms$/, "number"], [/_count$/, "number"],
@@ -221,9 +224,10 @@ const COLLECTOR_ADDED = new Set(["release", "audit_release", "schema", "distinct
   "$geoip_disable", "mcp_family", "qa_run"]);
 const SERVER_EVENTS = new Set(["td_server_error", "td_collector_rejects", "td_delivery_failures"]);
 const SENTRY_TAGS = {
-  stage: "label", tool: "label", surface: "label", err_name: "error_name", err_code: "label", backend: "label",
+  stage: "label", tool: "label", surface: "label", err_name: "error_name", err_code: "label", err_site: "label", backend: "label",
   model_id: "label", host_app: "label", platform: "label", browser: "label", app_build: "id", status: "numstr",
   qa_run: "id", model: "label", client: "label", runtime: "label", route: "label", kind: "label", destination: "label",
+  device_class: "label", os_major: "numstr", major: "numstr",
 };
 const SENTRY_ITEM = new Set(["event_id", "platform", "logger", "timestamp", "level", "environment", "release", "message",
   "fingerprint", "tags", "extra"]);
@@ -663,11 +667,19 @@ test("the detailed client still sends every schema field given an allowed value"
       : kind === "scrubbed" ? scrubMessage(THROWN[0]) : key === "app_build" ? "0123456789ab" : randomUUID();
   }
   p.m.metric("error", "model_fetch", data);
+  // The message of an error we threw ourselves, with a fixed code.
+  p.m.reportError("model_cache", Object.assign(new Error(THROWN[0]), { code: "not_supported" }));
   p.flush();
-  const sent = s.page.flatMap(({ init }) => JSON.parse(init.body)).find((e) => e.event === "error");
-  // The page sets these two itself and ignores a caller's value.
-  const dropped = Object.keys(data).filter((k) => !(k in sent) && !["debug", "missing_events"].includes(k));
+  const events = s.page.flatMap(({ init }) => JSON.parse(init.body));
+  const sent = events.find((e) => e.event === "error" && e.action === "model_fetch");
+  // The page sets these two itself and ignores a caller's value. err_msg comes
+  // only from reportError's own scrubbed message, never from a caller's data:
+  // a name without quotes can look scrubbed (docs/telemetry-reference.md).
+  const dropped = Object.keys(data).filter((k) => !(k in sent) && !["debug", "missing_events", "err_msg"].includes(k));
   assert.deepEqual(dropped, [], "the shape rule keeps every field the collector accepts");
+  assert.equal(sent.err_msg, undefined, "a caller's err_msg is never sent");
+  const own = events.find((e) => e.event === "error" && e.action === "model_cache");
+  assert.equal(own.err_msg, scrubMessage(THROWN[0]), "reportError still sends its scrubbed message");
 });
 
 // ---- 4. The card's host payloads, through src/ui/host-input.js. ----
@@ -788,6 +800,8 @@ test("MCP calls with canaries in every argument, initialize, header and query re
       messages.push({ jsonrpc: "2.0", id: 13, method: CANARY.rpc, params: { note: CANARY.sentence } });
       messages.push({ jsonrpc: "2.0", method: "notifications/initialized", params: { note: CANARY.sentence } });
       messages.push({ jsonrpc: "2.0", id: 14, method: "ping" });
+      messages.push({ jsonrpc: "2.0", id: 15, method: "prompts/get", params: { name: CANARY.file, arguments: { note: CANARY.sentence } } });
+      messages.push({ jsonrpc: "2.0", id: 16, method: "logging/setLevel", params: { level: CANARY.rpc } });
       for (const msg of messages) await rpc(path + query, msg, follow);
       await rpc(path + query, messages.slice(0, 20), follow);
       await rpc(path + query, "{" + CANARY.sentence, headers);
@@ -883,7 +897,8 @@ test("CLI local events with canaries in every field reach no sink", async (t) =>
   const s = sinks(t);
   const env = workerEnv(s);
   const row = { ok: false, version: "0.6.0", tool: "speak", os: "darwin", surface: "cli", agent: "terminal", hits: 1,
-    attempts: 1, bytes: 10, download_ms: 5, ms: 5, err_code: "fetch_failed", return_band: "first", fallback_reason: FALLBACK_REASONS[0] };
+    attempts: 1, bytes: 10, download_ms: 5, ms: 5, err_code: "fetch_failed", return_band: "first", fallback_reason: FALLBACK_REASONS[0],
+    arch: "arm64", node_major: 22, os_major: 24, stage: "model_fetch", process: "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e" };
   const send = (body, headers = {}) => hit(env, "/api/local-events?q=" + encodeURIComponent(CANARY.sentence), { method: "POST",
     headers: noisyHeaders({ "content-type": "application/json", "content-length": String(new TextEncoder().encode(body).length), ...headers }), body });
   assert.equal((await send(JSON.stringify(row))).status, 204, "the plain row is accepted");
@@ -891,9 +906,9 @@ test("CLI local events with canaries in every field reach no sink", async (t) =>
   for (const key of Object.keys(row))
     for (const value of CANARIES) {
       const body = JSON.stringify({ ...row, [key]: value });
-      if (body.length <= 512) { await send(body); n++; }
+      if (body.length <= LOCAL_EVENT_MAX_BYTES) { await send(body); n++; }
     }
-  for (const value of CANARIES) { await send(JSON.stringify({ ...row, [value]: 1 }).slice(0, 512)); n++; }
+  for (const value of CANARIES) { await send(JSON.stringify({ ...row, [value]: 1 }).slice(0, LOCAL_EVENT_MAX_BYTES)); n++; }
   await send(JSON.stringify(row), { "X-ToolDrawer-QA-Run": CANARY.rpc });
   await send(JSON.stringify(row), { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": CANARY.file });
   entry("CLI local events (every field, canary keys, QA headers)", n + 2);

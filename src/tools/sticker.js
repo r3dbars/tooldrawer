@@ -94,7 +94,7 @@ function waitFor(video, event, signal, action, ctx) {
       if (e.type === event) return resolve();
       // Keep the browser's own media error (or the timeout) before the
       // friendly message replaces it.
-      if (e.type === "error") failed(ctx, "input_decode", video.error || e);
+      if (e.type === "error") failed(ctx, "input_decode", video.error || { name: "MediaError", code: "media_failed", message: "Video element error" });
       else if (!signal.aborted) failed(ctx, "input_decode", new DOMException("The clip did not respond.", "TimeoutError"));
       reject(Error("Could not decode the clip. Try an MP4 or a photo."));
     };

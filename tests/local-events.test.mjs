@@ -102,3 +102,49 @@ test("CLI rows may name the model and library that ran, and every label the pack
   assert.deepEqual(sent.map(r => [r.properties.model_rev, r.properties.runtime]),
     [["kokoro-82m-v1-0-onnx-1939ad2", "ort-node-1-24-3"], ["kokoro-82m-v1-0-onnx-1939ad2", "other"]]);
 });
+
+test("CLI rows may carry cohort labels: architecture, Node and OS majors, the failed step and a process ID", async t => {
+  const { LOCAL_STAGES } = await import("../packages/tooldrawer/src/core/stage.mjs");
+  const { ERROR_STAGES } = await import("../src/telemetry/vocab.js");
+  const { LOCAL_ARCHES, LOCAL_EVENT_MAX_BYTES } = await import("../src/worker/local-events.js");
+  // Every stage the package can name is a web error stage.
+  for (const stage of LOCAL_STAGES) assert.ok(ERROR_STAGES.includes(stage), stage);
+  const process = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e";
+  const cohort = {arch:"arm64", node_major:22, os_major:24, process};
+  // Old rows, without any of them, still pass.
+  assert.ok(validLocalEvent(sample));
+  assert.ok(validLocalEvent({...sample, ...cohort}));
+  for (const arch of LOCAL_ARCHES) assert.ok(validLocalEvent({...sample, ...cohort, arch}), arch);
+  const failed = {...sample, ...cohort, ok:false, err_code:"unknown", stage:"model_session"};
+  assert.ok(validLocalEvent(failed));
+  // A stage only on a failed run, and only a known one.
+  assert.ok(!validLocalEvent({...sample, ...cohort, stage:"model_session"}));
+  for (const bad of [{arch:"x86"}, {arch:"Riley"}, {node_major:-1}, {node_major:1000}, {node_major:"22"}, {os_major:1.5},
+    {process:"Riley Example"}, {process:process.toUpperCase()}, {process:"00000000-0000-1000-8000-000000000000"}, {stage:"Riley"},
+    {stage:"model_session "}])
+    assert.ok(!validLocalEvent({...failed, ...bad}), JSON.stringify(bad));
+  // The largest row a package can send fits the limit, and the collector forwards the labels.
+  const big = {...failed, tool:"convert-image", version:"1000.1000.1000", surface:"stdio", agent:"claude-code", hits:1000,
+    attempts:1000, bytes:2**32, download_ms:86400000, ms:86400000, err_code:"connection_reset", return_band:"same_day",
+    fallback_reason:"decompress_failed", model_rev:"kokoro-82m-v1-0-onnx-1939ad2", model_variant:"q8", runtime:"ort-node-1-24-3",
+    node_major:999, os_major:999};
+  const body = JSON.stringify(big);
+  assert.ok(body.length < LOCAL_EVENT_MAX_BYTES, String(body.length));
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => { sent.push(...JSON.parse(init.body).batch); return new Response(); });
+  const jobs = [];
+  const req = new Request("https://tooldrawer.app/api/local-events", {method:"POST", body,
+    headers:{"content-length":String(body.length), "content-type":"application/json"}});
+  const env = {APP_METRICS:"on", POSTHOG_PROJECT_TOKEN:"test", POSTHOG_REGION:"us", RELEASE_SHA:"abc1234"};
+  assert.equal((await localEvents(req, env, {waitUntil:j => jobs.push(j)})).status, 204);
+  await Promise.all(jobs);
+  const p = sent[0].properties;
+  assert.deepEqual([p.arch, p.node_major, p.os_major, p.stage, p.process], ["arm64", 999, 999, "model_session", process]);
+  // distinct_id stays fresh per row; the process ID is the only grouping.
+  assert.notEqual(p.distinct_id, process);
+  // Over the limit is refused.
+  const huge = JSON.stringify({...big, pad:"x".repeat(LOCAL_EVENT_MAX_BYTES)});
+  const tooBig = new Request("https://tooldrawer.app/api/local-events", {method:"POST", body:huge,
+    headers:{"content-length":String(huge.length), "content-type":"application/json"}});
+  assert.equal((await localEvents(tooBig, env, {})).status, 413);
+});

@@ -751,7 +751,7 @@ export function createTranscribeTool({
           source = await sampleCache.match(sampleUrl);
         } catch (err) {
           // Storage is optional.
-          reportError("storage", err, { tool: toolId });
+          reportError("storage", err, { tool: toolId, err_site: "sample_cache" });
         }
         if (job !== current) return;
         if (!source) {
@@ -780,7 +780,7 @@ export function createTranscribeTool({
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
-      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId }));
+      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId, err_site: "sample_cache" }));
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
       waveform(pcm);

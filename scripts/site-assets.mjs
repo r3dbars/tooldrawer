@@ -55,6 +55,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
       plugins: [siteRank],
       define: {
         __SITE_BUILD__: "true",
+        __STORY_SHELL__: "true",
         __APP_BUILD__: JSON.stringify(appBuild),
         __PANEL_HTML__: JSON.stringify(panel.panelFrameHtml || ""),
         __PANEL_TOOL_CHUNKS__: JSON.stringify(panel.panelToolChunks || null),

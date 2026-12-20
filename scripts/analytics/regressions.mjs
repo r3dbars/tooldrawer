@@ -16,8 +16,11 @@ const DEFAULTS = { minRuns: 30, minGroupIds: 5, minCount: 3, confidence: 0.95, m
 // Cohort dimensions read from exported web and panel run events. Names are COHORT_KEYS.
 // host_app, client, platform, device_class, browser, os_major, gpu_vendor and backend are in
 // basic diagnostics (src/telemetry/basic.js); model is sent in detailed reports only. MCP calls
-// carry none of them, so MCP runs are compared by tool only.
-export const COHORT_DIMENSIONS = ["host_app", "client", "platform", "device_class", "browser", "os_major", "gpu_vendor", "backend", "model"];
+// carry none of them, so MCP runs are compared by tool only. model_rev, model_variant and runtime
+// (basic) name the pinned file, weights and library of the run's model load; the export joins
+// them through the run's `load` ID (loadJoin in export.mjs).
+export const COHORT_DIMENSIONS = ["host_app", "client", "platform", "device_class", "browser", "os_major", "gpu_vendor", "backend", "model",
+  "model_rev", "model_variant", "runtime"];
 const LABELED = COHORT_DIMENSIONS.filter((d) => d !== "os_major");
 // Cohorts compared besides tool × surface: one dimension across every tool, the tool with one
 // dimension, and three device pairs. os_major only means something next to platform.
@@ -37,8 +40,15 @@ const DIM_CODES = COHORT_DIMENSIONS.map((d) => d === "os_major" ? null :
   new Map((eventSchema.options[d] || []).filter((v) => LABEL.test(v)).map((v, i) => [v, i + 1])));
 const DIM_LABELS = DIM_CODES.map((m) => m ? ["", ...m.keys()] : null);
 const DIM_RADIX = DIM_CODES.map((m) => m ? m.size + 1 : OS_MAJOR_MAX + 1);
-// Room for 100,000 tools in a packed key. A much larger vocabulary needs string keys.
-if (DIM_RADIX.reduce((a, b) => a * b, 1) * 1e5 > Number.MAX_SAFE_INTEGER) throw Error("Cohort labels no longer pack into one number");
+// Room for 100,000 tools in a packed key. The labels pack into the tool's number until it would
+// pass 2^53, then into one more number each time; a run with labels past the first number gets
+// a string key.
+const PACKS = [];
+for (let d = 0, start = 0, room = 1e5; d <= DIM_RADIX.length; d++) {
+  if (d === DIM_RADIX.length) { PACKS.push([start, d]); break; }
+  if (room * DIM_RADIX[d] > Number.MAX_SAFE_INTEGER) { PACKS.push([start, d]); start = d; room = 1; }
+  room *= DIM_RADIX[d];
+}
 
 function dimCode(p, d) {
   const v = p[COHORT_DIMENSIONS[d]];
@@ -248,8 +258,14 @@ function tally(events) {
     // Count the run once under its full set of labels; cohorts are summed from these below.
     let toolCode = toolCodes.get(tool);
     if (toolCode === undefined) toolCodes.set(tool, toolCode = toolCodes.size);
-    let key = toolCode;
-    for (let d = 0; d < DIM_RADIX.length; d++) key = key * DIM_RADIX[d] + dimCode(p, d);
+    let key = toolCode, more = "";
+    for (let d = 0; d < PACKS[0][1]; d++) key = key * DIM_RADIX[d] + dimCode(p, d);
+    for (let i = 1; i < PACKS.length; i++) {
+      let part = 0;
+      for (let d = PACKS[i][0]; d < PACKS[i][1]; d++) part = part * DIM_RADIX[d] + dimCode(p, d);
+      if (part) more += ":" + i + "." + part;
+    }
+    if (more) key += more;
     let prof = profiles.get(key);
     if (!prof) {
       const values = { tool };

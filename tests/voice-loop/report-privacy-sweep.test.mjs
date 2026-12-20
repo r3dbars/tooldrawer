@@ -128,8 +128,9 @@ test("private text on a single event of each kind never reaches the report or it
   const picks = [...new Map(template.map((row, i) => [row.event + "|" + row.properties.action + "|" + row.properties.outcome, i])).values()];
   // Numeric and boolean keys are swept in every shape above; here, the string-typed dimensions and ids.
   const strings = KEYS.filter((k) => !Object.hasOwn(eventSchema.numeric, k) && !eventSchema.binary.has(k));
-  // Default: each event kind gets one string key, rotating so each key lands on several event kinds.
-  const stride = FULL ? 1 : strings.length;
+  // Default: each event kind gets a few string keys, rotating so each key lands on at least five
+  // event kinds however many keys the export projects.
+  const stride = FULL ? 1 : Math.max(1, Math.min(strings.length, Math.floor(picks.length / 5)));
   const cases = [];
   picks.forEach((i, p) => strings.forEach((key, k) => {
     if ((p + k) % stride) return;

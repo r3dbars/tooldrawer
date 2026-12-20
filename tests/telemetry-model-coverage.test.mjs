@@ -62,7 +62,7 @@ const LOAD_SITES = {
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
 const TIMERS = {
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 2,
+  "src/tools/inference.js": 3,
   "src/tools/visual.js": 1,
   "src/tools/workflow-models.js": 1,
   "src/tools/local-vision.js": 1,

@@ -16,7 +16,7 @@ import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
 import { quoteKey, indexTranscript, clipBounds } from "./quote-search.js";
 import { bookChapters, BOOK_CHARS, SENTENCE_PAUSE_S } from "./book-chapters.js";
-import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { control, firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -634,6 +634,9 @@ async function denoise(ctx, pcm, model) {
 export const CLEAN_MAX_SECONDS = 600;
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";
+  // RNNoise runs in Wasm on every path, cold or with the model already loaded,
+  // so the run names its backend either way.
+  if (clean) setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
     clean ? mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean.") : mono(file, 16000),
     clean && (noiseModel ??= loadNoiseModel().catch(error => {

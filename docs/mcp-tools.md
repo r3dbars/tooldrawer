@@ -84,7 +84,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 ### The panel size budget
 
-Both chat resources (`UI_HTML` and `DIRECTORY_HTML`) must stay under 565,000 bytes. The full panel is about 553 KB today and the focused one about 389 KB. The host fetches this file through `resources/read` before anything shows, so every byte delays the first panel. The limit was 535 KB and rose to 540 KB for the inline compact Kokoro decoder, which saves about 270 MB of model download, then to 565 KB when that work merged with the audit fixes, each of which had grown the panel. The repo does not record a host's hard limit; treat 565 KB as our own ceiling. To raise it, change both tests and say why in the comment beside each assertion, as was done before. Prefer loading tool code lazily over raising it. The focused check at the end of `tests/mcp-smoke.mjs` still uses 535,000.
+Both chat resources (`UI_HTML` and `DIRECTORY_HTML`) must stay under 620,000 bytes. The full panel measures about 614 KB and the focused one about 450 KB with the current telemetry. The host fetches this file through `resources/read` before anything shows, so every byte delays the first panel. The 620 KB budget includes 3D Photo Pop and Split Any Song. It is an internal budget. Prefer loading tool code lazily. If the budget changes, update both `tests/perf-build-bundle.test.mjs` and `tests/mcp-smoke.mjs` and explain why beside each assertion. The focused smoke check still uses 535,000 bytes.
 
 ## Calls with a mode
 

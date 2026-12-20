@@ -1,4 +1,5 @@
 import * as ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
 import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
@@ -105,10 +106,10 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   ]);
   signal?.throwIfAborted();
 
-  const session = await ort.InferenceSession.create(modelAsset.bytes, {
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(modelAsset.bytes, {
     intraOpNumThreads: 4,
     logSeverityLevel: 3,
-  });
+  }));
 
   const tokenizerData = JSON.parse(textDecoder.decode(tokenizerAsset.bytes));
   const vocab = tokenizerData?.model?.vocab;
@@ -208,11 +209,11 @@ export async function speakToBuffer(opts = {}) {
 
         let waveform;
         try {
-          ({ waveform } = await session.run({
+          ({ waveform } = await stageStep("model_infer", () => session.run({
             input_ids: inputIdsTensor,
             style: styleTensor,
             speed: speedTensor,
-          }));
+          })));
           // Keep occasional peaks above full scale from clipping during PCM conversion.
           const pcm = waveform.data;
           let peak = 0;

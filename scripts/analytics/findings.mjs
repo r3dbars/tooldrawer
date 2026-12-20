@@ -177,10 +177,19 @@ function fromRegressions(ctx, regression) {
   for (const r of regression?.watch ?? []) if (r.reason === "concentrated_in_one_group") one(r, true);
 }
 
+const topStage = stages => Object.entries(stages ?? {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? "unknown";
+
 function fromRuns(ctx, runs, before, compared) {
   const base = new Map((before?.rows ?? []).map(r => [r.tool + "|" + r.surface, r]));
   for (const r of runs.rows) {
     const b = base.get(r.tool + "|" + r.surface);
+    // Runs that went hidden and never came back: on a card, the closest sign that the host
+    // app or the system killed it. No other screen reads them, so they are compared here.
+    if (r.hidden !== undefined) rate(ctx, {
+      source: "runs", metric: "vanished_hidden_rate", fields: { tool: r.tool, surface: r.surface },
+      k1: r.hidden, n1: r.starts, k0: b?.hidden, n0: b ? b.starts : null, minNew: MIN_COUNT,
+      advice: () => `Check ${r.tool} on ${r.surface} for ${r.hidden} runs that went hidden and never finished, most at stage ${topStage(r.hidden_stages)}. Reproduce on the cohort's device with the model at that stage and watch memory before naming a cause.`,
+    });
     // The regression screen owns unfinished runs whenever both windows are large enough to compare.
     if (compared && r.starts >= MIN_RUNS && (b?.starts ?? 0) >= MIN_RUNS) continue;
     rate(ctx, {
