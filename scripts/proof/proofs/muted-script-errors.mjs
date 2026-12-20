@@ -39,7 +39,7 @@ export const proof = {
     {
       id: "record-drops",
       describe: "loop:triage --record validates findings but never writes them to the ledger",
-      patch: [{ file: "scripts/loop/triage.mjs", find: "  appendLedger(ledger, records);\n  return records;", replace: "  return records;" }],
+      patch: [{ file: "scripts/loop/triage.mjs", find: "    entries.set(f.id, e);", replace: "" }],
     },
   ],
   async run(ctx) {
@@ -69,10 +69,13 @@ export const proof = {
       const mark = spawnSync(process.execPath, ["scripts/loop/triage.mjs", "--mark", FINDING.id, "fixed", "--commit", head],
         { cwd: ctx.root, encoding: "utf8", env });
       const ledger = join(home, "ledger.jsonl");
-      const last = existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(r => r.id === FINDING.id).at(-1) : null;
+      // Dropping the only record leaves an empty ledger. Let the status and commit checks
+      // report the missing entry while still rejecting malformed nonempty JSON.
+      const lines = existsSync(ledger) ? readFileSync(ledger, "utf8").split("\n") : [];
+      const last = lines.filter(l => l.trim()).map(l => JSON.parse(l)).findLast(r => r.id === FINDING.id);
       checks.push(check("loop:triage --record exit code", rec.status === 0, 0, rec.status));
       checks.push(check("loop:triage --mark exit code", mark.status === 0, 0, mark.status));
-      checks.push(check("ledger status after --mark fixed", last?.status === "fixed_pending_release", "fixed_pending_release", last?.status ?? "no entry"));
+      checks.push(check("ledger status after --mark fixed", last?.status === "merged", "merged", last?.status ?? "no entry"));
       checks.push(check("ledger fix commit", last?.fix_commit === head, head, last?.fix_commit ?? "none"));
     } finally {
       rmSync(home, { recursive: true, force: true });

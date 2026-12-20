@@ -103,7 +103,7 @@ export const proof = {
     { id: "screen-sign", describe: "The regression screen skips rises instead of falls",
       patch: [{ file: "scripts/analytics/regressions.mjs", find: "if (r1 <= r0 || k1 < o.minCount) continue;", replace: "if (r1 >= r0 || k1 < o.minCount) continue;" }] },
     { id: "ledger-forgets-briefs", describe: "The ledger forgets briefed findings, so a finding is briefed twice",
-      patch: [{ file: "scripts/loop/ledger.mjs", find: "    if (e) byId.set(e.id, e);\n", replace: "    if (e && e.status !== \"brief_written\") byId.set(e.id, e);\n" }] },
+      patch: [{ file: "scripts/loop/ledger.mjs", find: "    const m = migrateRecord(r);", replace: '    const m = migrateRecord(r); if (m.entry?.status === "brief_written") return;'  }] },
     { id: "release-ignored", describe: "The runner never finds the release that contains a fix",
       patch: [{ file: "scripts/loop/triage.mjs", find: `["tag", "--contains", commit, "--list", "live-*",`, replace: `["tag", "--contains", commit, "--list", "never-*",` }] },
     { id: "verify-before-release", describe: "The runner verifies a fix on a window that started before the release",
