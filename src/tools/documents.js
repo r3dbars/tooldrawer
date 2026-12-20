@@ -1,6 +1,8 @@
 import { appendShare, el, button, line, actions, editor, save } from "./controls.js";
-import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
+import { mask, csv, receipt, tableRows } from "./formats.js";
+import { padded, autoMasks, paintMasked } from "./redact-masks.js";
 import { scanFiles, png } from "./local-vision.js";
+import { joinPages } from "./ocr-setup.js";
 import { quoteReview, editSession, trackToggle } from "./quote-review.js";
 import { control, reportError } from "../ui/metrics.js";
 import { verifiedImport } from "./verified-import.js";
@@ -267,13 +269,7 @@ function redact(ctx, pages) {
   wordBar.classList.add("mask-words");
   wordBar.addEventListener("focusin", syncWord);
   wordBar.addEventListener("focusout", () => { if (!kb) show(null); });
-  const paintPage = (g, p) => {
-    g.fillStyle = "#fff";
-    g.fillRect(0, 0, p.canvas.width, p.canvas.height);
-    g.drawImage(p.canvas, 0, 0);
-    g.fillStyle = "#111";
-    for (const box of p.boxes) g.fillRect(...box);
-  };
+  const paintPage = (g, p) => paintMasked(g, p.canvas, p.boxes);
   const paint = (target, p) => {
     target.width = p.canvas.width;
     target.height = p.canvas.height;
@@ -462,7 +458,6 @@ function redact(ctx, pages) {
     line(undo, exportBtn),
   );
 }
-const padded = (b) => [b.x0 - 5, b.y0 - 5, b.x1 - b.x0 + 10, b.y1 - b.y0 + 10];
 
 function spreadsheet(ctx, pages) {
   const receipts = ctx.mode === "receipts";
@@ -670,7 +665,7 @@ export async function documentTool(ctx, files) {
       if (pixels > 40000000)
         throw failure("This document is too large for review. Split it into smaller PDFs.", "too_large");
       p.canvas = canvas;
-      p.boxes = maskedLines(lines).map((l) => padded(l.bbox));
+      p.boxes = autoMasks(lines);
       p.auto = p.boxes.slice();
     }
     pages.push(p);
@@ -680,7 +675,7 @@ export async function documentTool(ctx, files) {
   if (!pages.some((p) => p.text)) throw failure("No text found. Try a sharper image of printed English.", "empty_input");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
   ctx.measure?.("extract_pages", pages.length, pages.filter((p) => !p.text?.trim()).length);
-  const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
+  const area = editor(joinPages(pages), "Extracted text");
   const review = quoteReview(() => area.value);
   area.addEventListener("input", () => review.refresh());
   editSession(area, "documents.extract_text_edit", { count: pages.length });

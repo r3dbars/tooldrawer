@@ -5,6 +5,8 @@ import { CAPTION_SENTENCES, captionGaps, HARD_SPEECH, speechText, tableReference
   faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns, contactList,
   SCREENSHOTS, SCREENSHOT_LOOKALIKES, SCREEN_FILLER } from "./references.mjs";
 import { rng, labelEdges } from "./quality.mjs";
+import { TEXT_TASKS, textFixtures } from "./text-bench.mjs";
+import { audioFixtures } from "./tasks/audio.mjs";
 
 function canvas(w, h) {
   const el = document.createElement("canvas");
@@ -14,7 +16,7 @@ function canvas(w, h) {
 }
 const alphaOf = (c) => c.getImageData(0, 0, c.canvas.width, c.canvas.height).data.filter((_, i) => i % 4 === 3);
 
-async function resample(pcm, from, to) {
+export async function resample(pcm, from, to) {
   const ctx = new OfflineAudioContext(1, Math.ceil(pcm.length * to / from), to);
   const src = ctx.createBufferSource();
   src.buffer = ctx.createBuffer(1, pcm.length, from);
@@ -25,7 +27,7 @@ async function resample(pcm, from, to) {
 }
 
 // The span of a clip's own sound: 5 ms frames within 40 dB of its loudest frame.
-function trimSilence(pcm, rate) {
+export function trimSilence(pcm, rate) {
   const hop = Math.round(rate / 200), frames = Math.floor(pcm.length / hop), level = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
     let sum = 0;
@@ -66,7 +68,7 @@ async function captionCases() {
   ];
 }
 
-async function decode(path, rate = 16000) {
+export async function decode(path, rate = 16000) {
   const data = await (await fetch(path)).arrayBuffer();
   return (await new OfflineAudioContext(1, 1, rate).decodeAudioData(data)).getChannelData(0);
 }
@@ -435,6 +437,11 @@ function screenshotsCase(name, seed, { dark, crowded }) {
 }
 
 export async function toolFixtures(task) {
+  if (TEXT_TASKS.includes(task)) return textFixtures(task);
+  const docs = await import("./tasks/docs.mjs");
+  if (docs.TASKS.has(task)) return docs.fixtures(task);
+  const audio = await audioFixtures(task);
+  if (audio) return audio;
   if (task === "caption") return captionCases();
   if (task === "transcribe-hard") return hardSpeechCases();
   if (task === "spreadsheet") return [
@@ -460,6 +467,7 @@ export async function toolFixtures(task) {
     upscaleCase("shapes", 73, { shapes: 14, lines: 1 }),
   ];
   if (task === "trace") return [toyCase("plain", 51, { soft: false }), toyCase("soft", 53, { soft: true })];
+  if (task === "split-song") return (await import("./tasks/split-song.mjs")).songCases(decode);
   if (task === "speaker-turns") return dialogueCases();
   if (task === "clean-contacts") return [
     contactsCase("easy", 41, { people: 16, duplicates: 6, variants: ["email", "spacing"] }),
@@ -469,11 +477,7 @@ export async function toolFixtures(task) {
     screenshotsCase("light", 81, { dark: false, crowded: false }),
     screenshotsCase("crowded-dark", 83, { dark: true, crowded: true }),
   ];
-  if (task === "translate-subtitles") {
-    const { tiers } = await (await fetch("/references/translate-es-en.json")).json();
-    return Object.entries(tiers).map(([name, pairs]) => ({
-      name, input: pairs.map(([es]) => es), reference: pairs.map(([, en]) => en),
-    }));
-  }
+  // The committed cues and seeded held-out cues, each as an SRT file (tasks/legacy.mjs).
+  if (task === "translate-subtitles") return (await import("./tasks/legacy.mjs")).subtitleCases();
   return null;
 }

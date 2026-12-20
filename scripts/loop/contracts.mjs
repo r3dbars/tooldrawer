@@ -124,10 +124,14 @@ export function envLabels(host) {
 }
 
 // Build a valid score with commit, environment and verdict filled in.
+// missing: the verdict for a gated value that is null. "skip" when the check could not run at all
+// (its own failure is recorded elsewhere); "fail" when it ran but produced no value for a gate,
+// since a gate with nothing to judge has not been met.
 export function score({ check, tool = null, metric, value, unit, better = "none", threshold, n, seed, run_id,
-  source = "local", host, at = new Date().toISOString(), git = gitState() }) {
+  source = "local", host, at = new Date().toISOString(), git = gitState(), missing = "skip" }) {
+  const verdict = (value ?? null) === null && threshold && missing === "fail" ? "fail" : verdictFor(value ?? null, threshold);
   const r = { v: VERSION, check, tool, metric, value: value ?? null, unit, better,
-    verdict: verdictFor(value ?? null, threshold), commit: git.commit, dirty: git.dirty, source, at, env: envLabels(host) };
+    verdict, commit: git.commit, dirty: git.dirty, source, at, env: envLabels(host) };
   if (threshold) r.threshold = threshold;
   if (n != null) r.n = n;
   if (seed != null) r.seed = seed;

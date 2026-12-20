@@ -57,6 +57,31 @@ export function workerError(data) {
   return error;
 }
 
+// Speech is read in overlapping windows so a word spanning a boundary is heard on both sides:
+// one every 24 seconds, each from 2 seconds before its start to 26 seconds after it (28 s).
+// Self-contained: the quality benchmark evaluates its source on the page.
+export function speechWindows(length, rate = 16000) {
+  const windows = [];
+  for (let at = 0; at < length; at += rate * 24) windows.push({ at, first: Math.max(0, at - 2 * rate), end: at + 26 * rate });
+  return windows;
+}
+
+// One window's word chunks in the whole recording's time: offset by the window's first sample,
+// at least 40 ms long, cut at the recording's end. Runs inside the speech worker.
+export function chunkWords(chunks, first, length) {
+  const words = [];
+  for (const {
+    text,
+    timestamp: [s, e],
+  } of chunks) {
+    if (s == null || !text.trim()) continue;
+    const start = first / 16000 + s,
+      end = Math.min(length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
+    if (end > start) words.push({ start, end, text: text.trim() });
+  }
+  return words;
+}
+
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
   // Anchor the splice to the closest shared word. Keep each window intact
@@ -140,7 +165,7 @@ export function trimPauses(words, pcm, rate = 16000) {
   return words;
 }
 
-export function inference(model, photo, align) {
+export function inference(model, photo, align, chunkWords) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage;
@@ -239,17 +264,7 @@ export function inference(model, photo, align) {
         // `first`. The page joins the windows in order.
         self.postMessage({ status: "Listening for words…", window: true });
         const { chunks } = await pipe(input, { return_timestamps: "word" });
-        const windowWords = [];
-        for (const {
-          text,
-          timestamp: [s, e],
-        } of chunks) {
-          if (s == null || !text.trim()) continue;
-          const start = first / 16000 + s,
-            end = Math.min(length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
-          if (end > start) windowWords.push({ start, end, text: text.trim() });
-        }
-        self.postMessage({ result: windowWords });
+        self.postMessage({ result: chunkWords(chunks, first, length) });
       }
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, error: e.message || "The local model stopped." });
@@ -258,29 +273,35 @@ export function inference(model, photo, align) {
 }
 // Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
+// The program of a workflow model worker (Handwriting, Translate Subtitles, Who Said What).
+// Weights come from the pinned mirror, gzip first, with the source as the fallback. Tokenizer
+// and config files still load from the pinned Hugging Face revision. The library keeps its own
+// cache keys.
+export function workflowScript(type, models) {
+  const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
+    "speaker-turns": "pyannote-segmentation-3.0" }[type];
+  const entry = models?.[key];
+  const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
+  return delivery + "(" + workflowModels.toString() + ")()";
+}
 function workerScript(type, models) {
-  if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
-    // Weights come from the pinned mirror, gzip first, with the source as the
-    // fallback. Tokenizer and config files still load from the pinned
-    // Hugging Face revision. The library keeps its own cache keys.
-    const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
-      "speaker-turns": "pyannote-segmentation-3.0" }[type];
-    const entry = models?.[key];
-    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
-    return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
-  }
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
+    return new Blob([workflowScript(type, models)],{type:"text/javascript"});
   if (type !== "speech" && type !== "cutout") {
     return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
   const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
-  if (!scripts.has(key)) {
-    const entry = models[key];
-    const model = entry.repo || "onnx-community/" + key;
-    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()});`;
-    scripts.set(key, new Blob([script], { type: "text/javascript" }));
-  }
+  if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
   return scripts.get(key);
+}
+// The worker program for the cutout and speech pipelines, through verified delivery. The
+// quality benchmark runs the same program (scripts/bench/run.mjs).
+export function pipelineScript(type, models) {
+  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  const entry = models[key];
+  const model = entry.repo || "onnx-community/" + key;
+  return `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
+      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()}, ${chunkWords.toString()});`;
 }
 
 export function executionBlocked(error) {
@@ -477,18 +498,16 @@ export async function infer(ctx, type, input) {
       };
       return main.postMessage({ type, input });
     }
-    // Overlap 28-second windows every 24 seconds so a word spanning a boundary
-    // is heard on both sides. Windows are independent, so helper workers can
+    // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.
-    const rate = 16000, length = input.length, starts = [], results = [];
-    for (let i = 0; i < length; i += rate * 24) starts.push(i);
+    const rate = 16000, length = input.length, windows = speechWindows(length, rate), starts = windows.map((w) => w.at), results = [];
     const queue = starts.map((_, k) => k);
     let done = 0, helped;
     const send = w => {
-      const i = starts[w.k = queue.shift()];
-      if (i == null) return;
+      const win = windows[w.k = queue.shift()];
+      if (win == null) return;
       // Each window is a copy, so the caller's audio stays intact.
-      const first = Math.max(0, i - 32000), pcm = input.slice(first, i + 26 * rate);
+      const { first } = win, pcm = input.slice(first, win.end);
       w.postMessage({ type, input: pcm, first, length, cached: w != main }, [pcm.buffer]);
     };
     const attach = w => {
