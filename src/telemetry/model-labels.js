@@ -30,6 +30,7 @@ export const SOURCE_REVS = Object.freeze({
   "Xenova/trocr-small-handwritten": "trocr-small-handwritten-02bea33",
   "andraniksargsyan/migan": "migan-406830d",
   "bakshinghampalace/ettin-32m-nemotron-pii-onnx": "ettin-32m-nemotron-pii-onnx-c7ceb44",
+  "gradium/phonon-31m-en": "phonon-31m-en-92741c5",
   "kreiners/htdemucs-fp16-web-onnx": "htdemucs-fp16-web-onnx-6e6f405",
   "litert-community/M-LSD-tiny-LiteRT": "m-lsd-tiny-litert-ae7c569",
   "litert-community/MediaPipe-FaceLandmarker": "mediapipe-facelandmarker-cfb66f4",
@@ -58,5 +59,6 @@ export const RUNTIME_LABELS = Object.freeze({
   "kokoro-js@1.2.1": "kokoro-js-1-2-1",
   "onnxruntime-web@1.22.0": "ort-1-22-0",
   "onnxruntime-web@1.23.2": "ort-1-23-2",
+  "phonon-tts@0.10.0": "phonon-0-10-0",
   "tesseract.js@6.0.1": "tesseract-6-0-1",
 });

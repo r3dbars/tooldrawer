@@ -4,6 +4,7 @@
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { PHONON_VOICE_IDS } from "../tools/phonon-voice-ids.js";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
 // Error constructor or DOMException names we expect. Anything else is "other".
@@ -74,7 +75,7 @@ export const MODEL_STAGES = [
 
 // Model families and files we ship. Keep in step with src/tools/model-files.json.
 export const MODEL_IDS = [
-  "kokoro", "kokoro_compact", "kitten", "moonshine", "whisper", "parakeet", "silero_vad",
+  "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
   "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
   "yamnet", "ner", "translate", "diarize", "handwriting", "face", "other",
 ];
@@ -111,6 +112,7 @@ export const VIA_LABELS = [
 // system voice name can be personal and never becomes a label.
 export const VOICE_IDS = [
   ...KOKORO_VOICES.map((v) => v.id),
+  ...PHONON_VOICE_IDS,
   "quick_luna", "quick_jasper", "quick_rosie", "quick_bruno",
   "device", "other",
 ];
