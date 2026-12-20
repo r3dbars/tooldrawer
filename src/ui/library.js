@@ -92,7 +92,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
           image.hidden = true;
           // An event carries no error object. One report per library: a blocked
           // asset origin fails every icon at once.
-          if (!iconReported) reportError("network", new Error("Tool icon failed to load"), {tool:tool.id});
+          if (!iconReported) reportError("network", new Error("Tool icon failed to load"), {tool:tool.id, err_site:"tool_icon"});
           iconReported = true;
         };
         const label = el("span");
@@ -168,7 +168,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       storage.textContent = "";
       navigator.storage?.estimate?.().then(({ usage }) => {
         if (!storage.textContent && Number.isFinite(usage)) storage.textContent = "Site storage · " + (usage / 1e6).toFixed(1) + " MB";
-      }).catch(err => reportError("storage", err));
+      }).catch(err => reportError("storage", err, { err_site: "storage_estimate" }));
       report.textContent = "Copy diagnostics";
     }
   };

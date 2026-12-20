@@ -37,8 +37,22 @@ export function compactScript(type, models) {
 // The `loaded` note's `compact` says whether the model graph came from the
 // decoded compact file (true) or the original (false), for telemetry.
 // enlargeTiles is upscaleTiles, passed in for the upscale worker only.
+// A storage failure the worker recovers from (Cache Storage unavailable, full or
+// holding a damaged copy) is posted as {recovered: {stage, name, code}} once per
+// kind, so a page can tell a failed write from a first visit. A preparation
+// posts {prepare: true} with `loaded` or with a real failure; one that found
+// nothing cached posts nothing.
 export function compactWorker(delivered, pins, enlargeTiles) {
   let loaded;
+  const noted = new Set();
+  const recovered = (stage, error, code) => {
+    try {
+      if (error?.name === "QuotaExceededError") code = "quota_exceeded";
+      if (noted.has(stage + code)) return;
+      noted.add(stage + code);
+      self.postMessage({ recovered: { stage, code, name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error" } });
+    } catch {}
+  };
   self.onmessage = async ({ data }) => {
     if (!data) return;
     const { type, input, prepare } = data;
@@ -93,7 +107,11 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         let cache;
         try {
           cache = await caches.open("tooldrawer-compact-v1");
-          const hit = await cache.match(url);
+        } catch (e) {
+          recovered("model_cache", e, "cache_unavailable");
+        }
+        try {
+          const hit = cache && await cache.match(url);
           if (hit && !pin) return hit;
           if (hit) {
             // A pinned file must match its manifest entry. Drop a damaged copy.
@@ -111,10 +129,13 @@ export function compactWorker(delivered, pins, enlargeTiles) {
               if (pin.decoded && file === path && (said || digest)) compact = said ? said === "compact" : digest === pin.decoded;
               return new Response(bytes);
             }
+            recovered("model_verify", null, hit.ok && bytes.length === pin.bytes ? "hash_mismatch" : "size_mismatch");
             await cache.delete(url);
           }
-        } catch {}
-        if (prepare) throw Error("Not cached");
+        } catch (e) {
+          recovered("model_cache", e, "cache_unavailable");
+        }
+        if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         // Delivery intercepts the library-style main URL and returns verified
         // bytes. The cache keeps the pinned URL, so earlier downloads still count.
@@ -131,7 +152,9 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         if (cache)
           try {
             await cache.put(url, new Response(bytes, headers && { headers }));
-          } catch {}
+          } catch (e) {
+            recovered("model_cache", e, "cache_unavailable");
+          }
         return new Response(bytes);
       }
       async function load() {
@@ -143,7 +166,10 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         const opts = { executionProviders: ["wasm"] };
         if (type === "fit-thread")
           opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
-        const session = await ort.InferenceSession.create(await bytes(path), opts);
+        const graph = await bytes(path);
+        stage = "model_session";
+        const session = await ort.InferenceSession.create(graph, opts);
+        stage = "model_fetch";
         if (["upscale", "trace", "erase"].includes(type)) return { ort, session };
         const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
         const ner = type === "private-copy" || type === "client-check";
@@ -167,6 +193,7 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         if (!prepare) self.postMessage({ loaded: true, cache: !fetched,
           ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }),
           ...(typeof compact === "boolean" && { compact }) });
+        else self.postMessage({ prepare: true, loaded: true, ...(typeof compact === "boolean" && { compact }) });
       }
       if (prepare) return;
       stage = "model_infer";
@@ -267,7 +294,8 @@ export function compactWorker(delivered, pins, enlargeTiles) {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare) self.postMessage({
+      if (!prepare || e?.code !== "cancelled") self.postMessage({
+        ...(prepare && { prepare: true }), errorName: typeof e?.name === "string" ? e.name : undefined,
         error: e?.message || (typeof e === "string" ? e : "") || "The model could not start on this device.",
         errorStage: stage, errorStatus: Number.isInteger(e?.status) ? e.status : undefined,
       });

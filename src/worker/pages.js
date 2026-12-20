@@ -6,6 +6,7 @@ import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
 import { websiteApps } from "../website.js";
+import { hostedMcpOmits } from "../edition.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
@@ -660,16 +661,18 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
   };
 }
 
+// A tool the hosted connector omits (src/edition.js) shows where it runs instead of a call name.
 function renderCatalogCard(tool) {
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
   const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
+  const hosted = !hostedMcpOmits.includes(tool.id);
   return `<div class="card">
         <div class="card-head">
-          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
+          <span class="tag">${escapeHtml(hosted ? tool.mcpToolName || tool.id : "Browser or CLI only")}</span>
         </div>
         <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id])}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
-        ${tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
+        ${hosted && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
       </div>`;
 }
@@ -789,13 +792,44 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.",
+  description: "Free local AI on your device, always. ToolDrawer Pro adds hosted GPUs for AI models too large to run on your device, until they shrink into the free tier.",
   pathname: "/pro",
   activeNav: "pro",
   bodyParts: [
-    `<h1>ToolDrawer Pro is coming soon.</h1>
-    <p>ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.</p>
-    <p><a href="/#drawer">Explore the free tools</a></p>`,
+    `<p class="eyebrow">ToolDrawer Pro</p>
+    <h1>ToolDrawer Pro is coming soon.</h1>
+    <p class="lead">ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device, giving you tomorrow's quality today on the exact same phone or laptop screen.</p>
+
+    <div class="callout">
+      <strong>Our promise:</strong> Today's Pro models will shrink into tomorrow's free local tier. As open-weight models get smaller and faster, we graduate them down to run free on your device automatically.
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <span class="tag">Always free · On your device</span>
+        <h3>Free Local</h3>
+        <p>100% free, no account, and your files never leave your device. Every free tool ships today's best open-weight model that fits inside your phone or laptop's memory, and upgrades automatically whenever a smaller, better model drops.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Coming soon · Hosted GPUs</span>
+        <h3>ToolDrawer Pro</h3>
+        <p>For open-weight models that are still too big for a browser or phone. Run studio-grade audio, image, 3D and video models on our GPUs from the exact same tools, with zero file retention after your job finishes.</p>
+      </div>
+    </div>
+
+    <h2 id="free-commitment">The free commitment</h2>
+    <p>Every local tool in ToolDrawer is free forever, with no account and no paywall. We do not artificially cripple free tools to push an upgrade. The only boundary between Free and Pro is physics: what fits in your device's RAM today versus what still needs a dedicated GPU.</p>
+
+    <h2 id="how-pro-works">What Pro changes (and what it does not)</h2>
+    <p>Pro keeps the exact same clean tools, web panels, chat connectors and CLI commands. Only the runner changes when you choose a larger model. Before you send anything to a Pro model, the tool clearly tells you it runs on ToolDrawer's server, and we never log or keep your inputs or results once the job completes.</p>
+
+    <h2 id="why-open">Why we are building this way</h2>
+    <p>Open-weight AI moves fast. Models that needed a server room a year ago already run in a browser tab today. By building the tools now and upgrading the weights underneath as they shrink, you get useful, private tools right away and a front-row seat as local AI catches up to the cloud.</p>
+
+    <div class="cta-row">
+      <a class="btn" href="/#drawer">Explore the free tools</a>
+      <a class="btn secondary" href="/privacy">Read our privacy promise</a>
+    </div>`,
   ],
 });
 
@@ -853,9 +887,9 @@ export const renderPrivacyPage = makeOriginPageRenderer({
 
     <h3 id="usage">Basic diagnostics (on by default)</h3>
     <p>To find out why a tool fails or loads slowly, the website and chat cards that receive a reporting ticket send basic diagnostics unless your browser signals Global Privacy Control or Do Not Track. They go through Cloudflare to PostHog, and error categories go to Sentry.</p>
-    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled, empty or a finished workflow step) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, whether loading switched to a backup download source or another backend, with a fixed reason code for the switch, and whether the smaller model file was used; which version of the app’s model file, its weight format and the model library version were used, with a random ID for each model load; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; whether a run was still running when the page was hidden or closed, or when the next page load in the same tab found it unfinished, with the step it had reached, the model and backend, whether the page was reloaded and a rough band for how long ago it started; error types with a fixed error code, status and stage; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band; device capability bands: WebAssembly SIMD, threads support and shared memory, whether a GPU adapter is available (or a software GPU), two GPU features, whether storage is persistent, which recording formats work, and why a model ran on the processor instead of the GPU. App build and a debug flag are included. Each report also names its event and step, the tool, whether it came from the website or a card, which chat app family opened the card, whether the full or focused set of tools served it, random IDs for the visit, the page view and the report, its order and the time since the page opened, how many earlier reports were lost, and that it is a basic report.</p>
+    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled, empty or a finished workflow step) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, whether loading switched to a backup download source or another backend, with a fixed reason code for the switch, and whether the smaller model file was used; which version of the app’s model file, its weight format and the model library version were used, with a random ID for each model load; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; whether a run was still running when the page was hidden or closed, or when the next page load in the same tab found it unfinished, with the step it had reached, the model and backend, whether the page was reloaded and a rough band for how long ago it started; error types with a fixed error code, status and stage, and which part of the app’s own code caught the error; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band; device capability bands: WebAssembly SIMD, threads support and shared memory, whether a GPU adapter is available (or a software GPU), two GPU features, whether storage is persistent, which recording formats work, and why a model ran on the processor instead of the GPU. App build and a debug flag are included. Each report also names its event and step, the tool, whether it came from the website or a card, which chat app family opened the card, whether the full or focused set of tools served it, random IDs for the visit, the page view and the report, its order and the time since the page opened, how many earlier reports were lost, and that it is a basic report.</p>
     <p>On the website, the first page of a visit also says how you arrived, as one broad category: typed or bookmarked, from another ToolDrawer page, a search engine, a chat assistant, GitHub, npm, an MCP directory, a social site or somewhere else. If you followed one of our own listing links, it also sends that listing’s short name, such as <code>glama</code>, which we put in the link as <code>?via=</code>. Your browser works out the category itself. The address you came from, its site name and the rest of the link are never sent, and the <code>via</code> part is removed from the address bar so it does not travel when you share the page.</p>
-    <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off.</p>
+    <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off. A card’s run start also says, as one fixed reason, whether it carries that ID or why not, such as no request, an edited request or another tool.</p>
     <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
     <p id="basic-state" role="status"></p>
     <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
@@ -918,7 +952,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <h2 id="downloads">4. Model and library downloads</h2>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 
-    <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
+    <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
     <h2>5. Browser cache storage</h2>
     <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
@@ -935,7 +969,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
 
     <h2 id="cli">9. Command line and local MCP server</h2>
     <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. YouTube Transcript contacts YouTube only when given a link or video ID. <code>tooldrawer doctor</code> checks the model host and this site’s status page and sends no data.</p>
-    <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-24-3</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
+    <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-24-3</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
 
     <h2 id="processors">10. Service providers</h2>
     <p>ToolDrawer uses these processors to run the service. Each receives only the data described above.</p>

@@ -29,6 +29,7 @@ Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. Th
 | --- | --- |
 | [Browser QA](browser-qa.md) | Reproducing bugs and browser test runs |
 | [Sample checks](sample-checks.md) | Checking built-in samples and their exports |
+| [Surface parity](parity.md) | Proving the website, chat panel, CLI and local MCP give the same result |
 | [Device QA](device-qa.md) | Physical phones |
 | [QA fleet](qa-fleet.md) | Running QA on several computers |
 | [Host acceptance](host-acceptance.md) | Signed-in checks in Claude, ChatGPT and Grok Bot |
@@ -56,6 +57,7 @@ Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. Th
 
 | Doc | Use it for |
 | --- | --- |
+| [Open-model strategy](open-model-strategy.md) | The Free Local vs. Pro thesis and how Pro models graduate to free on-device |
 | [Local outcomes](local-outcomes.md) | What people should be able to finish in chat |
 | [First ten experiences](first-ten.md) | Proposed review order for the first ten tools |
 | [Search measurement](search-measurement.md) | Measuring whether people find tools without knowing their names |

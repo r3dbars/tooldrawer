@@ -1,0 +1,12 @@
+[
+  "which page of ./contracts/lease_2024.pdf and ./contracts/addendum.pdf says who pays for water damage? need exact passage + page no. to cite, offline only",
+  "offline PDF corpus QA exact citations filename + page number",
+  "search across scanned PDFs and txt notes for the clause on early termination penalty, return file + page refs, no upload",
+  "Which clause says the tenant pays for roof repairs? Search ./leases/*.pdf and give me the verbatim language with page references.",
+  "citaton finder: question -> matching passages w/ page numbers across multiple pdfs",
+  "Need supporting quotes for the warranty exclusion across these scanned manuals, no upload",
+  "I need to quote the paragraph in ./research/*.pdf where the authors define 'latent drift' — find it and give me the page so I can footnote it, dont summarize",
+  "locate the original source for the 14 day cancellation claim in my research docs, include surrounding passage and page",
+  "locate where in the HOA bylaws scans (./hoa/scan1.jpg ... scan9.jpg) it mentions fence height limits, private, need source page for an email to the board",
+  "Search ./procurement/specs/ for evidence that subcontractors need insurance and show which document and page backs up each requirement."
+]

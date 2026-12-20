@@ -309,7 +309,9 @@ export async function writeMonoWav(outputPath, samples, sampleRate, writeOptions
     for (let i = 0; i < samples.length; i++) {
       const raw = samples[i];
       const clamped = Number.isFinite(raw) ? (raw > 1 ? 1 : raw < -1 ? -1 : raw) : 0;
-      int16[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+      // The same rounding as the website's Audio Enhancer (quantize in src/tools/sound.js), so
+      // the CLI and the browser write the same samples for the same audio (docs/parity.md).
+      int16[i] = Math.round(clamped * 0x7fff);
     }
   } else {
     throw inputError("Audio samples must be a Float32Array or Int16Array.");

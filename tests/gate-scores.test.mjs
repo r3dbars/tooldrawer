@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,8 @@ import { validateScore } from "../scripts/loop/contracts.mjs";
 import { STEPS, runCheck } from "../scripts/check.mjs";
 import { main as voiceGateMain } from "../scripts/voice/gate.mjs";
 import { requireScores } from "../scripts/release.mjs";
+import { compareCase, parityScores } from "../scripts/parity/compare.mjs";
+import { main as parityMain } from "../scripts/parity/run.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WRITER = join(ROOT, "scripts/loop/gate-scores.mjs");
@@ -178,6 +180,24 @@ const PROOFS = {
     writeGateScores("bench", fromBench(report), { dir });
     const rs = readDir(dir);
     assert.equal(has(rs, "bench.ocr", "completed", "extract").verdict, "fail");
+    return rs;
+  },
+  // The runner's own comparison on saved results: two surfaces agree, one never saved.
+  async parity() {
+    const out = tmp();
+    writeFileSync(join(out, "cli.txt"), "[00:00] Welcome aboard.");
+    writeFileSync(join(out, "local-mcp.txt"), "[00:00] Welcome aboard.\n");
+    const report = { cases: [await compareCase({ tool: "youtube", surfaces: ["web", "cli", "local-mcp"] }, out)] };
+    const dir = tmp();
+    writeGateScores("parity", parityScores(report, { git }), { dir });
+    const rs = readDir(dir);
+    assert.equal(has(rs, "parity.youtube", "cli:local-mcp.match", "youtube").verdict, "pass");
+    assert.equal(has(rs, "parity.youtube", "web:cli.match", "youtube").verdict, "fail", "a surface that saved nothing fails");
+    assert.equal(has(rs, "parity", "pairs_failed").value, 2);
+    // Bad arguments stop the runner before it starts anything or writes a record.
+    const logs = [];
+    assert.equal(await parityMain(["--port", "80"], { log: l => logs.push(l), write: () => assert.fail("no records") }), 2);
+    assert.equal(await parityMain(["--port", "9379", "--tools", "no-such-tool"], { log: l => logs.push(l), write: () => assert.fail("no records") }), 2);
     return rs;
   },
   release() {

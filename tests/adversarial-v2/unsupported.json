@@ -31,7 +31,7 @@
   "strip EXIF GPS metadata from photos before posting, no upload",
   "convert svg logo to png at 512x512",
   "flac to mp3 320kbps",
-  "separate vocals from instrumental in song.mp3 for karaoke stem splitting",
+  "clone my voice from a short recording so it can read a new script",
   "detect the BPM and musical key of a track",
   "identify the name of the song playing in this audio clip",
   "pitch shift a guitar recording up two semitones without changing tempo",

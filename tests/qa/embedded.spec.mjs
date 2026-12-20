@@ -1,14 +1,26 @@
 import models from "../../src/tools/model-files.json" with { type: "json" };
+import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
+import { listedCall } from "../../src/tools/call-modes.js";
 import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
+// Each workflow by the call tools/list offers for it: find_source with mode screenshots for find-screenshot.
+const workflowCalls = workflows.map(t => {
+  const { name, args } = listedCall(t);
+  return [name, t.id, t.name, t.pick, Object.keys(args).length ? args : undefined];
+});
+// open_tool takes a tool id, never a mode.
+const withoutMode = ({ mode, ...args } = {}) => args;
+
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["split_song", "split-song", "Split Any Song", "Choose a song"],
+  ["depth_pop", "depth-pop", "3D Photo Pop", "Choose a photo"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
@@ -26,7 +38,7 @@ const calls = [
   ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
   ["attention", "attention", "Attention Heatmap", "Choose a design"],
   ["charts", "charts", "Pull the Charts", "Choose a PDF"],
-  ["grab", "grab", "Grab Anything", "Choose a photo"],
+  ["cutout", "grab", "Grab Anything", "Choose a photo", { mode: "object" }],
   ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
   ["takes", "takes", "Keep That Take", "Choose a video"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
@@ -185,9 +197,9 @@ for (const [profile, { defaultBrowserType, ...options }] of [
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
-      for (const [name, id, label, action, args = {}] of [...calls, ...workflows.map(t=>[t.mcpToolName,t.id,t.name,t.pick])]) {
-        await test.step(name, async () => {
-          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
+      for (const [name, id, label, action, args = {}] of [...calls, ...workflowCalls]) {
+        await test.step(name + " " + id, async () => {
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...withoutMode(args) } } : { name, arguments: args };
           if (routed) {
             await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
               jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
@@ -243,7 +255,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 // Replay one permutation on each host so differences can be compared directly.
 function connectorRoute(seed) {
   let state = seed;
-  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+  const route = TOOLS_CATALOG.filter(t => t.status === "live" && !hostedMcpOmits.includes(t.id)).map(t => t.id);
   for (let i = route.length - 1; i > 0; i--) {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     const j = Math.floor(state / 2 ** 32 * (i + 1));
@@ -290,7 +302,7 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
+for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflowCalls]) {
   test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -355,8 +367,10 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await panel.locator("#tx-edit-cancel").click();
       await panel.locator("#tx-edit").click();
       await expect(panel.locator("#tx-editor")).toHaveValue(original);
-      await panel.locator("#tx-editor").fill(original + " Reviewed.");
+      await panel.locator("#tx-editor").fill(original + " Reviewed.\n\n[00:05] Added after review.");
       await panel.locator("#tx-edit").click();
+      // A time typed while editing plays the recording like the others.
+      await expect(panel.locator("#tx-output").getByRole("button", { name: "Play from 00:05" })).toBeVisible();
       await expect.poll(() => events.filter(e => e.event === "control" &&
         ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
         .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
@@ -388,6 +402,8 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await ready();
       }
       const save = {
+        "split-song": "Save WAV",
+        "depth-pop": "Save PNG",
         grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
         cluster: "Save TXT", upscale: "Save PNG",
         trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
@@ -437,7 +453,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
     else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
+    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling","depth-pop"].includes(id)) {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
       expect(bytes.length).toBeGreaterThan(1000);
@@ -1372,49 +1388,20 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
 });
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@youtube @mcp @connectors simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
-    const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
-    const result = await rpc(request, "tools/call", { name: "youtube_transcript", arguments: args });
-    expect(result.structuredContent.webUrl).toContain("/youtube#youtube=abcDE123_-4");
-    expect(JSON.stringify(result)).not.toContain("private");
+  test(`@youtube @mcp @connectors simulated ${host} starts the hosted library without video lookup`, async ({ page, request }) => {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
     await connect(page, request, false, host);
-    let hits = 0;
-    await page.route("https://tooldrawer.app/api/youtube/abcDE123_-4", route => {
-      hits++;
-      if (hits > 1) return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" },
-        json: { error: "lookup_blocked" } });
-      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
-        json: { title: "Field notes", language: "en", cues: [{ ms: 2900, text: "Lemon trees." }] } });
-    });
-    const notify = (method, params) => page.evaluate(([method, params]) =>
-      document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"),
-      ["ui/notifications/tool-" + method, params]);
-    if (host === "Claude") await notify("input", { arguments: args });
-    await notify("result", result);
-    const panel = page.frameLocator("iframe");
-    const video = "https://www.youtube.com/watch?v=abcDE123_-4";
-    await expect(panel.locator("#yt-url")).toHaveValue(video);
-    await expect(panel.locator("#yt-share")).toHaveCount(0);
-    await expect(panel.getByText("Transcribe tab audio in desktop Chrome or Edge"))
-      .toHaveAttribute("href", "https://tooldrawer.app/youtube#youtube=abcDE123_-4");
-    expect(hits).toBe(0);
-    await panel.locator("#yt-submit").click();
-    await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
-    expect(hits).toBe(1);
+    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const frame = page.frameLocator("iframe");
+    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
+    await expect(frame.locator("#tx-sampleBtn")).toBeVisible();
+    await expect(frame.locator('[data-tool="youtube"], #yt-url')).toHaveCount(0);
+    expect(errors).toEqual([]);
     expect(await page.evaluate(() => window.sent)).toEqual([]);
-    await panel.locator("#tx-sendBtn").click();
-    await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
-      .toMatchObject({ tool: "youtube_transcript", video, transcript: "[00:02] Lemon trees." });
-    await panel.locator("#yt-submit").click();
-    await expect(panel.locator("#yt-issue")).toContainText("blocked");
-    await panel.locator("#yt-paste").fill("0:04\nA second passage.");
-    await panel.locator("#yt-use").click();
-    await expect(panel.locator(".yt-list")).toHaveText("00:04A second passage.");
-    expect(await page.evaluate(() => window.sent.length)).toBe(1);
-    await panel.locator("#tx-sendBtn").click();
-    await expect.poll(() => page.evaluate(() => window.sent[1]?.structuredContent))
-      .toMatchObject({ video, transcript: "[00:04] A second passage." });
-    expect(hits).toBe(2);
   });
 }
 

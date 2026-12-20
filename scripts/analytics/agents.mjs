@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { appendScores, score } from "../loop/contracts.mjs";
+import { linkReason } from "./handoffs.mjs";
 
 export const PROJECT_ID = 817129;
 export const DEFAULT_DAYS = 28;
@@ -27,7 +28,9 @@ export const CALL_LINK_SINCE = "2026-12-18T18:58:00Z";
 
 export const COLUMNS = ["timestamp", "period", "scope", "event", "session", "session_evidence", "client",
   "client_evidence", "http_client", "mcp_tool", "tool", "route", "outcome", "outcome_category", "call_id", "run",
-  "action", "host_app", "agent", "surface", "return_band", "ok", "mcp_family", "app_build"];
+  "action", "host_app", "agent", "surface", "return_band", "ok", "mcp_family", "app_build",
+  // Why a card run has no call ID (call_link), and the local package's cohort labels.
+  "call_link", "os", "arch", "node_major", "stage", "err_code", "process"];
 export const EVENTS = ["$mcp_tool_call", "td_run_started", "td_run_finished", "td_export", "tooldrawer_local_run"];
 export const PERIODS = ["current", "previous"];
 export const SCOPES = ["real", "test"];
@@ -39,7 +42,7 @@ export const ROUTES = ["search", "browse", "open", "direct", "rejected"];
 
 const LABEL = /^-?[a-z0-9][a-z0-9_-]{0,39}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ID_COLUMNS = ["session", "call_id", "run"];
+const ID_COLUMNS = ["session", "call_id", "run", "process"];
 const RUN_OK = new Set(["ready", "step_complete"]);
 const RUN_FAILED = new Set(["failed", "timeout", "blocked", "empty"]);
 const SAVED = new Set(["browser_started", "host_confirmed"]);
@@ -91,7 +94,14 @@ export function agentsQuery({ days: n = DEFAULT_DAYS } = {}) {
   ${label("properties.return_band")} AS return_band,
   ${label("properties.ok")} AS ok,
   ${label("properties.mcp_family")} AS mcp_family,
-  ${label("properties.app_build")} AS app_build
+  ${label("properties.app_build")} AS app_build,
+  ${label("properties.call_link")} AS call_link,
+  ${label("properties.os")} AS os,
+  ${label("properties.arch")} AS arch,
+  ${label("properties.node_major")} AS node_major,
+  ${label("properties.stage")} AS stage,
+  ${label("properties.err_code")} AS err_code,
+  ${uuid("properties.process")} AS process
 FROM events
 WHERE timestamp >= now() - INTERVAL ${2 * n} DAY
   AND (event IN ('$mcp_tool_call', 'tooldrawer_local_run')
@@ -208,7 +218,9 @@ function blankClient() {
 function blankCoverage() {
   return { calls: 0, client_reported: 0, client_known: 0, client_unlisted: 0, client_inferred: 0, session_followed: 0, call_id: 0,
     linkable_offers: 0, linked: 0, linked_with_host_app: 0, panel_runs_since_link: 0, panel_runs_with_call_id: 0,
-    panel_runs: 0, panel_runs_with_host_app: 0, builds_without_host_app: 0, orphan_links: 0 };
+    panel_runs: 0, panel_runs_with_host_app: 0, builds_without_host_app: 0, orphan_links: 0,
+    // Card runs since the call link without a call ID, by the card's own reason (call_link).
+    unlinked_runs: 0, unlinked_by: {} };
 }
 
 // Build the join once over every row: call ID -> run(s), run -> ending, run -> saved.
@@ -240,7 +252,7 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
 
   const out = { periods: {}, traffic: {}, cf: null };
   for (const period of PERIODS) {
-    out.periods[period] = { clients: {}, tools: {}, host_apps: {}, run_hosts: {}, local: {}, coverage: blankCoverage() };
+    out.periods[period] = { clients: {}, tools: {}, host_apps: {}, run_hosts: {}, local: {}, local_failures: {}, coverage: blankCoverage() };
   }
   const client = (period, c) => (out.periods[period].clients[c] ??= blankClient());
 
@@ -325,6 +337,11 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     if (time(r.timestamp) >= since) {
       cov.panel_runs_since_link++;
       if (r.call_id) cov.panel_runs_with_call_id++;
+      else {
+        cov.unlinked_runs++;
+        const why = linkReason(r.call_link);
+        cov.unlinked_by[why] = (cov.unlinked_by[why] ?? 0) + 1;
+      }
     }
     if (r.call_id && !callIds.has(r.call_id) && !orphanSeen.has(r.call_id)) {
       orphanSeen.add(r.call_id);
@@ -342,7 +359,20 @@ export function summarize(rows, { cf = null, linkSince = CALL_LINK_SINCE } = {})
     if (r.return_band === "first") l.first++;
     else if (RETURNING.has(r.return_band)) l.returning++;
     else l.no_band++;
+    // Failures by cohort: OS, CPU architecture, Node major and the step that
+    // failed. Packages before these labels show `unknown`. `processes` counts
+    // distinct random process IDs, so one looping process reads as one.
+    if (r.ok === "true") continue;
+    const cohort = { os: r.os ?? "unknown", arch: r.arch ?? "unknown", node_major: r.node_major ?? "unknown",
+      stage: r.stage ?? "unknown", err_code: r.err_code ?? "unknown" };
+    const fkey = Object.values(cohort).join("|");
+    const f = (out.periods[r.period].local_failures[fkey] ??= { ...cohort, runs: 0, processes: new Set(), unknown_process: 0 });
+    f.runs++;
+    if (r.process) f.processes.add(r.process);
+    else f.unknown_process++;
   }
+  for (const period of PERIODS)
+    for (const f of Object.values(out.periods[period].local_failures)) f.processes = f.processes.size;
 
   // Real and test traffic, both windows together.
   const kinds = { "$mcp_tool_call": "tool_calls", td_run_started: "panel_runs", td_export: "panel_exports", tooldrawer_local_run: "local_runs" };
@@ -444,6 +474,14 @@ export function render(summary, { meta = null, rejected = 0 } = {}) {
     : "No local runs.", "");
   out.push("Local runs report only when the person sets TOOLDRAWER_DIAGNOSTICS=1. `terminal` is a person at the CLI, not an agent.", "");
 
+  out.push("### Local package failures by platform and step, current window", "");
+  const failures = Object.values(cur.local_failures).sort((a, b) => b.runs - a.runs || a.stage.localeCompare(b.stage));
+  out.push(failures.length ? mdTable(["os", "arch", "node", "stage", "error code", "failed runs", "processes"],
+    failures.map(f => [f.os, f.arch, f.node_major, f.stage, f.err_code, f.runs, f.processes + (f.unknown_process ? ` (+${f.unknown_process} unknown)` : "")]))
+    : "No failed local runs.", "");
+  out.push("Each package process sends one random process ID, so many failures from one looping process count as one process. " +
+    "Packages from before these labels show `unknown`.", "");
+
   out.push("## Coverage", "");
   const c = cur.coverage, p = prev.coverage;
   const covRow = (name, key, numKey, denKey) => [name, `${pct(c.rates[key])} of ${c[denKey]}`, `${pct(p.rates[key])} of ${p[denKey]}`];
@@ -468,6 +506,16 @@ export function render(summary, { meta = null, rejected = 0 } = {}) {
   out.push(mdTable(["measure", "current", "previous"], covRows));
   out.push("", `Linkable offers are panel offers on or after ${CALL_LINK_SINCE}, when cards began sending the call ID. ` +
     "A card sends the call ID only on the first run after the call, so later runs in the same panel stay unlinked.", "");
+
+  out.push("### Card runs without a call ID, by reason", "");
+  const reasons = [...new Set([...Object.keys(c.unlinked_by), ...Object.keys(p.unlinked_by)])]
+    .sort((a, b) => (c.unlinked_by[b] ?? 0) - (c.unlinked_by[a] ?? 0) || a.localeCompare(b));
+  out.push(reasons.length ? mdTable(["reason", "current", "previous"],
+    [...reasons.map(r => [r, c.unlinked_by[r] ?? 0, p.unlinked_by[r] ?? 0]), ["all", c.unlinked_runs, p.unlinked_runs]])
+    : "Every card run since the call link carried a call ID.", "");
+  out.push("The card names the reason on each run start (`call_link`). `consumed` is a later run after the first; `edited`, " +
+    "`other_tool`, `stale`, `busy` and `cancelled` are the person's or host's doing; `no_meta` means the host dropped the result's " +
+    "metadata; `no_result` means the run began before any result reached the card; `not_sent` is a card build from before the label.", "");
 
   out.push("## Real and test traffic, both windows", "");
   out.push(mdTable(["events", "real", "test"], Object.entries(summary.traffic).map(([k, v]) => [k, v.real, v.test])));
@@ -502,6 +550,7 @@ export function agentScores(summary, { at = new Date().toISOString(), git } = {}
   for (const [k, den] of [["client_known", "calls"], ["client_unlisted", "calls"], ["client_inferred", "calls"], ["session_followed", "calls"],
     ["call_id", "calls"], ["join", "linkable_offers"], ["card_runs_with_call_id", "panel_runs_since_link"], ["host_app_on_runs", "panel_runs"]])
     add(`coverage.${k}`, cov.rates[k], "ratio", cov[den]);
+  for (const [why, n] of Object.entries(cov.unlinked_by)) add(`coverage.unlinked.${why}`, n, "count");
   for (const l of Object.values(cur.local)) {
     add(`local.${l.agent}.${l.surface}.runs`, l.runs, "count");
     add(`local.${l.agent}.${l.surface}.returning`, l.returning, "count");
@@ -535,6 +584,11 @@ export function demoRows() {
     call(8, "2026-12-18T19:32:00Z", "unlisted", "find_tool", "search", "matches", 6),
     call(9, "2026-12-18T19:34:00Z", "node", "find_tool", "search", "matches", 7, "request"),
     call(7, "2026-12-18T19:40:00Z", "codex", "read_aloud", "direct", "panel_offered", 5, "continued", "test"),
+    { ...run("td_run_started", "2026-12-18T19:45:00Z", 9, "script", null, "claude_ios", "claude"), call_link: "edited" },
+    { ...run("td_run_started", "2026-12-18T19:46:00Z", 10, "script", null, "claude_ios", "claude"), call_link: "consumed" },
+    { timestamp: "2026-12-18T19:52:00Z", period: "current", scope: "real", event: "tooldrawer_local_run", agent: "terminal",
+      surface: "cli", tool: "transcribe", ok: "false", os: "linux", arch: "arm64", node_major: "22", stage: "model_session",
+      err_code: "unknown", process: id(9001) },
     { timestamp: "2026-12-18T19:50:00Z", period: "current", scope: "real", event: "tooldrawer_local_run", agent: "claude-code",
       surface: "stdio", tool: "speak", ok: "true", return_band: "week" },
   ].map(r => Object.fromEntries(COLUMNS.map(c => [c, r[c] ?? null])));

@@ -13,7 +13,7 @@
 // home is a throwaway folder for the agent's own config. Adapters never read or print the
 // person's own config, skills or MCP servers.
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -21,6 +21,15 @@ export const ROOT = resolve(import.meta.dirname, "../../..");
 export const LOCAL_SERVER = "tooldrawer-local";
 export const HOSTED_SERVER = "tooldrawer";
 export const SKILL_FILE = join(ROOT, "public/.well-known/agent-skills/tooldrawer/SKILL.md");
+
+// The CLI setups install the agent skill as a person would: as a user skill, a tooldrawer/SKILL.md
+// folder in the agent's own skills folder (Claude: ~/.claude/skills, Codex: ~/.codex/skills,
+// opencode: ~/.config/opencode/skills). skillsDir is that folder inside the throwaway home.
+export function installSkill(skillsDir) {
+  mkdirSync(join(skillsDir, "tooldrawer"), { recursive: true });
+  writeFileSync(join(skillsDir, "tooldrawer/SKILL.md"), readFileSync(SKILL_FILE));
+  return join(skillsDir, "tooldrawer/SKILL.md");
+}
 
 // Only these variables reach an agent. Everything else (a parent agent's session, tokens,
 // plugin folders) stays out.
@@ -70,7 +79,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
     writeFileSync(transcriptPath.replace(/\.jsonl$/, "") + ".stderr.txt", r.err);
   }
   const parsed = parse(r.out);
-  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
+  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : parsed.error?.startsWith("provider:") ? parsed.error : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
   return {
     cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
     toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, finalText: parsed.finalText,

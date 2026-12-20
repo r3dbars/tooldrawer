@@ -8,8 +8,19 @@
 import { pathToFileURL } from "node:url";
 import { countChange, makeFinding, readerCli, label, toolPath, MIN_COUNT } from "./edge-findings.mjs";
 
-// Tags the Worker sets on every Sentry event it builds. Each is a fixed telemetry label.
-export const SENTRY_TAGS = ["runtime", "tool", "surface", "stage", "err_code", "host_app", "backend"];
+// Tags the Worker sets on the Sentry events it builds (src/worker/observability.js): td_error
+// events from the website and cards, and its own server errors (runtime, route). Each is a fixed
+// telemetry label or a number. A tag names its finding's cohort under the COHORT_KEYS name.
+// `destination` is set only on the Worker's delivery-failure warning (posthog), so a PostHog
+// outage is told apart from a Worker route failure (fault-signatures.mjs).
+export const SENTRY_TAGS = ["runtime", "tool", "surface", "stage", "err_code", "host_app", "backend", "destination",
+  "browser", "major", "platform", "os_major", "device_class", "model_id", "err_name", "status", "route", "client", "app_build"];
+const COHORT_NAME = { model_id: "model" };
+// A version of 0 means the user agent named none (a chat app's webview), so it names no cohort.
+const VERSIONS = new Set(["major", "os_major"]);
+// Error names are fixed class names (TypeError); a cohort label is lower case.
+const tagLabel = (key, v) => typeof v !== "string" || (VERSIONS.has(key) && !/^[1-9]\d{0,3}$/.test(v)) ? null
+  : label(key === "err_name" && /^[A-Za-z]{1,40}$/.test(v) ? v.toLowerCase() : v);
 export const SENTRY_COLUMNS = ["period", "issue_id", "level", "release", ...SENTRY_TAGS, "events"];
 // A tag value names the issue's cohort when it covers this share of the issue's current events.
 export const DOMINANT = 0.9;
@@ -31,7 +42,7 @@ export function sentrySeverity({ lower, isNew, level }) {
 function dominant(rows, key, total) {
   const by = new Map();
   for (const r of rows) {
-    const v = label(r[key]);
+    const v = tagLabel(key, r[key]);
     if (v) by.set(v, (by.get(v) ?? 0) + r.events);
   }
   for (const [v, n] of by) if (n >= DOMINANT * total) return v;
@@ -61,7 +72,7 @@ export function sentryFindings({ rows, skipped = 0, window, days, baseline_days 
     const cohort = {};
     for (const k of ["release", ...SENTRY_TAGS]) {
       const v = dominant(issue.rows, k, issue.c);
-      if (v && !(k === "release" && NOT_A_RELEASE.has(v))) cohort[k] = v;
+      if (v && !(k === "release" && NOT_A_RELEASE.has(v))) cohort[COHORT_NAME[k] ?? k] = v;
     }
     const isNew = issue.b === 0;
     const ch = countChange(issue.c, days, issue.b, baseline_days);

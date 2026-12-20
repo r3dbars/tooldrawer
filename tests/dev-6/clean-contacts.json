@@ -1,0 +1,12 @@
+[
+  "dedupe contacts csv with fuzzy name matching, merge records, export clean csv plus merge log",
+  "fuzzy dedupe address book CSV with audit trail",
+  "My ./exports/address_book.csv has the same people listed as 'Jon Ferris', 'Jonathan Ferris' and jon.ferris@example.com — find and merge those duplicates into one clean file, offline",
+  "Check ./exports/people.csv for contacts entered twice under slightly different names, consolidate the records and show me what got merged.",
+  "merge duplicate entries in CRM contact export csv, different spellings, keep log of merges",
+  "local CRM contact reconciliation by email and approximate name match, export CSV",
+  "clean up phone contacts export, combine dupes like 'Ana Ruiz' vs 'Anna Ruiz', output deduplicated csv, private",
+  "My address book has Mira Vellin and Meera Vellin listed with the same mira@example.com address. Find cases like that throughout the export and combine them.",
+  "fuzzy dedup address book CSV by name/email columns, produce merged CSV and changelog, no cloud",
+  "Need a free offline way to collapse duplicate subscriber records in a CSV while keeping a record of the changes."
+]

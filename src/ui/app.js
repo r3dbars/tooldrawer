@@ -69,7 +69,7 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 export const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
 export const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
 // handoff.js reports its own storage failures, so only a chunk that failed to load is reported here.
-export const chunkFailed = (err) => { if (classifyError(err) === "module_load_failed") reportError("network", err); };
+export const chunkFailed = (err) => { if (classifyError(err) === "module_load_failed") reportError("network", err, { err_site: "lazy_chunk" }); };
 // Same classification as reportHostError in host-input.js, which only the panel loads.
 function hostFailed(err, data) {
   try {
@@ -138,7 +138,7 @@ export async function refreshCacheInfo() {
     // A sandboxed card with an opaque origin may not read storage estimates.
     // That is expected there: record it without counting it as an error.
     if (globalThis.origin === "null") metric("lifecycle", "storage_blocked", errorFields(err));
-    else reportError("storage", err);
+    else reportError("storage", err, { err_site: "storage_estimate" });
     cacheInfoEl.textContent = "Local cache";
   }
 }
@@ -599,7 +599,7 @@ export async function clearDownloads(button) {
     const deletion = (async () => {
       const names = (await caches.keys()).filter(name => ownedCaches.has(name));
       await Promise.all(names.map(name => caches.delete(name)));
-    })().catch(err => { denied = true; reportError("storage", err); });
+    })().catch(err => { denied = true; reportError("storage", err, { err_site: "clear_caches" }); });
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
     await Promise.all([
       deletion,

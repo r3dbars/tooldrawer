@@ -148,7 +148,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
     // 565 KB since merging that with the audit fixes: 553,000 bytes, the sum of
     // both branches' growth over their base (495,088 to 508,587 and to 539,092).
-    assert.ok(Buffer.byteLength(html) < 565_000, `${name} exceeds 565 KB budget`);
+    // 620 KB since adding 3D Photo Pop (3D perspective mesh) and Split Any Song
+    // (HTDemucs v4 STFT/iSTFT worker).
+    assert.ok(Buffer.byteLength(html) < 620_000, `${name} exceeds 620 KB budget`);
     assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
     const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
     assert.ok(b64, `${name} missing compressed CSS payload`);

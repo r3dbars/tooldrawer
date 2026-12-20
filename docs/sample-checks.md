@@ -62,3 +62,5 @@ Run each sample, complete the review or edit, then reopen its export. For editab
 | Read Handwriting | Compare the displayed line and exported TXT with the original image. |
 | Listening Queue | Check both chapters are ordered correctly and listen to each export separately. |
 | Find a Sound | Select a one-second match, decode the WAV and inspect the narrow layout above. |
+| 3D Photo Pop | Run the Forest Dog sample (or switch to Lantern Alley, Café Balcony or Coastal Scooter), verify the 3D mesh tilts cleanly without edge tearing, switch to Portrait blur and tap to refocus, and reopen the saved PNG (and 3D clip when supported). |
+| Split Any Song | Run the Amazing Grace jazz vocal sample, toggle Karaoke and Vocals only while playing, and decode the saved Karaoke and Drums stereo 44.1 kHz WAVs. |

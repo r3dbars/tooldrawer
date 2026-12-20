@@ -672,6 +672,43 @@ describe("tooldrawer end-to-end verification", () => {
     );
   });
 
+  it("5b. redact: an email OCR splits after a dot is masked whole in the exported pixels", async () => {
+    // Menlo 34 px reads "jordan. lee@example.com"; DejaVu Sans Mono where Menlo is missing.
+    const cardPath = path.join(tmpDir, "card.png");
+    const outPath = path.join(tmpDir, "card-redacted.png");
+    const line = (fill) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="90"><rect width="100%" height="100%" fill="#fff"/>` +
+      `<text x="24" y="58" font-family="Menlo, DejaVu Sans Mono, monospace" font-size="34" xml:space="preserve">` +
+      `<tspan fill="${fill.label}">Email: </tspan><tspan fill="${fill.address}">jordan.lee@example.com</tspan></text></svg>`;
+    await sharp(Buffer.from(line({ label: "#111", address: "#111" }))).png().toFile(cardPath);
+
+    const res = await runCliJson(["redact", cardPath, "-o", outPath, "--json"]);
+    assert.equal(res.ok, true);
+    assert.equal(res.maskCount, 1);
+
+    // Every inked pixel of the address is black in the export; the label is not.
+    const ink = async (fill) =>
+      (await sharp(Buffer.from(line(fill))).flatten({ background: "#fff" }).greyscale().raw().toBuffer());
+    const address = await ink({ label: "#fff", address: "#111" });
+    const label = await ink({ label: "#111", address: "#fff" });
+    const out = await sharp(outPath).flatten({ background: "#fff" }).greyscale().raw().toBuffer();
+    let exposed = 0;
+    let inked = 0;
+    let labelMasked = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (address[i] < 160 && (inked++, out[i] > 8)) exposed++;
+      if (label[i] < 160 && out[i] <= 8 && address[i] > 250) labelMasked++;
+    }
+    assert.ok(inked > 1000);
+    assert.equal(exposed, 0, `${exposed} of ${inked} address pixels visible; boxes ${JSON.stringify(res.boxes)}`);
+    assert.equal(labelMasked, 0, "the Email: label stays visible");
+
+    const afterOcr = await runCliJson(["ocr", outPath, "--json"]);
+    // The label survives (Tesseract reads the lone word as "Email:" or "Enail:").
+    assert.match(afterOcr.text, /E[mn]ail:/);
+    assert.doesNotMatch(afterOcr.text, /jordan|lee|example/i, afterOcr.text);
+  });
+
   it("6. youtube: fetches captions via mocked watch/player/timedtext endpoints and writes SRT", async () => {
     const videoId = "abcDE123_-4";
     const apiKey = "MOCK_INNERTUBE_KEY_9876";
@@ -765,5 +802,30 @@ describe("tooldrawer end-to-end verification", () => {
     assert.equal(saved, result.srt);
     assert.equal(result.bytes, Buffer.byteLength(saved, "utf8"));
     assert.equal(result.sha256, sha256Hex(Buffer.from(saved, "utf8")));
+  });
+
+  it("6b. youtube: a link without https:// works, and a missing track names the MCP and CLI paste options", async () => {
+    const videoId = "abcDE123_-4";
+    const mockFetch = async (url) => {
+      const href = String(url);
+      if (href === `https://www.youtube.com/watch?v=${videoId}`) {
+        return new Response('<script>ytcfg.set({"INNERTUBE_API_KEY":"MOCK_KEY"});</script>', { status: 200 });
+      }
+      if (href.startsWith("https://www.youtube.com/youtubei/v1/player")) {
+        return new Response(JSON.stringify({
+          playabilityStatus: { status: "OK" },
+          videoDetails: { videoId, title: "Quiet Garden Walk" },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+    await assert.rejects(
+      youtubeTranscript({ url: `youtube.com/watch?v=${videoId}`, fetchFn: mockFetch }),
+      (err) => {
+        assert.equal(err.code, "no_captions");
+        assert.match(err.hint, /paste \(--paste\) or pasteFile \(--paste-file\)/);
+        return true;
+      },
+    );
   });
 });

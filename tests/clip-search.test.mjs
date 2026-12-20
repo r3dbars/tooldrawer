@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { indexTranscript } from "../src/tools/sound.js";
+import { indexTranscript } from "../src/tools/quote-search.js";
 
 const words = ["The", "other", "lemons", "—", "were", "the", "best,", "Mira", "said."]
   .map((text, i) => ({ text, start: i, end: i + 0.5 }));

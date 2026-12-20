@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getToolById, searchCatalog, TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { resolveTool } from "../src/tools/registry.js";
+import { listedCall } from "../src/tools/call-modes.js";
 
 const calls = {
   read_aloud: "voice",
@@ -48,6 +49,8 @@ const calls = {
   handwriting: "handwriting",
   listening_queue: "listening-queue",
   find_sound: "find-sound",
+  depth_pop: "depth-pop",
+  split_song: "split-song",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {
@@ -66,6 +69,26 @@ test("each live tool has one direct MCP call and one catalog entry", () => {
     assert.deepEqual(result.liveMatches, [entry], name);
     assert.deepEqual(result.upcomingMatches, []);
   }
+});
+
+// Seven tools share a hosted call with a close sibling (src/tools/call-modes.js).
+// Their names above stay callable aliases; tools/list offers the call and a mode.
+const absorbed = {
+  clip_proof: ["clip", "context"],
+  grab: ["cutout", "object"],
+  handwriting: ["extract", "handwriting"],
+  compare_estimates: ["compare", "estimates"],
+  feedback: ["cluster", "feedback"],
+  find_screenshot: ["find_source", "screenshots"],
+  bleep: ["edit_audio", "mute"],
+};
+
+test("seven tools are listed as a sibling call with a mode", () => {
+  for (const [name, id] of Object.entries(calls)) {
+    const [call, mode] = absorbed[name] ?? [name];
+    assert.deepEqual(listedCall(getToolById(id)), { name: call, args: mode ? { mode } : {} }, name);
+  }
+  assert.equal(new Set(Object.values(calls).map((id) => listedCall(getToolById(id)).name)).size, Object.keys(calls).length - 7);
 });
 
 test("every live example prompt finds its own tool first", () => {

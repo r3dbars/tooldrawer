@@ -17,7 +17,7 @@
     { "id": "x-compose-music", "prompt": "Compose a short piano melody for my wedding video." },
     { "id": "x-rotate-pdf", "prompt": "Rotate the second page of my PDF by 90 degrees." },
     { "id": "x-merge-sheets", "prompt": "Merge two Excel workbooks into one sheet, matching rows by customer ID." },
-    { "id": "x-remove-vocals", "prompt": "Remove the vocals from a song so I can use it for karaoke." },
+    { "id": "x-pitch-shift", "prompt": "Shift my recording down three semitones so my voice sounds deeper." },
     { "id": "x-clone-voice", "prompt": "Clone my own voice from a recording so it can read my emails in my voice." },
     { "id": "x-email-reply", "prompt": "Draft a polite email declining a meeting next Tuesday." },
     { "id": "x-video-framerate", "prompt": "Change my video from 60 frames per second to 24." },

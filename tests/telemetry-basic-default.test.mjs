@@ -24,8 +24,9 @@ test("the basic contract is exactly this list", () => {
     "panel", "playback", "run_closed", "run_finished", "run_hidden", "run_interrupted", "run_started", "tool_opened", "ttfv",
     "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
-  // The server's random call ID, on a card's run start and finish only.
-  assert.deepEqual([...BASIC_LINK], ["call_id"]);
+  // The server's random call ID, on a card's run start and finish only, and
+  // why a card's run has or lacks it (a fixed label, on its start only).
+  assert.deepEqual([...BASIC_LINK], ["call_id", "call_link"]);
   assert.deepEqual([...BASIC_LINK_EVENTS], ["run_started", "run_finished"]);
   // How a website visit arrived, on its first page view only.
   assert.deepEqual([...BASIC_ENTRY], ["ref_cat", "via"]);

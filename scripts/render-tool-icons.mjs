@@ -9,7 +9,7 @@ const purpleTiles = new Set([
   "voice", "youtube", "redact", "extract", "caption", "audiobook", "trace",
   "client-check", "dumpling", "upscale", "find-source", "clip-proof", "blur-faces",
   "compare-estimates", "product-photos", "bleep", "feedback", "edit-audio", "find-screenshot",
-  "listening-queue", "attention", "grab", "takes",
+  "listening-queue", "attention", "grab", "takes", "depth-pop",
 ]);
 
 function ramp(id, colors) {

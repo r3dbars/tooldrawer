@@ -2,16 +2,17 @@ import { verifyTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
+import { modeToolId } from "../tools/call-modes.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
   FALLBACK_REASONS,
-  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
+  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS, ERROR_SITES,
 } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
-import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS } from "../telemetry/vocab.js";
+import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
+import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
@@ -24,17 +25,39 @@ const toolIdByMcpName = new Map();
 for (const t of live) {
   if (!toolIdByMcpName.has(t.mcpToolName)) toolIdByMcpName.set(t.mcpToolName, t.id);
 }
-const methods = new Set([
+// The `method` label on MCP requests at the edge: every method a client may send
+// a server in the MCP spec (2025-11-25), whether or not this server answers it,
+// so a rise in "Method not found" names what clients asked for. `parse_error`
+// is a body that did not parse. Any other method string is `unsupported`; a
+// message with no method (a reply or a malformed request) is `other`. Labels
+// are lower case (`logging/setlevel`).
+export const MCP_METHODS = Object.freeze([
   "initialize",
+  "ping",
   "tools/list",
   "tools/call",
   "resources/list",
   "resources/read",
   "resources/templates/list",
-  "ping",
+  "resources/subscribe",
+  "resources/unsubscribe",
+  "prompts/list",
+  "prompts/get",
+  "completion/complete",
+  "logging/setLevel",
+  "tasks/get",
+  "tasks/result",
+  "tasks/list",
+  "tasks/cancel",
   "notifications/initialized",
+  "notifications/cancelled",
+  "notifications/progress",
+  "notifications/roots/list_changed",
+  "notifications/tasks/status",
   "parse_error",
 ]);
+const methods = new Map(MCP_METHODS.map((m) => [m, m.toLowerCase()]));
+export const methodLabel = (raw) => methods.get(raw) ?? (typeof raw === "string" ? "unsupported" : "other");
 const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
 
 // `$mcp_client_name` on native MCP events (src/worker/mcp-analytics.js). A
@@ -171,8 +194,7 @@ export function tagReply(response, result, code, reason) {
 }
 
 export function rpcSummary(msg, response) {
-  const rawMethod = msg?.method;
-  const method = methods.has(rawMethod) ? rawMethod : "other";
+  const method = methodLabel(msg?.method);
   const tag = results.get(response);
   const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
   const count = tag ? tag.count : 0;
@@ -210,7 +232,7 @@ export function rpcSummary(msg, response) {
     if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
   } else {
     mode = "direct";
-    id = toolIdByMcpName.get(name);
+    id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
   }
 
   let shape = "none";
@@ -240,8 +262,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
   const usage = env.MCP_USAGE;
   if (!usage) return;
   try {
-    const rawMethod = msg?.method;
-    const method = methods.has(rawMethod) ? rawMethod : "other";
+    const method = methodLabel(msg?.method);
     const tag = results.get(response);
     const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
     const count = tag ? tag.count : 0;
@@ -264,7 +285,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
       } else {
         mode = "direct";
-        id = toolIdByMcpName.get(name);
+        id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
       }
       if (id !== undefined && ids.has(id)) tool = id;
       if (!rejected && mode !== "search" && mode !== "browse") {
@@ -448,6 +469,8 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "split_song_results",
+    "depth_pop_results",
     "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
     "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
     "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
@@ -479,8 +502,8 @@ const options = {
   surface: ["web", "panel"],
   edition: ["full", "focused"],
   client: clients,
-  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
-  requested: ["auto", "fast", "small", "quick", "recording"],
+  model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
+  requested: ["auto", "fast", "small", "quick", "phonon", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
   player: ["device", "media", "stream", "web_audio"],
   backend: BACKENDS,
@@ -489,6 +512,8 @@ const options = {
   format: ["audio", "video", "image", "text", "application", "other"],
   err_name: ERROR_NAMES,
   err_code: ERROR_CODES,
+  // Which catch site in our own code reported an error (fixed ids).
+  err_site: ERROR_SITES,
   model_id: MODEL_IDS,
   mode: PANEL_MODES,
   host_app: HOST_APPS,
@@ -505,6 +530,8 @@ const options = {
   model_variant: MODEL_VARIANTS,
   runtime: RUNTIMES,
   elapsed_band: ELAPSED_BANDS,
+  // Why a card's run_started does or does not carry the server's call ID.
+  call_link: CALL_LINKS,
   // td_capability bands and reasons.
   cpu_reason: CPU_REASONS,
   gpu_buf: GPU_LIMIT_BANDS,
@@ -755,12 +782,16 @@ function errMsgAllowed(e, value) {
 // outside the basic list, and validEvent rejects a basic event of any other
 // type. A basic call_id survives only as a UUID on a card's run start or
 // finish; anywhere else it is stripped like any other non-basic field.
+// call_link (why a run has, or lacks, that ID) survives only on a card's
+// run_started, basic or detailed.
 // How a visit arrived (ref_cat, via) belongs only on a website page_viewed.
 const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes(e.event)) &&
   BASIC_ENTRY.some(k => Object.hasOwn(e, k));
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
   if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  // Why a run has no call ID belongs only on a card's run start, at any level.
+  if (Object.hasOwn(e, "call_link") && (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event))) delete e.call_link;
   if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
     if (entryMisplaced(e)) for (const key of BASIC_ENTRY) delete e[key];
@@ -962,7 +993,10 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
   );
 }
 
-const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status", "qa_run"];
+// os_major and major (browser major version) slice an issue by system and browser release; a
+// chat app's webview on iPhone names no browser version (major 0), so there os_major does.
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "err_site", "backend", "model_id", "host_app", "platform", "browser",
+  "device_class", "os_major", "major", "app_build", "status", "qa_run"];
 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.

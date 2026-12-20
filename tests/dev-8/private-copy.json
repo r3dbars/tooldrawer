@@ -1,0 +1,12 @@
+[
+  "I need to send these tenant complaint letters to my lawyer as plain text but swap every tenant's name for a fake one, consistently across all the files, and keep a way to undo it later",
+  "Give every tenant a fake name throughout these maintenance records. I need to know who's who afterward.",
+  "Can you mask the client names and phone numbers in these interview transcripts so the same person gets the same pseudonym everywhere? I still need to map them back afterward",
+  "Can you swap out people's names and emails in these interview notes and give me a separate key?",
+  "Pseudonymize the patients in these case notes before I paste them into a research doc",
+  "Anonymize these case files with consistent pseudonyms.",
+  "Replace everyone's name and email in these HR memos with placeholders like Person A, same alias across all five files",
+  "I'm sharing patient stories with my class. Replace identifying details with stand-ins and let me reverse it later.",
+  "Our grant reviewers want the testimonials anonymized but readable as text. Swap names for aliases and let me keep the key",
+  "Make a plain text version of these complaints where the same customer always gets the same made-up name."
+]

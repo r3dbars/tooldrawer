@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 // The telemetry coverage judge (scripts/qa/telemetry-coverage.mjs): what counts as a complete
 // basic event set for one tool run, and for one CLI command. The browser run itself is
 // tests/qa/telemetry-coverage.spec.mjs; this checks the rules it applies.
@@ -23,6 +24,7 @@ function complete() {
   return [
     ev("page_viewed", "app"),
     ev("tool_opened", "route"),
+    ev("capability", "snapshot", { wasm_simd: true, wasm_threads: true, sab: true }),
     ev("run_started", "sample", { run }),
     ev("model_load", "start", labels),
     ev("model_load", "ready", { ...labels, load_ms: 900 }),
@@ -46,10 +48,12 @@ test("each missing piece is its own gap", () => {
   const drop = (pred) => judgeWeb(transcribe, complete().filter(e => !pred(e))).gaps;
   assert.deepEqual(drop(e => e.event === "ttfv"), ["ttfv"]);
   assert.deepEqual(drop(e => e.event === "tool_opened"), ["tool_opened"]);
-  assert.deepEqual(drop(e => e.event === "run_finished"), ["run_finished", "outcome"]);
+  assert.deepEqual(drop(e => e.event === "run_finished"), ["run_finished", "outcome", "run_backend"]);
   assert.deepEqual(drop(e => e.event === "model_load" && e.action === "ready"), ["model_load"]);
-  assert.deepEqual(drop(e => e.event === "model_load"), MODEL_ITEMS);
-  assert.deepEqual(drop(e => e.event === "run_started"), ["run_started", "run_finished", "outcome"]);
+  // The run still names its backend without a load event of its own (a prepared worker).
+  assert.deepEqual(drop(e => e.event === "model_load"), MODEL_ITEMS.filter(i => i !== "run_backend"));
+  assert.deepEqual(drop(e => e.event === "run_started"), ["run_started", "capability", "run_finished", "outcome", "run_backend"]);
+  assert.deepEqual(drop(e => e.event === "capability"), ["capability"]);
 });
 
 test("a model field missing on any stage of the load is a gap for that field only", () => {
@@ -60,6 +64,20 @@ test("a model field missing on any stage of the load is a gap for that field onl
     assert.deepEqual(row.gaps, field === "load" ? ["valid", "load"].filter(g => row.items[g] !== "ok") : [field], field);
     assert.deepEqual(row.detail[field], ["moonshine/start"]);
   }
+  // A run ending that does not say where it ran is its own gap: cold or on a
+  // prepared worker, Audio Enhancer and Image Upscaler runs used to end without one.
+  for (const backend of [undefined, "other"]) {
+    const ended = complete();
+    const end = ended.find(e => e.event === "run_finished");
+    if (backend) end.backend = backend; else delete end.backend;
+    const row = judgeWeb(transcribe, ended);
+    assert.deepEqual(row.gaps, ["run_backend"], String(backend));
+    assert.deepEqual(row.detail.run_backend, ["run_finished/ready:" + (backend ?? "no_backend")]);
+  }
+  // `none` (a run that computed nothing, such as opening a sample) is a named backend.
+  const cached = complete();
+  cached.find(e => e.event === "run_finished").backend = "none";
+  assert.deepEqual(judgeWeb(transcribe, cached).gaps, []);
   // "other" means the client did not know the label: a gap, not a pass.
   const events = complete();
   for (const e of events) if (e.event === "model_load") e.runtime = "other";
@@ -118,7 +136,8 @@ test("there is no allowlist: a missing identity label is a gap for every model t
     }
   }
   const cli = { tool: "clean-audio", version: "0.6.0", surface: "cli", agent: "terminal", os: "darwin", hits: 0, attempts: 0, bytes: 0,
-    download_ms: 0, ok: true, ms: 900, model_rev: "rnnoise-weights-2025-1-5", model_variant: "bundled", runtime: "rnnoise-2025-1-5" };
+    download_ms: 0, ok: true, ms: 900, model_rev: "rnnoise-weights-2025-1-5", model_variant: "bundled", runtime: "rnnoise-2025-1-5",
+    arch: "arm64", node_major: 22, os_major: 24, process: randomUUID() };
   assert.deepEqual(judgeCli("clean-audio", { rows: [cli], valid: true, status: 204, exit: 0, model: true }).gaps, []);
   for (const item of IDENTITY) {
     const { [item]: _, ...unnamed } = cli;
@@ -132,12 +151,15 @@ test("--tools picks live tools and refuses unknown ids", () => {
   assert.deepEqual(pickTools("voice,clip").map(t => t.id), ["voice", "clip"]);
   assert.equal(pickTools().length, liveTools().length);
   assert.throws(() => pickTools("voice,nope"), /nope/);
+  assert.equal(pickTools("youtube")[0].id, "youtube");
+  assert.throws(() => pickTools("voice,youtube", coverage.cardTools()), /youtube/);
+  assert.ok(coverage.cardTools().some(t => t.id === "redact"));
 });
 
 test("a CLI row needs one accepted report with command, outcome, durations, delivery and model labels", () => {
   const row = { tool: "speak", version: "0.6.0", surface: "cli", agent: "terminal", os: "darwin", hits: 3, attempts: 0, bytes: 0,
     download_ms: 0, ok: true, ms: 1800, return_band: "first", model_rev: "kokoro-82m-v1-0-onnx-1939ad2", model_variant: "q8",
-    runtime: "ort-node-1-24-3" };
+    runtime: "ort-node-1-24-3", arch: "x64", node_major: 20, os_major: 6, process: randomUUID() };
   const good = judgeCli("speak", { rows: [row], valid: true, status: 204, exit: 0, model: true });
   assert.deepEqual(good.gaps, []);
   assert.deepEqual(Object.keys(good.items), CLI_ITEMS);
@@ -148,4 +170,81 @@ test("a CLI row needs one accepted report with command, outcome, durations, deli
   assert.deepEqual(judgeCli("speak", { rows: [unnamed], valid: true, status: 204, exit: 0, model: true }).gaps, ["model_rev"]);
   assert.deepEqual(judgeCli("image-info", { rows: [{ ...unnamed, tool: "image-info" }], valid: true, status: 204, exit: 0, model: false }).gaps, []);
   assert.deepEqual(judgeCli("speak", { rows: [row], valid: false, status: 400, exit: 0, model: true }).gaps, ["valid", "accepted"]);
+  // A package from before the cohort labels: one gap, naming each missing label.
+  const { arch, node_major, os_major, process, ...old } = row;
+  const before = judgeCli("speak", { rows: [old], valid: true, status: 204, exit: 0, model: true });
+  assert.deepEqual(before.gaps, ["cohort"]);
+  assert.deepEqual(before.detail.cohort, ["arch", "node_major", "os_major", "process"]);
+});
+
+test("the capability snapshot must lead the first run start of its visit", () => {
+  const events = complete();
+  const i = events.findIndex(e => e.event === "capability");
+  const [snap] = events.splice(i, 1);
+  events.push(snap);
+  const row = judgeWeb(transcribe, events);
+  assert.equal(row.items.capability, "invalid");
+  assert.deepEqual(row.detail.capability, ["capability/snapshot after run_started"]);
+  // A snapshot from another visit does not count.
+  const other = complete().map(e => e.event === "capability" ? { ...e, visit: randomUUID() } : e);
+  assert.equal(judgeWeb(transcribe, other).items.capability, "invalid");
+});
+
+// The Voice example plays a recorded take, so its run and first value can arrive while the model
+// the panel prepares on open is still loading. The run must wait for that load to end, or closing
+// the page drops its ready mark (a missing model_load/ready on a busy machine).
+test("a page is settled only once every model load it began has ended", () => {
+  const events = complete();
+  assert.equal(coverage.settledWeb(events, "transcribe"), true);
+  const open = events.filter(e => !(e.event === "model_load" && e.action === "ready"));
+  assert.equal(coverage.settledWeb(open, "transcribe"), false, "run and first value done, load still open");
+  assert.equal(coverage.openLoads(open).length, 1);
+  const start = open.find(e => e.event === "model_load");
+  for (const end of ["failed", "cancelled"]) {
+    const closed = [...open, ev("model_load", end, { load: start.load, backend: "wasm", model_id: "moonshine" })];
+    assert.equal(coverage.settledWeb(closed, "transcribe"), true, end + " ends the load");
+  }
+  // A second load that has only started keeps the page open, even after another load is ready.
+  const second = [...events, ev("model_load", "start", { ...start, load: randomUUID() })];
+  assert.equal(coverage.settledWeb(second, "transcribe"), false);
+  // An unfinished run or a missing first value still keeps it open.
+  assert.equal(coverage.settledWeb(events.filter(e => e.event !== "ttfv"), "transcribe"), false);
+  assert.equal(coverage.settledWeb(events.filter(e => e.event !== "run_finished"), "transcribe"), false);
+});
+
+test("a load cut off by the page closing says so in the gap detail", () => {
+  const open = complete().filter(e => !(e.event === "model_load" && e.action === "ready"));
+  const row = judgeWeb(transcribe, open);
+  assert.equal(row.items.model_load, "missing");
+  assert.deepEqual(row.detail.model_load, ["model_load/ready", "model_load/open_at_close"]);
+  const never = complete().filter(e => e.event !== "model_load" || e.action !== "ready");
+  const { load, model_id } = never.find(e => e.event === "model_load");
+  never.push(ev("model_load", "failed", { load, model_id, backend: "wasm" }));
+  assert.deepEqual(judgeWeb(transcribe, never).detail.model_load, ["model_load/ready"], "a failed load is not open");
+});
+
+test("a ready load cannot conceal an unrelated unfinished load or a missing start", () => {
+  const events = complete();
+  events.find(e => e.action === "ready" && e.event === "model_load").load = randomUUID();
+  assert.deepEqual(judgeWeb(transcribe, events).detail.model_load, ["model_load/open_at_close", "model_load/start"]);
+});
+
+test("card coverage requires basic panel events and the requested tool's own model", () => {
+  const events = complete().map(e => ({ ...e, surface: "panel" }));
+  assert.deepEqual(coverage.judgeCard(transcribe, events).gaps, []);
+  assert.equal(coverage.judgeCard(transcribe, complete()).items.valid, "invalid");
+  for (const e of events) if (e.event === "model_load") e.tool = "voice";
+  assert.equal(coverage.judgeCard(transcribe, events).items.model_load, "missing");
+});
+
+test("a new sample run on a reused port cannot inherit an earlier pass", t => {
+  const port = "test-" + randomUUID();
+  t.after(() => rmSync(coverage.matrixDir(port), { recursive: true, force: true }));
+  const row = judgeWeb(transcribe, complete());
+  coverage.writeMatrix(port, "web", { transcribe: row }, { qa_run: "first" });
+  coverage.writeMatrix(port, "card", { transcribe: row }, { qa_run: "first" });
+  const { matrix } = coverage.writeMatrix(port, "card", { voice: row }, { qa_run: "second" });
+  assert.deepEqual(Object.keys(matrix.card), ["voice"]);
+  assert.equal(matrix.summary.card.complete, 1);
+  assert.equal(matrix.summary.web.complete, 1);
 });

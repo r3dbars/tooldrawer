@@ -47,7 +47,7 @@ export function createDrawerView(state) {
     if (typeof __SITE_BUILD__ === "undefined" || !state.loadSiteSearch || searchSite || searchPending) return;
     searchPending = state.loadSiteSearch().then(({ findTools }) => {
       searchSite = findTools;
-    }).catch(err => { /* Offline: use registry search. */ reportError("network", err); }).then(() => {
+    }).catch(err => { /* Offline: use registry search. */ reportError("network", err, { err_site: "site_search" }); }).then(() => {
       searchPending = null;
       if (state.drawerOpen && state.drawerQuery.trim()) {
         state.drawerKb = 0;

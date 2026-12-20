@@ -87,6 +87,21 @@ export function recordError(stage, err, model_id = "kokoro", fields = {}) {
   } catch {}
 }
 
+// A note sink for src/tools/cached-model.js. The cache swallows a storage failure (a full disk,
+// Cache Storage denied, a stale entry) so the model still loads, which left it unreported. Each
+// one becomes an error record marked fallback: a recovery, kept out of failure rates but counted
+// with its fixed code (quota_exceeded, cache_unavailable, hash_mismatch, size_mismatch).
+export function storageNote(model_id, asset) {
+  return note => {
+    try {
+      if (note?.kind !== "error" || !note.err) return;
+      const err = Object.assign(new Error(typeof note.err.msg === "string" ? note.err.msg : ""),
+        { name: typeof note.err.name === "string" ? note.err.name : "Error", ...(typeof note.err.code === "string" && { code: note.err.code }) });
+      recordError(note.stage, err, model_id, { ...(asset ? { asset } : {}), fallback: true });
+    } catch { /* Telemetry must never break loading. */ }
+  };
+}
+
 export const wasRecorded = err => !!(err && typeof err === "object" && seen.has(err));
 
 const TOTALS = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };

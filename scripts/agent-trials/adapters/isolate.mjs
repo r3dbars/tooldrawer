@@ -40,8 +40,8 @@ export function sandboxed(command, { writable, home }) {
   return { ...command, cmd: SANDBOX_EXEC, args: ["-f", file, command.cmd, ...command.args], sandbox: "sandbox-exec" };
 }
 
-// The CLI setup: the agent skill as project instructions in the work folder, where Codex,
-// opencode and Cursor all read AGENTS.md.
+// Cursor's CLI setup: the agent skill as project instructions in the work folder's AGENTS.md.
+// Claude, Codex and opencode install it as a user skill instead (installSkill in common.mjs).
 export function writeSkillInstructions(cwd) {
   mkdirSync(cwd, { recursive: true });
   writeFileSync(join(cwd, "AGENTS.md"), readFileSync(SKILL_FILE));

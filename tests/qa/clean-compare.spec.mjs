@@ -269,6 +269,22 @@ test("@clean-audio a finished result leaves keyboard focus where the person put 
   await expect(get("Play")).not.toBeFocused();
 });
 
+test("@clean-audio a background panel finishing its sample leaves focus in the parent", async ({ page }) => {
+  await standInModel(page);
+  await page.route("/focus-host", route => route.fulfill({
+    contentType: "text/html",
+    body: '<input aria-label="Search"><iframe src="/clean-audio"></iframe>',
+  }));
+  await page.goto("/focus-host");
+  const search = page.getByRole("textbox", { name: "Search" });
+  await search.focus();
+  const { studio, get } = studioOf(page.frameLocator("iframe"));
+  await studio.locator('input[type="file"]').setInputFiles({ name: "note.wav", mimeType: "audio/wav", buffer: recording(1, 7).buffer });
+  await expect(get("Save clean WAV")).toBeEnabled({ timeout: 60_000 });
+  await expect(studio.locator("[inert]")).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
 test("@clean-audio a silent result warns before export and the warning clears on reset", async ({ page }) => {
   await standInModel(page);
   await page.goto("/clean-audio");

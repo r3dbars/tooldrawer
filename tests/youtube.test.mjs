@@ -12,11 +12,15 @@ const en = { languageCode: "en", baseUrl: baseUrl + "&fmt=srv3" };
 
 test("YouTube shares normalize to one ID and cannot change the lookup origin", async () => {
   for (const link of [videoUrl(id) + "&list=extra", "https://youtu.be/" + id + "?si=token",
-    "https://m.youtube.com/shorts/" + id, "https://youtube.com/live/" + id, "https://www.youtube.com/embed/" + id])
+    "https://m.youtube.com/shorts/" + id, "https://youtube.com/live/" + id, "https://www.youtube.com/embed/" + id,
+    // Links typed or copied without their scheme.
+    "youtube.com/watch?v=" + id, " www.youtube.com/watch?v=" + id + "&t=42s", "youtu.be/" + id + "?si=token",
+    "m.youtube.com/shorts/" + id])
     assert.equal(youtubeId(link), id);
   for (const link of ["https://youtube.com.evil.example/watch?v=" + id, "https://x@youtu.be/" + id,
     "https://youtu.be/" + id + "/abc", "http://youtu.be/" + id, "https://youtube.com:8000/watch?v=" + id,
-    videoUrl(id) + "&v=" + id, videoUrl("abc"), "javascript:alert(1)", null])
+    videoUrl(id) + "&v=" + id, videoUrl("abc"), "javascript:alert(1)", null,
+    "youtube.com.evil.example/watch?v=" + id, "evil.example/youtube.com/watch?v=" + id, "//youtu.be/" + id])
     assert.equal(youtubeId(link), null);
   const response = await youtubeResponse("https://example.org/", () => assert.fail("unexpected fetch"));
   assert.equal(response.status, 400);

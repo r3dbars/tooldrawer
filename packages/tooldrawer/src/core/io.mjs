@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, constants, link, lstat, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { inputError } from "./errors.mjs";
+import { step } from "./stage.mjs";
 
 export function sha256(data) {
   let input = data;
@@ -85,12 +86,15 @@ export async function assertOutputPathAllowed(filePath, { overwrite = false, inp
 /**
  * Write a tool's result file with the same guards as assertOutputPathAllowed.
  */
-export async function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600 } = {}) {
-  const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
-  if (overwrite) {
-    return await atomicWriteFile(target, data, { mode });
-  }
-  return await atomicCreateFile(target, data, { mode });
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600 } = {}) {
+  // A failure here reports stage `output` in diagnostics (stage.mjs).
+  return step("output", async () => {
+    const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
+    if (overwrite) {
+      return await atomicWriteFile(target, data, { mode });
+    }
+    return await atomicCreateFile(target, data, { mode });
+  });
 }
 
 // Like atomicWriteFile, but fails with EEXIST-style input error instead of
@@ -115,7 +119,12 @@ async function atomicCreateFile(target, data, { mode }) {
   }
 }
 
-export async function ensureReadableFile(filePath) {
+// A failure here reports stage `input_read` in diagnostics (stage.mjs).
+export function ensureReadableFile(filePath) {
+  return step("input_read", () => readableFile(filePath));
+}
+
+async function readableFile(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw inputError("Input file path is required.", "Provide a path to an existing file.");
   }

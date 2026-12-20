@@ -132,6 +132,22 @@ function localArt(route) {
   return route.fulfill({ path: root + "public" + pathname, headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" } });
 }
 
+// Every outside file a panel fetched, as host plus package@version or model repo,
+// so each capture run can be checked against the data handling notes in
+// docs/connector-submission.md#submission-packet.
+function outsideFiles(page) {
+  const seen = new Set();
+  page.context().on("request", req => {
+    const { host, pathname } = new URL(req.url());
+    if (/^(127\.0\.0\.1|localhost)(:\d+)?$|(^|\.)tooldrawer\.app$/.test(host) || !/^https?:/.test(req.url())) return;
+    const parts = pathname.split("/").filter(Boolean);
+    const name = /jsdelivr\.net$/.test(host) ? parts.slice(1, parts[1]?.startsWith("@") ? 3 : 2).join("/")
+      : /(^|\.)(huggingface\.co|hf\.co)$/.test(host) ? parts.slice(0, 2).join("/") : parts[0] || "";
+    seen.add(host + " " + name);
+  });
+  return seen;
+}
+
 async function mount(page, resource) {
   const problems = [];
   page.on("console", msg => { if (/Content Security Policy/i.test(msg.text())) problems.push(msg.text()); });
@@ -192,6 +208,7 @@ try {
   if (shots.some(s => s.id === "transcribe")) await makeMemo(browser);
   for (const { id, prompt } of shots) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: 900 }, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light" });
+    const outside = outsideFiles(page);
     try {
       const problems = await mount(page, resource);
       const name = TOOL_REGISTRY.find(t => t.id === id).mcpToolName;
@@ -220,7 +237,7 @@ try {
       const path = out + id + ".png";
       await page.locator("iframe").screenshot({ path, animations: "disabled" });
       const png = readFileSync(path);
-      console.log(`${path} ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}\n  Prompt: ${prompt}`);
+      console.log(`${path} ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}\n  Prompt: ${prompt}\n  Outside files: ${[...outside].sort().join(", ") || "none"}`);
     } catch (e) {
       failed++;
       console.error(id + " failed: " + e.message);

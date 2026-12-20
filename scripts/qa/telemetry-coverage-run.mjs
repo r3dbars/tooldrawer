@@ -8,6 +8,8 @@
 //   npm run qa:coverage
 //   npm run qa:coverage -- --tools voice,cutout --cli-tools speak    a subset of each half
 //   npm run qa:coverage -- --web-only | --cli-only
+//   npm run qa:coverage -- --alone        each web tool in its own empty browser profile, so a
+//                                         tool cannot pass on weights an earlier tool cached
 //
 // QA_PORT picks the Worker port and the matrix folder. QA_MODEL_CACHE=1 serves pinned weights
 // from dist/qa-models (npm run models -- --cache) instead of downloading them again.
@@ -21,11 +23,14 @@ import { ROOT } from "./flows.mjs";
 
 const { values } = parseArgs({ options: {
   tools: { type: "string" }, "cli-tools": { type: "string" }, "web-only": { type: "boolean" }, "cli-only": { type: "boolean" },
+  alone: { type: "boolean" }, card: { type: "boolean" },
 } });
 pickTools(values.tools);
 const port = Number(process.env.QA_PORT || 8937);
 const env = { ...process.env, QA_RUN: process.env.QA_RUN || newQaRun(), QA_PORT: String(port) };
 if (values.tools) env.TD_COVERAGE_TOOLS = values.tools;
+if (values.card) env.TD_COVERAGE_CARD = "1";
+if (values.alone) env.TD_COVERAGE_ALONE = "1";
 const started = Date.now();
 let failed = false;
 const step = (args) => {
@@ -38,7 +43,7 @@ if (!values["web-only"]) step([join(ROOT, "scripts/qa/telemetry-coverage-cli.mjs
 const file = join(matrixDir(port), "matrix.json");
 try {
   const { summary } = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
-  console.log("\nTelemetry coverage (" + env.QA_RUN + "): web " + JSON.stringify(summary.web) + ", cli " + JSON.stringify(summary.cli));
+  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + (env.TD_COVERAGE_CARD === "1" ? "card " + JSON.stringify(summary.card) : "web " + JSON.stringify(summary.web)) + ", cli " + JSON.stringify(summary.cli));
 } catch {
   console.log("\nNo matrix at " + file);
   failed = true;

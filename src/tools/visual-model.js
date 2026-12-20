@@ -34,6 +34,9 @@ export const sources = {
   },
 };
 // Every pinned file with its digest, for inventories and caches.
+// Attention and Whiteboard load their runtime with importScripts, so their worker is classic;
+// the rest import a module.
+export const workerType = (id) => (id === "attention" || id === "whiteboard" ? "classic" : "module");
 export const sourceFiles = (id) => (Array.isArray(sources[id]) ? [sources[id]] : [...sources[id].files, sources[id].fallback]);
 // Runs in a disposable worker. A session can handle multiple PDF pages,
 // segmentation prompts or video frames without rebuilding the model.

@@ -19,12 +19,12 @@ export function reportCaptionLookup({ error, status, err, timedOut, cancelled, e
     else if (LOOKUP_CODES[error]) failure = { name: "CaptionError", code: LOOKUP_CODES[error], message: "Caption lookup " + error };
     else if (error) failure = { name: "CaptionError", status: Number.isInteger(status) ? status : undefined, message: "Caption lookup failed" };
     else failure = err ?? { name: "CaptionError", message: "Caption lookup failed" };
-    reportError("network", failure, { tool: "youtube" });
+    reportError("network", failure, { tool: "youtube", err_site: "caption_lookup" });
   } catch {}
 }
 
 export const youtubeForm = `
-  <form id="yt-form" hidden>
+  <form id="yt-form" hidden novalidate>
     <label for="yt-url">YouTube video link</label>
     <input type="url" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" maxlength="2048" required>
     <small>Paste a link to get public captions from YouTube. Only the video ID is sent.</small>
@@ -38,6 +38,11 @@ export const youtubeForm = `
     </details>
   </form>`;
 
+// "en" reads as "English". An unknown or malformed code stays as it came.
+export function languageName(code) {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code; } catch { return code; }
+}
+
 export function captionView(id, { title, cues, language, automatic, pasted }, browserLink) {
   const view = el("div", "yt-view");
   const image = el("img");
@@ -47,7 +52,7 @@ export function captionView(id, { title, cues, language, automatic, pasted }, br
   if (!pasted) image.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
   const heading = el("div", "yt-heading");
   const info = el("div");
-  info.append(el("strong", "", title), el("small", "", pasted ? "Pasted on this device" : [language, automatic ? "Auto captions" : "YouTube captions"].filter(Boolean).join(" · ")));
+  info.append(el("strong", "", title), el("small", "", pasted ? "Pasted on this device" : [language && languageName(language), automatic ? "Auto captions" : "YouTube captions"].filter(Boolean).join(" · ")));
   if (!pasted) heading.append(image);
   heading.append(info);
   const search = el("input");

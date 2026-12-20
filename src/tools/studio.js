@@ -1,4 +1,4 @@
-import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting } from "../ui/metrics.js";
+import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
@@ -55,6 +55,8 @@ const INPUT_NOUN = {
   audiobook: "document",
   charts: "PDF",
   dumpling: "selfie",
+  "depth-pop": "photo",
+  "split-song": "song",
 };
 export function inputNoun(tool) {
   if (INPUT_NOUN[tool.id]) return INPUT_NOUN[tool.id];
@@ -78,6 +80,8 @@ for (const id of "upscale trace erase compare client-check fit-thread private-co
 for (const id of "feedback find-source find-screenshot compare-estimates".split(" ")) warm[id] = "cluster";
 for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] = "visual:" + id;
 warm.cutout = "cutout";
+warm["depth-pop"] = "depth-pop";
+warm["split-song"] = "split-song";
 for (const id of "caption clip bleep clip-proof edit-audio".split(" ")) warm[id] = "speech";
 
 export function mountDrawer(tool, options) {
@@ -204,7 +208,7 @@ export function mountDrawer(tool, options) {
   function canOpen() {
     if (options.isStandalone() || canCompile()) return true;
     // Preserve text-only paths and tools that work without a WASM runtime.
-    if (!tool.visual && !["cutout", "clean-audio", "clip", "caption", "extract",
+    if (!tool.visual && !["split-song", "depth-pop", "cutout", "clean-audio", "clip", "caption", "extract",
       "spreadsheet", "cluster", "upscale", "erase", "audiobook", "listening-queue",
       "compare", "client-check", "fit-thread", "feedback", "trace", "product-photos", "edit-audio",
       "bleep", "speaker-turns", "clip-proof", "find-sound", "translate-subtitles",
@@ -312,7 +316,7 @@ export function mountDrawer(tool, options) {
       if (!signal.aborted) {
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
         const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
-          reportError("network", err, { tool: tool.id });
+          reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
         try {
@@ -325,7 +329,11 @@ export function mountDrawer(tool, options) {
             reportError(stage, e, { tool: tool.id });
           }
         } catch {}
-        finish(blocked ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
+        // The stage the run reached (model load, inference, output) when the
+        // page knows one; else whether a result had been shown.
+        const reached = runReached(tool.id);
+        finish(blocked ? "blocked" : timedOut ? "timeout" : "failed",
+          {stage: reached && reached !== "work" ? reached : face.hidden ? "work" : "load", warm:ctx.warm}, e);
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
@@ -344,7 +352,9 @@ export function mountDrawer(tool, options) {
         view();
         // The pressed start button is gone and the result is no longer inert.
         // Put keyboard focus on the result a tool marks, not the page body.
-        if (done && !container.hidden && document.activeElement === document.body)
+        // A background frame also reports body as active. Focusing its result
+        // would pull the visitor back to a panel they already scrolled past.
+        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
           body.querySelector(clean ? ".round" : "[data-focus-result]")?.focus({preventScroll:true});
       }
     }
@@ -411,6 +421,8 @@ export function mountDrawer(tool, options) {
         case "caption":
         case "clean-audio":
           return (await import("./sound.js")).soundTool(ctx, file);
+        case "depth-pop": return (await import("./depth-pop.js")).run(ctx, files);
+        case "split-song": return (await import("./split-song.js")).run(ctx, files);
         default:
           return (await import("./documents.js")).documentTool(ctx, files);
       }
@@ -548,12 +560,16 @@ export function mountDrawer(tool, options) {
       if (tool.id === "blur-faces") hold("detect:blur-faces");
       if (key || ocr) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
-        const failed = (err) => reportError("network", err, { tool: tool.id });
+        const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
         if (ocr) import("./local-vision.js").then((m) => opened === activation && m.prepareOCR(tool.id), failed);
         if (!key) return;
         if (key.startsWith("visual:"))
           import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), failed);
-        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), failed);
+        else if (key === "depth-pop")
+          import("./depth-pop.js").then((m) => opened === activation && m.prepareDepthPop(), failed);
+        else if (key === "split-song")
+          import("./split-song.js").then((m) => opened === activation && m.prepareSplitSong(), failed);
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);
     },
     onHostConnected() {
