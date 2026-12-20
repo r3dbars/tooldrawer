@@ -59,7 +59,8 @@ test("contract: guard commands exist and run only the guard set", () => {
         assert.match(g.score, /--guard /, t.id);
         assert.ok(G.GUARD_TASKS.includes(task), `${t.id}: no guard set for ${task}`);
         assert.equal(g.check, "guard." + t.check, t.id);
-        assert.equal(g.metric.split(".")[1] ?? null, t.metric.split(".")[1] ?? null, `${t.id}: the guard reads the same case`);
+        if (task === "blur-faces") assert.match(g.metric, /^(face_recall|(?:face_recall|iou)\.(?:one|group|small-tilted))$/);
+        else assert.equal(g.metric.split(".")[1] ?? null, t.metric.split(".")[1] ?? null, `${t.id}: the guard reads the same case`);
         assert.equal(g.tool, toolOf(task), t.id);
         // Its tuning command never scores the guard set, so the base a fixer reads holds no guard value.
         assert.doesNotMatch(t.score, /--guard/, t.id);
@@ -256,4 +257,15 @@ test("measure: guard commands run once each, after the tuning ones, only when as
   // Cheap guard (sealed sets) after cheap tuning commands; heavy guard after the heavy tuning one.
   assert.ok(seen.indexOf(guards[0]) > seen.indexOf(targets.find(t => t.id === "grab-discovery").score));
   assert.ok(seen.indexOf(guards[1]) > seen.indexOf(targets.find(t => t.id === "contacts-messy-f1").score));
+});
+
+test("Blur Faces cannot trade group mask overlap for higher overall recall", () => {
+  const t = TARGETS.find(x => x.id === "blur-faces-recall");
+  const rows = (recall, group) => guardsOf(t).map(({ check, tool, metric }) =>
+    rec({ check, tool, metric, value: metric === "face_recall" ? recall : metric === "iou.group" ? group : 1 }));
+  const base = rows(0.73, 0.53);
+  assert.equal(guardVerdicts(t, base, rows(0.91, 0.52)).held, true);
+  assert.equal(guardVerdicts(t, base, rows(0.91, 0.51)).held, false);
+  assert.equal(guardsOf(t).length, 7);
+  assert.equal(guardCommands([t]).length, 1);
 });

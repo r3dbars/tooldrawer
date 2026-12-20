@@ -450,7 +450,7 @@ Tuning and guard values, measured December 18, 2026 at `74ff6030`, whose app cod
 | `translate-hard-chrf` | 75.5 | `chrf.hard` | 72.4 |
 | `youtube-discovery` | 0.9 | YouTube `holdout_v3`, `adversarial_v2` top-1; combined of each | 1, 0.889; 0.966, 0.972 |
 
-Every guard has room to move both ways, so a fix that only fits the tuning cases shows as a guard that stays flat or drops. Caption has a second guard because its mean error counts only the words it matched: a fix that matched fewer words could lower it.
+Blur Faces also checks recall and box overlap (IoU) separately for each scene. The same drift budgets apply as on the tuning set. Higher overall recall cannot hide a missed face or an IoU drop over 0.01 in one scene. Caption has a second guard because its mean error counts only the words it matched: a fix that matched fewer words could lower it.
 
 `tests/loop-guards.test.mjs` checks that every quality target has a guard, that guard commands and paths exist and every guard path is protected, that each guard set is deterministic for its seed, and that it shares no seed, name, sentence, recording, screen, cue or query with the tuning set.
 

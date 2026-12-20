@@ -73,7 +73,14 @@ export const TARGETS = [
   {
     id: "blur-faces-recall", tool: "blur-faces", kind: "quality",
     check: "bench.blur-faces", metric: "face_recall", better: "higher", goal: 1,
-    score: bench("blur-faces"), guard: benchGuard("blur-faces", "face_recall"), heavy: true, minutes: 2,
+    score: bench("blur-faces"), heavy: true, minutes: 2,
+    // Catch a worse mask on one kind of photo even when total recall rises.
+    guard: [benchGuard("blur-faces", "face_recall"), ...["one", "group", "small-tilted"].flatMap(name =>
+      ["face_recall", "iou"].map(key => {
+        const metric = key + "." + name;
+        const budget = budgetFor({ check: "bench.blur-faces", metric });
+        return benchGuard("blur-faces", metric, { tolerance: budgetTolerance(budget, 0) });
+      }))],
     scope: ["src/tools/face-tiles.js", "src/tools/workflow-images.js", "scripts/bench/tool-fixtures.mjs"],
     notes: "Share of the 11 seeded faces (one, a group of four, six small tilted ones) covered by a mask. " +
       "The bench runs the app's own detectTiled, so tiling, merging, thresholds and padding in face-tiles.js move this score. " +
