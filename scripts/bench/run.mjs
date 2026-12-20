@@ -88,19 +88,23 @@ const NODE = { youtube: "./tasks/youtube.mjs" };
 const argv = process.argv.slice(2);
 const takeOpt = name => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v ?? ""; };
 const repeatArg = takeOpt("--repeat");
+const guard = argv.includes("--guard") && argv.splice(argv.indexOf("--guard"), 1).length > 0;
+const { GUARD_TASKS } = guard ? await import("./guards.mjs") : {};
 const shippedOnly = argv.includes("--shipped") && argv.splice(argv.indexOf("--shipped"), 1).length > 0;
 const candidatesOnly = argv.includes("--candidates") && argv.splice(argv.indexOf("--candidates"), 1).length > 0;
 const repeats = repeatArg === null ? 1 : Number(repeatArg);
 const [flag, ...tasks] = argv;
-if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
-  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | ") + " [--repeat N] [--shipped | --candidates]");
+if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
+  console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
   console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
+  console.log("--shipped skips candidate adapters and runs only what each tool ships.");
+  console.log("--guard scores the guard set of a hill-climb target's task instead: " + (GUARD_TASKS ?? []).join(" | "));
   process.exit(flag && flag !== "--help" ? 1 : 0);
 }
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
-const dir = "dist/bench-" + port;
+const dir = (guard ? "dist/guard-" : "dist/bench-") + port;
 await mkdir(dir, { recursive: true });
 await clearFixtureCache(dir);
 const run = promisify(execFile);
@@ -144,7 +148,7 @@ async function measure(browser, row, voice) {
       "sticker-face.js", "searchable-pdf.js", "ticket-report.js", "estimate-compare.js", "form-fill.js", "figure-crops.js",
       "redact-masks.js", "quote-search.js", "word-edit.js", "book-chapters.js", "sound-labels.js", "voice-sentences.js",
       "voice-boundary.js", "verified-import.js", "ocr-settings.js", "ocr-setup.js", "kokoro-voices.js", "subtitle-cues.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
-    if (["browser", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures", "text-bench", "text-references",
+    if (["browser", "guards", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures", "text-bench", "text-references",
       "text-quality", "image-tasks", "image-metrics", "quality-docs", "references-docs", "tasks/docs",
       "references-legacy", "tasks/legacy"].some(n => path === n + ".mjs")) {
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
@@ -176,10 +180,10 @@ async function measure(browser, row, voice) {
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
   }));
-  const hashes = await page.evaluate(async ([task, id]) => {
-    window.bench = await (await import("/browser.mjs")).prepare(task, id);
+  const hashes = await page.evaluate(async ([task, id, guard]) => {
+    window.bench = await (await import("/browser.mjs")).prepare(task, id, { guard });
     return window.bench.hashes;
-  }, [row.task, row.id]);
+  }, [row.task, row.id, guard]);
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
@@ -237,8 +241,8 @@ async function measure(browser, row, voice) {
 }
 
 const voice = [];
-const selected = task => tasks.includes("all") || tasks.includes(task);
-const wanted = (task, id) => shippedOnly ? SHIPPED[task] === id : candidatesOnly ? SHIPPED[task] !== id : true;
+const selected = task => (tasks.includes("all") && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
+const wanted = (task, id) => (guard || shippedOnly) ? SHIPPED[task] === id : candidatesOnly ? SHIPPED[task] !== id : true;
 let total = 0, file = null;
 for (let rep = 1; rep <= repeats; rep++) {
   if (repeats > 1) console.log(`Repeat ${rep} of ${repeats}`);
@@ -246,7 +250,7 @@ for (let rep = 1; rep <= repeats; rep++) {
   for (const [task, ids] of Object.entries(groups)) {
     for (const id of ids) {
       if (!(selected(task) && wanted(task, id)) && !(id === "moonshine" && voice.length)) continue;
-      const row = { task, id, ...(repeats > 1 && { repeat: rep }) };
+      const row = { task, id, ...(guard && { guard: true }), ...(repeats > 1 && { repeat: rep }) };
       report.results.push(row);
       console.log("Running", id);
       if (NODE[task]) {

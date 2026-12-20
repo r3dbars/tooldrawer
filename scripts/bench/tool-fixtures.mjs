@@ -1,12 +1,12 @@
 // Browser-side fixtures for the tool quality tasks. Each is drawn or synthesized at run time
 // from the seeded data in references.mjs: no evaluation audio or image is stored in Git.
+// toolFixtures(task, { guard: true }) builds a task's guard set instead, with the same code from
+// the seeds and words in guards.mjs (see scripts/loop/targets.mjs, "guard").
 import { noisy } from "./metrics.mjs";
 import { CAPTION_SENTENCES, captionGaps, HARD_SPEECH, speechText, tableReference, receiptReferences,
   faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns, contactList,
   SCREENSHOTS, SCREENSHOT_LOOKALIKES, SCREEN_FILLER } from "./references.mjs";
 import { rng, labelEdges } from "./quality.mjs";
-import { TEXT_TASKS, textFixtures } from "./text-bench.mjs";
-import { audioFixtures } from "./tasks/audio.mjs";
 
 function canvas(w, h) {
   const el = document.createElement("canvas");
@@ -44,13 +44,12 @@ export function trimSilence(pcm, rate) {
 // Caption: every word is synthesized alone with Kokoro, trimmed to its sound and placed after a
 // seeded gap, so each reference span is exact. Four voices, one per sentence. Under 24 s, so the
 // app's word path uses one window.
-async function captionCases() {
+async function captionCases({ sentences = CAPTION_SENTENCES, voices = ["af_heart", "am_michael", "bf_emma", "af_sky"], gapSeed = 11 } = {}) {
   const { load } = await import("./models.mjs");
   const speak = await load("kokoro");
-  const voices = ["af_heart", "am_michael", "bf_emma", "af_sky"];
-  const gaps = captionGaps(11), rate = 24000, pieces = [], reference = [];
+  const gaps = captionGaps(gapSeed, sentences), rate = 24000, pieces = [], reference = [];
   let t = 0;
-  for (const [k, sentence] of CAPTION_SENTENCES.entries()) {
+  for (const [k, sentence] of sentences.entries()) {
     for (const [i, word] of sentence.split(" ").entries()) {
       t += gaps[k][i];
       const pcm = trimSilence(await speak(word, voices[k % voices.length]), rate);
@@ -82,9 +81,9 @@ const energy = (pcm) => pcm.reduce((s, v) => s + v * v, 0);
 
 // Speech recognition, harder tier: several shipped voice samples back to back, longer than one
 // recognizer window, under white noise or a babble of other voices.
-async function hardSpeechCases() {
+async function hardSpeechCases(list = HARD_SPEECH, textOf = speechText) {
   const cases = [];
-  for (const c of HARD_SPEECH) {
+  for (const c of list) {
     const clean = join(await Promise.all(c.clips.map((n) => decode("/examples/speech/v1/" + n + ".mp3"))), 16000);
     let input;
     if (c.noise === "babble") {
@@ -93,15 +92,15 @@ async function hardSpeechCases() {
       others.forEach((o, k) => { for (let i = 0; i < babble.length; i++) babble[i] += o[(i + k * 7919) % o.length]; });
       const scale = Math.sqrt(energy(clean) / energy(babble)) * 10 ** (-c.db / 20);
       input = clean.map((v, i) => v + scale * babble[i]);
-    } else input = noisy(clean, c.db);
-    cases.push({ name: c.name, input, reference: c.clips.map(speechText).join(" ") });
+    } else input = noisy(clean, c.db, c.noiseSeed);
+    cases.push({ name: c.name, input, reference: c.clips.map(textOf).join(" ") });
   }
   return cases;
 }
 
 // Spreadsheet: a typed purchase table. The hard tier is smaller, longer, striped and grainy.
-function tableCase(name, seed, rows, { font, gap, stripes, grain }) {
-  const reference = tableReference(seed, rows);
+function tableCase(name, seed, rows, { font, gap, stripes, grain }, vocab) {
+  const reference = tableReference(seed, rows, vocab);
   // Each column is as wide as its longest cell plus the gap, as in a typed sheet.
   const measure = canvas(1, 1);
   measure.font = "bold " + font + "px Arial, sans-serif";
@@ -131,8 +130,8 @@ function tableCase(name, seed, rows, { font, gap, stripes, grain }) {
 }
 
 // Missing receipts: a narrow receipt per merchant. The reference row is what the tool extracts.
-function receiptCase(name, seed, count, { font, grain }) {
-  const receipts = receiptReferences(seed, count);
+function receiptCase(name, seed, count, { font, grain }, vocab) {
+  const receipts = receiptReferences(seed, count, vocab);
   const images = receipts.map((r) => {
     const lines = [r.merchant, "Date " + r.date, "", ...r.lines.map(([item, amount]) => item.padEnd(18) + amount),
       "", "Subtotal".padEnd(18) + r.subtotal, "Tax".padEnd(18) + r.tax, "Total".padEnd(18) + r.total, r.contact];
@@ -371,13 +370,13 @@ function phrases(pcm, rate) {
 
 // Who Said What: phrases from two voices' shipped samples, alternating with seeded pauses, so
 // each reference turn is exact.
-async function dialogueCases() {
+async function dialogueCases(list = DIALOGUES) {
   const rate = 16000, cases = [];
-  for (const { name, seed, voices, db } of DIALOGUES) {
+  for (const { name, seed, voices, db, clips = ["draft", "story"], noiseSeed } of list) {
     const pool = {};
     for (const [who, voice] of Object.entries(voices)) {
       pool[who] = [];
-      for (const clip of ["draft", "story"]) {
+      for (const clip of clips) {
         const pcm = await decode("/examples/speech/v1/" + voice + "-" + clip + ".mp3", rate);
         for (const [a, b] of phrases(pcm, rate)) pool[who].push(pcm.slice(a, b));
       }
@@ -393,7 +392,7 @@ async function dialogueCases() {
     }
     const clean = new Float32Array(Math.ceil((t + 0.5) * rate));
     for (const [at, pcm] of pieces) clean.set(pcm, at);
-    cases.push({ name, seed, input: db == null ? clean : noisy(clean, db), reference });
+    cases.push({ name, seed, input: db == null ? clean : noisy(clean, db, noiseSeed), reference });
   }
   return cases;
 }
@@ -407,16 +406,18 @@ function contactsCase(name, seed, opts) {
 
 // Find a Screenshot: phone screenshots with a title, the line to find and filler. The crowded
 // tier puts a look-alike before each one. The reference is each query's screenshot position.
-function screenshotsCase(name, seed, { dark, crowded }) {
+// A guard set passes its own screens; they reach the search as the case's args.
+function screenshotsCase(name, seed, { dark, crowded }, set) {
+  const { screens = SCREENSHOTS, lookalikes = SCREENSHOT_LOOKALIKES, filler: fillers = SCREEN_FILLER } = set ?? {};
   const r = rng(seed), font = dark ? 12 : 17, width = 360, height = 640;
-  const shots = crowded ? SCREENSHOTS.flatMap((s, i) => [SCREENSHOT_LOOKALIKES[i], s]) : SCREENSHOTS;
+  const shots = crowded ? screens.flatMap((s, i) => [lookalikes[i], s]) : screens;
   const images = shots.map((shot) => {
     const c = canvas(width, height);
     c.fillStyle = dark ? "#1e2126" : "#ffffff";
     c.fillRect(0, 0, width, height);
     c.fillStyle = dark ? "#2b3038" : "#f1f3f5";
     c.fillRect(0, 0, width, 56);
-    const filler = () => SCREEN_FILLER[Math.floor(r() * SCREEN_FILLER.length)];
+    const filler = () => fillers[Math.floor(r() * fillers.length)];
     const lines = [[shot.title, true], [filler()], [shot.key], [filler()], [filler()]];
     let y = 36;
     for (const [text, bold] of lines) {
@@ -433,15 +434,30 @@ function screenshotsCase(name, seed, { dark, crowded }) {
     }
     return c.canvas;
   });
-  return { name, seed, input: images, reference: SCREENSHOTS.map((s) => shots.indexOf(s)) };
+  return { name, seed, input: images, reference: screens.map((s) => shots.indexOf(s)), ...(set && { args: [screens] }) };
 }
 
-export async function toolFixtures(task) {
-  if (TEXT_TASKS.includes(task)) return textFixtures(task);
-  const docs = await import("./tasks/docs.mjs");
-  if (docs.TASKS.has(task)) return docs.fixtures(task);
-  const audio = await audioFixtures(task);
-  if (audio) return audio;
+// A task's guard set: the same case builders, fed from guards.mjs.
+async function guardFixtures(task) {
+  const g = await import("./guards.mjs");
+  if (task === "caption") return captionCases(g.GUARD_CAPTION);
+  if (task === "transcribe-hard") return hardSpeechCases(g.GUARD_HARD_SPEECH, g.guardSpeechText);
+  if (task === "spreadsheet") return g.GUARD_TABLES.map((c) => tableCase(c.name, c.seed, c.rows, c.style, c.vocab));
+  if (task === "missing-receipts") return g.GUARD_RECEIPTS.map((c) => receiptCase(c.name, c.seed, c.count, c.style, c.vocab));
+  if (task === "blur-faces") return g.GUARD_FACES.map((c) => facesCase(c.name, c.seed, c.layout));
+  if (task === "speaker-turns") return dialogueCases(g.GUARD_DIALOGUES);
+  if (task === "clean-contacts") return g.GUARD_CONTACTS.map((c) => contactsCase(c.name, c.seed, c.opts));
+  if (task === "find-screenshot") return g.GUARD_SCREENSHOT_CASES.map((c) => screenshotsCase(c.name, c.seed, c.style,
+    { screens: g.GUARD_SCREENSHOTS, lookalikes: g.GUARD_SCREENSHOT_LOOKALIKES, filler: g.GUARD_SCREEN_FILLER }));
+  if (task === "translate-subtitles") return g.GUARD_TRANSLATE.map(({ name, seed, count, templates }) => {
+    const pairs = g.guardCues(seed, count, templates);
+    return { name, seed, input: pairs.map(([es]) => es), reference: pairs.map(([, en]) => en) };
+  });
+  throw Error("No guard set for " + task);
+}
+
+export async function toolFixtures(task, { guard = false } = {}) {
+  if (guard) return guardFixtures(task);
   if (task === "caption") return captionCases();
   if (task === "transcribe-hard") return hardSpeechCases();
   if (task === "spreadsheet") return [
@@ -479,5 +495,12 @@ export async function toolFixtures(task) {
   ];
   // The committed cues and seeded held-out cues, each as an SRT file (tasks/legacy.mjs).
   if (task === "translate-subtitles") return (await import("./tasks/legacy.mjs")).subtitleCases();
-  return null;
+  // Node also builds the tuning cases above for the memorization check. Load
+  // browser-only adapters only when a task needs them.
+  const { TEXT_TASKS, textFixtures } = await import("./text-bench.mjs");
+  if (TEXT_TASKS.includes(task)) return textFixtures(task);
+  const docs = await import("./tasks/docs.mjs");
+  if (docs.TASKS.has(task)) return docs.fixtures(task);
+  const { audioFixtures } = await import("./tasks/audio.mjs");
+  return (await audioFixtures(task)) ?? null;
 }

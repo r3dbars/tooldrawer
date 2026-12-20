@@ -59,8 +59,9 @@ function mug(pattern) {
   return { name: pattern ? "striped" : "plain", input: bg.canvas.toDataURL(), reference };
 }
 
-export async function fixtures(task) {
-  const tool = await toolFixtures(task);
+// guard: build the task's guard set (scripts/bench/guards.mjs) instead of its tuning cases.
+export async function fixtures(task, { guard = false } = {}) {
+  const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).
   if (task === "voice") return (await import("./tasks/legacy.mjs")).voiceCases(prompts);

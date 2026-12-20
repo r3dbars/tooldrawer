@@ -32,6 +32,12 @@ export function exportScope(previous = false) {
 export const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
 export const CURSOR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// The events the report reads. Diagnostic events (td_error, td_model_load, td_panel, td_control)
+// feed no report module and td_control is high volume, so they would only use up a bounded export.
+export function exportEvents() {
+  return ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)].filter(name => !isDiagnostic(name));
+}
+
 // Options for paged pulls (scripts/telemetry-pull.mjs):
 //   after  { timestamp, uuid } of the last row already fetched; rows strictly after it follow
 //   limit  rows per page, at most MAX_EVENTS + 1
@@ -41,10 +47,7 @@ export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, c
   if (after && !(CURSOR_TIMESTAMP.test(after.timestamp ?? "") && CURSOR_UUID.test(after.uuid ?? "")))
     throw Error("Invalid export cursor");
   if (after && count) throw Error("A count covers the whole window");
-  // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
-  // td_control is high volume, so they would only use up the bounded export.
-  const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
-    .filter(name => !isDiagnostic(name));
+  const events = exportEvents();
   const ts = after && "toDateTime64('" + after.timestamp + "', 6)", id = after && "toUUID('" + after.uuid + "')";
   const from = "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
   const to = "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");

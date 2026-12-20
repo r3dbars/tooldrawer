@@ -28,7 +28,7 @@ export const GATES = [
   { id: "fleet", entry: "scripts/fleet/run.mjs", checks: ["fleet.*"], command: "npm run qa:fleet -- <suite> <host>" },
   { id: "local-package", entry: "scripts/verify-local-package.mjs", checks: ["local-package"], command: "npm run verify:local-package" },
   { id: "mcp-perf", entry: "scripts/bench/mcp-perf.mjs", checks: ["mcp-perf"], command: "node scripts/bench/mcp-perf.mjs" },
-  { id: "bench", entry: "scripts/bench/run.mjs", checks: ["bench.*"], command: "npm run bench:models -- --run <task>" },
+  { id: "bench", entry: "scripts/bench/run.mjs", checks: ["bench.*", "guard.bench.*"], command: "npm run bench:models -- --run <task>" },
   { id: "release", entry: "scripts/release.mjs", checks: ["release"], command: "npm run release" },
 ];
 
