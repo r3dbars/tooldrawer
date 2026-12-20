@@ -68,8 +68,9 @@ export const TOOLS_CATALOG = Object.freeze([
     tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine", "dictation", "meeting", "recording", "microphone"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
-  // The Claude directory bundle (src/edition.js) has no YouTube tool.
-  ...typeof __DIRECTORY_BUILD__ !== "undefined" ? [] : [tool({
+  // Neither chat bundle has a YouTube tool (src/edition.js hostedMcpOmits).
+  // The Worker and the website keep it.
+  ...typeof __CHAT_RESOURCE__ !== "undefined" ? [] : [tool({
     id: "youtube",
     mcpToolName: "youtube_transcript",
     name: "YouTube Transcript",

@@ -66,8 +66,9 @@ export const TOOL_REGISTRY = [
     tags: ["transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "text", "privacy", "moonshine"],
     mount: mountFor({ id: "transcribe" }),
   },
-  // The directory build drops YouTube at bundle time, not only by inEdition.
-  ...typeof __DIRECTORY_BUILD__ !== "undefined" ? [] : [{
+  // Neither chat resource (the /mcp panel and the Claude directory panel) has
+  // YouTube: it is dropped at bundle time (src/edition.js hostedMcpOmits).
+  ...typeof __CHAT_RESOURCE__ !== "undefined" ? [] : [{
     id: "youtube",
     mcpToolName: "youtube_transcript",
     label: "YouTube Transcript",

@@ -562,7 +562,8 @@ async function runBuild() {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
+        define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
         plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
       });
     };

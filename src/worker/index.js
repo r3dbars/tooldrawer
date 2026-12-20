@@ -7,9 +7,8 @@ import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
 import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, observeUpstream, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
-import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeRoute } from "./youtube.js";
-import { directoryIds } from "../edition.js";
+import { directoryIds, hostedMcpOmits } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
@@ -60,7 +59,6 @@ const CSP_CONFIG = {
     "https://fastly.jsdelivr.net",
   ],
   resourceDomains: [
-    "https://i.ytimg.com",
     "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
@@ -72,10 +70,12 @@ const CSP_CONFIG = {
   ],
 };
 
+// Neither endpoint lists YouTube thumbnails (i.ytimg.com): no hosted panel shows
+// YouTube Transcript (src/edition.js hostedMcpOmits).
 // The focused Claude edition loads runtimes from jsDelivr and models from
-// models.tooldrawer.app with a pinned Hugging Face fallback. It needs neither
-// MediaPipe's Google Cloud Storage models nor YouTube thumbnails.
-const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com", "https://i.ytimg.com"]);
+// models.tooldrawer.app with a pinned Hugging Face fallback. It does not need
+// MediaPipe's Google Cloud Storage models.
+const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com"]);
 const FOCUSED_CSP_CONFIG = {
   connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
   resourceDomains: CSP_CONFIG.resourceDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
@@ -228,7 +228,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "caption",
-    "Make subtitles timed to a video's speech, edit the cues, and save SRT, WebVTT or a captioned video. Use only for on-screen captions. For a readable transcript use transcribe_audio. To translate Spanish subtitles use translate_subtitles. For YouTube use youtube_transcript. " + panelCall("an English video or recording")
+    "Make subtitles timed to a video's speech, edit the cues, and save SRT, WebVTT or a captioned video. Use only for on-screen captions. For a readable transcript use transcribe_audio. To translate Spanish subtitles use translate_subtitles. " + panelCall("an English video or recording")
   ),
   drawerTool(
     "audiobook",
@@ -298,23 +298,12 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      callFirst("Turn speech from a recording or microphone into a transcript, with or without timestamps. Use it for meeting notes, not subtitles. For timed subtitles use caption. To label speakers use speaker_turns. For a YouTube link use youtube_transcript. " + panelCall("a recording or microphone") + " It needs one recording at a time."),
+      callFirst("Turn speech from a recording or microphone into a transcript, with or without timestamps. Use it for meeting notes, not subtitles. For timed subtitles use caption. To label speakers use speaker_turns. " + panelCall("a recording or microphone") + " It needs one recording at a time."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {},
-    },
-    _meta: { ...UI_TOOL_META },
-  },
-  {
-    name: "youtube_transcript",
-    title: "YouTube Transcript",
-    description: "Get the transcript of a public YouTube video from its published captions, in a searchable panel. Use only for YouTube links. For a recording or file use transcribe_audio. To make timed subtitles from a video file use caption. Pass youtube_url to prefill the link, or omit it. The call opens the panel and returns its webUrl; the server looks up captions only after the user selects Get transcript, and the result reaches chat only if the user sends it. A video without captions has no transcript.",
-    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
-    inputSchema: {
-      type: "object", additionalProperties: false,
-      properties: { youtube_url: { type: "string", description: "Optional link to a public YouTube video, as a youtube.com/watch or youtu.be HTTPS URL. Omit if the user gave none." } },
     },
     _meta: { ...UI_TOOL_META },
   },
@@ -402,7 +391,7 @@ const OPEN_OUTPUT_FIELDS = {
   suggestions: LIST, liveTools: LIST, comingSoon: LIST, drawerUrl: STR,
 };
 const TOOL_ID_BY_CALL = new Map(TOOLS_CATALOG.filter(t => t?.mcpToolName).map(t => [t.mcpToolName, t.id]));
-TOOL_ID_BY_CALL.set("read_aloud", "voice").set("transcribe_audio", "transcribe").set("youtube_transcript", "youtube");
+TOOL_ID_BY_CALL.set("read_aloud", "voice").set("transcribe_audio", "transcribe");
 for (const tool of TOOLS) {
   const id = TOOL_ID_BY_CALL.get(tool.name);
   if (tool.name === "find_tool") {
@@ -412,7 +401,6 @@ for (const tool of TOOLS) {
   } else {
     const extra = {
       ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
-      ...(tool.name === "youtube_transcript" ? { youtube_url: outStr("The video link, when one was passed.") } : {}),
       ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
       ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: CLI_OUT } : {}),
     };
@@ -445,11 +433,6 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
     const served = new Set([...directoryNames, "open_tool", "find_tool"]);
     if (t.name === "find_tool") return t;
     const entry = { ...t, description: forEdition(focusedText(t.name, t.description), served), _meta: directoryMeta };
-    if (t.name === "transcribe_audio") {
-      // The focused edition has no YouTube lookup, so it takes no video link.
-      const { youtube_url, ...properties } = t.inputSchema.properties;
-      entry.inputSchema = { ...t.inputSchema, properties };
-    }
     if (t.name === "open_tool") {
       entry.description = "Open one ToolDrawer job, such as transcribe or extract, as an interactive panel in chat by its tool_id, or the full list with home, and return its webUrl. Use it when the user asks to browse ToolDrawer. For a job with its own call, such as transcribe_audio, call that instead. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server.";
       entry.inputSchema = { ...t.inputSchema, properties: {
@@ -463,6 +446,12 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
 // O(1) module-load dispatch tables and static catalog projections.
 const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
 const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
+// Live tools the website and CLI offer but the hosted /mcp endpoint does not
+// (src/edition.js hostedMcpOmits). The focused edition omits them too.
+const HOSTED_OMIT_SET = new Set(hostedMcpOmits);
+const onHostedMcp = (tool) => !HOSTED_OMIT_SET.has(tool?.id);
+const HOSTED_LIVE_TOOLS = LIVE_TOOLS.filter(onHostedMcp);
+const BROWSER_ONLY_HOW = "Browser or CLI only: share webUrl or run cliCommand. The hosted MCP endpoint does not offer it.";
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
 const TOOL_BY_KEY = new Map();
@@ -492,13 +481,14 @@ for (const tool of LIVE_TOOLS) {
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   TOOL_HOW_TO_OPEN.set(
     tool.id,
-    tool.mcpToolName
-      ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
-      : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`
+    !onHostedMcp(tool)
+      ? BROWSER_ONLY_HOW
+      : tool.mcpToolName
+        ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
+        : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`
   );
-  if (tool.id === "youtube") {
-    TOOL_STATIC_NOTE.set(tool.id, "Paste a YouTube link to look up public captions. If lookup fails, paste the transcript from YouTube. No transcript has been fetched yet. Sharing with chat is optional. If the panel doesn’t open, share the webUrl.");
-  } else if (tool.id !== "voice" && tool.id !== "transcribe") {
+  if (!onHostedMcp(tool)) continue;
+  if (tool.id !== "voice" && tool.id !== "transcribe") {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
@@ -686,31 +676,19 @@ function getSummaryMap(origin, focused) {
   byId = new Map();
   for (let i = 0; i < LIVE_TOOLS.length; i++) {
     const tool = LIVE_TOOLS[i];
-    const localCli = localCliFor(tool.id, focused);
-    byId.set(tool.id, {
-      id: tool.id,
-      mcpToolName: tool.mcpToolName,
-      openArgs: { tool_id: tool.id },
-      name: tool.name,
-      model: tool.model,
-      size: tool.size,
-      tagline: tool.tagline,
-      webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
-      howToOpen: howToOpen(tool),
-      ...(localCli ? { localCli } : {}),
-    });
+    byId.set(tool.id, liveToolSummary(tool, origin, focused));
   }
   return boundedSet(toolSummaryCache, key, byId, MAX_ORIGINS * 2);
 }
 
-function summarizeLiveTool(tool, origin, focused = false) {
-  const cached = getSummaryMap(origin, focused).get(tool.id);
-  if (cached !== undefined) return cached;
+// A tool the hosted endpoint omits has no call or open_tool arguments: only its
+// browser link and, in /tools.json, its CLI command.
+function liveToolSummary(tool, origin, focused) {
   const localCli = localCliFor(tool.id, focused);
+  const hosted = onHostedMcp(tool);
   return {
     id: tool.id,
-    mcpToolName: tool.mcpToolName,
-    openArgs: { tool_id: tool.id },
+    ...(hosted ? { mcpToolName: tool.mcpToolName, openArgs: { tool_id: tool.id } } : {}),
     name: tool.name,
     model: tool.model,
     size: tool.size,
@@ -719,6 +697,10 @@ function summarizeLiveTool(tool, origin, focused = false) {
     howToOpen: howToOpen(tool),
     ...(localCli ? { localCli } : {}),
   };
+}
+
+function summarizeLiveTool(tool, origin, focused = false) {
+  return getSummaryMap(origin, focused).get(tool.id) ?? liveToolSummary(tool, origin, focused);
 }
 
 function summarizeUpcomingTool(tool) {
@@ -798,7 +780,7 @@ function buildLiveToolPayload(...args) {
   return payload;
 }
 
-function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
+function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
@@ -816,17 +798,6 @@ function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice, resol
   }
 
   if (tool.id === "transcribe") {
-    const ytId = resolvedYtId !== undefined ? resolvedYtId : youtubeId(args.youtube_url);
-    if (ytId) {
-      const localCli = localCliFor("youtube", focused);
-      return {
-        tab: "youtube",
-        youtube_url: videoUrl(ytId),
-        webUrl: (focused ? origin + "/claude/youtube#youtube=" : origin + "/youtube#youtube=") + ytId,
-        ...(localCli ? { localCli } : {}),
-        note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet." + (localCli ? LOCAL_CLI_NOTE : ""),
-      };
-    }
     const localCli = localCliFor("transcribe", focused);
     return {
       tab: "transcribe",
@@ -864,11 +835,7 @@ function getFindAllCached(origin, focused) {
   if (cached !== undefined) return cached;
 
   const result = searchCatalog("") || {};
-  if (focused) {
-    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
-    result.upcomingMatches = [];
-    result.totalLive = result.totalCatalog = directoryIds.length;
-  }
+  scopeSearch(result, focused);
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
   const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
@@ -904,12 +871,40 @@ function getFindAllCached(origin, focused) {
   return boundedSet(findAllCache, key, entry, MAX_ORIGINS * 2);
 }
 
-function buildFindToolPayload(query, origin, focused) {
-  const result = searchTools(query) || {};
+// Keeps a catalog search to the tools an endpoint serves. Returns the hosted
+// endpoint's omitted tool when it was the best match, so find_tool can say where
+// that job runs instead of offering a loosely related panel.
+function scopeSearch(result, focused) {
+  const live = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   if (focused) {
-    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
+    result.liveMatches = live.filter(t => DIRECTORY_ID_SET.has(t.id));
     result.upcomingMatches = [];
     result.totalLive = result.totalCatalog = directoryIds.length;
+    return null;
+  }
+  const top = live[0];
+  result.liveMatches = live.filter(onHostedMcp);
+  result.totalLive = HOSTED_LIVE_TOOLS.length;
+  result.totalCatalog = CATALOG_LIST.length - (LIVE_TOOLS.length - HOSTED_LIVE_TOOLS.length);
+  return top && !onHostedMcp(top) && !result.boundary ? top : null;
+}
+
+function buildFindToolPayload(query, origin, focused) {
+  const result = searchTools(query) || {};
+  const elsewhere = scopeSearch(result, focused);
+  if (elsewhere) {
+    // Shaped like a job no tool can do: readyNow stays empty and the note names
+    // the browser link, so the model does not open a panel that cannot take it.
+    return {
+      query,
+      readyNow: [],
+      comingSoon: [],
+      totalLive: result.totalLive,
+      totalCatalog: result.totalCatalog,
+      note: `${elsewhere.name} is not offered through this connector, so readyNow is empty. It runs in the browser at ${toolWebUrl(elsewhere, origin)} and in the tooldrawer command-line tool. Tell the user plainly and share that link if they want it.`,
+      unsupported: elsewhere.id,
+      instead: [],
+    };
   }
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
@@ -923,7 +918,7 @@ function buildFindToolPayload(query, origin, focused) {
   const instead = boundary
     ? boundary.instead
       .map(id => LIVE_TOOLS.find(t => t.id === id))
-      .filter(t => t && (!focused || DIRECTORY_ID_SET.has(t.id)))
+      .filter(t => t && (focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t)))
     : [];
 
   let note;
@@ -960,7 +955,7 @@ function buildOpenToolPayload(args, origin, focused, resolvedTool) {
     return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
   }
 
-  const liveTools = LIVE_TOOLS.map((t) => summarizeLiveTool(t, origin, false));
+  const liveTools = HOSTED_LIVE_TOOLS.map((t) => summarizeLiveTool(t, origin, false));
   const drawerUrl = `${origin}/#drawer`;
 
   if (tool && tool.status === "soon") {
@@ -979,7 +974,7 @@ function buildOpenToolPayload(args, origin, focused, resolvedTool) {
   }
 
   const search = searchCatalog(toolId) || {};
-  const liveMatches = Array.isArray(search.liveMatches) ? search.liveMatches : [];
+  const liveMatches = Array.isArray(search.liveMatches) ? search.liveMatches.filter(onHostedMcp) : [];
   const upcomingMatches = Array.isArray(search.upcomingMatches) ? search.upcomingMatches : [];
   return {
     withUi: false,
@@ -1347,9 +1342,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
           // Earlier tool lists declared these. The panel never read hint, so ignore it.
           if (key === "hint" && (name === "transcribe_audio" || name === "open_tool")) continue;
           if (key === "youtube_url" && name === "transcribe_audio")
-            return jsonRpcError(id, -32602, toolMap.has("youtube_transcript")
-              ? "For YouTube links call youtube_transcript with youtube_url."
-              : "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
+            return jsonRpcError(id, -32602, "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
           return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
         }
         argCount++;
@@ -1376,17 +1369,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
         return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, false, resolvedVoice), true, false, callId);
       }
 
-      if (name === "transcribe_audio" || name === "youtube_transcript") {
-        if (argCount === 0) {
-          return replyCachedLaunch(id, origin, focused, name === "youtube_transcript" ? getToolById("youtube") : TRANSCRIBE_TOOL, callId);
-        }
-        let resolvedYtId = null;
-        if (args.youtube_url !== undefined) {
-          resolvedYtId = youtubeId(args.youtube_url);
-          if (!resolvedYtId) return jsonRpcError(id, -32602, "Use an HTTPS YouTube video link.");
-        }
-        return jsonRpcOkPayload(id, buildLiveToolPayload(TRANSCRIBE_TOOL, args, origin, focused, undefined, resolvedYtId), true, focused, callId);
-      }
+      // transcribe_audio declares no inputs, so any argument was rejected above.
+      if (name === "transcribe_audio") return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId);
 
       if (name === "find_tool") {
         const query = typeof args.query === "string" ? args.query.trim() : "";
@@ -1405,6 +1389,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
         }
         const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
         if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
+        if (tool && !onHostedMcp(tool))
+          return jsonRpcError(id, -32602, `${tool.name} is not offered through this connector. It runs in the browser at ${toolWebUrl(tool, origin)} and in the tooldrawer command-line tool.`, "unavailable");
         const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
         if (direct && argCount > 1) {
           const directProps = direct.inputSchema.properties;
@@ -1681,7 +1667,7 @@ function toolDirectory(origin) {
           taskPages: TASK_PAGES_BY_TOOL.get(tool.id).map(page => ({ url: origin + page.path, title: page.h1 })),
         } : {}),
         examplePrompt: tool.examplePrompt,
-        inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
+        ...(onHostedMcp(tool) ? { inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema } : { hostedMcp: false }),
       };
     }),
   };

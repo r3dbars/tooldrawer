@@ -2,6 +2,7 @@ import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
 import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { TOOLS_CATALOG } from "./catalog.js";
+import { hostedMcpOmits } from "../edition.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
 import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
@@ -82,7 +83,6 @@ const examples = [
   ["cutout", "cutout", "Remove the background from a photo."],
   ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
   ["upscale", "upscale", "Enlarge a small image for me."],
-  ["youtube", "youtube_transcript", "Help me find a quote in a YouTube video."],
 ];
 // Any other live tool opens the way an AI opens one by name: open_tool with only
 // its id. No visitor text, files or other arguments are ever passed on.
@@ -114,13 +114,21 @@ async function demoPanel(url, worker, example) {
     if (error || !result) throw Error("Preview could not load " + method);
     return result;
   }
-  const offer = await rpc("tools/call", { name, arguments: args });
+  // The hosted endpoint omits these (src/edition.js), but the website keeps them,
+  // so the homepage demo opens the website panel with the offer open_tool used to send.
+  const offer = hostedMcpOmits.includes(key) ? browserOffer(url, key) : await rpc("tools/call", { name, arguments: args });
   const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || JSON.parse(build.UI_HTML_JSON);
   const panelHtml = withDemoSettings(baseHtml);
   const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
   if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);
   demoPanelCache.set(cacheKey, entry);
   return entry;
+}
+
+function browserOffer(url, id) {
+  const tool = TOOLS_CATALOG.find(t => t.id === id);
+  const structuredContent = { tab: id, webUrl: url.origin + tool.path, note: "No file has been processed yet." };
+  return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent };
 }
 
 // A same-origin demo, never a proxy for arbitrary MCP arguments or files.
