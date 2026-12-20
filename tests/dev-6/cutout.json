@@ -1,0 +1,12 @@
+[
+  "remove background from one portrait photo, transparent png",
+  "single portrait background removal alpha PNG",
+  "bg removal single subject ./photos/headshot.jpg -> png on white, offline",
+  "Make the backdrop transparent in ./headshots/mira.jpg and keep the wispy hair around her face.",
+  "make my dog's photo have a clear background so I can drop it into a slide, just the one image",
+  "free offline subject isolation for one dog photo",
+  "isolate the main person in a picture and export alpha png, check hair edges, no upload",
+  "Swap the entire background of this solo headshot for solid white and export a PNG at the original framing.",
+  "knock out backdrop behind a product shot (only one pic, not a batch) and put it on dark",
+  "remove backgound from one centered chair photo for a slide overlay"
+]

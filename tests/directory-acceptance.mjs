@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { directoryIds, hostedMcpOmits } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { listedCall } from "../src/tools/call-modes.js";
 
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
 const UI_MIME = "text/html;profile=mcp-app";
@@ -148,7 +149,7 @@ async function claudeEdition() {
   const init = await rpc(path, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "directory-qa", version: "1" } }, UA.claude);
   check(init.serverInfo?.name && init.capabilities?.tools, `${label}: initialize must advertise tools`);
   const { tools } = await rpc(path, "tools/list", {}, UA.claude);
-  const expected = [...directoryIds.map(id => byId(id).mcpToolName), "find_tool", "open_tool"];
+  const expected = [...new Set(directoryIds.map(id => listedCall(byId(id)).name)), "find_tool", "open_tool"];
   deepStrictEqual(tools.map(t => t.name).sort(), [...expected].sort(), `${label}: tools/list must match src/edition.js`);
   check(tools.length === expected.length, `${label}: expected ${expected.length} tools, got ${tools.length}`);
   for (const tool of tools) checkAnnotations(tool, label);

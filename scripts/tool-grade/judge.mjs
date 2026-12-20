@@ -39,10 +39,13 @@ export async function loadPrompts() {
 
 // Bump when the message sent to the judge changes, so older answers stop counting.
 // 2: the input schema is filled in (version 1 left its placeholder unfilled).
-const MESSAGE_VERSION = 2;
-const definitionHash = (tool) => createHash("sha256").update(JSON.stringify({
+// 3: the sibling list is part of the hash. The judge sees it, so the same text on
+// /mcp (46 siblings) and /mcp/claude (18) is two different questions.
+const MESSAGE_VERSION = 3;
+export const definitionHash = (tool, siblings = []) => createHash("sha256").update(JSON.stringify({
   message: MESSAGE_VERSION, name: tool.name, title: tool.title ?? null, description: tool.description ?? null,
   inputSchema: tool.inputSchema ?? null, outputSchema: tool.outputSchema ?? null, annotations: tool.annotations ?? null,
+  siblings: [...siblings].filter((n) => n !== tool.name).sort(),
 })).digest("hex").slice(0, 16);
 
 function toolMessage(template, tool, siblings) {
@@ -111,7 +114,7 @@ async function pool(items, size, fn) {
 // One judge run of one tool. Run 1 keeps the original cache name, so earlier
 // answers still count; runs 2 and up add -r<n>.
 async function judgeOnce(tool, run, { dir, model, prompts, names, offline }) {
-  const file = path.join(dir, `${tool.name}-${definitionHash(tool)}${run > 1 ? `-r${run}` : ""}.json`);
+  const file = path.join(dir, `${tool.name}-${definitionHash(tool, names)}${run > 1 ? `-r${run}` : ""}.json`);
   try {
     return { result: JSON.parse(await readFile(file, "utf8")), calls: 0 };
   } catch { /* not cached */ }
@@ -149,26 +152,35 @@ export function medianRun(runs) {
   };
 }
 
+// Runs that fall on both sides of the bar leave a tool's pass or fail to chance.
+export const straddles = (runs, bar) => runs.some((r) => r.tdqs < bar) && runs.some((r) => r.tdqs >= bar);
+
 // Grade every tool of one server. Returns per-tool median results and a count of
 // fresh calls. With offline, only cached runs count and tools without any are left out.
-export async function judgeServer(tools, { model = "sonnet", concurrency = 4, runs = 3, offline = false, prompts, log = () => {} } = {}) {
+// `siblings` is the server's full name list when only some of its tools are judged.
+// `settle` (such as 5) adds runs, up to that many, only for tools whose first `runs`
+// straddle `bar`; their score is then the median of all their runs. A tool whose
+// runs all pass or all fail keeps the median of `runs`, which saves the extra calls.
+export async function judgeServer(tools, { model = "sonnet", concurrency = 4, runs = 3, settle = 0, bar = 4.5, offline = false, prompts, siblings, log = () => {} } = {}) {
   if (!offline) prompts ??= await loadPrompts();
   const dir = path.join(CACHE, "judge", model);
   await mkdir(dir, { recursive: true });
   let calls = 0;
-  const names = tools.map((t) => t.name);
-  const jobs = tools.flatMap((tool) => Array.from({ length: runs }, (_, i) => [tool, i + 1]));
-  const done = await pool(jobs, concurrency, async ([tool, run]) => {
+  const names = siblings ?? tools.map((t) => t.name);
+  const judge = async ([tool, run]) => {
     const { result, calls: n } = await judgeOnce(tool, run, { dir, model, prompts, names, offline });
     calls += n;
     if (n) log(`judged ${tool.name} run ${run}: ${result.tdqs}`);
     return result;
-  });
-  const results = tools.map((tool, t) => {
-    const have = done.slice(t * runs, (t + 1) * runs).filter(Boolean);
-    return have.length ? medianRun(have) : null;
-  }).filter(Boolean);
-  return { results, calls };
+  };
+  const first = await pool(tools.flatMap((tool) => Array.from({ length: runs }, (_, i) => [tool, i + 1])), concurrency, judge);
+  const have = tools.map((_, t) => first.slice(t * runs, (t + 1) * runs).filter(Boolean));
+  const extra = tools.flatMap((tool, t) => settle > runs && have[t].length === runs && straddles(have[t], bar)
+    ? Array.from({ length: settle - runs }, (_, i) => [tool, runs + i + 1, t]) : []);
+  const more = await pool(extra, concurrency, ([tool, run]) => judge([tool, run]));
+  extra.forEach(([, , t], i) => more[i] && have[t].push(more[i]));
+  const results = tools.map((_, t) => (have[t].length ? medianRun(have[t]) : null)).filter(Boolean);
+  return { results, calls, settled: extra.length ? new Set(extra.map(([tool]) => tool.name)).size : 0 };
 }
 
 // One coherence call for the whole server, with the spec's invocation-cost annotations.

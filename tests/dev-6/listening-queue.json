@@ -1,0 +1,12 @@
+[
+  "narrate ch.2 of ./reading/policy.pdf then section 4 of ./reading/memo.md then intro of ./reading/brief.txt, in that order, as wav chapters",
+  "read selected passages from multiple PDFs back to back",
+  "build an audio playlist from selected sections across several documents, text to speech, offline",
+  "Narrate the intro from ./reading/a.pdf, then the conclusions from ./reading/b.pdf, then the first section of ./notes/recap.md in that order.",
+  "I only want to hear the summary parts of five different reports back to back, spoken, saved as separate wav chapters",
+  "offline audio playlist of excerpts from different documents, separate WAV tracks",
+  "multi-file tts queue: pick excerpts from 3 pdfs and a markdown note and read them in sequence",
+  "Build a commute listen from just the executive summaries of these four reports and let me save each one as audio.",
+  "listen to methods section from paper A and discussion from paper B in a row during my walk, ./papers/a.pdf ./papers/b.pdf, private",
+  "text to speach across files, cherry pick sections and arrange playback order"
+]

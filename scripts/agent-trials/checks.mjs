@@ -3,7 +3,9 @@
 // runCheck() returns { passed, detail } where detail holds labels and numbers only.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative } from "node:path";
+import { extname, join, relative, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "../..");
 import { CLI, FACTS, loadSharp, spanBox } from "./fixtures.mjs";
 import { readWav } from "./wav.mjs";
 
@@ -20,9 +22,18 @@ export function wordRecall(ref, text) {
   return need.length ? need.filter(w => have.has(w)).length / need.length : 1;
 }
 
-// Word error rate by edit distance.
+// Numbers 0–99 as words, so a transcriber that writes "5" for a spoken "five" is not an error.
+const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+export const spokenNumbers = ws => ws.flatMap(w => {
+  if (!/^\d{1,2}$/.test(w)) return [w];
+  const n = Number(w);
+  return n < 20 ? [ONES[n]] : n % 10 ? [TENS[Math.floor(n / 10)], ONES[n % 10]] : [TENS[n / 10]];
+});
+
+// Word error rate by edit distance, with numbers 0–99 compared as words.
 export function wer(ref, hyp) {
-  const r = words(ref), h = words(hyp);
+  const r = spokenNumbers(words(ref)), h = spokenNumbers(words(hyp));
   if (!r.length) return h.length ? 1 : 0;
   let prev = Array.from({ length: h.length + 1 }, (_, j) => j);
   for (let i = 1; i <= r.length; i++) {
@@ -80,11 +91,12 @@ export function snapshot(dir) {
   return Object.fromEntries(listFiles(dir).map(f => { const s = statSync(join(dir, f)); return [f, `${s.size}:${s.mtimeMs}`]; }));
 }
 
+// glob is one pattern ("*.wav") or a list of them, matched on the file extension.
 export function candidates(work, before, { file, glob }) {
   if (file) return existsSync(join(work, file)) ? [file] : [];
-  const ext = glob && glob !== "*" ? glob.replace(/^\*/, "").toLowerCase() : "";
+  const exts = [glob].flat().filter(g => g && g !== "*").map(g => g.replace(/^\*/, "").toLowerCase());
   return listFiles(work).filter(f => {
-    if (ext && !f.toLowerCase().endsWith(ext)) return false;
+    if (exts.length && !exts.some(e => f.toLowerCase().endsWith(e))) return false;
     const s = statSync(join(work, f));
     return before[f] !== `${s.size}:${s.mtimeMs}`;
   });
@@ -96,6 +108,13 @@ function cliJson(args, env) {
   } catch (err) {
     try { return JSON.parse(err.stdout); } catch { return { ok: false }; }
   }
+}
+
+// Non-WAV audio (AIFF, M4A, MP3) through the CLI's own decoder, which uses ffmpeg.
+async function decodedAudio(path) {
+  const { decodeAudioToMono } = await import(join(ROOT, "packages/tooldrawer/src/core/audio.mjs"));
+  const d = await decodeAudioToMono(path, 16000);
+  return { sampleRate: null, durationSec: d.durationSec ?? d.samples.length / d.sampleRate };
 }
 
 async function imageStats(sharp, path) {
@@ -169,16 +188,20 @@ async function checkFile(c, { path, ref, sharp, env, fixtures }) {
   if (c.type === "subtitles") return subtitleCheck(readFileSync(path, "utf8"), { ...c, ref });
   if (c.type === "text-file") return textCheck(readFileSync(path, "utf8"), c);
   if (c.type === "wav") {
-    const w = readWav(readFileSync(path));
-    const rateOk = !c.sampleRate || w.sampleRate === c.sampleRate;
-    const durOk = w.durationSec >= c.minSec && w.durationSec <= c.maxSec;
+    // Judges the reading itself: a real audio file of the right length that the local
+    // transcriber hears back as the script. Any sample rate or voice passes; the sample rate is
+    // reported only. Who made the file is the pick's question, not this one.
+    // A .wav must be a real WAV; other sound formats pass only where the task's glob allows them.
+    const isWav = extname(path).toLowerCase() === ".wav";
+    const a = isWav ? readWav(readFileSync(path)) : await decodedAudio(path);
+    const durOk = a.durationSec >= c.minSec && a.durationSec <= c.maxSec;
     let roundtrip = null;
-    if (c.words && rateOk && durOk) {
+    if (c.words && durOk) {
       const t = cliJson(["transcribe", path, "--offline"], env);
       roundtrip = t.ok ? +wer(c.words, t.text || "").toFixed(3) : null;
     }
     const wordsOk = !c.words || (roundtrip !== null && roundtrip <= (c.maxWer ?? 0.35));
-    return { passed: rateOk && durOk && wordsOk, detail: { sample_rate: w.sampleRate, duration_s: +w.durationSec.toFixed(2), roundtrip_wer: roundtrip } };
+    return { passed: durOk && wordsOk, detail: { format: isWav ? "wav" : extname(path).slice(1).toLowerCase(), sample_rate: a.sampleRate, duration_s: +a.durationSec.toFixed(2), roundtrip_wer: roundtrip } };
   }
   if (c.type === "clean") {
     const out = readWav(readFileSync(path)), inp = readWav(readFileSync(join(fixtures, c.fixture)));

@@ -1,0 +1,12 @@
+[
+  "translate ./subs/episodio3.es.srt to English keeping all the cue timestamps intact",
+  "es to en SRT localization preserve cue boundaries",
+  "spanish VTT → english VTT, same timings, ~120 cues, offline",
+  "Translate ./video/lesson03.es.vtt into English without shifting any of the existing timestamps.",
+  "have existing Spanish subtitle file for a short film, need english subs w/o retiming anything",
+  "Need an English subtitle track from this Spanish one, 96 cues, same in/out timecodes, offline please",
+  "es-to-en subtitle translation srt preserve timecodes free private",
+  "convert castellano subs to english keep original spotting and sync .srt",
+  "my cousin's wedding video already has .srt subtitles in spanish, convert them into english so the timing still lines up",
+  "Localize the dialogue in ./deliverables/spot_es.srt for English viewers. Leave the cue numbers and millisecond offsets alone."
+]

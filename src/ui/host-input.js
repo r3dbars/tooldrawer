@@ -3,6 +3,7 @@ import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { modeToolId } from "../tools/call-modes.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -193,7 +194,9 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!args) return;
     // Several tools accept text. Wait for the result when the target is ambiguous.
     // toolInfo can still describe the previous invocation on a reused frame.
-    const initialTool = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
+    const called = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
+    // A call such as cutout with mode object opens another tool's panel (src/tools/call-modes.js).
+    const initialTool = modeToolId(called, args.mode) ?? called;
     return applyToolPayload(args, typeof __CHAT_RESOURCE__ === "undefined" && args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 

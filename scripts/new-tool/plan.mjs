@@ -36,7 +36,7 @@ export function plan(o) {
   files.push({ file: `public/art/flat/${o.id}.svg`, content: t.flatIcon(o), why: "flat icon stub" });
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, false), why: "discovery phrases (placeholders)" });
   // Every discovery set in tests/discovery-bench.mjs needs ten phrases per live tool.
-  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"])
+  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"])
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   if (o.kind === "drawer") {
@@ -84,7 +84,7 @@ export function plan(o) {
 `, "guide entry");
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-    add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
+    add("src/worker/index.js", "before", "];\n\n// Every call tools/call accepts.",
       `  // ${todo}: say what the person gets, name every confusable sibling as \"For <case> use <call>.\" in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
   drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall(\"a file\") + \" Check the result before sharing.\"${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");

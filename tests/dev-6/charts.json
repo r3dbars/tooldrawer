@@ -1,0 +1,12 @@
+[
+  "pull all figures and graphs out of ./papers/q3_report.pdf and save each as png image",
+  "pdf figure extraction individual image files",
+  "extract charts + tables as images from a 24-page pdf so i can drop them in slides",
+  "Pull the plots and diagrams out of ./research/results.pdf so I can drop them into slides without taking screenshots.",
+  "pdf figure extractor: crop every plot/diagram from research paper, local only, no cloud",
+  "offline crop all graphs from a 19 page paper, preserve axis labels",
+  "grab the bar charts from annual report pdf as seperate image files, not the page text",
+  "Need the tables in this PDF as pictures with their original typography and borders intact.",
+  "save each table and figure from ./docs/whitepaper.pdf as pictures for reuse in a blog post",
+  "batch export scientific figues from ./papers/trial.pdf as separate graphics"
+]
