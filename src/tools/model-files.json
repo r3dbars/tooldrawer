@@ -540,6 +540,20 @@
       }
     }
   },
+  "rnnoise": {
+    "npm": "@shiguredo/rnnoise-wasm@2025.1.5",
+    "files": {
+      "dist/rnnoise.js": {
+        "bytes": 4827304,
+        "parts": [
+          "AnVamYGpYbGG1kZrwwpv6fz5KPiuqw+UQEuOJLLcBrE=",
+          "dMhgZa7LSH7CRQfJ2WONKNF+aLazXU1EQwwmkUbEBoM="
+        ],
+        "sha256": "e6958293a0118bf9860cb2753332f7562531cc987c914552c426cd7d7180a63e",
+        "gzip": 3175578
+      }
+    }
+  },
   "IS-Net": {
     "revision": "9783722d9f964c0286a411e7e8e6fede947d5a53",
     "repo": "BritishWerewolf/IS-Net",

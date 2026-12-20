@@ -71,7 +71,8 @@ test("runtime labels name the library and its pinned version", () => {
 test("the generated labels match the manifest and the libraries pinned in src", () => {
   assert.equal(readFileSync(OUT, "utf8"), render(), "run: node scripts/model-labels.mjs");
   const manifest = JSON.parse(readFileSync(path.join(ROOT, "src/tools/model-files.json"), "utf8"));
-  assert.deepEqual(Object.keys(MODEL_REVS).sort(), Object.keys(manifest).sort(), "one model_rev per manifest entry");
+  assert.deepEqual(Object.keys(MODEL_REVS).sort(), Object.keys(manifest).filter(k => !manifest[k].npm).sort(),
+    "one model_rev per manifest entry, except runtime modules named by their package");
   for (const [key, label] of Object.entries(MODEL_REVS)) {
     assert.match(label, LABEL);
     if (manifest[key].revision) assert.ok(label.endsWith("-" + manifest[key].revision.slice(0, 7)), key);

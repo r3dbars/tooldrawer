@@ -503,6 +503,7 @@ async function runBuild() {
       dirModels["IS-Net"] = modelFilesRaw["IS-Net"];
     }
     if (dirSet.has("erase")) dirModels.migan = modelFilesRaw.migan;
+    if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     if (anyInDir(["caption", "clip", "clip-proof", "speaker-turns", "bleep", "edit-audio"])) dirModels["whisper-tiny.en"] = modelFilesRaw["whisper-tiny.en"];
     if (anyInDir(["extract", "spreadsheet", "redact", "missing-receipts", "support-ticket", "compare-estimates", "searchable-pdf", "find-screenshot"])) dirModels.tesseract = modelFilesRaw.tesseract;
     const dirManifest = manifestPlugin(dirModels, "directory");

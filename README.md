@@ -201,6 +201,7 @@ The app downloads only the selected model and voice. Inference workers retain ex
 - [Kokoro source](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) and [Apache 2.0 license](public/licenses/kokoro.txt)
 - [Moonshine Tiny source](https://huggingface.co/onnx-community/moonshine-tiny-ONNX/tree/a6da1241cd305dcd64eab1edbd615f2bb9aabb95) and [MIT license](public/licenses/moonshine.txt)
 - [MI-GAN source](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) for Erase, [TrOCR Small source](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) for Handwriting, [OPUS-MT Spanish to English source](https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480) for Translate Subtitles, [pyannote segmentation source](https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854) for Who Said What, [IS-Net general-use source](https://huggingface.co/BritishWerewolf/IS-Net/tree/9783722d9f964c0286a411e7e8e6fede947d5a53) for Background Remover's hole check, and their [notices](public/licenses/compact.txt)
+- [RNNoise WASM 2025.1.5](https://www.npmjs.com/package/@shiguredo/rnnoise-wasm/v/2025.1.5) for Audio Enhancer: `dist/rnnoise.js`, mirrored unchanged with jsDelivr as its fallback, and its [notices](public/licenses/compact.txt)
 
 ## Development
 

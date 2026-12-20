@@ -50,7 +50,6 @@ test("refuses a failed download", async (t) => {
 
 test("tool runtimes from jsDelivr load through a pinned SHA-256", () => {
   for (const [file, pkg, url] of [
-    ["sound.js", "@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js"],
     // Find a Sound keeps the pinned URL in sound-labels.js, which the quality benchmark shares.
     ["workflow-audio.js", "@mediapipe/tasks-audio@0.10.21/", "sound-labels.js"],
     ["documents.js", "pdf-lib@1.17.1/dist/pdf-lib.esm.min.js"],
