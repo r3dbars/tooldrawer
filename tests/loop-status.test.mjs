@@ -359,3 +359,19 @@ test("reads ledger.mjs entries, loop:fix state files and loop:auto summaries by 
   assert.deepEqual([m.health.last_auto.run, m.health.last_auto.status, m.health.last_auto.running], ["auto-20261218t1100z", "running", true]);
   assert.match(renderText(m), /1 interrupted/);
 });
+
+test("health ignores slot bookkeeping and retains local KEEP worktrees without a PR", () => {
+  const dir = home();
+  const gone = join(dir, "locks", ".gone");
+  mkdirSync(gone, { recursive: true });
+  utimesSync(gone, ago_(90), ago_(90));
+  for (const run of ["local", "published"]) {
+    mkdirSync(join(dir, "worktrees", run), { recursive: true });
+    write(join(dir, "fix-runs", run, "summary.json"), { run, verdict: "keep",
+      ...(run === "published" && { pr: { number: 42 }, finished: iso(10) }) });
+  }
+  const m = collectStatus({ home: dir, now: NOW, gh: noGh, git: noGit });
+  assert.deepEqual(m.history.map(r => r.run), ["published", "local"]);
+  assert.deepEqual(m.health.worktrees_kept, [{ name: "local", verdict: "keep" }]);
+  assert.deepEqual(m.health.issues, ["Orphan worktree published: kept fix whose pull request is open"]);
+});

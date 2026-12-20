@@ -577,3 +577,25 @@ test("scores from a fix head that is not on the base never stand in for the base
   assert.equal(latestScores({ dirs: [store] }).get(key).value, 1, "without the skip the newest record wins");
   assert.equal(latestScores({ dirs: [store], skip }).get(key).value, 0.5556);
 });
+
+test("a provider usage limit leaves the remaining briefs queued without starting more fixers", () => {
+  const ctx = e2eRepo();
+  const stub = join(ctx.dir, "claude");
+  writeFileSync(stub, `#!/bin/sh
+cat >/dev/null
+echo '{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"private detail"}'
+exit 1
+`);
+  chmodSync(stub, 0o755);
+  const r = spawnSync(process.execPath, [AUTO, "--max", "2", "--only", KILL_TARGET + ",contacts-messy-f1", "--no-pr", "--json"],
+    { env: { ...ctx.env, PATH: ctx.dir + ":" + ctx.env.PATH }, encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, EXIT.pick_broken, r.stderr);
+  const s = JSON.parse(r.stdout);
+  assert.equal(s.picks.length, 2);
+  assert.deepEqual(s.deferred, [s.picks[1].id]);
+  assert.equal(s.status, "broken");
+  assert.equal(s.results[0].reason, "agent usage limit reached");
+  assert.equal(listRuns({ home: ctx.home }).length, 1);
+  assert.doesNotMatch(r.stdout, /private detail/);
+  assert.deepEqual(slots(ctx), []);
+});

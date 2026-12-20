@@ -185,7 +185,7 @@ export function readFixRuns(home, { now, ledgerRuns = new Map(), entries = new M
   // Ledger fix runs without a summary file (an older loop home, or a deleted run folder) still count.
   const seen = new Set(done.map(r => r.run));
   for (const [key, lr] of ledgerRuns) if (!seen.has(key) && !seen.has(lr.run)) done.push(runView(null, { ledgerRun: lr, entry: entries.get(lr.id) }));
-  done.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  done.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   autos.sort((a, b) => String(b.at ?? b.last_activity).localeCompare(String(a.at ?? a.last_activity)));
   return { done, active, stalled, autos };
 }
@@ -222,7 +222,7 @@ export function readLocks(home, { now, alive = pidAlive, host = os.hostname() } 
       owner_gone: gone, stale: gone && ageMin !== null && ageMin > STALE_MIN };
   };
   const slots = SLOTS.map(n => lock(join(dir, "slot-" + n), "slot-" + n));
-  const others = list(dir).filter(f => !/^slot-\d+$/.test(f)).map(f => lock(join(dir, f), label(f) || "lock"));
+  const others = list(dir).filter(f => f !== ".gone" && !/^slot-\d+$/.test(f)).map(f => lock(join(dir, f), label(f) || "lock"));
   return { slots, others };
 }
 
@@ -237,7 +237,7 @@ export function readWorktrees(home, { runs, git = defaultGit } = {}) {
     const isBase = name.endsWith("-base");
     if (activeRuns.has(run)) continue;
     // Base worktrees are always removed at the end of a run; a kept fix needs none once its PR is open.
-    if (r && !isBase && r.verdict !== "keep") kept.push({ name: label(name), verdict: r.verdict });
+    if (r && !isBase && (r.verdict !== "keep" || !r.pr)) kept.push({ name: label(name), verdict: r.verdict });
     else orphans.push({ name: label(name), why: !r ? "no finished run" : isBase ? "base worktree left behind" : "kept fix whose pull request is open" });
   }
   // git's own view: worktrees under the loop home whose folder is gone.

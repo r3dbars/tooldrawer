@@ -548,6 +548,12 @@ export function runFix(opts, deps = defaultDeps()) {
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
     ...(a.result && { turns: a.result.num_turns, cost_usd: a.result.total_cost_usd, subtype: a.result.subtype }) };
   if (a.timedOut) return broken("agent", `agent timed out after ${timeoutMin} min`);
+  // The provider can report subtype "success" on a failed request. Keep only a fixed
+  // classification, never its free-form response, and let the batch defer queued jobs.
+  if (a.result?.api_error === "usage_limit_reached" || a.result?.error_type === "rate_limit_error") {
+    summary.gates.agent.limited = true;
+    return broken("agent", "agent usage limit reached");
+  }
   if (a.status !== 0) return broken("agent", `agent exited ${a.status}${a.result?.subtype ? " (" + a.result.subtype + ")" : ""}`);
   summary.agent_summary = a.result?.result ? String(a.result.result).slice(0, 4000) : null;
 

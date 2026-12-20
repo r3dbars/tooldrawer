@@ -417,6 +417,7 @@ function startFix(c, args, { home, runId, env, log, onSpawn }) {
         verdict: s?.verdict ?? (st && st.status !== "running" ? "interrupted" : json?.verdict ?? (st ? "interrupted" : "broken")),
         step: s?.step ?? st?.step ?? json?.step ?? null, reason: s?.reason ?? st?.reason ?? json?.reason ?? (st ? null : "loop:fix exited " + code + " before it registered a run"),
         ...(s?.pr && { pr: s.pr.number, pr_url: s.pr.url }), ...(s?.compare && { counts: s.compare.counts }),
+        ...(s?.gates?.agent?.limited && { limited: true }),
         ...(s?.gates?.agent?.cost_usd != null && { cost_usd: s.gates.agent.cost_usd }),
         ...(s?.guards && { guards_held: s.guards.held, guards: s.guards.rows.length }) });
     });
@@ -513,6 +514,12 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
         const r = await startFix(c, args, { home, runId, env: { QA_PORT: String(port) }, log: o.json ? () => {} : t => process.stderr.write(t),
           onSpawn: child => { children.add(child); child.on("exit", () => children.delete(child)); } });
         summary.results.push(r);
+        if (r.limited && !summary.deferred) {
+          // Do not interrupt workers already scoring a fix. Unstarted briefs stay eligible.
+          summary.deferred = queue.splice(0).map(({ c }) => c.id);
+          summary.reason = "agent usage limit reached";
+          say("agent usage limit reached, deferred " + summary.deferred.length + " queued fix(es)");
+        }
         save();
         say(`${c.id}: ${String(r.verdict).toUpperCase()}${r.pr ? " PR #" + r.pr : ""}${r.step ? " at " + r.step : ""}${r.reason ? " (" + r.reason + ")" : ""}`);
       }
@@ -532,7 +539,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
       const reason = !stopping ? "loop:auto ended" : stopping.startsWith("error:") ? "loop:auto crashed" : stopping;
       try { interruptRun({ runDir: r.dir, root, home, ledger, reason }); } catch (e) { err("loop:auto: cleanup: " + e.message); }
     }
-    Object.assign(summary, { status: stopping ? "interrupted" : code === EXIT.broken ? "broken" : "done", ...(stopping && { reason: stopping }),
+    Object.assign(summary, { status: stopping ? "interrupted" : code === EXIT.broken || summary.deferred ? "broken" : "done", ...(stopping && { reason: stopping }),
       finished: new Date().toISOString(), code });
     save();
     lock.release();
