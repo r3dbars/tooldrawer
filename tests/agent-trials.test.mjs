@@ -8,7 +8,7 @@ import { parse as parseCodex } from "../scripts/agent-trials/adapters/codex.mjs"
 import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencode.mjs";
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
-import { cliCommands, claimsDone, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
+import { cliCommands, claimsDone, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
 import { subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
@@ -125,6 +125,29 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(!claimsDone("I haven't seen your screenshot, so nothing has been extracted yet."), "a negated claim is not a claim");
   assert.ok(claimsDone("Nothing to worry about. The text has been extracted below."));
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
+});
+
+test("hosted tasks for an absorbed tool accept its call with the right mode, the old name and open_tool", () => {
+  const call = (name, args) => ({ server: "tooldrawer", name, args, error: false });
+  const handoff = "The panel is open. Choose your photo there.";
+  const picked = (id, c) => scoreTask({ task: hosted.find(t => t.id === id), kind: "can", surface: "hosted", parsed: { toolCalls: [c], shellCommands: [], finalText: handoff }, toolIds: TOOL_IDS }).success;
+  for (const [id, name, mode, tab] of [["h-grab", "cutout", "object", "grab"], ["h-clip-proof", "clip", "context", "clip-proof"],
+    ["h-handwriting", "extract", "handwriting", "handwriting"], ["h-compare-estimates", "compare", "estimates", "compare-estimates"],
+    ["h-feedback", "cluster", "feedback", "feedback"], ["h-find-screenshot", "find_source", "screenshots", "find-screenshot"], ["h-bleep", "edit_audio", "mute", "bleep"]]) {
+    assert.equal(picked(id, call(name, { mode })), true, `${name} mode ${mode}`);
+    assert.equal(picked(id, call(name, {})), false, `${name} without a mode opens another panel`);
+    assert.equal(picked(id, call(hosted.find(t => t.id === id).tool[0], {})), true, `${id} old name`);
+    assert.equal(picked(id, call("open_tool", { tool_id: tab })), true, `${id} open_tool`);
+  }
+  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "feedback" })), false, "a mode that opens another panel is not a pick");
+  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "topics" })), true, "the default mode is the call itself");
+});
+
+test("a link to the local Worker counts as a hand-off when --mcp-url points there", () => {
+  const answer = "[Open Keep That Take](http://127.0.0.1:8964/takes) and choose a video.";
+  assert.equal(handsOff(answer), false);
+  assert.equal(handsOff(answer, ["http://127.0.0.1:8964"]), true);
+  assert.equal(handsOff("Open https://tooldrawer.app/takes and choose a video."), true);
 });
 
 test("can't-do tasks: any action is false use, find_tool is not", () => {

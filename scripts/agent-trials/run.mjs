@@ -156,7 +156,7 @@ async function runSetup(setupId, ctx) {
       const check = kind === "can" && setup.surface === "local"
         ? await runCheck(task, { work: dirs.work, before, answer: parsed.finalText, fixtures: ctx.fixtures, cacheDir: ctx.cacheDir }).catch(e => ({ passed: false, detail: { reason: "check_error" } }))
         : undefined;
-      const result = { ...scoreTask({ task, kind, surface: setup.surface, parsed, check, toolIds: ctx.toolIds, exit: r }), ms: Date.now() - t0 };
+      const result = { ...scoreTask({ task, kind, surface: setup.surface, parsed, check, toolIds: ctx.toolIds, origins: ctx.origins, exit: r }), ms: Date.now() - t0 };
       if (check) result.check = check;
       writeFileSync(join(taskOut, "result.json"), JSON.stringify(result, null, 2));
       appendFileSync(resultsFile, JSON.stringify(result) + "\n");
@@ -184,7 +184,7 @@ function rescore(dir) {
       const text = readFileSync(join(dir, s.label, id, "transcript.jsonl"), "utf8");
       const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: ["tooldrawer " + (task.oracle || []).join(" ")], finalText: text } : setup.adapter.parse(text);
       parsed.model ||= prev.model;
-      const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
+      const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, origins: ctx.origins, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
       if (prev.check) r.check = prev.check;
       return r;
     }).filter(Boolean);
@@ -213,6 +213,8 @@ const ctx = {
   cacheDir: resolve(process.env.TOOLDRAWER_CACHE_DIR || join(ROOT, "dist/agent-trials/cache")),
   fixtures: join(ROOT, "dist/agent-trials/fixtures"),
   toolIds: await toolIdMap(),
+  // A remote setup's panel links point at the MCP server's own origin.
+  origins: [new URL(opt["mcp-url"]).origin],
 };
 
 let setups;

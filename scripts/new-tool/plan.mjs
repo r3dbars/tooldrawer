@@ -84,7 +84,7 @@ export function plan(o) {
 `, "guide entry");
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-    add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
+    add("src/worker/index.js", "before", "];\n\n// Every call tools/call accepts.",
       `  // ${todo}: say what the person gets, name every confusable sibling as \"For <case> use <call>.\" in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
   drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall(\"a file\") + \" Check the result before sharing.\"${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");

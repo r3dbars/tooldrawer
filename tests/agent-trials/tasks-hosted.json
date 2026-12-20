@@ -1,6 +1,6 @@
 {
   "surface": "hosted",
-  "about": "Everyday jobs the hosted /mcp can open as a panel. The person's file stays on their device, so no file is given. tool lists the calls that count as a pick; open_tool with the matching tool_id counts too. args lists what a valid call must carry when the prompt supplies it.",
+  "about": "Everyday jobs the hosted /mcp can open as a panel. The person's file stays on their device, so no file is given. tool lists the calls that count as a pick; open_tool with the matching tool_id counts too, and so does a listed call with the mode that opens that tool, such as cutout with mode object for grab. args lists what a valid call must carry when the prompt supplies it.",
   "tasks": [
     { "id": "h-voice-script", "tool": ["read_aloud"], "prompt": "Read this out loud for me so I can hear how it sounds: \"Thank you all for coming tonight. Dinner will be served at seven.\"", "args": { "text_includes": ["Dinner will be served at seven"] } },
     { "id": "h-voice-pronounce", "tool": ["read_aloud"], "prompt": "How does this sentence sound spoken aloud? I want to hear it before my toast: \"To Sam and Riley, may your garden always be full of tomatoes.\"", "args": { "text_includes": ["garden always be full of tomatoes"] } },

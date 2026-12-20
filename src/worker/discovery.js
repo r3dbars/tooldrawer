@@ -6,6 +6,13 @@ import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES } from "../search-pages.js";
 import { websiteApps } from "../website.js";
+import { listedCall } from "../tools/call-modes.js";
+
+// The hosted call for a tool, as tools/list offers it: `cutout` with `{"mode":"object"}` for grab.
+function callLabel(tool) {
+  const { name, args } = listedCall(tool);
+  return args.mode ? `\`${name}\` with \`${JSON.stringify(args)}\`` : `\`${name}\``;
+}
 
 const MAX_ORIGINS = 16;
 const encoder = new TextEncoder();
@@ -177,7 +184,7 @@ function getAgentIndexEntry(site) {
     const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
-    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
+    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${callLabel(t)} · ${g.description}`;
   }
 
   let taskLines = "";
@@ -223,10 +230,10 @@ export function agentIndexBytes(site) {
 }
 
 function renderToolMarkdown(tool, site, level) {
-  const { id, name, path, mcpToolName } = tool;
+  const { id, name, path } = tool;
   const g = guides[id];
   const steps = staticStepsById.get(id) ?? g.steps.map((step, i) => (i + 1) + ". " + step).join("\n");
-  const call = `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is \`${mcpToolName}\`.`;
+  const call = `Use \`open_tool\` with \`{"tool_id":"${id}"}\` for private input. The direct MCP tool is ${callLabel(tool)}.`;
   let related = "";
   for (let i = 0; i < g.related.length; i++) {
     const key = g.related[i];
