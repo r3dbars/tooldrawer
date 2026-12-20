@@ -6,7 +6,7 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 | Command | What it proves | Where |
 | --- | --- | --- |
-| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: exactly the edition tools (18), titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins). Fails if YouTube Transcript returns to the Claude edition. | Local Worker. Also runs inside `npm run check`. |
+| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: 16 listed calls for 16 panels, including the shared modes of `compare` and `cluster`, titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins). Fails if YouTube Transcript returns to the Claude edition. | Local Worker. Also runs inside `npm run check`. |
 | `npm run test:directory -- https://tooldrawer.app` | The same checks against production. Read-only, every request sends `X-ToolDrawer-Probe: smoke`. | Production. |
 | `QA_PORT=4713 npm run qa:directory` | Simulated chat host at 390 × 844 with touch. Loads the resource each submission serves, applies a CSP built only from the domains that resource declares, opens each panel from the real `tools/call` result, runs the sample and checks the saved file through the host's download path (see below). Also checks no horizontal overflow, no CSP violation, and nothing shared with chat before **Send to chat**. | Local Worker. |
 | `QA_PORT=4713 QA_DIRECTORY_ORIGIN=https://tooldrawer.app npm run qa:directory` | The same browser cases using production's resources and tool results. Only GETs reach production. Card reports to `/api/panel-events` are answered locally, and any other write fails the test. | Production resources, local page shell. |
@@ -16,7 +16,6 @@ What each browser case checks in the saved file:
 | Tool | Check |
 | --- | --- |
 | Transcribe | Sample transcript contains the opening and closing phrases. An edit survives in the TXT. **Send to chat** shares exactly the TXT. |
-| YouTube Transcript | Prefilled link from the call. Synthetic captions (the caption lookup is mocked), search jumps to 01:05, the TXT matches the captions exactly. |
 | Extract | “Lemon dressing” found. An edited line survives in the TXT. |
 | Spreadsheet | Receipt totals 32.95 and 18.50. An edited cell replaces 18.50 in the CSV. Run on both hosts. |
 | Redact (image) | Email and phone masked by default, name covered, at least three mask bands in the flattened PNG. One more manual mask adds exactly one band. Run on both hosts. |
@@ -41,7 +40,7 @@ The browser cases assume the host allows `wasm-unsafe-eval`. Each real host's sa
 
 ## Coverage matrix
 
-Status at the time of writing. **A** = automated and passing at 390 px in this simulated host, local and production. **M** = MCP contract, local and production. **S** = existing standalone-browser spec (`e2e-*`, `workflows`, `youtube`, `field/*`). It was not rerun for this matrix. **—** = no evidence yet. Every signed-in cell is **—**: `npm run verify:connectors -- --status` reports every Claude and ChatGPT surface as pending for this checkout.
+Status at the time of writing. **A** = automated and passing at 390 px in this simulated host, on the local build. **M** = MCP contract, on the local build. **S** = existing standalone-browser spec (`e2e-*`, `workflows`, `youtube`, `field/*`). It was not rerun for this matrix. **—** = no evidence yet. Every signed-in cell is **—**: `npm run verify:connectors -- --status` reports every Claude and ChatGPT surface as pending for this checkout.
 
 | Tool (call) | Submission | MCP | Simulated host 390 px | Standalone browser | Claude web | Claude phone | ChatGPT web | ChatGPT phone |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -74,7 +73,7 @@ Known gaps beyond the signed-in cells:
 - **Android.** `verify:connectors` records iPhone, web, Mac and Windows only. Record Android results with the checklist below until it gains a surface.
 - **Real sandbox and origins.** The simulated CSP comes from declared domains. Claude serves the panel from `<hash>.claudemcpcontent.com` and ChatGPT from its own sandbox. Neither is reproduced here.
 - **Audio by ear, haptics, keyboard and VoiceOver on a phone, memory pressure.** See [device QA](device-qa.md).
-- **Release skew.** At the time of writing production ran `51171c7` while `dev` was at `0a08faf`. A production pass covers the deployed build only.
+- **Release skew.** Verify the deployed commit before running the remote checks. Local results cover only the build tested.
 
 ## Signed-in checklist
 

@@ -30,9 +30,10 @@ test("at least 20 faults, each traced to its fault, cohort and stage with no fal
     // Every pulled dataset is complete, as the readers require.
     for (const [name, meta] of Object.entries(r.pulled)) assert.equal(meta.complete, true, r.fault + " " + name);
   }
+  const rpc = m.matrix.find(r => r.fault === "mcp_server_error");
+  assert.deepEqual([...rpc.named.sources].sort(), ["edge", "sentry"]);
   assert.equal(m.traced_rate, 1);
-  // Only the MCP handler exception uses a builder; every other fault runs the emitting code.
-  assert.deepEqual(m.matrix.filter(r => r.injection.method !== "real").map(r => r.fault), ["mcp_server_error"]);
+  assert.deepEqual(m.matrix.filter(r => r.injection.method !== "real").map(r => r.fault), []);
 });
 
 test("named cohorts and evidence hold fixed labels only", async () => {
