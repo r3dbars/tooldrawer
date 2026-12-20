@@ -8,11 +8,12 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     const list = page.getByRole("navigation", { name: "Choose a tool" });
     await expect(list.getByRole("link")).toHaveCount(6);
     for (const [id, name] of Object.entries(websiteApps)) {
-      const link = list.getByRole("link", { name });
+      const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
       await expect(link).toBeVisible();
     }
     await expect(page.getByRole("heading", {name:"Text to Speech"})).toBeInViewport();
+    await expect(page.locator("main")).not.toContainText(/\b(?:WAV|TXT|PNG)\b/);
     await expect(page.locator("iframe, #chat-story")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.getByText("Use in chat", { exact: true }).click();
@@ -75,9 +76,9 @@ test("@site five examples play, stop, compare and open the matching tools", asyn
     await expect(group.locator("[data-playing]")).toHaveCount(0);
     expect(await page.evaluate(() => window.lastExample.paused)).toBe(true);
   }
-  await expect(group.locator("h2")).toHaveText("Text to Speech");
+  await expect(group.locator("article:visible h2")).toHaveText("Text to Speech");
   await next.press("ArrowLeft");
-  await expect(group.locator("h2")).toHaveText("Image Upscaler");
+  await expect(group.locator("article:visible h2")).toHaveText("Image Upscaler");
 });
 
 test("@site swipe examples without taking over comparison drags", async ({ page }) => {
@@ -92,7 +93,7 @@ test("@site swipe examples without taking over comparison drags", async ({ page 
     for (const x of [.4, .3, .15]) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(x) });
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
-  const title = page.locator(".outcomes h2");
+  const title = page.locator(".outcomes article:visible h2");
   await swipe(page.locator(".scene:visible"));
   await expect(title).toHaveText("Speech to Text");
   await swipe(page.locator(".scene:visible"));

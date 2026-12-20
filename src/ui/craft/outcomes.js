@@ -15,8 +15,7 @@ export function installOutcomes(group) {
     current = (current + step + slides.length) % slides.length;
     const slide = slides[current];
     slide.hidden = false;
-    status.textContent = (current + 1) + " / " + slides.length;
-    group.querySelector("h2").textContent = slide.dataset.name;
+    status.textContent = slide.querySelector("h2").textContent + ", " + (current + 1) + " of " + slides.length;
   }
 
   group.querySelector("[data-prev]").onclick = () => move(-1);
