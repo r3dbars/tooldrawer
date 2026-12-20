@@ -121,6 +121,38 @@ test("MCP edge rows become rate, handler time and Worker failure findings", () =
   assert.ok(r.findings.every(f => Object.values(f.cohort).every(v => /^[a-z0-9][a-z0-9_.:-]*$/.test(v))));
 });
 
+test("a method the server does not answer gets its own label and finding, not other", () => {
+  // A client update starts asking for prompts/list, which the server answers -32601 every time.
+  const r = mcpEdgeFindings(input([
+    mcp("baseline", "tools/list", "none", "ok", "claude", 700), mcp("current", "tools/list", "none", "ok", "claude", 100),
+    mcp("current", "prompts/list", "none", "-32601", "claude", 40),
+    mcp("current", "unsupported", "none", "-32601", "openai", 12),
+  ]));
+  r.findings.forEach(validateFinding);
+  const prompts = r.findings.find(f => f.metric === "mcp.prompts_list.rejected_rate" && f.cohort.client === "claude");
+  assert.ok(prompts, JSON.stringify(r.findings.map(f => f.metric)));
+  assert.deepEqual([prompts.direction, prompts.current, prompts.n], ["new", 1, 40]);
+  assert.ok(r.findings.some(f => f.metric === "mcp.unsupported.rejected_rate"));
+  assert.ok(!r.findings.some(f => f.metric.startsWith("mcp.other.")));
+});
+
+test("a Sentry issue that one browser holds names the browser and its version", () => {
+  const safari = { tool: "voice", stage: "decode", err_code: "decode_failed", browser: "safari", major: "18", platform: "mac", os_major: "15",
+    err_name: "EncodingError", model_id: "kokoro", app_build: "0123456789ab" };
+  const r = sentryFindings(input([
+    issue("current", "707", 38, safari), issue("current", "707", 2, { ...safari, browser: "chrome", major: "143" }),
+    issue("baseline", "707", 7, safari), issue("baseline", "808", 70),
+  ]));
+  r.findings.forEach(validateFinding);
+  const [f] = r.findings;
+  assert.equal(f.direction, "regressed");
+  assert.deepEqual(f.cohort, { tool: "voice", stage: "decode", err_code: "decode_failed", browser: "safari", major: "18", platform: "mac",
+    os_major: "15", model: "kokoro", err_name: "encodingerror", app_build: "0123456789ab" });
+  // Under 90%, a tag names no cohort; a version of 0 never does.
+  const mixed = sentryFindings(input([issue("current", "909", 30, { browser: "safari", major: "0" }), issue("current", "909", 10, { browser: "chrome" })]));
+  assert.deepEqual(mixed.findings[0].cohort, {});
+});
+
 test("the MCP edge query covers each window and leaves out probes and discovery", () => {
   const current = mcpEdgeQuery({ since: "24h" });
   assert.match(current, /timestamp >= now\(\) - INTERVAL '1440' MINUTE\n/);
@@ -133,9 +165,10 @@ test("the MCP edge query covers each window and leaves out probes and discovery"
 });
 
 test("readers refuse an incomplete pull and write a findings file from the CLI", () => {
+  const asRow = r => SENTRY_COLUMNS.map(c => r[c] ?? null);
   const file = pulled("sentry-issues", SENTRY_COLUMNS, [
-    ["current", "101", "error", null, null, "voice", null, null, null, null, null, 30],
-    ["baseline", "999", "error", null, null, null, null, null, null, null, null, 7]]);
+    asRow({ period: "current", issue_id: "101", level: "error", tool: "voice", events: 30 }),
+    asRow({ period: "baseline", issue_id: "999", level: "error", events: 7 })]);
   assert.equal(readPulled(file).rows[0].tool, "voice");
   const partial = pulled("cf-mcp", MCP_EDGE_COLUMNS, [], { complete: false });
   assert.throws(() => readPulled(partial), /did not complete/);

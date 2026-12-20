@@ -20,7 +20,7 @@ installSkip();
 installSeek();
 const cue = installFeedback(document.querySelector("header nav"));
 startMetrics("home");
-void takeAudio().catch((err) => reportError("storage", err));
+void takeAudio().catch((err) => reportError("storage", err, { err_site: "file_handoff" }));
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (!link) return;
@@ -821,7 +821,7 @@ window.addEventListener("drop", async (e) => {
   try {
     location.href = "/transcribe#handoff=" + (await stash(file));
   } catch (err) {
-    reportError("storage", err, { tool: "transcribe" });
+    reportError("storage", err, { tool: "transcribe", err_site: "file_handoff" });
     notify("Open Speech to Text and choose your file directly.");
   }
 });

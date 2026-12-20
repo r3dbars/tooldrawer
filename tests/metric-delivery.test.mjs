@@ -454,3 +454,34 @@ test("collector 202 carries a minimal JSON body and metrics.js drains every repl
   assert.equal(replies[2].bodyUsed, true, "403 response body drained to EOF");
   assert.equal(cancelCalls, 0, "never calls response.body.cancel() on error responses");
 });
+
+test("a host closing a card marks its active run closed and sends it at once, without web storage", async t => {
+  const { calls } = panelPage(t);
+  const writes = [];
+  for (const store of [globalThis.sessionStorage, globalThis.localStorage]) {
+    const set = store.setItem;
+    store.setItem = (k, v) => { writes.push(k); set(k, v); };
+  }
+  const { startMetrics, connected, acceptPanelTicket, begin, hostClosing } = await import("../src/ui/metrics.js?host-closing");
+  startMetrics("panel", true);
+  connected("Claude", {});
+  acceptPanelTicket(makeTicket());
+  begin("voice", "script");
+  await tick();
+  const before = calls.length;
+  // The host says the card is closing; it may remove the frame without pagehide.
+  hostClosing();
+  await tick();
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).init.keepalive, true);
+  const closed = calls.at(-1).body.events.find(e => e.event === "run_closed");
+  assert.ok(closed, "run_closed sent");
+  assert.equal(closed.action, "work");
+  assert.equal(closed.hidden, false);
+  assert.ok(validEvent(closed));
+  assert.deepEqual(writes, [], "cards write nothing to web storage");
+  // Once per run: a later pagehide does not send it again.
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.ok(!calls.slice(before + 1).some(c => c.body.events.some(e => e.event === "run_closed")));
+});

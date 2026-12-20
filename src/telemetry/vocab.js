@@ -58,6 +58,10 @@ export const ERROR_CODES = [
   "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
   // Local package: a command's arguments or input were not usable.
   "invalid_input",
+  // A media element failed with no MediaError code; a same-origin script error
+  // or a rejected promise with no thrown value; the browser's benign
+  // ResizeObserver loop notice, kept apart so it can be filtered out.
+  "media_failed", "script_no_value", "promise_no_value", "resize_loop",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -66,6 +70,24 @@ export const ERROR_STAGES = [
   "input_read", "input_decode", "run", "output", "export", "playback", "record",
   "host", "panel", "mcp", "worker", "storage", "network", "ui", "script", "promise",
 ];
+
+// Where in our own code a caught error was reported (`err_site`), and the code
+// it gets when nothing in the error itself says why (a bare TypeError from a
+// storage API, an Error with an unmatched message). One fixed id per catch
+// site, chosen by the developer; never derived from the error or the input.
+export const ERROR_SITE_CODES = {
+  // Media elements: a tool's own player, the homepage samples and previews.
+  review_player: "media_failed", story_player: "media_failed", tour_clip: "media_failed", card_preview: "media_failed",
+  // Web storage, Cache Storage and IndexedDB.
+  recent_tools: "storage_blocked", find_handoff: "storage_blocked", intro_seen: "storage_blocked",
+  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
+  file_handoff: "idb_failed", sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
+  // Code and data the page loads on demand, and lookups it makes.
+  lazy_chunk: "module_load_failed", site_search: "module_load_failed", chat_search: "module_load_failed",
+  studio_runner: "module_load_failed", studio_warm: "module_load_failed", caption_lookup: "fetch_failed",
+  preview_image: "fetch_failed", tool_icon: "fetch_failed",
+};
+export const ERROR_SITES = Object.keys(ERROR_SITE_CODES);
 
 // Model loading milestones. Used as the action of `td_model_load`.
 export const MODEL_STAGES = [
@@ -118,7 +140,9 @@ export const VOICE_IDS = [
 ];
 
 // Where a model runs. Anything else the page reports becomes "other".
-export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other"];
+// `none`: the run finished without computing anything (a cached or recorded
+// take), unlike `other`, a backend the page could not name.
+export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other", "none"];
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
@@ -149,7 +173,9 @@ export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionRea
 // download, `mixed` when one session loads files of two precisions (EdgeTAM:
 // FP16 encoder, Q4F16 decoder) and `bundled` when the weights are compiled
 // into the runtime package, so the package version is the only choice.
-const REVS = Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
+// The story shell only tracks navigation. Its embedded panel runs the
+// models in a separate bundle with the complete revision table.
+const REVS = typeof __STORY_SHELL__ !== "undefined" ? {} : Object.freeze({ ...SOURCE_REVS, ...MODEL_REVS });
 export const MODEL_REV_LABELS = [...new Set(Object.values(REVS)), "other"];
 export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
 export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "mixed", "bundled", "other"];
@@ -171,6 +197,22 @@ export function modelLabels(repo, model_variant, runtime) {
 export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
+// Why a card's run does or does not carry the server's random call ID
+// (`call_link` on a card's run_started; src/ui/metrics.js). `linked`: it does.
+// `late_detailed`: a detailed Read Aloud run linked after opt-in. `no_result`:
+// no tool result reached the card first (opened from the card itself, or the
+// run began before the result). `no_meta`: the result carried no call ID.
+// `edited`: the person changed the request (text, voice or a sample) since.
+// `other_tool`: the call was for another tool, or the person switched tools.
+// `stale`: a newer request superseded the result. `busy`: the result came
+// while recording, so it was not applied. `consumed`: an earlier run in the
+// card already used the call. `cancelled`: the host cancelled the call.
+// `reset`: reporting restarted after the result (off and on, or detailed
+// opt-in). `other`: anything else, such as a refused launch.
+export const CALL_LINKS = [
+  "linked", "late_detailed", "no_result", "no_meta", "edited", "other_tool", "stale", "busy", "consumed",
+  "cancelled", "reset", "other",
+];
 // Device capabilities (`td_capability`, src/telemetry/capabilities.js).
 export const CAPABILITY_ACTIONS = ["snapshot", "adapter", "backend"];
 // Why the app ran a model on the CPU (`cpu_reason`), at the decision point.
@@ -221,6 +263,9 @@ const MESSAGE_RULES = [
   [/webgl.*(not |un)(available|supported)|(create|get) (a )?webgl/i, "webgl_unavailable"],
   [/quota|storage full|not enough (disk )?space|disk is full/i, "quota_exceeded"],
   [/err_blocked_by_client|blocked by (an )?(extension|client)/i, "blocked_by_client"],
+  // A policy that blocks WebAssembly compilation: Chrome, Safari and Firefox wording. Without this
+  // rule the CSP rule below calls it csp_blocked, which the engine files under model_fetch.
+  [/refused to (compile or instantiate|create a) webassembly|wasm-unsafe-eval|webassembly\.\w+\(\)[^\n]*blocked by csp/i, "wasm_compile"],
   [/content security policy|\bcsp\b|refused to (connect|load)|err_blocked_by_csp/i, "csp_blocked"],
   [/\bcors\b|cross-origin|access-control|err_blocked_by_response/i, "cors_blocked"],
   [/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|failed to load module script|loading chunk/i, "module_load_failed"],
@@ -286,6 +331,12 @@ const NAME_RULES = {
   VoiceSynthesisError: "inference_failed",
 };
 
+// HTMLMediaElement error codes: 1 aborted, 2 network, 3 decode, 4 source not
+// supported. A media element's `error` is a MediaError with only this number
+// and an often empty, browser-worded message.
+const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
+export const mediaErrorCode = (code) => MEDIA_CODES[code] || "media_failed";
+
 export function classifyError(err) {
   if (err == null) return "unknown";
   const status = errorStatus(err);
@@ -294,6 +345,7 @@ export function classifyError(err) {
   const message = String(err.message ?? (typeof err === "string" ? err : ""));
   const name = errorName(err);
   if (typeof err.code === "string" && ERROR_CODES.includes(err.code)) return err.code;
+  if (name === "MediaError" && typeof err.code === "number") return mediaErrorCode(err.code);
   if (name === "AbortError" && /cancel/i.test(message)) return "cancelled";
   if (globalThis.navigator && globalThis.navigator.onLine === false && /fetch|network|load/i.test(message)) return "offline";
   for (const [re, code] of MESSAGE_RULES) if (re.test(message)) return code;

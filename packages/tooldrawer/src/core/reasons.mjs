@@ -11,6 +11,7 @@ export const CLI_ERROR_CODES = Object.freeze([
   "fetch_failed", "offline", "dns_failed", "tls_failed", "connection_reset", "timeout", "stalled",
   "hash_mismatch", "size_mismatch", "truncated", "decompress_failed", "decode_failed",
   "out_of_memory", "quota_exceeded", "permission_denied", "cancelled", "invalid_input", "not_supported", "unknown",
+  "cache_unavailable",
 ]);
 
 const EXACT_HTTP = new Set([400, 401, 403, 404, 408, 410, 413, 429, 500, 502, 503, 504]);
@@ -27,6 +28,8 @@ const NODE_CODES = [
   [/CERT|^ERR_TLS|^ERR_SSL|^DEPTH_ZERO|^SELF_SIGNED/, "tls_failed"],
   [/^(ENOSPC|EDQUOT)$/, "quota_exceeded"],
   [/^(EACCES|EPERM|EROFS)$/, "permission_denied"],
+  // A path where the cache expects a folder holds a file (or the reverse): the cache is unusable.
+  [/^(ENOTDIR|EISDIR|EEXIST)$/, "cache_unavailable"],
   [/^ERR_(MEMORY_ALLOCATION_FAILED|BUFFER_TOO_LARGE)$|^ERR_STRING_TOO_LONG$/, "out_of_memory"],
   [/^(Z_DATA_ERROR|Z_BUF_ERROR)$/, "decompress_failed"],
 ];

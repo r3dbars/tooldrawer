@@ -21,7 +21,7 @@ function ensureSearchData() {
         return tools;
       })
       .catch(err => {
-        reportError("network", err);
+        reportError("network", err, { err_site: "chat_search" });
         searchDataP = null;
         return [];
       });
@@ -170,7 +170,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
-const sweepAudio = () => { void takeAudio().catch(err => reportError("storage", err)); };
+const sweepAudio = () => { void takeAudio().catch(err => reportError("storage", err, { err_site: "file_handoff" })); };
 if ("requestIdleCallback" in window) requestIdleCallback(sweepAudio, { timeout: 2500 });
 else setTimeout(sweepAudio, 1500);
 

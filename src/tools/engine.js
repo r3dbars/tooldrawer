@@ -188,6 +188,10 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // A frame or the compact voice may time itself; then "start" waits for its
   // first note, and a self-contained record replaces this timer entirely.
   let load = null, loadReady = false, started = false, phase = "model_fetch";
+  // The timer of a load a prepare or warm-up finished. Its first real job is
+  // timed as that load's first_infer: shader compile and first-run warm-up,
+  // apart from later compute.
+  let firstPending = null;
   // Whether the last failed attempt failed before its model was ready.
   let failedCold = false;
   // A worded error that stands in for a worker event, mapped to the event.
@@ -203,6 +207,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     worker = direct = runtimeModule = compact = null;
     ready = false;
     servedBy = undefined;
+    firstPending = null;
   }
 
   const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
@@ -250,6 +255,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     safe(() => {
       if (ready) return void (load = null);
       if (!timing || !timed || load) return;
+      firstPending = null;
       load = timer(modelOf(input), backendOf(gpu, input), attemptNo, labelsOf(input, gpu));
       loadReady = false;
       phase = "model_fetch";
@@ -274,6 +280,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   function stageFor(error, code) {
     // A frame failure keeps the stage its source gave it (voice-frame.js: worker).
     if (FRAME_ERRORS.has(error?.name)) return ERROR_STAGES.includes(error?.stage) ? error.stage : "panel";
+    // A GPU device can be lost while the session loads or while it runs: keep
+    // the stage the worker saw, else how far this engine got.
+    if (code === "webgpu_device_lost") return ERROR_STAGES.includes(error?.stage) ? error.stage : ready ? "model_infer" : phase;
     for (const [re, stage] of STAGE_BY_CODE) if (re.test(code)) return stage;
     if (ERROR_STAGES.includes(error?.stage)) return error.stage;
     return ready ? "model_infer" : phase;
@@ -341,7 +350,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         backend: backendOf(gpu, input), attempt: attemptNo, ...extra };
       if (load && !loadReady && !extra.fallback) failLoad(error, stage, fields);
       else report(stage, error, fields);
-      return true;
+      // A recovery (a cache write that failed while the model loaded) is not
+      // this attempt's failure, which still gets its own report.
+      return !extra.fallback;
     });
   }
   // Report the original error before anyone turns it into a sentence, and
@@ -387,7 +398,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     return new Promise((resolve, reject) => {
       const controller = new AbortController();
       let timer, forwarded = false;
-      const cold = !ready;
+      const cold = !ready, began = performance.now();
       const live = () => pending === finish;
       function finish(error, result) {
         if (!live()) return;
@@ -403,10 +414,17 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         } else {
           ready = true;
           safe(() => {
-            if (!load) return;
-            loaded();
-            if (cold && input && !input.prepare) load.mark("first_infer");
-            load = null;
+            const real = input && !input.prepare;
+            if (load) {
+              loaded();
+              if (cold && real) load.mark("first_infer");
+              else if (!real) firstPending = load;
+              load = null;
+            } else if (firstPending && real) {
+              // This job alone, not the idle time since the load was ready.
+              firstPending.mark("first_infer", { ms: Math.round(performance.now() - began) });
+              firstPending = null;
+            }
           });
           resolve(result);
         }

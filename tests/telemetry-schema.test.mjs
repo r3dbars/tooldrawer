@@ -150,7 +150,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   const env = { APP_METRICS: "on", POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us", SENTRY_DSN, RELEASE_SHA: "abc", EVENT_LIMIT: { limit: async () => ({ success: true }) } };
   const err = errorEvent({ err_msg: "Out of memory: Cannot allocate Wasm memory for new instance", err_code: "wasm_memory",
     err_name: "RangeError", status: 503, host_app: "claude_ios", platform: "ios", browser: "safari", app_build: "0123456789ab",
-    webview: true, os_major: 18, gpu_vendor: "apple" });
+    webview: true, os_major: 18, major: 0, device_class: "iphone", gpu_vendor: "apple" });
   const leaky = errorEvent({ action: "model_session", err_msg: "Failed at https://example.com/robin" });
   const load = { ...base(), event: "model_load", action: "failed", model_id: "kokoro", backend: "wasm", ms: 1200,
     fetch_ms: 800, err_name: "RangeError", err_code: "wasm_memory", attempt: 2, run: randomUUID() };
@@ -179,7 +179,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   assert.deepEqual(first.fingerprint, ["voice", "model_fetch", "wasm_memory"]);
   assert.deepEqual(first.tags, { stage: "model_fetch", tool: "voice", surface: "web", err_name: "RangeError",
     err_code: "wasm_memory", backend: "webgpu", model_id: "kokoro", host_app: "claude_ios", platform: "ios",
-    browser: "safari", app_build: "0123456789ab", status: "503" });
+    browser: "safari", device_class: "iphone", os_major: "18", major: "0", app_build: "0123456789ab", status: "503" });
   assert.deepEqual(first.extra, { err_msg: "Out of memory: Cannot allocate Wasm memory for new instance" });
   assert.equal(first.release, "abc");
   assert.equal(first.environment, "production");

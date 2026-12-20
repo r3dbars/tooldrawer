@@ -7,12 +7,12 @@ import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
-  RUN_MARK_STAGES } from "../telemetry/vocab.js";
+  RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
-import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
-import { REF_CATS, VIA_LABELS } from "../telemetry/vocab.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
 import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
@@ -44,6 +44,17 @@ const runs = new Map(), workflows = new Map();
 const runCalls = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
+// Why the card's next run carries no call ID, as a CALL_LINKS label. Sent as
+// `call_link` on a card's run_started, so unlinked runs can be told apart.
+let unlinked = "no_result";
+const CALL_LINK_SET = new Set(CALL_LINKS);
+// The device capability snapshot leads each visit's first run, so every run
+// joins one (src/telemetry/capabilities.js registers the sender). Which visit
+// already has one, so a visit that sent one on idle is not sent another.
+let firstRunHook, snapshotVisit;
+export function beforeFirstRun(fn) {
+  firstRunHook = typeof fn === "function" ? fn : undefined;
+}
 // Per-view send budgets, error dedupe, run context and the local-only log.
 const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
 let clientName = "", debug = false;
@@ -87,13 +98,25 @@ const outcomesBlocked = () => panel && (privacySignal() || (consented && !visit)
 
 export function bindCall(id, call, accepted) {
   // Only the server's random call ID: a UUID, never anything else.
-  binding = panel && id && typeof call === "string" && uuid.test(call) && (reporting() || basicLink())
+  const valid = typeof call === "string" && uuid.test(call);
+  binding = panel && id && valid && (reporting() || basicLink())
     ? { id, call } : undefined;
+  // A result for a tool with no usable call ID, or one bound while reports
+  // were off. Dropping a binding without a tool says why with unlinkCall.
+  if (id) unlinked = valid ? "reset" : "no_meta";
+  else if (!binding) unlinked = "other";
   // Before the panel's first opt-in, keep only an accepted Voice result's random
   // call ID, in memory. Nothing is reported unless consent follows; then begin()
   // links the first Voice run to it.
   held = !reporting() && panel && !consented && accepted === true && id === "voice" && tool === id &&
     typeof call === "string" && uuid.test(call) ? { call, time: Date.now() } : undefined;
+}
+
+// Drop the card's call binding and say why (a CALL_LINKS label): the next run
+// reports it as call_link. A held Voice result is dropped too.
+export function unlinkCall(reason) {
+  bindCall();
+  unlinked = CALL_LINK_SET.has(reason) ? reason : "other";
 }
 
 export function rememberArtifact(take) {
@@ -316,6 +339,7 @@ function enable(on) {
   activeRuns.clear();
   live.clear();
   queue = [];
+  if (binding) unlinked = "reset";
   binding = undefined;
   if (!on) held = undefined;
   consented ||= on && !basic;
@@ -362,13 +386,24 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
+  // Only reportError, for an error we threw ourselves, may send a message. A
+  // caller's own err_msg never leaves, even when it looks scrubbed.
+  if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
+    const { err_msg: _dropped, ...rest } = data;
+    data = rest;
+  }
   // The local log shows the same tool context (backend, load) that is sent.
   data = withToolContext(event, action, data);
-  record(event, action, data, send(event, action, data));
+  const sent = send(event, action, data);
+  if (sent && event === "capability" && action === "snapshot") snapshotVisit = visit;
+  record(event, action, data, sent);
 }
 
 // Queue one event. Returns whether it was queued for this consent period.
-function send(event, action, data) {
+// `message` is the scrubbed message of an error we threw ourselves: only
+// reportError passes one, and only detailed error reports send it. An err_msg
+// inside `data` is never sent, whatever event carries it.
+function send(event, action, data, message) {
   data = withToolContext(event, action, data);
   if (!visit || !canSend()) return false;
   try {
@@ -399,6 +434,9 @@ function send(event, action, data) {
       if (panel && BASIC_LINK_EVENTS.includes(event) && typeof data.call_id === "string" && uuid.test(data.call_id) &&
           runCalls.get(data.run) === data.call_id)
         fields.call_id = data.call_id;
+      // Why a card's run has, or lacks, that ID: one fixed label, on run_started.
+      if (panel && CALL_LINK_EVENTS.includes(event) && CALL_LINK_SET.has(data.call_link))
+        fields.call_link = data.call_link;
       for (const k of BASIC_DEVICE) keep(k, device[k]);
       if (!fields.cores) delete fields.cores;
       if (!fields.ram) delete fields.ram;
@@ -410,11 +448,12 @@ function send(event, action, data) {
       // stray sentence, filename, link or object never leaves the page.
       const fields = {};
       for (const [k, v] of Object.entries({ ...device, ...data })) {
-        if (!fieldName.test(k)) continue;
+        if (!fieldName.test(k) || k === "err_msg") continue;
         if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
-            (k === "err_name" ? ERROR_NAME_SET.has(v) : k === "err_msg" ? isScrubbedMessage(v) : label.test(v))))
+            (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
           fields[k] = v;
       }
+      if (event === "error" && typeof message === "string" && isScrubbedMessage(message)) fields.err_msg = message;
       data = { ...fields, elapsed_ms };
     }
     // The envelope follows the same rule: a mistaken event, action or tool
@@ -520,6 +559,7 @@ const enums = {
   model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
   asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
+  err_site: ERROR_SITES,
 };
 // Generated model labels: an unknown string still says a label was sent.
 const modelLabelSets = { model_rev: MODEL_REV_LABELS, model_variant: MODEL_VARIANTS, runtime: RUNTIMES };
@@ -615,19 +655,32 @@ export function setBackend(backend, gpu_vendor, id) {
 // An error names its load only. The load's labels are on its td_model_load
 // events, which keeps eight full detailed errors under the 8 KiB batch.
 const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb",
-  "load"];
+  "load", "err_site"];
+// The last error each run reported and its code, so its run_finished names its cause.
+const runErrors = new Map();
 
 export function reportError(stage, err, data = {}) {
   try {
     if (!ERROR_STAGES.includes(stage)) stage = "ui";
     const local = errorFields(err, { detail: true });
-    const key = stage + "|" + local.err_code + "|" + local.err_name, t = now();
+    // A catch site names itself (err_site) and the code its failures get
+    // when nothing in the error says why.
+    const site = data?.err_site;
+    if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
+    // A recovery (fallback: true) and the failure that follows it are two reports: a retry that
+    // fails the same way within 2 s must still send its final error.
+    const key = stage + "|" + local.err_code + "|" + local.err_name + (data?.fallback === true ? "|fallback" : ""), t = now();
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
     const fields = clean(data, ERROR_KEYS);
     const run = activeRuns.get(fields.tool ?? tool)?.run;
     if (run && !fields.run) fields.run = run;
+    // A fallback that still worked is not what ended the run.
+    if (fields.run && !fields.fallback) {
+      runErrors.set(fields.run, [err, local.err_code]);
+      if (runErrors.size > 64) runErrors.delete(runErrors.keys().next().value);
+    }
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
@@ -636,8 +689,9 @@ export function reportError(stage, err, data = {}) {
     // A worker ErrorEvent keeps the browser's message even when the caller adds
     // a fixed code, so it never counts.
     const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
-    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && authored && err_msg && stage !== "host" ? { err_msg } : {}) });
-    const sent = !!visit && spend("error", 25) && send("error", stage, out);
+    const out = withToolContext("error", stage, { ...fields, ...bounded });
+    const message = reporting() && authored && err_msg && stage !== "host" ? err_msg : undefined;
+    const sent = !!visit && spend("error", 25) && send("error", stage, out, message);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
 }
@@ -692,7 +746,7 @@ export function modelTimer(model_id, { backend, attempt, load, ...labels } = {})
         state = "closed";
         const { err_name, err_code, status } = errorFields(err);
         emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });
-        reportError(errorStage, err, { ...clean(extra, ["tool", "run", "asset", "transfer", "bytes_mb"]), ...base });
+        reportError(errorStage, err, { ...clean(extra, ["tool", "run", "asset", "transfer", "bytes_mb", "fallback"]), ...base });
       } catch {}
     },
     done(extra) { mark("ready", extra); },
@@ -780,6 +834,10 @@ export function runStage(id, stage) {
   noteRun(toolLabel(id), { stage });
 }
 
+// The stage a tool's active run has reached (RUN_MARK_STAGES): `work` until a
+// model load, first value or runStage() names a later one.
+export const runReached = id => live.get(toolLabel(id))?.stage;
+
 // The page was hidden (run_hidden) or is closing (run_closed) while runs are
 // active. Once per run each. Basic and detailed, like run_finished.
 function markRuns(event) {
@@ -799,6 +857,16 @@ function markRuns(event) {
     }
     // A hidden page may be frozen or killed before the batch timer fires.
     if (sent && flag === "hidden") flush(true);
+  } catch {}
+}
+
+// The host app says it is closing this card (host-input.js). It may remove the
+// frame without pagehide, so mark its active runs closed and send them now.
+export function hostClosing() {
+  try {
+    if (!panel) return;
+    markRuns("run_closed");
+    flush(true);
   } catch {}
 }
 
@@ -943,8 +1011,16 @@ export function startMetrics(page, embedded = false) {
     window.addEventListener(event, e => {
       if (event === "error" && mutedScriptError(e)) return;
       const stage = event === "error" ? "script" : "promise";
+      const value = uncaughtValue(event, e);
+      // The browser's ResizeObserver loop notice is benign: one report per view
+      // under its own code, never an issue and never one of the three.
+      if (value?.code === "resize_loop") {
+        if (!resizeLoop) reportError(stage, value);
+        resizeLoop = true;
+        return;
+      }
       if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
-      if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
+      if (errors <= 3) reportError(stage, value);
     });
   // Only a visit's first page view says how the visit arrived.
   metric("page_viewed", page, {
@@ -954,6 +1030,17 @@ export function startMetrics(page, embedded = false) {
   freshVisit = false;
   recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
+}
+
+let resizeLoop = false;
+// What an uncaught error or rejection threw. With no thrown value (a same-origin
+// ErrorEvent without `error`, a rejection with no reason) the code comes from the
+// browser's wording when it matches a rule, else a fixed no-value code. The
+// name is ErrorEvent, so the browser's message never leaves the page.
+export function uncaughtValue(event, e) {
+  const value = event === "error" ? e?.error : e?.reason, message = String(e?.message ?? ""), code = classifyError(message);
+  return value ?? { name: "ErrorEvent", message, code: /resizeobserver loop/i.test(message) ? "resize_loop"
+    : code !== "unknown" ? code : event === "error" ? "script_no_value" : "promise_no_value" };
 }
 
 // A script error with no thrown value from outside the page's own origin. Browsers hand on
@@ -1069,6 +1156,7 @@ export function offerPanelMetrics(settings) {
 
 export function opened(id, action) {
   if (id !== tool) {
+    if (binding) unlinked = "other_tool";
     binding = undefined;
     // A held Voice result survives one trip home, to opt in, and the return.
     if (held && id === "home" && !held.visitedHome) held.visitedHome = true;
@@ -1131,33 +1219,43 @@ export function begin(id, action, data = {}) {
   } catch {
     return tell;
   }
+  // Queue this visit's capability snapshot ahead of its first run start.
+  if (firstRunHook && snapshotVisit !== visit) try { firstRunHook(); } catch {}
   const stop = watchPressure();
   observers.add(stop);
   const retry_of = data.retry ? failed.get(id) : undefined;
   failed.delete(id);
   const call_id = late || (binding?.id === id ? binding.call : undefined);
+  // Why this card run has, or lacks, the call ID. Cards only.
+  const call_link = !panel ? undefined : late ? "late_detailed" : call_id ? "linked" : binding ? "other_tool" : unlinked;
   bindCall();
+  if (panel) unlinked = call_id ? "consumed" : call_link;
   runs.set(id, run);
   if (call_id) {
     if (runCalls.size >= 64) runCalls.delete(runCalls.keys().next().value);
     runCalls.set(run, call_id);
   }
   if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
-  data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
+  data = { ...data, retry_of, call_id, call_link: undefined, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
   live.set(id, { run, start, stage: "work" });
   markers.start({ tool: id, run, visit, backend: toolContext.get(id)?.backend });
   // Queue just before run_started so the start flushes both unless the batch fills.
   if (late) metric("host", "linked", { tool: id, call_id, run });
-  metric("run_started", action, { ...data, tool: id, run });
+  metric("run_started", action, { ...data, call_link, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {
     tell(result, info, err);
     if (done || active !== visit) return;
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
-    if (live.get(id)?.run === run) live.delete(id);
+    // A run with no model load of its own and no backend known for its tool
+    // computed nothing (a sample opened, a cached take): it says `none`. A run
+    // that loaded a model keeps whatever backend was named, or none at all.
+    const note = live.get(id)?.run === run ? live.get(id) : undefined;
+    const idle = !note?.model_id && (data.backend ?? info.backend ?? toolContext.get(id)?.backend) === undefined;
+    if (note) live.delete(id);
     markers.finish(id, run);
     observers.delete(stop);
     if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
@@ -1177,6 +1275,17 @@ export function begin(id, action, data = {}) {
         NotAllowedError: "permission",
       }[err.name] ||
         "unknown");
+    // A failed run names its cause with the code its td_error carried, so the
+    // two join without a query by run ID: the error that ended it, with the
+    // code it was reported with (code that reported a stand-in marks the error
+    // td.reported), else the run's last reported error.
+    let err_code;
+    try {
+      const [last, code] = runErrors.get(run) ?? [];
+      if (!["ready", "step_complete", "cancelled"].includes(result))
+        err_code = !err || (code && (last === err || err[Symbol.for("td.reported")])) ? code : classifyError(err);
+    } catch {}
+    runErrors.delete(run);
     metric("run_finished", result, {
       ...data,
       ...info,
@@ -1184,6 +1293,8 @@ export function begin(id, action, data = {}) {
       tool: id,
       run,
       problem,
+      ...(idle && { backend: "none" }),
+      ...(err_code && { err_code }),
       ms: Math.round(performance.now() - start),
     });
   };

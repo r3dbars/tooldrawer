@@ -6,7 +6,7 @@ export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
+import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
@@ -272,6 +272,8 @@ export function createVoiceTool({
   function heard() {
     firstValue("voice", "first_audio", { warm: askedWarm, model_id: modelId(), backend: knownBackend });
   }
+  // The cancel a newer request sends to the job it replaces.
+  const supersededBy = err => err?.name === "AbortError" || ["aborted", "cancelled"].includes(classifyError(err));
   function failed(stage, err, extra) {
     if (err?.[REPORTED]) return;
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
@@ -462,7 +464,7 @@ export function createVoiceTool({
   // Your own draft or narrator change, or any run, spends a chat request's
   // link. The host reads the count so a late copy cannot restore it.
   let changes = 0;
-  const unlink = () => { changes++; bindCall(); };
+  const unlink = () => { changes++; unlinkCall("edited"); };
   const copyBtn = $("#v-copyBtn");
   const voiceMeta = $("#v-voiceMeta");
   const keysEl = $("#v-keys");
@@ -1821,7 +1823,8 @@ export function createVoiceTool({
       const compact = clips || voice.quick ? undefined : stats.compact ?? engine.compact;
       finish("ready",{...stats,...continuity(),model:clips ? "recording" : isPhonon(voice) ? "phonon" : voice.quick ? "quick" : model,
         compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined,
-        backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
+        // `none`: a cached take or a recording, so nothing ran on any backend.
+        backend:!compute ? "none" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.
         generation_pct:compute > 0 && !stats.reused && !stats.fallback && !clips
@@ -1849,10 +1852,19 @@ export function createVoiceTool({
     } catch (err) {
       // Leave the engine idle for a retry.
       if (head) await head.done;
-      if (job !== revision) return null;
+      const stage = voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
+        loading || !engine.ready ? "load" : "infer");
+      if (job !== revision) {
+        // A newer request owns the page, so the person sees nothing. A job that
+        // really failed (not the cancel that superseded it) still ends failed.
+        if (!supersededBy(err)) {
+          failed(stage, err, { fallback: stats.fallback });
+          finish("failed", stats, err);
+        }
+        return null;
+      }
       // Report the original error before it becomes a sentence for the person.
-      failed(voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
-        loading || !engine.ready ? "load" : "infer"), err, { fallback: stats.fallback });
+      failed(stage, err, { fallback: stats.fallback });
       stopStream();
       if (loading) loadEvent("load_failed");
       loading = false;

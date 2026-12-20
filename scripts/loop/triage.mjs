@@ -20,6 +20,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
+import { causesFromFindings } from "../analytics/fault-signatures.mjs";
 import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf, FIELD_WINDOW_VERSION } from "./ledger.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { CAPTURE_ROOT, capturePath } from "./audit-cohort.mjs";
@@ -50,6 +51,7 @@ export function auditLedgerPath(env = process.env) {
 
 // Ledger entries copy only validated finding labels and numbers.
 const findingFields = f => f ? { metric: f.metric, cohort: f.cohort, severity: f.severity,
+  ...(typeof f.fault === "string" && LABEL.test(f.fault) && { fault: f.fault }),
   ...(typeof f.source === "string" && LABEL.test(f.source) && { source: f.source }) } : {};
 
 // Mark a finding by hand: fixed (merged into dev; needs the fix commit), wont_fix or open.
@@ -186,6 +188,57 @@ export function plansById(json) {
   return map;
 }
 
+// ---- Causes ----
+
+// A named cause (scripts/analytics/fault-signatures.mjs) as a brief shows it: labels and ids only.
+const causeShape = c => ({ fault: c.fault, stage: c.stage, cohort: c.cohort ?? {}, sources: c.sources ?? (c.source ? [c.source] : []),
+  evidence: (c.evidence ?? []).map(e => e.id).filter(Boolean), ...(c.err_code && { err_code: c.err_code }) });
+
+/**
+ * The causes from the report (analytics:report puts the diagnostics screen's and its own Sentry and
+ * edge causes in the findings file) plus those the edge findings this run read name, one per fault.
+ * Each finding gets the causes that explain it: its own fault (a `diag.fault.*` finding), a cause
+ * whose evidence is the finding, or a cause whose cohort agrees with the finding's on every key
+ * they share and shares at least one. At most three, best evidenced first.
+ */
+export function causesFor(findings, reported = []) {
+  const by = new Map();
+  for (const c of [...reported, ...causesFromFindings(findings.filter(f => f.source === "sentry" || f.source === "edge"))]) {
+    if (!c?.fault || !LABEL.test(c.fault)) continue;
+    const s = causeShape(c), m = by.get(s.fault);
+    if (!m) { by.set(s.fault, s); continue; }
+    for (const src of s.sources) if (!m.sources.includes(src)) m.sources.push(src);
+    for (const id of s.evidence) if (!m.evidence.includes(id)) m.evidence.push(id);
+  }
+  const all = [...by.values()];
+  const agrees = (a, b) => {
+    const shared = Object.keys(a).filter(k => k in b);
+    return shared.length > 0 && shared.every(k => a[k] === b[k]);
+  };
+  const out = new Map();
+  for (const f of findings) {
+    const own = f.fault ? by.get(f.fault) ?? causeShape({ fault: f.fault, stage: f.cohort?.stage, cohort: f.cohort, source: "posthog",
+      evidence: [{ id: f.id }], err_code: f.cohort?.err_code }) : null;
+    const rest = all.filter(c => c !== own && (c.evidence.includes(f.id) || agrees(c.cohort, f.cohort ?? {})))
+      .sort((a, b) => b.sources.length - a.sources.length || b.evidence.length - a.evidence.length || (a.fault < b.fault ? -1 : 1));
+    const list = [...(own ? [own] : []), ...rest].slice(0, 3);
+    if (list.length) out.set(f.id, list);
+  }
+  return out;
+}
+
+function causeText(causes) {
+  if (!causes?.length) return [];
+  const lines = ["## Likely cause", "",
+    "Named by a fault signature (`scripts/analytics/fault-signatures.mjs`). A signature points where to look; reproduce before trusting it.", ""];
+  for (const c of causes) {
+    const who = Object.entries(c.cohort).filter(([k]) => k !== "stage").map(([k, v]) => `${k} \`${v}\``).join(", ") || "all traffic";
+    lines.push(`- Fault \`${c.fault}\` at stage \`${c.stage ?? "unknown"}\`, cohort ${who}${c.err_code ? `, error code \`${c.err_code}\`` : ""}` +
+      `${c.sources.length ? ` (seen in ${c.sources.join(" and ")})` : ""}. Inject it with \`npm run faults -- --only ${c.fault}\`.`);
+  }
+  return [...lines, ""];
+}
+
 // ---- Audit cohort: synthetic audit traffic instead of a production pull ----
 
 // Steps for --cohort audit. "Pull" writes each named run in the report's export shape, from one of
@@ -285,7 +338,7 @@ function planText(p) {
   return lines.length ? lines : Object.entries(p).map(([k, v]) => `- ${k}: \`${typeof v === "object" ? JSON.stringify(v) : v}\``);
 }
 
-export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } = {}) {
+export function renderBrief(f, { plan, planNote, note, causes, scoreAvailable = true } = {}) {
   const c = Object.entries(f.cohort);
   const towards = f.baseline == null || f.current == null ? "back to its baseline"
     : f.current > f.baseline ? `back down to ${num(f.baseline)} or lower` : `back up to ${num(f.baseline)} or higher`;
@@ -299,6 +352,7 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
       ""] : []),
     `${f.traffic === "audit" ? "Audit" : "Field"} metric \`${f.metric}\` ${f.direction} for one cohort (severity ${f.severity}). Reproduce it, fix it in a worktree off \`dev\`, and prove the fix with scores. Do not push, merge, release or deploy.`,
     "",
+    ...(causes?.length ? [`Likely cause: fault \`${causes[0].fault}\` at stage \`${causes[0].stage ?? "unknown"}\` (see below).`, ""] : []),
     ...(note ? [note, ""] : []),
     ...(SOURCE_NOTE[originOf(f.source)] ? [SOURCE_NOTE[originOf(f.source)](f), ""] : []),
     "## Finding",
@@ -313,6 +367,7 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
     `| severity, direction | ${f.severity}, ${f.direction} |`,
     ...(f.traffic === "audit" ? [`| cohort | \`audit\` (QA runs ${f.qa_runs.join(", ")}) |`] : []),
     "",
+    ...causeText(causes),
     "## Reproduce",
     "",
     ...(planLines.length ? planLines : ["- No repro mapping yet. Start from `npm run qa -- --list` and pick the flow for this cohort."]),
@@ -457,6 +512,9 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   if (!posthog && !EDGE_SOURCES.some(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")) && !failedSources.length)
     return broken("No source had a credential: set POSTHOG_PERSONAL_API_KEY, SENTRY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN, or their Keychain items.");
   // One file for the repro step and for people: every source's findings.
+  // Causes: the report's (diagnostics screen and its edge readers) plus those this run's edge
+  // findings name. Each brief names the fault, cohort and stage behind its finding.
+  const causes = causesFor(findings, Array.isArray(findDoc?.causes) ? findDoc.causes : []);
   writeFileSync(findingsFile, JSON.stringify({ ...(findDoc ?? { v: 1 }), generated_at: now.toISOString(),
     ...(audit && { cohort: "audit", qa_runs: audit.qaRuns }), findings }, null, 2) + "\n");
 
@@ -494,7 +552,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   const writeBrief = (f, note) => {
     const path = join(out, "briefs", f.id + ".md");
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, renderBrief(f, { plan: plans.get(f.id), planNote, note, scoreAvailable: steps.available.score() }));
+    writeFileSync(path, renderBrief(f, { plan: plans.get(f.id), planNote, note, causes: causes.get(f.id), scoreAvailable: steps.available.score() }));
     return path;
   };
 

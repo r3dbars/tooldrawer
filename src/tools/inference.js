@@ -168,10 +168,36 @@ export function trimPauses(words, pcm, rate = 16000) {
 export function inference(model, photo, align, chunkWords) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
-  let loading, ready = false, helper = false, RawImage;
+  let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
+  // Note once a weights write the library fails silently.
+  let unsaved = false;
+  try {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = function (request, response) {
+      const pending = put.call(this, request, response);
+      pending.catch((e) => {
+        if (unsaved) return;
+        unsaved = true;
+        self.postMessage({ recovered: { stage: "model_cache", name: typeof e?.name === "string" ? e.name.slice(0, 40) : "Error",
+          code: e?.name === "QuotaExceededError" ? "quota_exceeded" : "cache_unavailable" } });
+      });
+      return pending;
+    };
+  } catch {}
+  // A refused download during a preparation means nothing is cached.
+  try {
+    const fetch = self.fetch;
+    self.fetch = function (...args) {
+      return fetch.apply(this, args).catch((e) => {
+        if (self.onlyCachedModels) skipped = true;
+        throw e;
+      });
+    };
+  } catch {}
   const load = () => (async () => {
     const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
     const lib = await import(url), { env, pipeline } = lib;
+    imported = true;
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
     const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
@@ -213,11 +239,16 @@ export function inference(model, photo, align, chunkWords) {
       if (cached) self.onlyCachedModels = helper = true;
       if (prepare) {
         self.onlyCachedModels = true;
+        skipped = false;
         try {
           await (loading ??= load());
           ready = true;
-        } catch {
-          // Nothing cached yet: the first job loads normally.
+          self.postMessage({ prepare: true, loaded: true });
+        } catch (e) {
+          // Nothing cached: the first job loads. Report anything else.
+          if (!skipped && e?.code !== "cancelled" && !/uncached|not cached/i.test(e?.message))
+            self.postMessage({ prepare: true, errorName: e?.name, errorStage: imported ? "model_session" : "model_fetch",
+              errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
         } finally {
           self.onlyCachedModels = helper;
         }
@@ -309,21 +340,77 @@ export function executionBlocked(error) {
     /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
 }
 
-function spawn(type, models) {
+function spawn(type, models, tool) {
   const source = URL.createObjectURL(workerScript(type, models));
   try {
-    return new Worker(source, { type: "module" });
+    return watchWorker(new Worker(source, { type: "module" }), type, tool);
   } finally {
     URL.revokeObjectURL(source);
   }
+}
+
+// A worker's storage notes ({recovered}) arrive outside any job's reply: a
+// cache write or read that failed while the model still loaded. Reported as a
+// recovery with its fixed code, so repeated full downloads show their cause. A
+// listener, so it keeps working while warm.js parks the worker.
+const RECOVERED_STAGES = ["model_cache", "model_verify"];
+const RECOVERED_CODES = ["quota_exceeded", "cache_unavailable", "hash_mismatch", "size_mismatch"];
+function watchWorker(worker, type, tool) {
+  try {
+    worker.addEventListener("message", ({ data }) => {
+      const note = data?.recovered;
+      if (!note || typeof note !== "object") return;
+      report(RECOVERED_STAGES.includes(note.stage) ? note.stage : "model_cache",
+        { name: typeof note.name === "string" ? note.name : "Error", code: RECOVERED_CODES.includes(note.code) ? note.code : "cache_unavailable" },
+        { tool, model_id: modelOf(type), backend: "wasm", fallback: true });
+    });
+  } catch {}
+  return worker;
 }
 
 // Workers that download through verified delivery need the pinned hashes.
 const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
-export function prepareModel(type) {
-  prepare(type, async () => spawn(type, await manifest(type)), { type, prepare: true });
+// `tool` is the open tool that asked, for its reports.
+export function prepareModel(type, tool) {
+  prepare(type, async () => spawn(type, await manifest(type), tool), { type, prepare: true },
+    { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
+}
+
+// The model_load timeline of a preparation, from the worker's {prepare: true}
+// note. A preparation reads only cached weights, so a ready one is a cache hit
+// and its time is the session's. One that found nothing cached sends nothing.
+// A real failure (the library, a cache read, the session) is reported at its
+// stage as a recovery, and the worker is dropped so the next job starts a
+// fresh one instead of waiting on a broken one. The first result a job gets
+// from the prepared worker marks first_infer. Never throws.
+function preparedLoad(type, tool) {
+  return (worker, discard) => {
+    let clock, state = "open";
+    const began = performance.now();
+    const safe = f => { try { f(); } catch {} };
+    safe(() => { clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] }); });
+    worker.addEventListener("message", ({ data }) => safe(() => {
+      if (!data || typeof data !== "object" || !clock) return;
+      if (data.prepare && state === "open" && (data.error || data.loaded)) {
+        state = "closed";
+        clock.mark("start", { tool, ms: 0 });
+        if (data.error) {
+          const error = workerError(data);
+          clock.fail(error, error.stage || "model_session", { tool, fallback: true });
+          return discard();
+        }
+        clock.mark("cache_hit", { tool });
+        clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
+        clock.done({ tool, ...variantOf(data.compact) });
+        state = "ready";
+      } else if (state === "ready" && !data.prepare && data.result !== undefined) {
+        state = "closed";
+        clock.mark("first_infer", { tool });
+      }
+    }));
+  };
 }
 
 // One model_load timeline for a cold Whisper worker, from its own messages:
@@ -439,13 +526,16 @@ export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   let main = claim(type);
   ctx.warm ??= !!main;
+  // Every worker type runs on Wasm. A claimed, prepared worker skips the load
+  // clock, so name the backend here for the run either way.
+  setBackend("wasm", undefined, ctx?.tool?.id);
   // A claimed worker whose preparation found nothing cached still loads:
   // its first "Loading" status starts the timeline then.
   let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
   const claimed = !!main;
   const cold = type === "speech" ? null : loadClock(ctx, type);
   if (!main) cold?.start();
-  main ??= spawn(type, models);
+  main ??= spawn(type, models, ctx.tool?.id);
   const workers = [main];
   // Why the speech worker's download switched hosts, if it did.
   let timer, abort, kept, hostSwitch;
@@ -463,7 +553,7 @@ export async function infer(ctx, type, input) {
       }, 120000);
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
-    const tags = { model_id: modelOf(type), backend: "wasm" };
+    const tags = { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" };
     // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
       event.preventDefault();
@@ -476,11 +566,21 @@ export async function infer(ctx, type, input) {
       cold?.fail(error);
       reject(error);
     };
+    // A reply that cannot be cloned would otherwise wait out the stall timer.
+    const unreadable = () => {
+      const info = { name: "DataCloneError", code: "worker_failed" };
+      if (!cold?.fail(info, "worker")) report("worker", info, tags);
+      const error = Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" });
+      Object.defineProperty(error, REPORTED, { value: true });
+      reject(error);
+    };
     arm();
     if (type !== "speech") {
       main.onerror = blocked;
+      main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
-        if (!data || ctx.signal.aborted) return;
+        // Preparation and storage notes belong to their listeners, not this job.
+        if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
         else if (data.loaded) {
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
@@ -524,7 +624,12 @@ export async function infer(ctx, type, input) {
         report("worker", { name: "ErrorEvent", message: e?.message || "Worker error", code: "worker_crashed" }, { ...tags, fallback: true });
         drop();
       };
+      w.onmessageerror = w == main ? unreadable : () => {
+        report("worker", { name: "DataCloneError", code: "worker_failed" }, { ...tags, fallback: true });
+        drop();
+      };
       w.onmessage = ({ data }) => {
+        if (!data || data.prepare || data.recovered) return;
         if (data.loaded) {
           if (w == main && data.fallback_reason) hostSwitch = data.fallback_reason;
           return;
@@ -542,7 +647,7 @@ export async function infer(ctx, type, input) {
           ctx.status(data.status, starts[done] / length);
           if (!helped && w == main) {
             helped = 1;
-            for (let n = helperCount(queue.length); n--;) attach(workers[workers.length] = spawn(type, models));
+            for (let n = helperCount(queue.length); n--;) attach(workers[workers.length] = spawn(type, models, ctx.tool?.id));
           }
         } else if (data.status) {
           if (w == main) ctx.status(data.status, data.fraction);
@@ -559,7 +664,7 @@ export async function infer(ctx, type, input) {
     attach(main);
   }).then((result) => {
     load?.done(hostSwitch);
-    kept = !ctx.signal.aborted && keep(type, main);
+    kept = !ctx.signal.aborted && keep(type, main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" });
     return result;
   }, (error) => {
     load?.failed(error, ctx.signal.aborted);

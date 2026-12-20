@@ -158,6 +158,18 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
   assert.equal(events().filter(e => e.event === "error").length, 25, "at most 25 error events per view");
 });
 
+test("a recovered error does not hide the final failure that follows it inside 2 s", async t => {
+  const clock = { now: 1000 };
+  const { m, events } = await page(t, { consent: true, clock });
+  const err = new TypeError("Failed to fetch");
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 1, fallback: true });
+  clock.now += 300;
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 2 });
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 2 }); // duplicate within 2 s
+  const errors = events().filter(e => e.event === "error" && e.action === "model_fetch");
+  assert.deepEqual(errors.map(e => [e.err_code, e.fallback ?? false, e.attempt]), [["fetch_failed", true, 1], ["fetch_failed", false, 2]]);
+});
+
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
   const clock = { now: 0 };
   const { m, events } = await page(t, { consent: true, clock });
@@ -273,8 +285,8 @@ test("basic panel diagnostics send errors, model loads and panel events but neve
   assert.equal(local.fields.err_msg, "Load failed", "the local log keeps the message");
 });
 
-// Card runs once arrived with no host_app, from builds whose basic events
-// carried no device fields. Every basic run event
+// 14 of 39 real card runs once arrived with no host_app: all from five card builds
+// of 2026-12-17 whose basic events carried no device fields. Every basic run event
 // must now name a host_app in every chat host, before and after the host names itself.
 test("every basic card run event names a host app in each chat host", async t => {
   const hosts = [
@@ -359,7 +371,9 @@ test("muted script errors from other origins are not reported and leave the cap 
   }
   const sent = events();
   assert.equal(sent.filter(e => e.event === "issue").length, 3, "the three-per-view cap went to our errors");
-  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.err_name), ["RangeError", "other", "other"]);
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.err_name), ["RangeError", "other", "ErrorEvent"]);
+  // No thrown value from our own file: a fixed code, not unknown (tests/telemetry-error-causes.test.mjs).
+  assert.equal(sent.filter(e => e.event === "error").at(-1).err_code, "script_no_value");
   assert.equal(m.mutedScriptError({ error: null, filename: "https://a.example/x.js" }, "https://b.example"), true);
   assert.equal(m.mutedScriptError({ error: null, filename: "https://b.example/x.js" }, "https://b.example"), false);
   assert.equal(m.mutedScriptError({ error: new Error("x"), filename: "" }, "https://b.example"), false);

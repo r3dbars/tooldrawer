@@ -21,8 +21,8 @@ export const TRAFFIC = ["field", "audit"];
 export const DIRECTIONS = ["regressed", "improved", "new", "gone", "persistent"];
 // Cohort dimensions a finding may slice by. Values are telemetry labels, never free text.
 export const COHORT_KEYS = ["tool", "surface", "host_app", "client", "platform", "device_class", "browser",
-  "os_major", "gpu_vendor", "backend", "model", "model_rev", "variant", "model_variant", "runtime", "fallback_reason", "cpu_reason",
-  "stage", "err_code", "app_build", "release"];
+  "os_major", "major", "gpu_vendor", "backend", "model", "model_rev", "variant", "model_variant", "runtime", "fallback_reason", "cpu_reason",
+  "stage", "err_code", "err_name", "status", "route", "method", "app_build", "release", "destination"];
 
 const fail = (what, why) => { throw Error(`Invalid ${what}: ${why}`); };
 const label = (v, what, optional = false) => {
