@@ -1,4 +1,4 @@
-// The six homepage tools on a physical iPhone in Safari, against production.
+// The homepage tools and the legacy YouTube route on a physical iPhone in Safari, against production.
 //
 //   QA_IPHONE_UDID=<paired id> node scripts/qa-iphone-six.mjs > receipt.json
 //
@@ -23,7 +23,7 @@ import { currentQaRun } from "./loop/qa-run.mjs";
 import { parseWav } from "./voice-wav.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 
-export const TOOLS = Object.keys(websiteApps);
+export const TOOLS = [...Object.keys(websiteApps), "youtube"];
 
 // Fixed synthetic inputs and the words each result must contain.
 export const VOICE_TEXT = "The orange drawer slides open. A calm voice reads this short line, then the kettle starts to sing.";

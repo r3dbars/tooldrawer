@@ -45,7 +45,7 @@ test("every ask the homepage composer cycles opens a real registry tool", async 
   const source = readFileSync(new URL("../public/in-chat/drawer.js", import.meta.url), "utf8");
   const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)?.[1] ?? "";
   const asks = [...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => ({ text, tool }));
-  assert.deepEqual(asks.map(a => a.tool), ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
+  assert.deepEqual(asks.map(a => a.tool), ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
   const ids = new Set(TOOL_REGISTRY.map(t => t.id));
   for (const { text, tool } of asks) {
     assert.ok(ids.has(tool), tool + " is not a registry tool");

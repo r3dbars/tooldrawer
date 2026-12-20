@@ -150,6 +150,7 @@ test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
   await page.locator("#tx-sampleBtn").click();
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  await expect(page.locator(".result-example")).toBeHidden();
   await fits(page);
   const text = await output.innerText();
   await page.locator("#tx-copyBtn").click();

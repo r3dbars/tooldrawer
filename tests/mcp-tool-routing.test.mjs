@@ -112,11 +112,7 @@ test("listings share one canonical server description", () => {
 });
 
 // YouTube Transcript is off the hosted endpoints (src/edition.js hostedMcpOmits).
-// The catalog bench (tests/discovery-bench.mjs) still ranks it first for these
-// phrases, because the website and CLI keep it. On /mcp, find_tool must never
-// offer it, and a request it would have won gets the browser link instead of a
-// panel that cannot take a video link.
-test("YouTube requests on /mcp route to the browser link, never a hosted call", async () => {
+test("YouTube requests on /mcp get no hosted call or browser link", async () => {
   const { DISCOVERY_SETS, loadFixtures } = await import("./discovery-bench.mjs");
   const find = async (path, query) => {
     const request = new Request("https://tooldrawer.app" + path, {
@@ -137,12 +133,12 @@ test("YouTube requests on /mcp route to the browser link, never a hosted call", 
         if (path === "/mcp" && result.unsupported === "youtube") {
           routed++;
           assert.deepEqual(result.readyNow, [], query);
-          assert.match(result.note, /https:\/\/tooldrawer\.app\/youtube\b/, query);
+          assert.doesNotMatch(result.note, /https?:/, query);
         }
       }
     }
   }
   assert.ok(total >= 80, `only ${total} YouTube phrases`);
-  assert.ok(routed / total >= 0.95, `${routed}/${total} YouTube phrases got the browser link`);
-  console.log(`YouTube phrases on /mcp routed to the browser link: ${routed}/${total}`);
+  assert.ok(routed / total >= 0.95, `${routed}/${total} YouTube phrases were marked unavailable`);
+  console.log(`YouTube phrases on /mcp marked unavailable: ${routed}/${total}`);
 });

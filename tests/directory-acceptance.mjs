@@ -227,8 +227,8 @@ async function chatgptReview() {
     await expectRejected(path, "open_tool", { tool_id: id }, "an omitted tool_id", UA.chatgpt);
   }
   const yt = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: "Get the transcript of this YouTube video." } }, UA.chatgpt)).structuredContent;
-  check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && yt.note.includes(ORIGIN + "/youtube"),
-    `${label}: find_tool must send a YouTube request to the browser link`);
+  check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && !yt.note.includes("/youtube"),
+    `${label}: find_tool must not suggest the retired YouTube link`);
   const csp = (await rpc(path, "resources/list", {}, UA.chatgpt)).resources[0]._meta["openai/widgetCSP"];
   check(![...csp.connect_domains, ...csp.resource_domains].includes("https://i.ytimg.com"), `${label}: CSP must not list i.ytimg.com`);
   const voice = (await rpc(path, "tools/call", { name: "read_aloud", arguments: { text: "The red kite sailed over the dunes." } }, UA.chatgpt)).structuredContent;

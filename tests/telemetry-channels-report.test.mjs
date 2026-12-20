@@ -32,7 +32,7 @@ test("the query reads only fixed-label properties, excludes test traffic and ret
   assert.match(sql, /INTERVAL 7 DAY, 'current', 'prior'/);
 });
 
-test("the report reads the saved fixture, drops rows with free text and breaks out the six website tools", () => {
+test("the report reads the saved fixture, drops rows with free text and breaks out the five website tools", () => {
   const { rows, rejected } = channelRows(fixture());
   assert.equal(rejected, 2);
   for (const r of rows) for (const k of ["win", "source", "via", "ref_cat", "client", "tool", "stage"]) assert.match(r[k], LABEL);
@@ -58,7 +58,7 @@ test("the report reads the saved fixture, drops rows with free text and breaks o
 
   // Every website tool appears for every website channel, zero when silent.
   assert.deepEqual(WEBSITE_TOOLS, Object.keys(websiteApps));
-  assert.ok(WEBSITE_TOOLS.length >= 6);
+  assert.equal(WEBSITE_TOOLS.length, 5);
   const tools = websiteToolRuns(rows);
   for (const channel of web.map(r => r.channel))
     assert.deepEqual(tools.filter(r => r.channel === channel).map(r => r.tool), WEBSITE_TOOLS, channel);

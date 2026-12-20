@@ -8,12 +8,6 @@ body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]
     border: none;
     margin-bottom: clamp(12px, 12vh - 42px, 100px);
   }
-  #topbar .add-btn {
-    background: transparent;
-    border: 1px solid var(--td-line);
-    color: var(--soft);
-  }
-  #topbar .add-btn:hover { background: var(--td-soft) }
   #app {
     --pad: clamp(16px, 4vw, 28px);
     max-width: var(--page-width);

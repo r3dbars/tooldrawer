@@ -38,40 +38,22 @@ test("library code never sends the search text, only its length", () => {
   }
 });
 
-test("browse handoff records the query length but never the words", async t => {
-  const listeners = new Map();
-  const stored = new Map();
-  const saved = {};
-  for (const key of ["addEventListener", "removeEventListener", "location", "sessionStorage", "setTimeout"]) saved[key] = globalThis[key];
-  t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } });
+test("browse opens the unfiltered directory without storing the query", async t => {
+  const saved = globalThis.location;
+  t.after(() => { if (saved === undefined) delete globalThis.location; else globalThis.location = saved; });
   let assigned;
-  globalThis.addEventListener = (name, fn) => listeners.set(name, fn);
-  globalThis.removeEventListener = name => listeners.delete(name);
   globalThis.location = { assign: url => { assigned = url; } };
-  globalThis.sessionStorage = { setItem: (k, v) => stored.set(k, v) };
-  globalThis.setTimeout = () => 0; // The 10 s listener cleanup would hold the test open.
   const { browseTools } = await import("../src/ui/browse-tools.js");
   const start = mark();
   let prevented = false;
   browseTools({ button: 0, preventDefault: () => { prevented = true; } }, "  invoice for Maple Street Bakery  ");
-  assert.equal(assigned, "/tools#find");
+  assert.equal(assigned, "/tools");
   assert.ok(prevented);
   const entries = since(start);
   assert.deepEqual(entries.map(e => [e.event, e.action]), [["control", "library.browse_tools"]]);
   assert.deepEqual(entries[0].fields, { chars: "invoice for Maple Street Bakery".length });
   assert.doesNotMatch(JSON.stringify(entries), /Maple|invoice|Bakery/);
-  listeners.get("pagehide")();
-  assert.match(stored.get("td:find"), /Maple/, "the handoff itself still works");
-
-  // A storage failure other than the sandbox's SecurityError is reported, without text.
-  globalThis.sessionStorage = { setItem() { throw Object.assign(new Error("quota exceeded"), { name: "QuotaExceededError" }); } };
-  const before = mark();
-  browseTools({ button: 0, preventDefault() {} }, "Maple");
-  listeners.get("pagehide")();
-  const errors = since(before).filter(e => e.event === "error");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].action, "storage");
-  assert.doesNotMatch(JSON.stringify(errors), /Maple/);
+  assert.doesNotMatch(OWNED.find(([name]) => name === "browse-tools.js")[1], /sessionStorage/);
 });
 
 test("recent tools report storage failures, except the sandbox's expected denial", async t => {

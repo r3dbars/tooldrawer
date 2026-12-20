@@ -3,6 +3,7 @@
 // the home samples. Does nothing when the page already has a skip link.
 const TARGETS = [
   ["#tool-panels", "Skip to tool"],
+  ["main #tools.grid", "Skip to tools"],
   ['input[type="search"][aria-controls="tools"]', "Skip to search"],
   ["body#top #stage", "Skip to samples"],
 ];

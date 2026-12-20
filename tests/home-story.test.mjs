@@ -15,7 +15,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.equal(h1, "Free AI tools that run on your device.");
   assert.ok(html.includes(`<title>ToolDrawer | ${h1.slice(0, -1)}</title>`));
   assert.equal(HOME_DESCRIPTION, h1 + " " + lede);
-  assert.equal(HOME_DESCRIPTION, "Free AI tools that run on your device. Use them in your browser or with your favorite AI agent. No account or subscription needed.");
+  assert.equal(HOME_DESCRIPTION, "Free AI tools that run on your device. Your files stay on your device. No account or installation needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
@@ -25,9 +25,15 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.doesNotMatch(html, /Use in chat|Install CLI/);
   assert.ok(html.includes('href="/install#chatgpt"'));
   assert.ok(html.includes('href="/install#claude"'));
-  assert.ok(html.includes('href="/?demo=1"'));
+  assert.ok(html.includes('href="/install#agents"'));
+  assert.ok(!html.includes('href="/install#terminal"'));
+  assert.doesNotMatch(html, /href="[^"]*demo=1/);
+  const footer = html.split("<footer>")[1].split("</footer>")[0];
+  assert.deepEqual([...footer.matchAll(/href="([^"]+)">([^<]+)/g)].map(m => m.slice(1)), [
+    ["/support", "Help"], ["/support#privacy", "Privacy"], ["/support#terms", "Terms"],
+  ]);
   assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
-    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
   // The tour keeps its own description.
   assert.ok((await (await get("/?tour=1")).text()).includes(DESCRIPTION));
@@ -67,7 +73,6 @@ test("typed requests open the tool they name, and small talk opens nothing", asy
     ["Can you take the background noise out?", "clean-audio"],
     ["Can you make this sharper?", "upscale"],
     ["Can you read my script aloud?", "voice"],
-    ["transcribe this YouTube link", "youtube"],
     ["transcirbe this", "transcribe"],
     ["remove the backgrund", "cutout"],
   ]) assert.equal(matchTool(siteTools, text)?.id, tool, text);

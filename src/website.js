@@ -6,7 +6,6 @@ export const websiteApps = Object.freeze({
   cutout: "Background Remover",
   "clean-audio": "Audio Enhancer",
   upscale: "Image Upscaler",
-  youtube: "YouTube Transcript",
 });
 
 export function websiteIcon(id) {

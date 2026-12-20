@@ -1,6 +1,6 @@
-// Keep the full guide available without JS. Fold audio guides below the player once it loads.
-function foldAudioGuide(guide) {
-  if (!["voice", "youtube"].includes(guide.dataset.tool)) return;
+import { showResultExample } from "./result-examples.js";
+// Keep the full guide available without JS. Fold the longer instructions below the tool once it loads.
+function foldGuide(guide) {
   const heading = guide.querySelector(":scope > h2");
   if (!heading) return;
   const details = document.createElement("details");
@@ -39,6 +39,7 @@ function showHelpButton(guide) {
 // Keep the original guide and cache controls, including their event handlers,
 // when switching between tools or using browser history.
 export function layoutGuide(id, guide) {
+  showResultExample(id);
   if ((id === "transcribe" || id === "clean-audio") && !guide.hidden) {
     storage?.remove();
     showHelpButton(guide);
@@ -49,8 +50,8 @@ export function layoutGuide(id, guide) {
     dialog.before(guide);
     help.replaceWith(cache);
   }
-  if (id === "voice" || id === "youtube") {
-    foldAudioGuide(guide);
+  if (["voice", "youtube", "cutout", "upscale"].includes(id)) {
+    foldGuide(guide);
     if (!storage) {
       storage = document.createElement("details");
       storage.innerHTML = "<summary>Storage</summary>";

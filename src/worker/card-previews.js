@@ -35,29 +35,21 @@ function scene(photo, alt, player) {
   return `<img class="scene" src="/examples/${photo}.webp" width="1100" height="1100" alt="${alt}" loading="lazy" decoding="async">${player}`;
 }
 
-function samples(studio) {
-  const illustration = studio ? (_photo, _alt, player) => `<div class="scene" aria-hidden="true"></div>${player}` : scene;
-  const headphones = studio ? "studio" : "headphones";
-  const detail = studio ? "dial" : "macaw";
-  return {
-    voice: illustration("radio", "A cat rests against an orange radio on a windowsill overlooking the sea", `<div class="clip-panel">
-      <p class="script-line"><span>A tiny radio sat on the windowsill.</span><span>Every morning at seven, it played the sound of the sea.</span></p>
-      ${recording("speech/v1/af_heart-radio", "voiceover sample", radio, "0:06")}
-    </div>`),
-    transcribe: illustration("podcast", "A podcast guest in purple headphones speaking into an orange microphone", `<div class="clip-panel">
-      ${recording("podcast", "transcript recording", podcast, "0:05")}
-      <p class="clip-transcript"><span><time>00:00</time>We started this podcast in a closet.</span><span><time>00:03</time>Now we have a studio.</span></p>
-    </div>`),
-    cutout: comparison(`/examples/${headphones}.webp`, `/examples/${headphones}-cutout.webp`,
-      "Original", "Cutout", "Compare headphones with and without the background"),
-    "clean-audio": illustration("cassette", "Purple cassette recorder with orange keys", `<div class="clip-panel cleanup">
-      ${recording("original", "original noisy audio", street, "Original")}
-      ${recording("clean", "enhanced audio", cleaned, "Cleaned")}
-    </div>`),
-    upscale: comparison(`/examples/${detail}.webp`, `/examples/${detail}-3x.webp`,
-      "Original · 224 px", "3× · 672 px", `Compare the original ${detail} with the 3× enlargement`, true),
-  };
-}
-
-export const cardPreviews = samples(false);
-export const studioPreviews = samples(true);
+export const cardPreviews = {
+  voice: scene("radio", "A cat rests against an orange radio on a windowsill overlooking the sea", `<div class="clip-panel">
+    <p class="script-line"><span>A tiny radio sat on the windowsill.</span><span>Every morning at seven, it played the sound of the sea.</span></p>
+    ${recording("speech/v1/af_heart-radio", "voiceover sample", radio, "0:06")}
+  </div>`),
+  transcribe: scene("podcast", "A podcast guest in purple headphones speaking into an orange microphone", `<div class="clip-panel">
+    ${recording("podcast", "transcript recording", podcast, "0:05")}
+    <p class="clip-transcript"><span><time>00:00</time>We started this podcast in a closet.</span><span><time>00:03</time>Now we have a studio.</span></p>
+  </div>`),
+  cutout: comparison(`/examples/headphones.webp`, `/examples/headphones-cutout.webp`,
+    "Original", "Cutout", "Compare headphones with and without the background"),
+  "clean-audio": scene("cassette", "Purple cassette recorder with orange keys", `<div class="clip-panel cleanup">
+    ${recording("original", "original noisy audio", street, "Original")}
+    ${recording("clean", "enhanced audio", cleaned, "Cleaned")}
+  </div>`),
+  upscale: comparison(`/examples/macaw.webp`, `/examples/macaw-3x.webp`,
+    "Original · 224 px", "3× · 672 px", `Compare the original macaw with the 3× enlargement`, true),
+};

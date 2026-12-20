@@ -251,9 +251,10 @@ assert(
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
 const demo = await getRoute("/?demo=1");
-assert(landing.text.includes('href="/?demo=1"') && !landing.text.includes('id="chat-story"'));
+assert(!landing.text.includes('href="/?demo=1"') && !landing.text.includes('id="chat-story"'), "The homepage opens the five demos directly");
 for (const cli of AGENT_COMMANDS) assert(demo.text.includes(cli.cmd), cli.name + " should run the local package");
-assert(landing.text.includes('href="/install"'), "/ landing page should link coding agents to /install");
+for (const id of ["chatgpt", "claude", "agents"])
+  assert(landing.text.includes(`href="/install#${id}"`), "Missing setup link for " + id);
 for (const scheme of ["lmstudio:"]) {
   const href = demo.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
   assert(href, "Missing installer " + scheme);
@@ -280,7 +281,7 @@ for (const asset of [
   ...seekable,
   "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css", "/in-chat/drawer.js", "/in-chat/drawer.css",
   "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
   assert(landing.text.includes(asset) || demo.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
@@ -335,7 +336,7 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -405,7 +406,7 @@ for (const [route, marker] of [
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
-    assert(!page.text.includes(">youtube_transcript<") && page.text.includes(">Browser or CLI only<"), "/docs YouTube card is browser or CLI only");
+    assert(!page.text.includes(">youtube_transcript<") && !page.text.includes('href="/youtube"'), "/docs omits YouTube");
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
     assert(/<p class="prompt">[^<]*\?/i.test(findCard), "/docs missing find_tool example prompt");
   }
@@ -606,11 +607,11 @@ for (const call of [
 ]) {
   const rejected = await rpcResponse("tools/call", call);
   assert(rejected.error?.code === -32602 && !("result" in rejected), `/mcp must reject ${call.name} ${call.arguments.tool_id ?? ""}`);
-  if (call.name === "open_tool") assert(rejected.error.message.includes(ORIGIN + "/youtube"), "Point YouTube to the browser tool");
+  if (call.name === "open_tool") assert(!rejected.error.message.includes("/youtube"), "Omit the retired browser link");
 }
 const ytSearch = await rpc("tools/call", { name: "find_tool", arguments: { query: "get the transcript of a youtube video" } });
 assert(ytSearch.structuredContent.readyNow.length === 0 && ytSearch.structuredContent.unsupported === "youtube" &&
-  ytSearch.structuredContent.note.includes(ORIGIN + "/youtube"), "find_tool sends YouTube requests to the browser link");
+  !ytSearch.structuredContent.note.includes("/youtube"), "find_tool omits the retired browser link");
 const allTools = await rpc("tools/call", { name: "find_tool", arguments: {} });
 assert(!allTools.structuredContent.readyNow.some(t => t.id === "youtube"), "find_tool list omits YouTube");
 const fullCsp = (await rpc("resources/list", {}, 1, { "user-agent": "ChatGPT-local-QA" })).resources[0]._meta;
@@ -741,8 +742,9 @@ assert(home.structuredContent.note.includes("webUrl"), "Explain the fallback whe
 assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the website library");
 const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
 assert(library.status === 200, "Library fallback must load");
-deepStrictEqual([...library.text.matchAll(/<a class="tool" href="\/([^"]+)"/g)].map(m => m[1]),
-  Object.keys(websiteApps), "Library fallback lists exactly the homepage tools in order");
+const libraryLinks = [...library.text.matchAll(/<a class="tool" href="([^"]+)"/g)].map(m => m[1]);
+const featuredLinks = Object.keys(websiteApps).map(id => "/" + id);
+deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [

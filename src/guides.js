@@ -2,7 +2,6 @@ import { websiteApps } from "./website.js";
 import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
 import { DRAWERS } from "./tools/drawers.js";
-import { searchPagesFor } from "./search-paths.js";
 
 // The model behind each tool. The entry screen speaks plainly about privacy
 // and download size; the technical name lives here, in How it works.
@@ -345,7 +344,7 @@ export const guides = {
     ],
     question: "What gets downloaded?",
     answer: "On first use, your browser downloads Moonshine Tiny, a speech model of about 50 MB. Your recording stays on this device.",
-    related: ["voice", "clean-audio", "youtube"],
+    related: ["voice", "clean-audio"],
   },
   youtube: {
     input: "YouTube link or copied captions",
@@ -612,8 +611,6 @@ export function renderGuide(id) {
     const key = related[i];
     relatedHtml += `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`;
   }
-  // Task pages for this tool: plain links, so they load their own page.
-  for (const [path, text] of searchPagesFor(id)) relatedHtml += `<a href="${path}">${escapeHtml(text)}</a>`;
   const html = `<h2>${escapeHtml(heading)}</h2>
     <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
       <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div>${MODELS[id] ? `

@@ -13,3 +13,8 @@ export const siteTools = websiteCatalog.map(
     id, name: websiteApps[id], path, category, tagline, tags: [...tags, model, mcpToolName],
   }),
 );
+
+// Both lists use the same decorative illustration next to the tool name.
+export function toolIllustration(id) {
+  return `<img src="/art/tools/${id}.svg" width="88" height="60" alt="" decoding="async">`;
+}

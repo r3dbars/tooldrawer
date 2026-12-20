@@ -6,15 +6,16 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     const list = page.getByRole("navigation", { name: "Choose a tool" });
-    await expect(list.getByRole("link")).toHaveCount(6);
+    await expect(list.getByRole("link")).toHaveCount(5);
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
       await expect(link).toBeVisible();
+      await link.locator("img").evaluate(image => image.decode());
     }
-    await expect(page.getByRole("heading", {name:"Text to Speech"})).toBeInViewport();
+    await expect(page.getByRole("link", {name:"Text to Speech"})).toBeInViewport();
     await expect(page.locator("main")).not.toContainText(/\b(?:WAV|TXT|PNG)\b/);
-    await expect(page.locator("iframe, #chat-story")).toHaveCount(0);
+    await expect(page.locator("iframe, #chat-story, .outcomes, [aria-roledescription=carousel], .card-preview")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const header = page.getByRole("banner");
     const source = header.getByRole("link", { name: "ToolDrawer on GitHub" });
@@ -29,25 +30,28 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(page.locator("#add-to-ai")).toBeInViewport();
     await expect(page.locator("#chat-story")).toHaveCount(0);
     await expect(header.getByRole("link", { name: "ToolDrawer home" })).toHaveAttribute("href", "/");
-    await page.getByRole("link", { name: "Other agents" }).click();
-    await page.getByRole("link", { name: "Add ToolDrawer to your chat app" }).click();
-    await expect(page.locator("#chat-title")).toBeInViewport();
-    await expect(page.locator("#setup")).toBeHidden();
-    await page.getByRole("link", { name: "Install CLI" }).click();
-    await expect(page.locator("#setup")).toBeVisible();
-    await expect(page.locator("#chat-apps")).toBeHidden();
   });
 }
 
 for (const width of [320, 390, 1280]) {
-  test(`@site setup links open the selected app at ${width}px`, async ({ page }) => {
+  test(`@site setup links point to each app at ${width}px`, async ({ page }) => {
     await page.setViewportSize({width, height: 760});
     await page.goto("/");
     await expect(page.locator("main > h2, main > section > h2")).toHaveText([
-      "All tools", "Use ToolDrawer with your favorite AI", "Why I built ToolDrawer",
+      "Add ToolDrawer to your AI", "How it works", "Why I built it",
     ]);
+    const how = page.locator(".info").filter({ hasText: "How it works" });
+    await expect(how).toContainText("Your recording stays on your device.");
+    await expect(how.locator("h3")).toHaveText(["In your browser", "In chat", "With a coding agent"]);
+    await expect(how).not.toContainText(/hosted MCP|WebGPU/);
+    await expect(how.locator(".access img")).toHaveCount(3);
+    await how.locator(".access img").evaluateAll(images => Promise.all(images.map(img => { img.loading = "eager"; return img.decode(); })));
+    expect(await how.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))))
+      .toEqual(["/transcribe", "/install#chatgpt", "/install#claude", "/install#agents"]);
     const note = page.locator(".founder");
     await expect(note).toContainText("Hugging Face");
+    await expect(note).toContainText("Ollama");
+    await expect(note).toContainText("MCP server");
     await expect(note).toContainText("the little apps I wish came with these models");
     const portrait = note.locator("img");
     await portrait.scrollIntoViewIfNeeded();
@@ -63,132 +67,89 @@ for (const width of [320, 390, 1280]) {
       expect(new URL(await profile.getAttribute("href")).pathname).toBe("/" + handle);
     }
     const apps = page.getByRole("navigation", { name: "Add ToolDrawer" });
-    for (const name of ["ChatGPT", "Claude"]) {
+    for (const [name, hash] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Agents & terminal", "agents"]]) {
       const link = apps.getByRole("link", { name });
-      expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
-      await link.click();
-      await expect(page.locator("#chat-title")).toBeInViewport();
-      await expect(page.locator("#mcp-url")).toBeInViewport();
-      await expect(page.locator(".host:visible h3")).toHaveText([new RegExp("^" + name)]);
-      await expect(page.locator("#setup")).toBeHidden();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await page.goBack();
+      const box = await link.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      await expect(link).toHaveText(name);
+      await expect(link.locator("img,svg")).toBeVisible();
+      await expect(link).toHaveAttribute("href", "/install#" + hash);
     }
-    await apps.getByRole("link", { name: "Other agents" }).click();
-    await expect(page.getByRole("tab", { name: "Codex" })).toBeVisible();
-    await expect(page.locator("#chat-apps")).toBeHidden();
   });
 }
 
-test("@site @mobile the Try it button stays in reach across all five cards", async ({ page }) => {
-  await page.goto("/");
-  const group = page.locator(".outcomes");
-  const link = group.getByRole("link");
-  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) {
-    await page.setViewportSize({ width, height });
-    await page.evaluate(() => document.fonts.ready);
-    const first = (await link.boundingBox()).y - (await group.boundingBox()).y;
-    for (let i = 0; i < 5; i++) {
-      const card = await group.locator("article:visible").boundingBox();
-      const button = await link.boundingBox();
-      expect(button.height).toBeGreaterThanOrEqual(48);
-      expect(button.width).toBeGreaterThanOrEqual(card.width - 32);
-      expect(Math.abs(button.y - card.y - first)).toBeLessThan(1);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await group.locator("[data-next-slide]").click();
-    }
+test("@site footer links land on the requested support section", async ({ page }) => {
+  for (const section of ["privacy", "terms"]) {
+    await page.goto("/");
+    await page.locator(`footer a[href="/support#${section}"]`).click();
+    await expect(page.locator("#" + section)).toBeInViewport();
   }
 });
 
-test("@site help opens one answer and demo bookmarks keep their chapter", async ({ page }) => {
-  await page.goto("/support");
-  await page.locator("#downloads").click();
-  await expect(page.locator("details[open]")).toHaveCount(1);
-  await page.goto("/docs#connect");
-  await expect(page.locator("#connect")).toBeInViewport();
-  await page.locator("#connect").click();
-  await expect(page.locator("details[open]")).toContainText("https://tooldrawer.app/mcp");
+test("@site homepage anchors stay local and demo bookmarks keep their chapter", async ({ page }) => {
+  await page.goto("/#drawer");
+  await expect(page.getByRole("navigation", { name: "Choose a tool" })).toBeInViewport();
+  await expect(page).toHaveURL(/\/#drawer$/);
+  await page.goto("/#add");
+  await expect(page).toHaveURL(/\/#add-to-ai$/);
+  await expect(page.locator("#add-to-ai")).toBeInViewport();
   await page.goto("/#why");
-  await expect(page.getByRole("heading", { name: "Why I built ToolDrawer" })).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Why I built it" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#why$/);
   await page.goto("/#m-cutout");
   await expect(page).toHaveURL(/demo=1#m-cutout$/);
   await expect(page.locator("#chat-story")).toBeVisible();
 });
 
-test("@site five examples play, stop, compare and open the matching tools", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.addInitScript(() => {
-    const Audio = window.Audio;
-    window.Audio = class extends Audio {
-      constructor(url) { super(url); window.lastExample = this; }
-    };
-  });
-  const requests = [];
-  page.on("request", request => { if (request.resourceType() === "media") requests.push(request.url()); });
-  await page.goto("/");
-  const group = page.locator(".outcomes");
-  const next = group.getByRole("button", { name: "Next example" });
-  await expect(next).toBeVisible();
-  expect(requests).toEqual([]);
-  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
-    const slide = group.locator("article:visible");
-    await expect(slide).toHaveAttribute("data-app", id);
-    await expect(slide.locator(".explain")).toHaveText(/^[^.!?]+[.]$/);
-    const link = slide.getByRole("link", { name: "Try it, " + websiteApps[id], exact: true });
-    await expect(link).toHaveText("Try it");
-    await expect(link).toHaveAttribute("href", "/" + id);
-    for (const play of await slide.locator("[data-clip]").all()) {
-      await play.click();
-      await page.waitForFunction(() => !window.lastExample.paused && window.lastExample.currentTime > 0);
-      await expect(group.locator("[data-playing]")).toHaveCount(1);
-      if (id === "voice") {
-        const lines = slide.locator(".script-line span");
-        await expect(lines.first()).toHaveCSS("opacity", "1");
-        await expect(lines.last()).toHaveCSS("opacity", "0");
-        await page.evaluate(() => { window.lastExample.currentTime = 3; });
-        await expect(lines.last()).toHaveCSS("opacity", "1");
-        await expect(lines.first()).toHaveCSS("opacity", "0");
-      }
-    }
-    if (id === "cutout" || id === "upscale") {
-      await slide.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
-      const range = slide.getByRole("slider");
-      await range.press("ArrowRight");
-      await expect(range).toHaveValue("51");
-      if (id === "upscale") {
-        await slide.getByText("Close-up").click();
-        await expect(slide.getByText("Full photo")).toBeVisible();
-      }
-    }
-    await next.click();
-    await expect(group.locator("[data-playing]")).toHaveCount(0);
-    expect(await page.evaluate(() => window.lastExample.paused)).toBe(true);
+test("@site @mobile all five tool links open their own panel directly", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [id, name] of Object.entries(websiteApps)) {
+    await page.goto("/");
+    const link = page.locator(".tool-shortcuts").getByRole("link", { name, exact: true });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(48);
+    await link.click();
+    await expect(page.locator(`main[data-panel="${id}"]`)).toBeVisible();
   }
-  await expect(group.locator("article:visible h2")).toHaveText("Text to Speech");
-  await next.press("ArrowLeft");
-  await expect(group.locator("article:visible h2")).toHaveText("Image Upscaler");
 });
 
-test("@site swipe examples without taking over comparison drags", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
-  const session = await page.context().newCDPSession(page);
-  async function swipe(locator) {
-    await locator.scrollIntoViewIfNeeded();
-    const box = await locator.boundingBox();
-    const point = x => [{ x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height / 2) }];
-    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(.5) });
-    for (const x of [.4, .3, .15]) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(x) });
-    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+test("@site result examples load before a job and only one clip plays at a time", async ({ page }) => {
+  await page.setViewportSize({width: 320, height: 680});
+  for (const id of ["clean-audio", "transcribe", "cutout", "upscale"]) {
+    await page.goto("/" + id);
+    const example = page.getByRole("region", { name: "Example result" });
+    await expect(example).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    if (id === "upscale" || id === "cutout") {
+      await expect(example.locator("img")).toHaveCount(2);
+      await example.locator("img").evaluateAll(imgs => Promise.all(imgs.map(img => img.decode())));
+    } else {
+      const audio = example.locator("audio");
+      await expect(audio).toHaveCount(id === "transcribe" ? 1 : 2);
+      for (const player of await audio.all()) {
+        await player.evaluate(node => node.play());
+        await expect.poll(() => player.evaluate(node => node.currentTime)).toBeGreaterThan(0);
+        expect(await audio.evaluateAll(els => els.filter(el => !el.paused).length)).toBe(1);
+      }
+    }
   }
-  const title = page.locator(".outcomes article:visible h2");
-  await swipe(page.locator(".scene:visible"));
-  await expect(title).toHaveText("Speech to Text");
-  await swipe(page.locator(".scene:visible"));
-  await expect(title).toHaveText("Background Remover");
-  const slider = page.getByRole("slider");
-  await swipe(slider);
-  await expect(slider).not.toHaveValue("50");
-  await expect(title).toHaveText("Background Remover");
+});
+
+test("@site All tools matches the five homepage tools and their illustrations", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto("/");
+  const all = page.locator("#drawer + a");
+  await expect(all).toHaveAccessibleName("All tools");
+  await expect(all).toBeInViewport({ratio: 1});
+  const illustrations = selector => page.locator(selector).evaluateAll(links => links.map(link => {
+    const img = link.querySelector("img");
+    return [link.pathname, img.src, img.getBoundingClientRect().width];
+  }));
+  const home = await illustrations("#drawer a");
+  await all.click();
+  await expect(page).toHaveURL(/\/tools$/);
+  await expect(page.locator("#tools .tool")).toHaveCount(5);
+  expect(await illustrations("#tools .tool")).toEqual(home);
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
 });

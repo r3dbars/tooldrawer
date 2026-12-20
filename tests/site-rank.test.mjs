@@ -8,16 +8,14 @@ import { siteTools } from "../src/worker/site-tools.js";
 const expected = {
   "read this aloud": ["voice"],
   "text to speech": ["voice"],
-  "transcribe this youtube link": ["youtube"],
   "remove background": ["cutout"],
   "clean up audio": ["clean-audio"],
   "make my photo bigger": ["upscale"],
   voiceover: ["voice"],
-  captions: ["transcribe", "youtube"],
+  captions: ["transcribe"],
   "remove noise": ["clean-audio"],
   upscale: ["upscale"],
   transcirbe: ["transcribe"],
-  "youtube transcript": ["youtube"],
 };
 
 for (const [query, top] of Object.entries(expected)) {
@@ -26,6 +24,11 @@ for (const [query, top] of Object.entries(expected)) {
     assert.ok(top.includes(first), `got ${first ?? "no results"}, expected ${top.join(" or ")}`);
   });
 }
+
+test("site search omits the retired YouTube tool", () => {
+  for (const query of ["youtube transcript", "transcribe this youtube link"])
+    assert.ok(!rank(siteTools, query, { suggest: true }).some(t => t.id === "youtube"));
+});
 
 test("site search: empty query keeps every tool", () => {
   assert.equal(rank(siteTools, "  ").length, siteTools.length);

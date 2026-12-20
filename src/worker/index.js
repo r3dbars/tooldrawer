@@ -23,6 +23,7 @@ import {
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
+import { websiteCatalog } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
@@ -963,15 +964,14 @@ function buildFindToolPayload(query, origin, focused) {
   const result = searchTools(query) || {};
   const elsewhere = scopeSearch(result, focused);
   if (elsewhere) {
-    // Shaped like a job no tool can do: readyNow stays empty and the note names
-    // the browser link, so the model does not open a panel that cannot take it.
+    // Do not send people to a retired website tool as a fallback.
     return {
       query,
       readyNow: [],
       comingSoon: [],
       totalLive: result.totalLive,
       totalCatalog: result.totalCatalog,
-      note: `${elsewhere.name} is not offered through this connector, so readyNow is empty. It runs in the browser at ${toolWebUrl(elsewhere, origin)} and in the tooldrawer command-line tool. Tell the user plainly and share that link if they want it.`,
+      note: `${elsewhere.name} is unavailable in this connector.`,
       unsupported: elsewhere.id,
       instead: [],
     };
@@ -1471,7 +1471,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
         const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
         if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
         if (tool && !onHostedMcp(tool))
-          return jsonRpcError(id, -32602, `${tool.name} is not offered through this connector. It runs in the browser at ${toolWebUrl(tool, origin)} and in the tooldrawer command-line tool.`, "unavailable");
+          return jsonRpcError(id, -32602, `${tool.name} is unavailable in this connector.`, "unavailable");
         const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
         if (direct && argCount > 1) {
           const directProps = direct.inputSchema.properties;
@@ -1550,8 +1550,11 @@ function brandSlogan() {
 }
 
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
+// Search engines see the same five tools as the website. Bookmarks, the
+// machine catalog and chat panels still use the complete route table.
+const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), "/install", "/support"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
-const PUBLIC_PATH_SET = new Set(publicPaths);
+const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
 const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
 const HEALTH_SLOGAN = brandSlogan();
@@ -1608,6 +1611,12 @@ const HTML_CACHE_300_INIT = Object.freeze({
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
+function unlisted(init) {
+  const headers = new Headers(init.headers);
+  headers.set("x-robots-tag", "noindex");
+  return { ...init, headers };
+}
+const UNLISTED_HTML_INIT = unlisted(HTML_CACHE_300_INIT);
 const HOME_HTML_INIT = Object.freeze({
   status: 200,
   headers: new Headers({
@@ -1629,6 +1638,7 @@ const CLAUDE_HTML_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": BUILD_HTML_CACHE,
+    "x-robots-tag": "noindex",
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
@@ -1643,6 +1653,7 @@ for (const path of [...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS])
       "cache-control": BUILD_HTML_CACHE,
       vary: "Accept",
       link: agentLinks(path),
+      ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-embedder-policy": "require-corp",
       ...SITE_HTML_SECURITY_HEADERS,
@@ -1762,9 +1773,9 @@ function getSitemapXmlBytes(site) {
   const cached = sitemapCache.get(site);
   if (cached !== undefined) return cached;
   let urls = "";
-  for (let i = 0; i < publicPaths.length; i++) {
+  for (let i = 0; i < sitemapPaths.length; i++) {
     if (i > 0) urls += "\n";
-    urls += `  <url><loc>${site}${publicPaths[i]}</loc></url>`;
+    urls += `  <url><loc>${site}${sitemapPaths[i]}</loc></url>`;
   }
   return boundedSet(
     sitemapCache,
@@ -2151,8 +2162,13 @@ async function route(request, env, ctx) {
             if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
-          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1",
-            url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble"), siteInit(site, HOME_HTML_INIT));
+          {
+            const tour = url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1";
+            const atelier = url.searchParams.get("atelier") === "1";
+            const demo = url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble";
+            const init = siteInit(site, HOME_HTML_INIT);
+            return new Response(isHead ? null : getLandingHtmlBytes(site, tour, atelier, demo), tour || atelier || demo ? unlisted(init) : init);
+          }
 
         case "/compare-apps":
           return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
@@ -2214,7 +2230,7 @@ async function route(request, env, ctx) {
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
 
         case "/tools":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), HTML_CACHE_300_INIT);
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), UNLISTED_HTML_INIT);
 
         case "/install": {
           const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
@@ -2224,10 +2240,10 @@ async function route(request, env, ctx) {
         }
 
         case "/docs":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), HTML_CACHE_300_INIT);
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), UNLISTED_HTML_INIT);
 
         case "/pro":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), HTML_CACHE_300_INIT);
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), UNLISTED_HTML_INIT);
 
         case "/.well-known/glama.json": {
           const body = glamaClaimBody(env);
@@ -2239,10 +2255,10 @@ async function route(request, env, ctx) {
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/support", renderSupportPage), HTML_CACHE_300_INIT);
 
         case "/privacy":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), HTML_CACHE_300_INIT);
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), UNLISTED_HTML_INIT);
 
         case "/terms":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), HTML_CACHE_300_INIT);
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), UNLISTED_HTML_INIT);
 
         case "/.well-known/openai-apps-challenge": {
           const token =

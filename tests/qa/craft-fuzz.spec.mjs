@@ -1,16 +1,15 @@
 import { test, expect } from "./fixture.mjs";
 import { siteTools } from "../../src/worker/site-tools.js";
 
-// Seeded queries for every tool: home search, the directory and the in-tool
+// Seeded queries for every tool: home search and the in-tool
 // switcher must agree on the top match, and each exact name must lead to its tool.
 const surfaces = [
   {
-    path: "/",
+    path: "/?demo=1",
     open: (page) => page.getByRole("button", { name: "Search tools" }).click(),
     input: "#find input",
     hit: "#results a",
   },
-  { path: "/tools", input: "input[type=search][aria-controls=tools]", hit: ".tool" },
   {
     path: "/voice",
     open: (page) => page.locator("#toolSwitch").click(),
@@ -42,15 +41,15 @@ function seededQueries(seed = 0xb186199) {
   return cases;
 }
 
-test("@craft seeded search agrees on home, directory and tool switcher", async ({ page }) => {
+test("@craft seeded search agrees on home and tool switcher", async ({ page }) => {
   const cases = seededQueries(Number(process.env.QA_SEED ?? 0xb186199));
-  expect(siteTools).toHaveLength(6);
+  expect(siteTools).toHaveLength(5);
   for (const { path, open, input, hit } of surfaces) {
     await page.goto(path);
     await open?.(page);
     const box = page.locator(input);
-    await box.fill("youtube");
-    await expect(page.locator(hit + ":visible").first()).toContainText(/youtube/i);
+    await box.fill("transcribe");
+    await expect(page.locator(hit + ":visible").first()).toContainText(/Speech to Text/i);
     const hits = await box.evaluate(
       (el, { hit, queries }) =>
         queries.map((q) => {

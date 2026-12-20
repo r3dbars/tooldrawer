@@ -22,10 +22,10 @@ const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
 // The hosted MCP endpoint omits these (src/edition.js); they run in the browser and the CLI.
 const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : callLabel(t);
-// The six homepage tools lead every agent list. The rest keep catalog order.
+// The homepage tools lead every agent list. The rest keep catalog order.
 const LEAD_IDS = Object.keys(websiteApps);
 const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
-const summary = `Free tools for people and AI agents: voiceovers, transcripts, background removal, audio cleanup, image upscaling and YouTube transcripts, plus OCR, redaction and ${tools.length - LEAD_IDS.length - 2} more. No account, API key or signup. The models run on the person's own device.`;
+const summary = `Free tools for people and AI agents: voiceovers, transcripts, background removal, audio cleanup and image upscaling, plus OCR, redaction and ${tools.length - LEAD_IDS.length - 2} more. No account, API key or signup. The models run on the person's own device.`;
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
 
@@ -263,7 +263,7 @@ export function agentIndexBytes(site) {
 export function taskMarkdown(page, site) {
   const guide = guides[page.tool];
   const tool = catalogToolById.get(page.tool);
-  const name = websiteApps[page.tool];
+  const name = websiteApps[page.tool] || tool.name;
   const parts = [
     `# ${page.h1}`,
     page.lede,
