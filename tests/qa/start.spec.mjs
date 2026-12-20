@@ -10,8 +10,9 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name });
       await expect(link).toHaveAttribute("href", "/" + id);
-      await expect(link).toBeInViewport({ ratio: 1 });
+      await expect(link).toBeVisible();
     }
+    await expect(page.getByRole("heading", {name:"Text to Speech"})).toBeInViewport();
     await expect(page.locator("iframe, #chat-story")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.getByText("Use in chat", { exact: true }).click();
@@ -34,4 +35,70 @@ test("@site help opens one answer and demo bookmarks keep their chapter", async 
   await page.goto("/#m-cutout");
   await expect(page).toHaveURL(/demo=1#m-cutout$/);
   await expect(page.locator("#chat-story")).toBeVisible();
+});
+
+test("@site five examples play, stop, compare and open the matching tools", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const Audio = window.Audio;
+    window.Audio = class extends Audio {
+      constructor(url) { super(url); window.lastExample = this; }
+    };
+  });
+  const requests = [];
+  page.on("request", request => { if (request.resourceType() === "media") requests.push(request.url()); });
+  await page.goto("/");
+  const group = page.locator(".outcomes");
+  const next = group.getByRole("button", { name: "Next example" });
+  await expect(next).toBeVisible();
+  expect(requests).toEqual([]);
+  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
+    const slide = group.locator("article:visible");
+    await expect(slide).toHaveAttribute("data-app", id);
+    await expect(slide.getByRole("link")).toHaveAttribute("href", "/" + id);
+    for (const play of await slide.locator("[data-clip]").all()) {
+      await play.click();
+      await page.waitForFunction(() => !window.lastExample.paused && window.lastExample.currentTime > 0);
+      await expect(group.locator("[data-playing]")).toHaveCount(1);
+    }
+    if (id === "cutout" || id === "upscale") {
+      await slide.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      const range = slide.getByRole("slider");
+      await range.press("ArrowRight");
+      await expect(range).toHaveValue("51");
+      if (id === "upscale") {
+        await slide.getByText("Close-up").click();
+        await expect(slide.getByText("Full photo")).toBeVisible();
+      }
+    }
+    await next.click();
+    await expect(group.locator("[data-playing]")).toHaveCount(0);
+    expect(await page.evaluate(() => window.lastExample.paused)).toBe(true);
+  }
+  await expect(group.locator("h2")).toHaveText("Text to Speech");
+  await next.press("ArrowLeft");
+  await expect(group.locator("h2")).toHaveText("Image Upscaler");
+});
+
+test("@site swipe examples without taking over comparison drags", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const session = await page.context().newCDPSession(page);
+  async function swipe(locator) {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    const point = x => [{ x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height / 2) }];
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(.5) });
+    for (const x of [.4, .3, .15]) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(x) });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  const title = page.locator(".outcomes h2");
+  await swipe(page.locator(".scene:visible"));
+  await expect(title).toHaveText("Speech to Text");
+  await swipe(page.locator(".scene:visible"));
+  await expect(title).toHaveText("Background Remover");
+  const slider = page.getByRole("slider");
+  await swipe(slider);
+  await expect(slider).not.toHaveValue("50");
+  await expect(title).toHaveText("Background Remover");
 });

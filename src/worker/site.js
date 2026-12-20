@@ -1,3 +1,4 @@
+import { studioPreviews } from "./card-previews.js";
 import * as build from "./html.generated.js";
 import { siteName, wordmarkSvg } from "../brand.js";
 import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
@@ -14,7 +15,7 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 
 // The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
 const headline = "Free AI tools that run on your device.";
-const intro = "I built these so you can use open models without setting them up. No account needed.";
+const intro = "Try a sample or use your own file. No installation or account needed.";
 export const HOME_DESCRIPTION = headline + " " + intro;
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
@@ -28,6 +29,31 @@ const outputs = {
   "clean-audio": "WAV", upscale: "PNG", youtube: "TXT",
 };
 
+const features = [
+  ["voice", "Paste a script and pick a voice. Save the audio as a WAV.", "Make a voiceover"],
+  ["transcribe", "Replay an English recording to check the transcript. Copy it or save a TXT file.", "Transcribe audio"],
+  ["cutout", "Drag across the photo to check the edges. Save a transparent PNG for your own background.", "Remove a background"],
+  ["clean-audio", "Listen to the same clip with and without the noise. Save the cleaned recording as a WAV.", "Clean up audio"],
+  ["upscale", "Zoom in on the dial. Compare the original with a PNG three times as wide.", "Enlarge an image"],
+];
+
+function outcomes() {
+  const slides = features.map(([id, description, action], index) =>
+    `<article class="app-card" data-app="${id}" data-name="${websiteApps[id]}" aria-label="${websiteApps[id]}"${index ? " hidden" : ""}>
+      <div class="card-preview">${studioPreviews[id]}</div>
+      <p class="explain">${description}</p>
+      <a class="try" href="/${id}">${action} <span aria-hidden="true">↗</span></a>
+    </article>`).join("");
+  return `<section class="outcomes" aria-label="Tool examples" aria-roledescription="carousel">
+    <div class="switch"><h2 aria-live="polite">${websiteApps.voice}</h2>
+      <span role="status">1 / ${features.length}</span>
+      <button type="button" data-prev aria-label="Previous example">←</button>
+      <button type="button" data-next-slide aria-label="Next example">→</button>
+    </div>
+    ${slides}<div role="alert"></div>
+  </section>`;
+}
+
 function startPage(site) {
   const links = Object.entries(websiteApps).map(([id, label]) =>
     `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="22" height="22" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}<small>${outputs[id]}</small></a>`).join("");
@@ -40,7 +66,15 @@ function startPage(site) {
       <nav aria-label="Setup"><a href="/install#chat-apps">Use in chat</a><a href="/install">Install CLI</a></nav>
     </header>
     <main id="main"><h1>${headline}</h1><p class="lede-copy">${intro}</p>
+      ${outcomes()}
+      <h2>All tools</h2>
       <nav class="tool-shortcuts" aria-label="Choose a tool">${links}</nav>
+      <section class="local">
+        <h2>Why run AI in your browser?</h2>
+        <p>I love that people share the weights for their AI models. But if I want to hear how a paragraph sounds, why do I have to figure out how to run a speech model first?</p>
+        <p>I built ToolDrawer so you can paste a draft and press Play. Your browser downloads the model and runs it on your device. Your files stay with you, and you don’t need to install Ollama or start a server.</p>
+        <p>On supported devices, Text to Speech can use WebGPU to run on your graphics chip. It also works on the CPU.</p>
+      </section>
     </main>
     <footer><a href="/?demo=1">See the chat demo</a>
       <nav aria-label="Help"><a href="/docs">Docs</a><a href="/support">Help</a><a href="/privacy">Privacy</a></nav>

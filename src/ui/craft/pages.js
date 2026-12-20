@@ -1,3 +1,4 @@
+import { installOutcomes } from "./outcomes.js";
 import { installDirectory } from "./directory.js";
 import { installSkip } from "./skip.js";
 import { installFeedback } from "./feedback.js";
@@ -33,6 +34,7 @@ if (["tools","docs","support","terms","privacy","pro","compare-apps"].includes(p
 
 if (page === "") {
   startMetrics("home");
+  installOutcomes(document.querySelector(".outcomes"));
   const list = document.querySelector(".tool-shortcuts");
   list?.addEventListener("click", event => {
     const card = event.target.closest("a[data-tool-card]");

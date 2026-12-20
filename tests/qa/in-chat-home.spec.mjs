@@ -1242,7 +1242,7 @@ test("@site @connect the last panel leads directly into setup and denied clipboa
   expect(gap).toBeLessThan(230);
 });
 
-test("@site @mobile a first visit opens straight to all six tools", async ({ page }) => {
+test("@site @mobile a first visit shows the sample before the six tools", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -1250,7 +1250,7 @@ test("@site @mobile a first visit opens straight to all six tools", async ({ pag
   await expect(page.locator("#chat-story, iframe, svg.td-opening")).toHaveCount(0);
   const tools = page.locator(".tool-shortcuts a");
   await expect(tools).toHaveCount(6);
-  for (const tool of await tools.all()) await expect(tool).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Play voiceover sample" })).toBeInViewport({ ratio: 1 });
   await tools.first().click();
   await expect(page).toHaveURL(/\/voice$/);
 });

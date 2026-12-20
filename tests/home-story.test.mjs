@@ -14,7 +14,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
   assert.equal(h1, "Free AI tools that run on your device.");
   assert.equal(HOME_DESCRIPTION, h1 + " " + lede);
-  assert.equal(HOME_DESCRIPTION, "Free AI tools that run on your device. I built these so you can use open models without setting them up. No account needed.");
+  assert.equal(HOME_DESCRIPTION, "Free AI tools that run on your device. Try a sample or use your own file. No installation or account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
