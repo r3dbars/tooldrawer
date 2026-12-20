@@ -528,17 +528,11 @@ The kept `loop:auto` fixes so far, checked on their own commits (`--base <fix>^ 
 
 #86's new test in `tests/drawers.test.mjs` holds 6 tuning receipt values (a tuning receipt's merchant, date and totals); tests are not read, and its rule in `formats.js` holds none.
 
-Noise found by measuring twice on one commit:
+### Timing noise in fixer runs
 
-- **Dropped.** Worker `module_init.median_ms` moved 15 ms on a 45 ms median between two runs on one commit under the shared machine's load. A 10% budget cannot tell a fix from that. The MCP server command still records it, with a 50% budget, so a compare against a stored baseline never finds it missing.
-- **Budgeted, other keys.** One score command writes many keys besides its target's. Comparing two runs of the same app code (`origin/dev` and this branch) failed on 27 in-process `mcp-perf` timings that moved 5 µs to 0.13 ms warm and up to 0.73 ms cold. Warm `server.*` times now get a 0.2 ms floor and first calls 1.5 ms, the floor `mcp-perf --compare` already used. After that, the same two runs compare clean.
-- **Budgeted.** The first `find_tool` search (`server.*.call_query.median_cold_ms`) was 0.05 ms apart on a quiet machine but 11.5 and 19.4 ms with a bench running beside it. It has a 50% budget in `budgets.mjs`, and its goal asks for less than half the time.
-- **Dropped.** Blur Faces `repeat_ms` was 44 ms in one session and 62 ms in another on the same app code, far past its 8.5 ms spread within a session.
-- **Budgeted, panel boot.** Each tool's chat panel `ready_ms` (about 80 ms in headless Chrome) ranged by 19.5 ms at the median and 28 ms at p90 over four runs of one app. `app.*` timings get a 30 ms floor.
-- **Budgeted, bench times.** A bench's `first_ms` and `repeat_ms` come from the browser's `performance.now()`, which ticks in 0.1 ms. A real fixer run on Clean Contacts changed only matching logic, and its 0.2 ms repeat time read 0.3 ms, past the 10% budget. `bench.*` times get a 0.2 ms floor, two ticks.
-- **Exact.** Page bytes, chat panel bytes, discovery rates and bench quality metrics gave identical values on every repeat, across sessions and commits.
+Measure the base and the proposed fix in the same session. The first `find_tool` search was only 0.05 ms apart on a quiet machine but took 11.5 and 19.4 ms under load. Even when repeats agree, a change in machine load can look like an improvement.
 
-`npm run score -- compare` fails on any key that regressed, and a run of `mcp-perf` or `bench:models` writes many timing keys besides the target's. On a loaded machine, compare with at least two runs on each side, so the tolerance reflects their spread. With one run per side, two runs of the same app code failed on 30 timing keys. With two per side and the budgets above, the same comparison keeps. Machine load drifts between sessions, so measure the base and the head in the same session.
+For a timing target, `loop:fix` requires at least two observations on each side and an improvement under `score compare`. The comparison uses the measured timing budgets in [budgets.mjs](../scripts/loop/budgets.mjs) and the noise estimates described in [Noise](#noise). Other targets can also qualify by beating the measured spread of repeated observations and the minimum gain. A regression elsewhere still rejects the fix.
 
 Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this change's `1b28371f` (same app code), two runs each, on the shared Apple M5 Max. Every value below was identical in all four runs, except the first `find_tool` search (12.7 and 10.7 ms medians in two sessions). Both commits' scores are in the score store.
 
