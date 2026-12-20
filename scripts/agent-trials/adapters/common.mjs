@@ -79,7 +79,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
     writeFileSync(transcriptPath.replace(/\.jsonl$/, "") + ".stderr.txt", r.err);
   }
   const parsed = parse(r.out);
-  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
+  const error = r.spawnError ? `${command.cmd} could not start (${r.spawnError})` : r.stopped ? r.stopped : parsed.error?.startsWith("provider:") ? parsed.error : r.timedOut ? "timeout" : authError(r.out + "\n" + r.err) || undefined;
   return {
     cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
     toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, finalText: parsed.finalText,

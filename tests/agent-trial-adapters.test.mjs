@@ -15,6 +15,16 @@ import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
 import { namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
+test("a provider rate limit stops the trial even with a success envelope", () => {
+  const message = { content: [{ type: "text", text: "Weekly limit reached" }] };
+  const stream = error => jsonl([
+    { type: "assistant", error, message },
+    { type: "result", subtype: "success", is_error: Boolean(error), result: "Weekly limit reached" },
+  ]);
+  assert.equal(claude.parse(stream("rate_limit")).error, "provider: rate limit reached");
+  assert.equal(claude.parse(stream()).error, undefined);
+});
+
 const LOCAL_CMD = ["/usr/bin/node", "/repo/packages/tooldrawer/bin/tooldrawer.mjs", "mcp"];
 
 // Recorded from codex-cli 0.178.0 (`codex exec --json`), trimmed. Code mode wraps calls in an

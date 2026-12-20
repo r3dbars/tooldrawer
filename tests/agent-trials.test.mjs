@@ -260,6 +260,10 @@ test("the rubric summary reads full runs at the newest commit and judges the wor
   assert.equal(rows.find(r => r.setup === "cursor-cli").note, "not run: owner skipped (sign-in)");
   assert.match(rows.find(r => r.setup === "opencode-remote").note, /Free usage limit/);
   assert.equal(rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 }, commit: "aaa".padEnd(40, "0") }).find(r => r.setup === "claude-local").runs, 1);
+  const replay = rubricRows(recs, { setups: SETUPS, full: { hosted: 60, local: 60, cannot: 20 },
+    stopped: new Set(["claude-local/r2", "claude-cli-0.5.2/r5"]), unavailable: { "claude-cli-0.5.2": "provider: rate limit reached" } });
+  assert.equal(replay.find(r => r.setup === "claude-local").runs, 1);
+  assert.equal(replay.find(r => r.setup === "claude-cli-0.5.2").status, "not_run");
   const table = rubricTable(rows);
   assert.match(table, /claude-local\s+bbb0000\s+2\s+92\.0%\s+88\.0%/);
   assert.match(table, /0 of 2 measured setups pass|1 of 2 measured setups pass/);

@@ -57,15 +57,19 @@ const loadSet = f => JSON.parse(readFileSync(join(TASK_DIR, f), "utf8")).tasks;
 export const SETS = { local: loadSet("tasks-local.json"), hosted: loadSet("tasks-hosted.json"), cannot: loadSet("tasks-cannot.json") };
 if (opt.summary) {
   // The newest reason each setup could not run, from saved run summaries.
-  const unavailable = {}, runsDir = join(ROOT, "dist/agent-trials");
+  const unavailable = {}, stopped = new Set(), runsDir = join(ROOT, "dist/agent-trials");
   const dirs = existsSync(runsDir) ? readdirSync(runsDir).filter(d => /^\d{4}-/.test(d) && existsSync(join(runsDir, d, "summary.json"))).sort() : [];
   const newest = d => join(runsDir, d, existsSync(join(runsDir, d, "summary.rescored.json")) ? "summary.rescored.json" : "summary.json");
   for (const d of dirs) for (const s of (sum => sum.setups.map(x => ({ ...x, at: sum.at })))(JSON.parse(readFileSync(newest(d), "utf8")))) {
     if (s.unavailable) unavailable[s.label] = `${s.unavailable.slice(0, 160)} (${String(s.at).slice(0, 16)}Z)`;
-    else if (s.stopped) unavailable[s.label] = s.stopped.slice(0, 220);
+    else if (s.stopped) {
+      // A replay may invalidate scores already written by an older runner.
+      stopped.add(s.label + "/" + d);
+      unavailable[s.label] = s.stopped.slice(0, 220);
+    }
     else if (s.runs) delete unavailable[s.label];
   }
-  const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, commit: opt.commit });
+  const rows = rubricRows(readScores({ dir: join(ROOT, "dist/scores") }), { setups: SETUPS, full: { hosted: SETS.hosted.length, local: SETS.local.length, cannot: SETS.cannot.length }, unavailable, stopped, commit: opt.commit });
   console.log(opt.json ? JSON.stringify(rows, null, 2) : rubricTable(rows));
   process.exit(0);
 }
@@ -225,11 +229,13 @@ function rescore(dir) {
     const setup = parseSetup(s.id), aborted = [];
     const all = [...SETS.local, ...SETS.hosted, ...SETS.cannot];
     const results = readdirSync(join(dir, s.label)).filter(id => existsSync(join(dir, s.label, id, "transcript.jsonl"))).map(id => {
-      const task = all.find(t => t.id === id); if (!task) return null;
       const prev = JSON.parse(readFileSync(join(dir, s.label, id, "result.json"), "utf8"));
       if (prev.aborted) { aborted.push(prev.aborted); return null; }
       const text = readFileSync(join(dir, s.label, id, "transcript.jsonl"), "utf8");
       const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: ["tooldrawer " + (task.oracle || []).join(" ")], finalText: text } : setup.adapter.parse(text);
+      if (parsed.error?.startsWith("provider:")) { aborted.push(parsed.error); return null; }
+      const task = all.find(t => t.id === id);
+      if (!task) return null;
       parsed.model ||= prev.model;
       const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, origins: ctx.origins, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
       if (prev.check) r.check = prev.check;
@@ -245,6 +251,7 @@ function table(setups) {
   const rows = [["setup", "can", "success", "pick", "outcome", "cannot", "false use", "agent", "model"]];
   for (const s of setups) {
     if (s.unavailable) { rows.push([s.label, "–", "–", "–", "–", "–", "–", s.version || "–", "unavailable: " + s.unavailable]); continue; }
+    if (s.stopped) { rows.push([s.label, "–", "–", "–", "–", "–", "–", s.version || "–", s.stopped]); continue; }
     const m = s.summary;
     rows.push([s.label, String(m.can), pct(m.success_rate), pct(m.pick_rate), pct(m.outcome_rate), String(m.cannot), pct(m.false_use_rate), s.version || "–", s.model || "–"]);
   }
@@ -285,13 +292,13 @@ async function runOnce(rep) {
     setups: setups.map(({ results, ...s }) => ({ ...s, runs: results.length })) };
   writeFileSync(join(ctx.outDir, opt.rescore ? "summary.rescored.json" : "summary.json"), JSON.stringify(out, null, 2));
   if (!opt["no-scores"] && !opt.oracle) {
-    const records = setups.filter(s => !s.unavailable && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
+    const records = setups.filter(s => !s.unavailable && !s.stopped && s.results.length).flatMap(s => scoreRecords(s.label, s.summary, { run_id: runId, git }));
     const file = appendScores(records);
     if (file) log(`scores: ${records.length} records in ${file}`);
   }
   if (opt.json) console.log(JSON.stringify(out, null, 2));
   else console.log(table(out.setups));
-  return out.setups.filter(s => !s.unavailable && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
+  return out.setups.filter(s => !s.unavailable && !s.stopped && s.runs && ((s.summary.success_rate ?? 1) < TARGETS.success_rate || (s.summary.false_use_rate ?? 0) > TARGETS.false_use_rate));
 }
 
 if (!opt.rescore) {

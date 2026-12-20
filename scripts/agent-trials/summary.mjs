@@ -16,13 +16,14 @@ const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 
 // records: score records. setups: base setup ids in display order. full: { hosted, local, cannot }
 // task counts of a full run. unavailable: { label: reason } from the newest run summaries.
-export function rubricRows(records, { setups, full, unavailable = {}, commit } = {}) {
+export function rubricRows(records, { setups, full, unavailable = {}, stopped = new Set(), commit } = {}) {
   const runs = new Map(); // label -> run_id -> { commit, at, dirty, metrics }
   for (const r of records) {
     if (r.check !== "agents-trial" || r.tool !== null) continue;
     const m = /^(.+)\.(success_rate|pick_rate|outcome_rate|false_use_rate)$/.exec(r.metric);
     if (!m) continue;
     const [, label, metric] = m;
+    if (stopped.has(label + "/" + r.run_id)) continue;
     const byRun = runs.get(label) || new Map(); runs.set(label, byRun);
     const run = byRun.get(r.run_id) || { run_id: r.run_id, commit: r.commit, dirty: r.dirty, at: r.at, metrics: {}, n: {} };
     byRun.set(r.run_id, run);
@@ -30,7 +31,7 @@ export function rubricRows(records, { setups, full, unavailable = {}, commit } =
     if (r.at > run.at) run.at = r.at;
   }
   const base = label => setups.find(s => label === s || label.startsWith(s + "-"));
-  const labels = [...new Set([...setups, ...runs.keys()])].filter(base)
+  const labels = [...new Set([...setups, ...runs.keys(), ...Object.keys(unavailable)])].filter(base)
     .sort((a, b) => setups.indexOf(base(a)) - setups.indexOf(base(b)) || (a === base(a) ? -1 : b === base(b) ? 1 : a.localeCompare(b)));
   return labels.map(label => {
     const agent = label.split("-")[0];

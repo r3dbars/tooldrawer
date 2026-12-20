@@ -50,6 +50,9 @@ export function parse(text) {
   const texts = [], byId = new Map();
   for (const ev of jsonLines(text)) {
     if (ev.type === "system" && ev.subtype === "init") out.model = ev.model || null;
+    // A rate-limited turn can still end with subtype "success". Only trust
+    // the structured provider error, never a phrase in the user's task.
+    if (ev.type === "assistant" && ev.error === "rate_limit") out.error = "provider: rate limit reached";
     if (ev.type === "assistant") {
       for (const c of ev.message?.content || []) {
         if (c.type === "text") texts.push(c.text);

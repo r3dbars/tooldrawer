@@ -29,6 +29,8 @@ Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.
 
 **Isolation.** Each task runs in a fresh scratch folder outside the repo (`$TMPDIR/tooldrawer-agent-trials`, or `AGENT_TRIALS_WORK`), so no project instructions leak in. Each agent gets a throwaway config dir (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, or `HOME` for Cursor) and only the MCP servers above. Its environment holds only `PATH`, `HOME`, `USER`, `SHELL`, `TMPDIR`, `LANG` and the setup's own variables. Claude signs in with the person's saved login, passed only in the child's environment. Codex, opencode and Cursor are set up as described [below](#codex-opencode-and-cursor).
 
+When the agent emits a structured rate-limit error, the trial stops for that setup. Replaying saved transcripts detects the same error even when the final envelope says success. A stopped setup writes no new score records.
+
 Before a setup runs, a one-line prompt checks that the agent can run headless. If it cannot, the summary says why and the setup is skipped.
 
 **Models** download once into `dist/agent-trials/cache` (`TOOLDRAWER_CACHE_DIR`) and every agent uses that cache. Local tasks that run a model go one at a time; the rest run three at once (`--concurrency`).
