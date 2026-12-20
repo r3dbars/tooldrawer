@@ -84,6 +84,31 @@ export function verdictFor(value, threshold) {
   return (op === ">=" ? value >= t : op === "<=" ? value <= t : value === t) ? "pass" : "fail";
 }
 
+// HEAD when this process started. A run that outlives a checkout or commit measures the old tree
+// but would label its records with whichever HEAD it read last, so appendScores marks such records
+// dirty (see headGuard). Null outside a git checkout.
+const readHead = cwd => {
+  try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+  catch { return null; }
+};
+export const RUN_START = { cwd: process.cwd(), head: readHead(process.cwd()) };
+
+// Records about this run's HEAD (at start or now) are marked dirty when HEAD moved during the run:
+// they may measure one tree under another tree's commit. A dirty record never counts for the
+// release gate or a clean comparison. Records for other commits (a report collected from an
+// earlier run) pass through unchanged. Returns { records, moved }.
+export function headGuard(records, { start = RUN_START.head, now = readHead(RUN_START.cwd) } = {}) {
+  if (!start || !now || start === now) return { records, moved: false };
+  const ours = c => c && (start.startsWith(c) || now.startsWith(c) || c.startsWith(start) || c.startsWith(now));
+  let moved = false;
+  records = records.map(r => {
+    if (!ours(r.commit) || r.dirty) return r;
+    moved = true;
+    return { ...r, dirty: true };
+  });
+  return { records, moved };
+}
+
 let cachedGit;
 export function gitState(cwd = process.cwd()) {
   if (cachedGit) return cachedGit;
@@ -112,9 +137,12 @@ export function score({ check, tool = null, metric, value, unit, better = "none"
 }
 
 // Append scores to dist/scores/<commit>.jsonl. Returns the file path.
-export function appendScores(records, { dir = SCORES_DIR } = {}) {
+export function appendScores(records, { dir = SCORES_DIR, guard = headGuard, warn = m => console.error(m) } = {}) {
   if (!records.length) return null;
   records.forEach(validateScore);
+  const guarded = guard(records);
+  if (guarded.moved) warn(`HEAD moved from ${RUN_START.head?.slice(0, 7)} during this run, so its scores are marked dirty. Rerun on a checkout that stays put.`);
+  records = guarded.records;
   mkdirSync(dir, { recursive: true });
   const file = join(dir, records[0].commit + ".jsonl");
   appendFileSync(file, records.map(r => JSON.stringify(r)).join("\n") + "\n");

@@ -746,4 +746,5 @@ Production runs need the owner's OK and are not scheduled. The PR that added thi
 
 - Records hold fixed labels and numbers only. No user text, file names, URLs with queries, error messages or names.
 - A missing measurement is `skip` or `fail`, never `pass`.
+- A run that outlives its HEAD writes dirty records. If the checkout moves to another commit while a gate runs, `appendScores` and `writeGateScores` mark every record for the old or new HEAD `dirty` and print a warning, because the run may have measured one tree under the other's commit. The release gate and `:clean` comparisons ignore them. Rerun on a checkout that stays put.
 - Scores and pulled telemetry stay out of Git (`dist/` is ignored).
