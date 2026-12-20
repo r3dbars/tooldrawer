@@ -1,7 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 
-test("@voice switching to document and back keeps both drafts", async ({ page }) => {
-  // The website shows five apps, so it has no Script and Document toggle.
+test("@voice switching to another tool and back keeps both drafts", async ({ page }) => {
+  // The website lists six apps and has no Script and Document toggle.
   // Switch with the tool switcher, as a visitor would.
   const switchTo = async (query, path) => {
     await page.locator("#toolSwitch").click();
@@ -15,15 +15,13 @@ test("@voice switching to document and back keeps both drafts", async ({ page })
   await expect(page.locator("#voiceModes")).toBeHidden();
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill("Here is my script.");
-  await switchTo("audiobook", "audiobook");
-  const article = page.getByLabel("Or paste an article to narrate…");
-  await article.fill("Chapter one. A different draft.");
-  await page.getByRole("button", { name: "Set up chapters" }).click();
-  await expect(page.getByLabel("Narrator", { exact: true }).locator("option")).toHaveCount(8);
+  await switchTo("youtube transcript", "youtube");
+  const link = page.getByLabel("YouTube video link");
+  await link.fill("https://youtu.be/example");
   await switchTo("text to speech", "voice");
   await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
   await page.goBack();
-  await expect(page.getByLabel("Book text")).toHaveValue("Chapter one. A different draft.");
+  await expect(link).toHaveValue("https://youtu.be/example");
 });
 
 test("@voice all twelve previews play without starting a model download", async ({ page }) => {
