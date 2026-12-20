@@ -38,7 +38,7 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,99}$/;
 export const label = v => typeof v === "string" && LABEL.test(v) ? v : null;
 // Generated, fixed-vocabulary text (fix.mjs reasons, PR titles, thread names): keep plain characters.
 export const plain = (v, max = 120) => typeof v === "string" && v.trim()
-  ? v.replace(/[^A-Za-z0-9 _.:;,()/#=+@-]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) || null : null;
+  ? v.replace(/[^A-Za-z0-9 _.:;,%()/#=+@-]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) || null : null;
 const sha = v => typeof v === "string" && /^[0-9a-f]{7,40}$/.test(v) ? v : null;
 const time = v => typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
 const finite = v => typeof v === "number" && Number.isFinite(v) ? v : null;

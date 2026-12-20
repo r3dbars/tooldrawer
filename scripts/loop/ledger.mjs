@@ -80,7 +80,7 @@ const SHA = /^[0-9a-f]{7,40}$/;
 // A ref is evidence: pr#12, merge:<sha>, commit:<sha>, a live-* tag, window:<from>/<to>, scores:<sha>, revert:<step>.
 export const REF = /^[A-Za-z0-9#:@._/+-]{1,200}$/;
 // A note is a short fixed text the loop wrote itself, never user text or an error message.
-export const NOTE = /^[A-Za-z0-9 _.:/=@,+#()'-]{1,200}$/;
+export const NOTE = /^[A-Za-z0-9 _.:/=@,%+#()'-]{1,200}$/;
 const isIso = v => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
 export function validateEntry(e) {

@@ -248,9 +248,13 @@ test("a target move under the minimum gain is not evidence, however steady", () 
   assert.equal(just.verdict, "keep", just.reason);
   // A fixer's real 0.37% build change on the chat panel clears the default floor; --min-gain raises it.
   assert.equal(run(setup(), fakeDeps({ panel: "99630" }), { repeat: 3, target: TARGET }).verdict, "keep");
-  const strict = run(setup(), fakeDeps({ panel: "99630" }), { repeat: 3, target: TARGET, minGain: 0.01 });
+  const ctx = setup();
+  const strict = run(ctx, fakeDeps({ panel: "99630" }), { repeat: 3, target: TARGET, minGain: 0.01 });
   assert.equal(strict.verdict, "revert");
   assert.match(strict.reason, /beyond noise and 1%/);
+  const entry = readLedger(ctx.ledger).get(ID);
+  assert.equal(entry.fix_run.reason, strict.reason);
+  assert.equal(entry.history.at(-1).note, strict.reason);
   assert.equal(parseArgs(["x", "--min-gain", "0.01"]).minGain, 0.01);
   assert.throws(() => run(setup(), fakeDeps(), { minGain: 2 }), /--min-gain must be a fraction/);
 });
