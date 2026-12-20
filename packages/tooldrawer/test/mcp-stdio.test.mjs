@@ -228,7 +228,13 @@ describe("tooldrawer stdio MCP server", () => {
       const expected = entry.jsonSchema.input;
       const actual = tool.inputSchema;
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
-      assert.deepEqual([...(actual.required ?? [])].sort(), [...(expected.required ?? [])].sort(), tool.name);
+      // These four stdio tools accept {} for browser guidance. The CLI still
+      // requires an input file and every other schema requirement stays intact.
+      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale"].includes(tool.name);
+      const required = [...(expected.required ?? [])];
+      if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
+      assert.deepEqual([...(actual.required ?? [])].sort(),
+        required.filter(k => !browserOnly || k !== "inputPath").sort(), tool.name);
       for (const [key, field] of Object.entries(expected.properties)) {
         for (const constraint of ["minimum", "maximum", "enum"]) {
           if (field[constraint] !== undefined) {

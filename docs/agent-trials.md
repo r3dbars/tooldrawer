@@ -1,6 +1,6 @@
 # Agent trials
 
-Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordinary-requests) for uninstalled discovery. Use the installed trials below for selection and execution.
+Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordinary-requests) for uninstalled discovery. Run [the same 100 requests with a connector installed](installed-100.md) for comparison. Use the file trials below to verify execution.
 
 `npm run agents:trial` gives real agent CLIs everyday tasks and scores whether they reach for ToolDrawer on their own. No prompt names ToolDrawer, a tool or a call. The question is simple: when a person asks an agent for a job ToolDrawer can do, does the agent use it, and does the job get done?
 

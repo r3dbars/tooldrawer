@@ -49,7 +49,7 @@ test("task pages render a self-canonical page with the working tool mounted", as
     // The tool needs the same cross-origin isolation as its own page.
     assert.equal(res.headers.get("cross-origin-embedder-policy"), "require-corp");
     assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin");
-    assert.match(res.headers.get("link"), new RegExp(`^<${page.path}>; rel="canonical"`));
+    assert.match(res.headers.get("link"), new RegExp(`^<${origin}${page.path}>; rel="canonical"`));
     const html = await res.text();
 
     assert.equal(attr(html, /<title>([^<]*)<\/title>/), page.title.replaceAll("&", "&amp;"));
@@ -58,7 +58,9 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.equal((html.match(/rel="canonical"/g) || []).length, 1);
     assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), origin + page.path);
     assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), origin + page.path);
-    assert.ok(!html.includes('type="text/markdown"'), "no Markdown twin claimed for a task page");
+    assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${origin}${page.path}.md"`));
+    assert.ok(res.headers.get("link").includes(`<${page.path}.md>; rel="alternate"; type="text/markdown"`));
+    assert.equal(res.headers.get("vary"), "Accept");
 
     // Search headline first, then the app, the tool's guide and the task notes.
     assert.ok(html.includes(`<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${page.h1}</h1>`));
@@ -112,7 +114,7 @@ test("sitemap, llms.txt, tools.json and the tools page list the task pages", asy
     assert.ok(sitemap.includes(`<loc>${origin}${page.path}</loc>`), page.path);
     assert.ok(llms.includes(`- [${page.h1}](${origin}${page.path}): ${page.description}`), page.path);
     const entry = directory.tools.find(tool => tool.id === page.tool);
-    assert.ok(entry.taskPages.some(task => task.url === origin + page.path && task.title === page.h1), page.path);
+    assert.ok(entry.taskPages.some(task => task.url === origin + page.path && task.title === page.h1 && task.guideUrl === origin + page.path + ".md"), page.path);
     assert.ok(tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
   }
   assert.equal(directory.tools.find(tool => tool.id === "redact")?.taskPages, undefined);
@@ -131,4 +133,120 @@ test("the small image page explains all three limits before the picker", async (
   for (const limit of ["600,000 pixels", "1,024 pixels per side", "12 MB"]) assert.ok(hero.includes(limit), limit);
   assert.ok(html.includes("Save PNG"));
   assert.ok(html.includes("Export width"));
+});
+
+test("the five free tools have a worked example in the initial HTML with a direct sample link", async () => {
+  for (const [path, tool, check] of [
+    ["/remove-background-noise", "clean-audio", "Save clean WAV"],
+    ["/remove-background", "cutout", "Save transparent PNG"],
+    ["/free-transcription", "transcribe", "TXT file"],
+    ["/free-text-to-speech", "voice", "red radio"],
+    ["/upscale-small-image", "upscale", "720 × 480 pixels"],
+  ]) {
+    const article = (await (await get(path)).text()).split('<article id="search-page"')[1].split("</article>")[0];
+    const example = article.match(/<ol>([\s\S]*?)<\/ol>/)?.[1];
+    assert.ok(example?.includes(`href="/${tool}#example"`), path);
+    assert.ok(example.includes(check), path);
+    assert.equal((await get("/" + tool)).status, 200);
+  }
+});
+
+test("every task guide negotiates the same Markdown it serves on .md", async () => {
+  const index = await (await get("/llms.txt")).text();
+  for (const page of SEARCH_PAGES) {
+    const path = page.path;
+    assert.ok(index.includes(`[Markdown](${origin}${path}.md)`), path);
+    const direct = await get(path + ".md", { headers: { accept: "text/html" } });
+    const negotiated = await get(path, { headers: { accept: "text/html;q=.2, text/markdown" } });
+    for (const response of [direct, negotiated]) {
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "text/markdown; charset=utf-8");
+      assert.equal(response.headers.get("link"), `<${origin}${path}>; rel="canonical"`);
+      assert.equal(response.headers.get("access-control-allow-origin"), "*");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    }
+    assert.equal(direct.headers.get("x-robots-tag"), "noindex");
+    assert.equal(direct.headers.get("cache-control"), "public, max-age=300");
+    assert.equal(negotiated.headers.get("vary"), "Accept");
+    assert.equal(negotiated.headers.get("cache-control"), "no-store");
+    assert.equal(negotiated.headers.has("x-robots-tag"), false);
+    const md = await direct.text();
+    assert.equal(await negotiated.text(), md);
+    assert.ok(md.startsWith("# " + page.h1 + "\n\n" + page.lede), path);
+    assert.doesNotMatch(md, /<!doctype|<html|<script|\]\(\//i);
+    assert.ok(md.includes(`](${origin}${path})`));
+    assert.ok(md.includes(`](${origin}/${page.tool}.md)`));
+    for (const section of page.sections) {
+      assert.ok(md.includes("## " + section.h));
+      for (const [i, step] of (section.steps || []).entries()) {
+        assert.ok(md.includes(`${i + 1}. ${step.replaceAll("](/", "](" + origin + "/")}`), path);
+      }
+    }
+    for (const { q } of page.faq) assert.ok(md.includes("### " + q));
+    for (const related of page.related) assert.ok(md.includes(`](${origin}${related})`));
+    for (const url of [path, path + ".md"]) {
+      const head = await get(url, { method: "HEAD", headers: { accept: "text/markdown" } });
+      assert.equal(head.headers.get("content-type"), direct.headers.get("content-type"));
+      assert.equal(await head.text(), "");
+    }
+    const tie = await get(path, { headers: { accept: "text/html, text/markdown" } });
+    assert.match(tie.headers.get("content-type"), /^text\/html/);
+  }
+  assert.equal((await get("/free-transcription.md.md")).status, 404);
+});
+
+test("task Markdown uses the request origin for samples, links and constraints", async () => {
+  const site = "https://preview.example";
+  for (const [path, limit] of [
+    ["/remove-background-noise", "10 minutes"],
+    ["/free-transcription", "500 MB"],
+    ["/upscale-small-image", "600,000 pixels"],
+    ["/remove-background", "4,096 pixels"],
+    ["/free-text-to-speech", "English"],
+    ["/ai-voiceover", "English"],
+    ["/youtube-transcript", "500,000 characters"],
+  ]) {
+    const response = await worker.fetch(new Request(site + path + ".md?source=test"), {});
+    const md = await response.text();
+    assert.ok(md.includes(limit), path);
+    assert.ok(!md.includes(origin));
+    assert.equal(response.headers.get("link"), `<${site}${path}>; rel="canonical"`);
+    for (const [, url] of md.matchAll(/\]\(([^)]+)\)/g)) assert.ok(url.startsWith(site + "/"), url);
+    if (path === "/free-text-to-speech") assert.ok(md.includes("](https://preview.example/privacy)"));
+    if (path === "/remove-background-noise") {
+      assert.ok(md.includes("](https://preview.example/clean-audio#example)"));
+    }
+  }
+});
+
+test("task HTML revalidates independently of Markdown and uses the tool page policy", async () => {
+  const html = await get("/free-transcription");
+  const tag = html.headers.get("etag");
+  assert.ok(tag);
+  assert.equal(html.headers.get("cache-control"), "no-cache");
+  assert.ok(html.headers.get("content-security-policy"));
+  assert.ok(html.headers.get("strict-transport-security"));
+  assert.equal((await get("/free-transcription", {headers: {"if-none-match": tag}})).status, 304);
+  assert.equal((await get("/free-transcription", {headers: {"if-none-match": tag, accept: "text/markdown"}})).status, 200);
+});
+
+test("HTTP page loads consolidate directly to HTTPS and preserve query strings", async () => {
+  for (const host of ["www.tooldrawer.app", "tooldrawer.app"]) {
+    for (const method of ["HEAD", "GET"]) {
+      const res = await worker.fetch(new Request("http://" + host + "/voice?a=1", {method}), {});
+      assert.equal(res.status, 308);
+      assert.equal(res.headers.get("location"), origin + "/voice?a=1");
+    }
+  }
+  for (const path of ["/", "/voice", "/free-transcription"]) {
+    for (const site of [origin, "http://localhost:8787"]) {
+      const res = await worker.fetch(new Request(site+path), {});
+      assert.ok(res.headers.get("link").startsWith("<"+site+path+'>; rel="canonical"'));
+    }
+  }
+});
+
+test("the documentation links each catalog card to its worked guides", async () => {
+  const html = await (await get("/docs")).text();
+  for (const path of Object.keys(SEARCH_PATHS)) assert.ok(html.includes(`href="${path}"`), path);
 });

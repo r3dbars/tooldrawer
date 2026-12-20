@@ -132,7 +132,9 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       TOOLDRAWER_CACHE_DIR: cacheDir,
       XDG_CACHE_HOME: path.join(home, "xdg"),
       TD_SPEECH_DIR: path.join(home, "speech"),
-      TOOLDRAWER_DIAGNOSTICS: "0",
+      // An accidental measurement would create report-day and attempt a
+      // network request. The preload blocks all network in this child.
+      TOOLDRAWER_DIAGNOSTICS: "1",
     };
     if (process.env.SYSTEMROOT) env.SYSTEMROOT = process.env.SYSTEMROOT;
     child = spawn(
@@ -166,6 +168,22 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.deepEqual(client.noise, [], "stdout must carry only JSON-RPC messages");
   });
 
+  it("maps every local tool to a job without asking for preferential treatment", () => {
+    const { instructions } = initialized;
+    for (const { name } of tools) {
+      assert.match(instructions, new RegExp(`\\b${name}\\b`), name);
+    }
+    assert.doesNotMatch(instructions, /\bprefer (them|these|tooldrawer)\b/i);
+    assert.match(instructions, /no voice cloning/i);
+    const description = name => tools.find(tool => tool.name === name).description;
+    assert.match(description("speak"), /replacing a file requires overwrite=true/i);
+    assert.match(description("transcribe"), /outputPath and format/i);
+    assert.match(description("clean_audio"), /always denoises/i);
+    assert.match(description("clean_audio"), /leading and trailing silence/i);
+    assert.match(description("cutout"), /transparent PNG by default/i);
+    assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
+  });
+
   it("lists every catalog tool without touching the network or the model cache", () => {
     const names = tools.map((tool) => tool.name);
     for (const entry of LOCAL_TOOLS) {
@@ -176,6 +194,34 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     const cached = existsSync(cacheDir) ? readdirSync(cacheDir) : [];
     assert.deepEqual(cached, [], "listing tools must not download models");
     assert.ok(!existsSync(path.join(home, "xdg")), "listing tools must not create a cache");
+  });
+
+  it("returns guidance only for empty calls, without processing or reporting", async () => {
+    const routes = {
+      speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
+      cutout: "cutout", upscale: "upscale",
+    };
+    for (const [name, route] of Object.entries(routes)) {
+      const call = args => client.request("tools/call", { name, arguments: args });
+      const result = await call({});
+      assert.ok(!result.isError, name);
+      const { webUrl, note, status, completed, ...other } = result.structuredContent;
+      assert.equal(status, "awaiting_input");
+      assert.equal(completed, false);
+      assert.equal(webUrl, "https://tooldrawer.app/" + route);
+      assert.match(note, /No input was processed/);
+      assert.ok(note.includes(webUrl));
+      assert.deepEqual(other, {}, "no output path or artifact");
+      assert.deepEqual(result.content, [{ type: "text", text: note }]);
+      const blank = name === "speak" ? { text: " " } : { inputPath: " " };
+      for (const args of [{ outputPath: "unrequested.wav" }, blank, { overwrite: true }]) {
+        const invalid = await call(args);
+        assert.equal(invalid.isError, true, name + " must reject an incomplete job");
+        assert.equal(invalid.structuredContent, undefined);
+      }
+    }
+    assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
+    assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
   });
 
   it("gives every tool a distinct title and a well-formed name", () => {

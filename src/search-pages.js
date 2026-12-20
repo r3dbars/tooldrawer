@@ -17,6 +17,14 @@ export const SEARCH_PAGES = [
     lede: "Paste any text, choose a voice and press Play. Save it as a WAV file. No sign-up, and your text stays on this device.",
     sections: [
       {
+        h: "Check a one-word change in a voiceover",
+        steps: [
+          "Open [the radio story in Text to Speech](/voice#example) and press Play. Listen for “A tiny radio sat on the windowsill.”",
+          "Choose Edit text and replace “tiny” with “red”. Replay the opening sentence in the same voice.",
+          "Choose Save. Open the WAV in your audio player and check that you hear “red radio” before you use it in your project.",
+        ],
+      },
+      {
         h: "Read articles and drafts aloud",
         p: [
           "Choose Edit text and paste an article, an email or your own draft. Press Play and follow the highlighted words as they are read.",
@@ -118,6 +126,14 @@ export const SEARCH_PAGES = [
     lede: "Turn a voice memo, interview or video into text in your browser. The recording stays on this device.",
     sections: [
       {
+        h: "Check a quote from a podcast",
+        steps: [
+          "Open [Speech to Text with an English recording](/transcribe#example) and choose Try a podcast sample.",
+          "Find the word “studio” in the transcript. Play the recording and compare the words on either side of it. If the transcript misses a word, use the recording to check the quote.",
+          "Save the TXT file. Open it in a text editor and correct any differences before quoting the speaker.",
+        ],
+      },
+      {
         h: "How it works",
         steps: [
           "Choose an audio or video file, or press Record to use your microphone.",
@@ -169,6 +185,14 @@ export const SEARCH_PAGES = [
     lede: "Choose a photo and save a transparent PNG. The photo is processed in your browser and never uploaded.",
     sections: [
       {
+        h: "How to check a cutout before using it on a product page",
+        steps: [
+          "Open [Background Remover with a flower photo](/cutout#example) and choose Cut out the daisy sample.",
+          "Switch Preview background between Dark and White. Look for missing petal tips and bits of the old background between petals. For a product photo, check narrow gaps like the inside of a mug handle.",
+          "Choose Save transparent PNG. Place the file on a colored slide. The slide color should show through the gaps.",
+        ],
+      },
+      {
         h: "Why nothing is uploaded",
         p: [
           "On first use, your browser downloads OR-MBG, an open background removal model of about 44 MB. It runs in this tab, so your photo never leaves your device. There is no account and no watermark.",
@@ -181,7 +205,7 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
-          "Large photos are scaled to about 3,200 pixels on the longest side.",
+          "Photos wider or taller than 4,096 pixels are scaled down to fit that limit.",
           "Hair, fur and see-through objects are the hardest edges. Check them against both preview backgrounds.",
           "One photo at a time.",
         ],
@@ -190,7 +214,7 @@ export const SEARCH_PAGES = [
     faq: [
       { q: "Is my photo uploaded?", a: "No. The model runs in your browser, and the photo stays on your device." },
       { q: "Can I get a white background instead?", a: "Yes. Pick White under Preview background, then choose Save with white background." },
-      { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than about 3,200 pixels on the longest side are scaled down." },
+      { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than 4,096 pixels on the longest side are scaled down." },
     ],
     related: ["/upscale-small-image", "/free-text-to-speech", "/free-transcription"],
   },
@@ -201,14 +225,14 @@ export const SEARCH_PAGES = [
     description:
       "Reduce hum, fan and room noise in a voice recording for free in your browser. Compare before and after, then save a WAV. The file never leaves your device.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a voice memo, interview or video. Compare the original with the cleaned version and save a WAV. Nothing is uploaded.",
+    lede: "Choose a voice memo, interview or video up to 10 minutes long. Compare the original with the cleaned version and save a WAV. Nothing is uploaded.",
     sections: [
       {
-        h: "How it works",
+        h: "How to check a voice recording for fan noise",
         steps: [
-          "Choose a voice memo, recorded interview or video with speech. WAV, MP3, M4A and video files work.",
-          "Press Play and switch between Original and Cleaned. Listen for the background noise between words.",
-          "Save the version you hear as a WAV. Open More options to shorten pauses or transcribe it.",
+          "Open [Audio Enhancer with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
+          "Play Original. Find a pause where you can hear the background, then listen to the first word after it. Replay that stretch with Cleaned selected.",
+          "Listen for a quieter pause and a clear first syllable. If a soft word fades or sounds muffled, keep the original. Otherwise choose Save clean WAV and replay the file.",
         ],
       },
       {
@@ -230,6 +254,7 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
+      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
       { q: "Will my recording stay in stereo?", a: "No. Audio Enhancer exports one channel. Keep the original stereo file if you need separate channels for editing." },
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
@@ -245,6 +270,14 @@ export const SEARCH_PAGES = [
     h1: "Enlarge a small image up to 3×",
     lede: "Turn a 128 × 128 icon into a 384 × 384 PNG. Start with a JPG, PNG or WebP up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
+      {
+        h: "Enlarge a 240 × 160 photo for a slide",
+        steps: [
+          "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
+          "At 100%, compare the wing edges in Original and Enhanced. Lower Detail if a second outline appears along the wing.",
+          "Choose Save PNG at the full 3× size. Check the saved image properties for 720 × 480 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
+        ],
+      },
       {
         h: "Will my image fit?",
         p: [
@@ -327,7 +360,7 @@ if (SEARCH_PAGES.length !== Object.keys(SEARCH_PATHS).length) throw new Error("T
 
 export const SEARCH_PAGE_BY_PATH = new Map(SEARCH_PAGES.map(page => [page.path, page]));
 
-const LINK = /\[([^\]]+)\]\((\/[a-z0-9-]*)\)/g;
+const LINK = /\[([^\]]+)\]\((\/[a-z0-9-]*(?:#example)?)\)/g;
 /** Plain text for meta tags and JSON-LD. */
 export const plainText = text => text.replace(LINK, "$1");
 /** Escaped HTML with the page's own internal links. */

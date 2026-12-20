@@ -103,6 +103,18 @@ tooldrawer upscale photo.jpg -o enlarged.png --json
 
 ---
 
+## Private input in a browser
+
+Check the local server’s `tools/list` descriptions for support for empty arguments. In builds that advertise this option, `speak`, `transcribe`, `clean_audio`, `cutout` and `upscale` accept an empty object when the person wants to enter the input privately. For example, send these `tools/call` parameters to the local stdio server.
+
+```json
+{"name":"transcribe","arguments":{}}
+```
+
+A reply with `structuredContent.status` equal to `awaiting_input` and `completed` equal to `false` gives the person a `webUrl` and instructions in `note`. Show them the link. The call itself opens no page, reads no file, performs no inference and creates no output. Report the job as pending.
+
+To process a local recording instead, pass `inputPath` and optionally `outputPath` and `format`. For narration, pass `text` or a previous `takeId`. The agent can see these arguments and results. Options alone are an error. Check the returned text or saved file before reporting success. CLI commands still require input.
+
 ## Stdio MCP server setup
 
 Start the local stdio MCP server with:

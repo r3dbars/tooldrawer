@@ -4,7 +4,7 @@ import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { SEARCH_PAGES } from "../search-pages.js";
+import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 import { hostedMcpOmits } from "../edition.js";
 import { listedCall } from "../tools/call-modes.js";
@@ -176,12 +176,12 @@ const AGENT_LINKS_SUFFIX =
   ', </mcp/server-card>; rel="describedby"; type="application/mcp-server-card+json"';
 
 const precomputedAgentLinks = new Map([
-  ["/", '</>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
+  ["/", '<https://tooldrawer.app/>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
 ]);
 for (const tool of tools) {
   precomputedAgentLinks.set(
     tool.path,
-    `<${tool.path}>; rel="canonical", <${tool.path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`
+    `<https://tooldrawer.app${tool.path}>; rel="canonical", <${tool.path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`
   );
 }
 
@@ -220,7 +220,7 @@ function getAgentIndexEntry(site) {
   for (let i = 0; i < SEARCH_PAGES.length; i++) {
     const page = SEARCH_PAGES[i];
     if (i > 0) taskLines += "\n";
-    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description}`;
+    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description} · [Markdown](${site}${page.path}.md)`;
   }
 
   const text = `${agentIndexHead(site)}${linkSection(site)}
@@ -256,6 +256,35 @@ export function agentIndex(site) {
 export function agentIndexBytes(site) {
   const entry = getAgentIndexEntry(site);
   return entry.bytes ?? (entry.bytes = encoder.encode(entry.text));
+}
+
+// Task pages and their Markdown twins share the examples, questions and limits.
+// Preserve sample fragments when the text is read outside the original site.
+export function taskMarkdown(page, site) {
+  const guide = guides[page.tool];
+  const tool = catalogToolById.get(page.tool);
+  const name = websiteApps[page.tool];
+  const parts = [
+    `# ${page.h1}`,
+    page.lede,
+    `[Open ${name}](${site}${page.path}) · [Tool guide](${site}${tool.path}.md)`,
+    `- Input: ${guide.input}\n- Output: ${guide.output}\n- ${guide.limit}`,
+  ];
+  if (page.tool === "transcribe") {
+    parts.push("Choose a file up to 500 MB. Microphone recording stops after 60 minutes.");
+  } else if (page.tool === "youtube") {
+    parts.push("For pasted captions, enter the video link first. Paste up to 500,000 characters and 15,000 captions.");
+  }
+  for (const { h, p = [], steps, list } of page.sections) {
+    parts.push(`## ${h}`, ...p);
+    if (steps) parts.push(steps.map((step, i) => `${i + 1}. ${step}`).join("\n"));
+    if (list) parts.push(list.map(item => `- ${item}`).join("\n"));
+  }
+  parts.push("## Questions");
+  for (const { q, a } of page.faq) parts.push(`### ${q}`, a);
+  const related = page.related.map(path => `- [${SEARCH_PAGE_BY_PATH.get(path).h1}](${site}${path})`);
+  parts.push("## More free tools", [...related, `- [All tools](${site}/tools)`].join("\n"));
+  return parts.join("\n\n").replace(/\]\(\//g, () => `](${site}/`) + "\n";
 }
 
 function renderToolMarkdown(tool, site, level) {
@@ -390,7 +419,7 @@ export function fullReferenceBytes(site) {
 export function agentLinks(path) {
   const cached = precomputedAgentLinks.get(path);
   if (cached !== undefined) return cached;
-  return `<${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
+  return `<https://tooldrawer.app${path}>; rel="canonical", <${path}.md>; rel="alternate"; type="text/markdown"${AGENT_LINKS_SUFFIX}`;
 }
 
 let cachedCatalogCard = null;

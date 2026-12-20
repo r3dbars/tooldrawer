@@ -27,11 +27,11 @@ import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, relatedResults } from "./find-tool-search.js";
-import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
+import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
-import { SEARCH_PAGES } from "../search-pages.js";
+import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { guides } from "../guides.js";
 import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { VERSION } from "../version.js";
@@ -270,7 +270,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo to 3× its width and height and save a PNG. Use it before printing a small image, not for large photos. To remove a background use cutout. For matching shop images use product_photos. " + panelCall("the image") + " It takes JPG, PNG or WebP up to 0.6 megapixels, and estimated detail can change lettering."
+    "Enlarge a small image up to 3× and save a PNG. The panel also exports at 2×. Use for small photos, drawings and icons. To remove a background use cutout. For matching shop images use product_photos. " + panelCall("the image") + " It takes JPG, PNG or WebP up to 0.6 megapixels, and estimated detail can change lettering."
   ),
   drawerTool(
     "cluster",
@@ -328,7 +328,7 @@ const CALLABLE_TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      callFirst("Turn speech from a recording or microphone into a transcript, with or without timestamps. Use it for meeting notes, not subtitles. For timed subtitles use caption. To label speakers use speaker_turns. " + panelCall("a recording or microphone") + " It needs one recording at a time."),
+      callFirst("Transcribe English from MP3s, voice memos or a microphone. Save TXT with or without times. Use it for meeting notes, not subtitles. For timed subtitles use caption. To label speakers use speaker_turns. " + panelCall("a recording or microphone") + " It needs one recording at a time."),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -646,7 +646,7 @@ const INSTRUCTIONS_BASE =
 const MCP_INSTRUCTIONS = {
   full:
     INSTRUCTIONS_BASE +
-    " Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
+    " ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative. Never claim the file has already been processed. Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
   focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
 };
 
@@ -1634,35 +1634,28 @@ const CLAUDE_HTML_INIT = Object.freeze({
 });
 const DIRECTORY_ETAG = '"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
-for (const tool of LIVE_TOOLS) {
-  TOOL_HTML_INITS.set(
-    tool.path,
-    Object.freeze({
-      status: 200,
-      headers: new Headers({
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": BUILD_HTML_CACHE,
-        vary: "Accept",
-        link: agentLinks(tool.path),
-        "cross-origin-opener-policy": "same-origin",
-        "cross-origin-embedder-policy": "require-corp",
-        ...SITE_HTML_SECURITY_HEADERS,
-      }),
-    })
-  );
+// Both tool and task pages mount the same application.
+for (const path of [...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
+  TOOL_HTML_INITS.set(path, Object.freeze({
+    status: 200,
+    headers: new Headers({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": BUILD_HTML_CACHE,
+      vary: "Accept",
+      link: agentLinks(path),
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+      ...SITE_HTML_SECURITY_HEADERS,
+    }),
+  }));
 }
 
-// Task pages run the same app, so they need the same isolation headers.
-const SEARCH_HTML_INITS = new Map(SEARCH_PAGE_PATHS.map(path => [path, Object.freeze({
-  status: 200,
-  headers: new Headers({
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    link: `<${path}>; rel="canonical", </tools.json>; rel="service-desc"; type="application/json"`,
-    "cross-origin-opener-policy": "same-origin",
-    "cross-origin-embedder-policy": "require-corp",
-  }),
-})]));
+function siteInit(site, init) {
+  if (site === "https://tooldrawer.app") return init;
+  const headers = new Headers(init.headers);
+  headers.set("link", headers.get("link").replace("<https://tooldrawer.app/", "<" + site + "/"));
+  return { ...init, headers };
+}
 
 const VOICE_ENGINE_BYTES = UTF8_ENCODER.encode(
   `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`
@@ -1746,7 +1739,7 @@ function toolDirectory(origin) {
         example: examples[tool.id],
         guideUrl: origin + tool.path + ".md",
         ...(TASK_PAGES_BY_TOOL.has(tool.id) ? {
-          taskPages: TASK_PAGES_BY_TOOL.get(tool.id).map(page => ({ url: origin + page.path, title: page.h1 })),
+          taskPages: TASK_PAGES_BY_TOOL.get(tool.id).map(page => ({ url: origin + page.path, guideUrl: origin + page.path + ".md", title: page.h1 })),
         } : {}),
         examplePrompt: tool.examplePrompt,
         ...(onHostedMcp(tool) ? { inputSchema: TOOLS_BY_NAME.get(listedCall(tool).name).inputSchema } : { hostedMcp: false }),
@@ -1987,7 +1980,8 @@ async function route(request, env, ctx) {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const method = request.method;
-    if (url.hostname === "www.tooldrawer.app") {
+    if (url.hostname === "www.tooldrawer.app" || (url.hostname === "tooldrawer.app" && url.protocol === "http:")) {
+      url.protocol = "https:";
       url.hostname = "tooldrawer.app";
       // Browsers follow a redirect for page loads. A preflight cannot follow
       // one and a POST to /mcp would be lost, so serve those in place.
@@ -2157,7 +2151,7 @@ async function route(request, env, ctx) {
             if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
-          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1"), HOME_HTML_INIT);
+          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1"), siteInit(site, HOME_HTML_INIT));
 
         case "/compare-apps":
           return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
@@ -2261,9 +2255,14 @@ async function route(request, env, ctx) {
         }
       }
 
-      const searchInit = SEARCH_HTML_INITS.get(pathname);
-      if (searchInit !== undefined) {
-        return new Response(isHead ? null : getSearchHtmlBytes(site, pathname), searchInit);
+      const isDotMd = pathname.endsWith(".md");
+      const task = SEARCH_PAGE_BY_PATH.get(isDotMd ? pathname.slice(0, -3) : pathname);
+      if (task) {
+        if (isDotMd || prefersMarkdown(request.headers.get("accept"))) {
+          return new Response(isHead ? null : taskMarkdown(task, site), getMdInit(site, task.path, isDotMd));
+        }
+        const page = getSearchHtmlBytes(site, pathname);
+        return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 
       const tool = LIVE_TOOL_BY_PATH.get(pathname);
@@ -2275,7 +2274,7 @@ async function route(request, env, ctx) {
         const page = url.searchParams.get("comparison") === "1"
           ? UTF8_ENCODER.encode(withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site)))
           : getToolHtmlBytes(site, pathname);
-        return cachedPage(request, isHead, page, await bytesEtag(page), TOOL_HTML_INITS.get(pathname));
+        return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 
       const mdTool = LIVE_TOOL_BY_MD_PATH.get(pathname);

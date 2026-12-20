@@ -484,6 +484,7 @@ function searchHead(page, tool, origin) {
 <meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
 <meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id])} icon">
 <meta name="twitter:card" content="summary">
+<link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
 <noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>${SEARCH_CSS}`;
@@ -674,6 +675,8 @@ function renderCatalogCard(tool) {
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
         ${hosted && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
+        ${Object.entries(SEARCH_PATHS).filter(([, [id]]) => id === tool.id)
+          .map(([path, [, label]]) => `<p><a href="${escapeHtml(path)}">${escapeHtml(label)}</a></p>`).join("")}
       </div>`;
 }
 
