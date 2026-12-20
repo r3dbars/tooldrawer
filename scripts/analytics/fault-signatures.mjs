@@ -94,7 +94,7 @@ export const SIGNATURES = Object.freeze([
     posthog: { num: { event: "td_error", action: ["host"], err_code: ["host_unsupported"] }, den: "runs" },
     sentry: { stage: ["host"], err_code: ["host_unsupported"] } },
   { fault: "worker_exception", stage: "server", doc: "A Worker route threw.",
-    sentry: { runtime: ["worker"], err_code: notHttp, destination: absent },
+    sentry: { runtime: ["worker"], err_code: notHttp, destination: absent, route: route => route !== "mcp" },
     edge: { metric: /^edge\.[a-z_]+\.server_errors_per_day$/, runtime: ["worker"], err_code: notHttp } },
   { fault: "worker_5xx", stage: "server", doc: "A Worker route answered with a 5xx.",
     sentry: { runtime: ["worker"], err_code: HTTP_5XX, destination: absent },
@@ -112,6 +112,7 @@ export const SIGNATURES = Object.freeze([
   { fault: "mcp_method_not_found", stage: "mcp", doc: "MCP clients called a method the server does not answer (a spec method such as prompts/list, or any other method): -32601.",
     edge: { metric: methodRate(UNANSWERED_METHODS, "rejected_rate") } },
   { fault: "mcp_server_error", stage: "mcp", doc: "MCP tool calls failed on the server (exception or -32603).",
+    sentry: { runtime: ["worker"], err_code: notHttp, destination: absent, route: ["mcp"] },
     edge: { metric: /^mcp\.[a-z_]+\.error_rate$/ } },
 ]);
 
