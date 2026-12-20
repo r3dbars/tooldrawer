@@ -37,15 +37,15 @@ a:hover,a:focus-visible{color:var(--gold)}
 }
 
 h2{font-size:22px;line-height:1.2;font-weight:570;letter-spacing:-.04em;margin:0 0 18px}
-.outcomes{position:relative;margin:0 0 48px}
+.outcomes{position:relative;margin:0 0 48px;-webkit-tap-highlight-color:transparent}
 .outcomes [role=status]{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .outcomes>button{position:absolute;z-index:1;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;color:var(--quiet);border-radius:50%}
-.outcomes>button:hover{color:var(--gold)}
+.outcomes>button:is(:hover,:active){color:var(--gold)}
 .outcomes>button:before{content:"";width:9px;height:9px;border:solid currentColor;border-width:1.6px 1.6px 0 0;transform:rotate(45deg)}
 .outcomes [data-prev]{right:calc(100% + 4px)}
 .outcomes [data-prev]:before{transform:rotate(-135deg)}
 .outcomes [data-next-slide]{left:calc(100% + 4px)}
-.app-card h2{grid-area:1/2;align-self:end;margin:0}
+.app-card h2{grid-area:1/2;align-self:end;margin:20px 0 0}
 button{font:inherit;cursor:pointer;color:inherit;border:0;background:none;padding:0}
 button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(--gold);outline-offset:3px}
 .app-card:not([hidden]){display:grid;grid-template-columns:46% minmax(0,1fr);grid-template-rows:1fr auto auto 1fr;gap:12px 24px;align-items:center;background:#161618;border-radius:20px;padding-right:22px;min-height:300px}
@@ -58,9 +58,14 @@ button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(
 .clip-panel{grid-area:3/2;display:grid;gap:12px}
 .clip-panel p{margin:0;font-size:16px;line-height:1.35;letter-spacing:-.02em}
 .explain{grid-area:2/2;align-self:end;margin:0;color:#bdbdc4;font-size:15px;line-height:1.45}
-.try{grid-area:4/2;align-self:start;justify-self:start;color:var(--gold);font-size:15px;font-weight:560}
-.try:hover{text-decoration:underline}
-.script-line span+span:before{content:" "}
+.app-card .try{grid-area:4/2;align-self:end;justify-content:center;margin-bottom:20px;border-radius:11px;background:#29292c;color:var(--gold);font-size:15px;font-weight:580}
+@media(hover:hover){
+ .app-card .try:hover{background:#343437}
+}
+.app-card .try:active{background:#212124}
+.script-line{display:grid}
+.script-line span{grid-area:1/1;align-self:center}
+.clip-panel:not([data-next]) .script-line span+span,.clip-panel[data-next] .script-line span:first-child{opacity:0}
 .clip-transcript{display:grid;gap:7px}
 .clip-transcript span{display:flex;gap:9px}
 .clip-transcript time{font-size:12px;color:var(--quiet);padding-top:3px}
@@ -90,6 +95,7 @@ button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(
 .outcomes:not([data-previews]){display:none}
 @media(min-width:621px) and (max-width:755px){
  .outcomes{margin-inline:22px}
+ .app-card:not([hidden]){min-height:314px}
 }
 @media(max-width:620px){
  .outcomes>button{top:26px}
@@ -97,13 +103,22 @@ button:focus-visible,.comparison:has(input:focus-visible){outline:2px solid var(
  .outcomes [data-next-slide]{left:auto;right:4px}
  .app-card h2{grid-area:1/1;align-self:center;text-align:center;font-size:18px;margin:0 47px}
 
- .app-card:not([hidden]){grid-template-columns:100%;grid-template-rows:52px clamp(190px,57vw,265px) auto 1fr auto;padding:0 0 10px;gap:0}
- .scene,.comparison{grid-area:2/1;border-radius:0;}
- .app-card[data-app=cutout]:not([hidden]){grid-template-rows:52px auto auto 1fr auto}
- [data-app=cutout] .comparison{aspect-ratio:1;height:auto}
- .app-card .explain{grid-area:3/1;margin:16px 18px 0;font-size:14px}
- .clip-panel{grid-area:4/1;margin:12px 18px 0;gap:7px}
+ .outcomes{--scene-height:clamp(168px,54vw,265px);--player-height:112px;margin-bottom:34px}
+ .app-card:not([hidden]){grid-template-columns:100%;grid-template-rows:52px var(--scene-height) auto minmax(var(--player-height),auto) auto;padding:0;gap:0}
+ .scene,.comparison{grid-area:2/1;border-radius:0}
+ /* Use the audio player's space for a larger before-and-after photo. */
+ .app-card:has(.comparison):not([hidden]){grid-template-rows:52px calc(var(--scene-height) + var(--player-height)) auto 0 auto}
+ .app-card .explain{grid-area:3/1;margin:16px 16px 0;font-size:14px}
+ .clip-panel{grid-area:4/1;margin:12px 16px 0;gap:7px}
  .clip-panel p{font-size:15px}
- .try{grid-area:5/1;margin:10px 18px 0}
- .outcomes{margin-bottom:34px}
+ .app-card .try{grid-area:5/1;margin:16px;min-height:48px;font-size:16px}
+}
+@media(max-width:376px){
+ .outcomes{--player-height:132px}
+}
+@media(max-width:550px) and (max-height:700px){
+ header{height:56px}
+ h1{font-size:clamp(28px,8.5vw,34px);margin:8px 0 10px}
+ .lede-copy{font-size:14px;margin-bottom:16px}
+ .outcomes{--scene-height:156px}
 }

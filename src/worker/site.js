@@ -25,20 +25,20 @@ const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPT
 const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
 const features = [
-  ["voice", "Paste a script and pick a voice.", "Make a voiceover"],
-  ["transcribe", "Replay the recording to check the transcript.", "Transcribe audio"],
-  ["cutout", "Drag across the photo to check the edges.", "Remove a background"],
-  ["clean-audio", "Hear the same clip with and without background noise.", "Clean up audio"],
-  ["upscale", "Zoom in to compare the detail on the dial.", "Enlarge an image"],
+  ["voice", "Turn your script into a voiceover."],
+  ["transcribe", "Turn audio into text you can copy."],
+  ["cutout", "Get a cutout you can use anywhere."],
+  ["clean-audio", "Reduce noise for clearer speech."],
+  ["upscale", "Enlarge a small photo to 3× its size."],
 ];
 
 function outcomes() {
-  const slides = features.map(([id, description, action], index) =>
+  const slides = features.map(([id, description], index) =>
     `<article class="app-card" data-app="${id}" aria-label="${websiteApps[id]}"${index ? " hidden" : ""}>
       <h2>${websiteApps[id]}</h2>
-      <div class="card-preview">${studioPreviews[id]}</div>
       <p class="explain">${description}</p>
-      <a class="try" href="/${id}">${action}</a>
+      <div class="card-preview">${studioPreviews[id]}</div>
+      <a class="try" href="/${id}" aria-label="Try it, ${websiteApps[id]}">Try it</a>
     </article>`).join("");
   return `<section class="outcomes" aria-label="Tool examples" aria-roledescription="carousel">
     <span role="status"></span>

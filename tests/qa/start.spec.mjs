@@ -25,6 +25,26 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   });
 }
 
+test("@site @mobile the Try it button stays in reach across all five cards", async ({ page }) => {
+  await page.goto("/");
+  const group = page.locator(".outcomes");
+  const link = group.getByRole("link");
+  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    const first = (await link.boundingBox()).y - (await group.boundingBox()).y;
+    for (let i = 0; i < 5; i++) {
+      const card = await group.locator("article:visible").boundingBox();
+      const button = await link.boundingBox();
+      expect(button.height).toBeGreaterThanOrEqual(48);
+      expect(button.width).toBeGreaterThanOrEqual(card.width - 32);
+      expect(Math.abs(button.y - card.y - first)).toBeLessThan(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await group.locator("[data-next-slide]").click();
+    }
+  }
+});
+
 test("@site help opens one answer and demo bookmarks keep their chapter", async ({ page }) => {
   await page.goto("/support");
   await page.locator("#downloads").click();
@@ -56,11 +76,22 @@ test("@site five examples play, stop, compare and open the matching tools", asyn
   for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
     const slide = group.locator("article:visible");
     await expect(slide).toHaveAttribute("data-app", id);
-    await expect(slide.getByRole("link")).toHaveAttribute("href", "/" + id);
+    await expect(slide.locator(".explain")).toHaveText(/^[^.!?]+[.]$/);
+    const link = slide.getByRole("link", { name: "Try it, " + websiteApps[id], exact: true });
+    await expect(link).toHaveText("Try it");
+    await expect(link).toHaveAttribute("href", "/" + id);
     for (const play of await slide.locator("[data-clip]").all()) {
       await play.click();
       await page.waitForFunction(() => !window.lastExample.paused && window.lastExample.currentTime > 0);
       await expect(group.locator("[data-playing]")).toHaveCount(1);
+      if (id === "voice") {
+        const lines = slide.locator(".script-line span");
+        await expect(lines.first()).toHaveCSS("opacity", "1");
+        await expect(lines.last()).toHaveCSS("opacity", "0");
+        await page.evaluate(() => { window.lastExample.currentTime = 3; });
+        await expect(lines.last()).toHaveCSS("opacity", "1");
+        await expect(lines.first()).toHaveCSS("opacity", "0");
+      }
     }
     if (id === "cutout" || id === "upscale") {
       await slide.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
