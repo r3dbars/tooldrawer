@@ -14,20 +14,25 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { scoreKey, SCORES_DIR } from "./contracts.mjs";
+import { withoutSkippedQa } from "./noise.mjs";
 import { collect, store } from "./collect.mjs";
 import { gitRunner, saveFromDist, storeDir } from "./history.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 // Each gate: the commands one repeat runs, the checks its records use, and the score:collect kind
 // that converts its report when the gate does not write records itself.
 export const GATES = {
   "mcp-perf": { runs: [["node", "scripts/bench/mcp-perf.mjs"]], checks: ["mcp-perf"], collect: "mcp-perf" },
   "local-package": { runs: [["node", "scripts/verify-local-package.mjs", "--skip-models", "--perf", "warn"]], checks: ["local-package"], collect: "local-package" },
-  discovery: { runs: [["node", "tests/discovery-bench.mjs", "--check", "--scores"], ["node", "tests/discovery-bench.mjs", "--check", "--holdout", "--scores"]], checks: ["discovery"] },
+  // Every query set, as npm run check scores them (scripts/check.mjs, the discovery step).
+  discovery: { runs: Object.keys(DISCOVERY_SETS).map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]), checks: ["discovery"] },
   // A fixed file set, so every repeat runs the same plan and the durations are comparable.
   "check-fast": { runs: [["node", "scripts/check-fast.mjs", "--files", "scripts/loop/score-cli.mjs"]], checks: ["check-fast"] },
   check: { runs: [["node", "scripts/check.mjs"]], checks: ["check"] },
+  // One voice loop also writes check, voice-qa, voice-gate and qa.<flow> records for the voice specs.
+  "voice-loop": { runs: [["node", "scripts/voice/loop.mjs"]], checks: ["voice-loop"] },
   // Pass the spec after --, for example: npm run score:repeat -- 5 qa -- tests/qa/e2e-data.spec.mjs
   qa: { runs: [["node", "scripts/qa/run.mjs"]], checks: ["qa.*"] },
 };
@@ -43,8 +48,8 @@ export function countRecords(file, checks) {
 export function repeatCounts(file, checks) {
   const out = new Map();
   if (!existsSync(file)) return out;
-  for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
-    const r = JSON.parse(line);
+  const records = readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+  for (const r of withoutSkippedQa(records)) {
     if (r.dirty || r.value === null || (checks && !fits(checks, r.check))) continue;
     out.set(scoreKey(r), (out.get(scoreKey(r)) ?? 0) + 1);
   }
