@@ -105,7 +105,6 @@ const FILE_DRAWERS = [
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
   { name: "transcribe_audio", tab: "transcribe", fields: [] },
-  { name: "youtube_transcript", tab: "youtube", fields: ["youtube_url"] },
   ...FILE_DRAWERS,
 ];
 const CONTRACTS = [
@@ -115,6 +114,8 @@ const CONTRACTS = [
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
 const TABS = DRAWERS.map(({ tab }) => tab);
+// Live on the website and in the CLI but on neither hosted endpoint (src/edition.js hostedMcpOmits).
+const WEBSITE_ONLY = ["youtube"];
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
@@ -168,7 +169,8 @@ const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
-deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
+// /health lists live website tools: the MCP tabs plus the website-only tools.
+deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS, ...WEBSITE_ONLY].sort(), "/health live catalog");
 for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
@@ -188,7 +190,7 @@ assert(status.release === health.release, `/api/status release ${status.release}
 assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
 deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
 assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
-assert(status.tools.live === TABS.length, "/api/status live tool count");
+assert(status.tools.live === TABS.length + WEBSITE_ONLY.length, "/api/status live tool count");
 const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
 deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
 assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
@@ -394,9 +396,11 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
+    // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
+    assert(!page.text.includes(">youtube_transcript<") && page.text.includes(">Browser or CLI only<"), "/docs YouTube card is browser or CLI only");
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
     assert(/<p class="prompt">[^<]*\?/i.test(findCard), "/docs missing find_tool example prompt");
   }
@@ -446,7 +450,7 @@ for (const contract of CONTRACTS) {
   assert(tool.annotations?.readOnlyHint === true, `${tool.name} readOnlyHint !== true`);
   assert(tool.annotations?.destructiveHint === false, `${tool.name} destructiveHint !== false`);
   assert(tool.annotations?.idempotentHint === true, `${tool.name} idempotentHint !== true`);
-  assert(tool.annotations?.openWorldHint === (tool.name === "youtube_transcript"), `${tool.name} unexpected openWorldHint`);
+  assert(tool.annotations?.openWorldHint === false, `${tool.name} unexpected openWorldHint`);
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
 
@@ -572,26 +576,36 @@ async function expectInvalidParams(name, args, reason) {
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
-await expectInvalidParams("youtube_transcript", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
-// transcribe_audio no longer takes a link: the open-world lookup belongs to youtube_transcript alone.
+// transcribe_audio takes no link, and the hosted endpoint has no YouTube lookup.
 const linkToTranscribe = await rpcResponse("tools/call", {
   name: "transcribe_audio", arguments: { youtube_url: "https://fixture.invalid/abcDE123_-4" },
 });
-assert(linkToTranscribe.error?.code === -32602 && /youtube_transcript/.test(linkToTranscribe.error.message), "Point YouTube links to youtube_transcript");
+assert(linkToTranscribe.error?.code === -32602 && /takes no arguments/.test(linkToTranscribe.error.message), "transcribe_audio rejects a link");
 assert(!JSON.stringify(linkToTranscribe).includes("fixture.invalid"), "Error reflected an unsupported argument");
 // Older tool lists declared an unused hint. Ignore it instead of failing the launch.
 for (const [name, args] of [["transcribe_audio", { hint: "HINT_CANARY_7" }], ["open_tool", { tool_id: "transcribe", hint: "HINT_CANARY_7" }]]) {
   const legacy = await rpc("tools/call", { name, arguments: args });
   assert(legacy.structuredContent.tab === "transcribe" && !JSON.stringify(legacy).includes("HINT_CANARY_7"), `${name} legacy hint`);
 }
-for (const path of ["/mcp"]) {
-  const result = await rpc("tools/call", {
-    name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
-  }, 1, {}, path);
-  const prefix = path === "/mcp" ? "" : "/claude";
-  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
-  assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
+// The hosted endpoint, which ChatGPT's review reads, reaches no third-party caption
+// service (src/edition.js hostedMcpOmits). The website and CLI keep YouTube.
+assert(!JSON.stringify(toolsResult.tools).toLowerCase().includes("youtube"), "/mcp tool list must not mention YouTube");
+for (const call of [
+  { name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
+  { name: "open_tool", arguments: { tool_id: "youtube" } },
+  { name: "open_tool", arguments: { tool_id: "youtube_transcript" } },
+]) {
+  const rejected = await rpcResponse("tools/call", call);
+  assert(rejected.error?.code === -32602 && !("result" in rejected), `/mcp must reject ${call.name} ${call.arguments.tool_id ?? ""}`);
+  if (call.name === "open_tool") assert(rejected.error.message.includes(ORIGIN + "/youtube"), "Point YouTube to the browser tool");
 }
+const ytSearch = await rpc("tools/call", { name: "find_tool", arguments: { query: "get the transcript of a youtube video" } });
+assert(ytSearch.structuredContent.readyNow.length === 0 && ytSearch.structuredContent.unsupported === "youtube" &&
+  ytSearch.structuredContent.note.includes(ORIGIN + "/youtube"), "find_tool sends YouTube requests to the browser link");
+const allTools = await rpc("tools/call", { name: "find_tool", arguments: {} });
+assert(!allTools.structuredContent.readyNow.some(t => t.id === "youtube"), "find_tool list omits YouTube");
+const fullCsp = (await rpc("resources/list", {}, 1, { "user-agent": "ChatGPT-local-QA" })).resources[0]._meta;
+assert(![...fullCsp.ui.csp.resourceDomains, ...fullCsp["openai/widgetCSP"].resource_domains].includes("https://i.ytimg.com"), "/mcp CSP omits YouTube thumbnails");
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");
 await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");

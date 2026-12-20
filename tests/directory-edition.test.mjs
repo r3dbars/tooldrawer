@@ -1,7 +1,8 @@
 // The Claude directory edition (/mcp/claude and DIRECTORY_HTML) must not offer
 // or reach YouTube: directory policy requires us to own or control every
-// endpoint the software connects to (src/edition.js). The full /mcp edition
-// and the website keep YouTube Transcript.
+// endpoint the software connects to (src/edition.js). The full /mcp edition and
+// its chat panel leave it out too, for OpenAI's plugin review (hostedMcpOmits).
+// The website and the CLI keep YouTube Transcript.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -51,11 +52,30 @@ test("Claude edition tool list, schemas and instructions omit YouTube", { skip }
     assert(!offered.includes("youtube"), `find_tool ${JSON.stringify(query)} offers YouTube in the focused edition`);
   }
 
-  // The full edition still offers it, so the checks above test the edition gate.
+});
+
+test("full /mcp edition omits YouTube from its calls, search and instructions", { skip }, async () => {
   const full = await client("/mcp");
-  await full("initialize", initParams);
-  const fullTools = (await full("tools/list")).result.tools;
-  assert(fullTools.some(t => t.name === "youtube_transcript"), "full edition lists youtube_transcript");
+  const init = await full("initialize", initParams);
+  const { tools } = (await full("tools/list")).result;
+  const text = JSON.stringify({ instructions: init.result.instructions, tools }).toLowerCase();
+  assert(!text.includes("youtube"), "/mcp tool list or instructions mention YouTube");
+  for (const call of [
+    { name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
+    { name: "youtube_transcript" },
+    { name: "open_tool", arguments: { tool_id: "youtube" } },
+    { name: "open_tool", arguments: { tool_id: "YouTube Transcript" } },
+    { name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
+  ]) assert.equal((await full("tools/call", call)).error?.code, -32602, `/mcp rejects ${call.name} ${JSON.stringify(call.arguments ?? {})}`);
+  for (const query of ["", "video link captions", "unknown thing"]) {
+    const found = (await full("tools/call", { name: "find_tool", arguments: { query } })).result.structuredContent;
+    assert(!JSON.stringify([found.readyNow, found.comingSoon, found.instead ?? []]).toLowerCase().includes("youtube"), `find_tool ${JSON.stringify(query)} offers YouTube`);
+  }
+  const missing = (await full("tools/call", { name: "open_tool", arguments: { tool_id: "nope" } })).result.structuredContent;
+  assert(!JSON.stringify(missing).toLowerCase().includes("youtube"), "open_tool suggestions offer YouTube");
+  // The website keeps it.
+  const { default: worker } = await import("../src/worker/index.js");
+  assert.equal((await worker.fetch(new Request(ORIGIN + "/youtube"), {}, { waitUntil() {}, passThroughOnException() {} })).status, 200);
 });
 
 test("Claude edition bundle ships no YouTube lookup or tab audio", { skip }, async () => {
@@ -63,12 +83,24 @@ test("Claude edition bundle ships no YouTube lookup or tab audio", { skip }, asy
   for (const name of [...YOUTUBE, "yt-form", "tooldrawer.app/youtube"]) {
     assert(!DIRECTORY_HTML.includes(name), `DIRECTORY_HTML contains ${name}`);
   }
-  // The full chat resource keeps the YouTube panel.
-  for (const name of YOUTUBE) assert(UI_HTML.includes(name), `UI_HTML lost ${name}`);
+  // Neither does the /mcp chat resource (hostedMcpOmits).
+  for (const name of ["youtube_transcript", "/api/youtube", "yt-form", "tooldrawer.app/youtube"])
+    assert(!UI_HTML.includes(name), `UI_HTML contains ${name}`);
 
   const focused = await client("/mcp/claude");
   await focused("initialize", initParams);
   const { resources } = (await focused("resources/list")).result;
   const read = await focused("resources/read", { uri: resources[0].uri });
   assert.equal(read.result.contents[0].text, DIRECTORY_HTML, "/mcp/claude serves the directory bundle");
+});
+
+test("the full chat library starts with only available panels", async () => {
+  const { websiteApps } = await import("../src/website.js");
+  globalThis.__CHAT_RESOURCE__ = true;
+  try {
+    const { startingTools } = await import("../src/tools/registry.js?full-chat");
+    assert.deepEqual(startingTools.map(tool => tool?.id), Object.keys(websiteApps).filter(id => id !== "youtube"));
+  } finally {
+    delete globalThis.__CHAT_RESOURCE__;
+  }
 });

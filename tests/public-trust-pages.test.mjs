@@ -66,8 +66,10 @@ test("docs list the featured tools and every listed tool is offered by the hoste
   const body = JSON.parse(text.startsWith("{") ? text : text.slice(text.indexOf("{")));
   const served = new Set(body.result.tools.map((t) => t.name));
   const listed = [...pages["/docs"].matchAll(/<span class="tag">([^<]+)<\/span>/g)].map((m) => m[1]).sort();
-  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"].sort();
+  // YouTube Transcript is browser or CLI only (src/edition.js hostedMcpOmits).
+  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "Browser or CLI only"].sort();
   assert.deepEqual(listed, expected);
+  listed.splice(listed.indexOf("Browser or CLI only"), 1);
   for (const name of listed) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
 });
 

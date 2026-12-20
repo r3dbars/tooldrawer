@@ -153,7 +153,7 @@ async function transcript() {
       await call("youtube bad url", "youtube_transcript", { youtube_url: "https://example.com/v" });
       await call("transcribe hint", "transcribe_audio", { hint: "meeting notes" });
       await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" });
-      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
+      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf", "transcript of a youtube video", "transcript"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
       for (const id of ["home", "HOME ", "Voice", "missing", "", ...liveIds]) await call("open " + id, "open_tool", { tool_id: id });
       await call("open home extra", "open_tool", { tool_id: "home", text: "x" });
       await call("open voice text", "open_tool", { tool_id: "voice", text: "Read me", voice: "George" });

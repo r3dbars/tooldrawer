@@ -46,7 +46,7 @@ Status at the time of writing. **A** = automated and passing at 390 px in this s
 | Tool (call) | Submission | MCP | Simulated host 390 px | Standalone browser | Claude web | Claude phone | ChatGPT web | ChatGPT phone |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Transcribe (`transcribe_audio`) | Claude | M | A | S | — | — | n/a | n/a |
-| YouTube Transcript (`youtube_transcript`) | Full /mcp only | M | A, mocked captions | S | — | — | n/a | n/a |
+| YouTube Transcript (website and CLI) | Neither endpoint | — | — | S | n/a | n/a | n/a | n/a |
 | Extract (`extract`) | Claude | M | A | S | — | — | n/a | n/a |
 | Spreadsheet (`spreadsheet`) | Both | M | A, both hosts | S | — | — | — | — |
 | Redact (`redact`) | Both | M | A, both hosts plus text | S | — | — | — | — |
@@ -94,7 +94,7 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 - [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 16 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 16 tools.
 - [ ] **Transcribe** · “Open ToolDrawer to transcribe a voice memo.” → `transcribe_audio`. Try the 11-second sample. The transcript matches the speech. Edit a word, save TXT, reopen it. Tap **Send to chat** and ask for the opening words. Deny the microphone and confirm a file can still be chosen.
-- [ ] **YouTube Transcript** · “Get the transcript of this YouTube video: <public video link>.” → `youtube_transcript`. Get transcript. Compare the opening lines with the video's captions. Save TXT. Full `/mcp` only: removed from the Claude edition, so run this in ChatGPT or via the full connector.
+- [ ] **YouTube Transcript** · Neither hosted endpoint offers it. “Get the transcript of this YouTube video: <public video link>.” → no panel; `find_tool`, if called, returns no ready tool and the browser link `https://tooldrawer.app/youtube`. Check the tool itself on the website or with `npx -y tooldrawer youtube`.
 - [ ] **Extract** · “Open ToolDrawer to extract text from a scan.” → `extract`. Sample shows “Lemon dressing”. Correct a line and confirm the edit in the TXT.
 - [ ] **Spreadsheet** · “Open ToolDrawer to turn receipts into a CSV.” → `spreadsheet`. Receipt sample totals 32.95 and 18.50. Edit a cell and confirm it in the CSV.
 - [ ] **Redact** · “Open ToolDrawer to hide contact details in a screenshot.” → `redact`. Email and phone are masked and the name is covered. Add one more mask by hand. Reopen the flattened PNG and confirm all are hidden.
