@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { GATES } from "./gate-scores.mjs";
 import { MIN_REPEATS, withoutSkippedQa, storedKey, runtimeKey } from "./noise.mjs";
+import { GUARD_TASKS } from "../bench/guards.mjs";
 import { SHIPPED } from "../bench/tool-metrics.mjs";
 import { flowLabel, specFiles } from "../qa/flows.mjs";
 
@@ -71,6 +72,7 @@ export function exemptionProblems(list = EXEMPT) {
 // Is a check still written by today's code? Old bench candidates (an adapter that is now the
 // shipped one, or a task that is gone) and QA flows whose spec was removed are not.
 export function currentCheck(check, { shipped = SHIPPED, flows = currentFlows() } = {}) {
+  if (check.startsWith("guard.bench.")) return GUARD_TASKS.includes(check.slice("guard.bench.".length));
   if (check.startsWith("bench.")) {
     const name = check.slice(6), task = Object.keys(shipped).filter(t => name === t || name.startsWith(t + ".")).sort((a, b) => b.length - a.length)[0];
     if (!task) return false;
@@ -152,6 +154,8 @@ export function classify(keysByGate, table, { exempt = EXEMPT } = {}) {
 // How to fill a missing key: the gate's repeat command for that check.
 export function fillFor(gate, check) {
   if (gate === "parity") return `npm run score:repeat -- ${MIN_REPEATS} -- npm run parity -- --port <port>`;
+  if (gate === "bench" && check.startsWith("guard.bench."))
+    return `QA_PORT=<port> npm run bench:models -- --run ${check.slice("guard.bench.".length)} --repeat ${MIN_REPEATS} --guard`;
   if (gate === "bench") {
     const name = check.slice(6), task = Object.keys(SHIPPED).filter(t => name === t || name.startsWith(t + ".")).sort((a, b) => b.length - a.length)[0] ?? name;
     return `QA_PORT=<port> npm run bench:models -- --run ${task} --repeat ${MIN_REPEATS}${name === task ? " --shipped" : " --candidates"}`;

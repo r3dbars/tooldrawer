@@ -87,6 +87,9 @@ test("exemptions need a kind, a reason, a command, and for paid keys the owner's
 });
 
 test("fill commands name the gate's own repeat", () => {
+  assert.equal(currentCheck("guard.bench.caption"), true);
+  assert.equal(currentCheck("guard.bench.gone"), false);
+  assert.match(fillFor("bench", "guard.bench.caption"), /--run caption --repeat 5 --guard$/);
   assert.match(fillFor("bench", "bench.ocr.fast"), /--run ocr --repeat 5 --candidates$/);
   assert.match(fillFor("bench", "bench.cutout-hard"), /--run cutout-hard --repeat 5 --shipped$/);
   assert.match(fillFor("qa", "qa.e2e-data"), /score:repeat -- 5 qa -- tests\/qa\/e2e-data\.spec\.mjs$/);
