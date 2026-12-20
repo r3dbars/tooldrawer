@@ -1,7 +1,7 @@
 import { el, editor, button, line, select } from "./controls.js";
 import { parseCSV } from "./workflow-tables.js";
 import { field, note, check, report, ordered, coded, trackEdits } from "./workflow-kit.js";
-import { mask, maskPattern } from "./formats.js";
+import { addressStart, mask, maskPattern } from "./formats.js";
 import { readPDF, raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
 import { groupNotes, groupedText, noteLines } from "./notes.js";
@@ -19,14 +19,17 @@ export function substitute(text, names) {
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
   const contacts = maskPattern(text).source;
   const pattern = new RegExp([contacts, ...terms.map(esc)].join("|"), "gi");
-  const copy = text.replace(pattern, (match) => {
+  const copy = text.replace(pattern, (whole, offset) => {
+    // "London. alex@example.org" keeps "London. " outside the alias.
+    const cut = addressStart(text, offset, offset + whole.length) - offset;
+    const match = whole.slice(cut);
     const key = match.toLowerCase();
     if (!map.has(key)) {
       while (taken.has("[Private " + number + "]")) number++;
       map.set(key, { alias: "[Private " + number + "]", match });
       number++;
     }
-    return map.get(key).alias;
+    return whole.slice(0, cut) + map.get(key).alias;
   });
   return { copy, changes: [...map.values()] };
 }
