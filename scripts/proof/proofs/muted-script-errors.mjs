@@ -69,7 +69,10 @@ export const proof = {
       const mark = spawnSync(process.execPath, ["scripts/loop/triage.mjs", "--mark", FINDING.id, "fixed", "--commit", head],
         { cwd: ctx.root, encoding: "utf8", env });
       const ledger = join(home, "ledger.jsonl");
-      const last = existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(r => r.id === FINDING.id).at(-1) : null;
+      // Dropping the only record leaves an empty ledger. Let the status and commit checks
+      // report the missing entry while still rejecting malformed nonempty JSON.
+      const lines = existsSync(ledger) ? readFileSync(ledger, "utf8").split("\n") : [];
+      const last = lines.filter(l => l.trim()).map(l => JSON.parse(l)).findLast(r => r.id === FINDING.id);
       checks.push(check("loop:triage --record exit code", rec.status === 0, 0, rec.status));
       checks.push(check("loop:triage --mark exit code", mark.status === 0, 0, mark.status));
       checks.push(check("ledger status after --mark fixed", last?.status === "merged", "merged", last?.status ?? "no entry"));
