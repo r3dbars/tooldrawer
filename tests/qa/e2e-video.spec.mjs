@@ -276,14 +276,19 @@ async function youtubeControls(scope, page) {
 
 test(`${TAG} @youtube hosted calls return a browser fallback without echoing the link`, async () => {
   const worker = await memoryWorker();
-  const response = await worker.post("/mcp", {
-    jsonrpc: "2.0", id: 1, method: "tools/call",
-    params: { name: "open_tool", arguments: { tool_id: "youtube", youtube_url: LINK } },
-  });
-  const body = await response.json();
-  expect(body.error.message).toContain("https://tooldrawer.app/youtube");
-  expect(body.result).toBeUndefined();
-  expect(JSON.stringify([body, worker.rows])).not.toContain(VIDEO_ID);
+  for (const [args, expected] of [
+    [{ tool_id: "youtube" }, "https://tooldrawer.app/youtube"],
+    [{ tool_id: "youtube", youtube_url: LINK }, "unsupported argument"],
+  ]) {
+    const response = await worker.post("/mcp", {
+      jsonrpc: "2.0", id: randomUUID(), method: "tools/call",
+      params: { name: "open_tool", arguments: args },
+    });
+    const body = await response.json();
+    expect(body.error.message).toContain(expected);
+    expect(body.result).toBeUndefined();
+    expect(JSON.stringify([body, worker.rows])).not.toContain(VIDEO_ID);
+  }
 });
 
 const pasteInto = (locator, text) => locator.evaluate((input, text) => {
