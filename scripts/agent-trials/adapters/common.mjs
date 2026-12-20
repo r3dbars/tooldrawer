@@ -13,7 +13,7 @@
 // home is a throwaway folder for the agent's own config. Adapters never read or print the
 // person's own config, skills or MCP servers.
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -21,6 +21,15 @@ export const ROOT = resolve(import.meta.dirname, "../../..");
 export const LOCAL_SERVER = "tooldrawer-local";
 export const HOSTED_SERVER = "tooldrawer";
 export const SKILL_FILE = join(ROOT, "public/.well-known/agent-skills/tooldrawer/SKILL.md");
+
+// The CLI setups install the agent skill as a person would: as a user skill, a tooldrawer/SKILL.md
+// folder in the agent's own skills folder (Claude: ~/.claude/skills, Codex: ~/.codex/skills,
+// opencode: ~/.config/opencode/skills). skillsDir is that folder inside the throwaway home.
+export function installSkill(skillsDir) {
+  mkdirSync(join(skillsDir, "tooldrawer"), { recursive: true });
+  writeFileSync(join(skillsDir, "tooldrawer/SKILL.md"), readFileSync(SKILL_FILE));
+  return join(skillsDir, "tooldrawer/SKILL.md");
+}
 
 // Only these variables reach an agent. Everything else (a parent agent's session, tokens,
 // plugin folders) stays out.
