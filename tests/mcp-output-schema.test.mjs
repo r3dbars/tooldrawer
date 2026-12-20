@@ -33,22 +33,23 @@ function cases(tool, liveIds) {
   const out = [];
   if (!required.length) out.push({});
   if (tool.name === "read_aloud") out.push({ text: "Hello from the test." }, { text: "Hello.", voice: "bm_george" });
-  else if (tool.name === "find_tool") out.push({ query: "remove a photo background" }, { query: "convert a PDF to Word" }, { query: "zzqx nothing matches" });
+  else if (tool.name === "find_tool") out.push({ query: "remove a photo background" }, { query: "convert a PDF to Word" }, { query: "zzqx nothing matches" }, { query: "get the transcript of a youtube video" });
   else if (tool.name === "open_tool") {
     const ids = props.tool_id.enum ?? ["home", ...liveIds, "not-a-tool"];
     for (const id of ids) out.push({ tool_id: id });
     out.push({ tool_id: "home" });
     if (!props.tool_id.enum) out.push({ tool_id: "voice", text: "Read this.", voice: "af_bella" });
     out.push({ tool_id: "redact", text: "Call Ada at 555-0100." });
-  } else if (props.youtube_url) out.push({ youtube_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
-  else if (props.text) out.push({ text: "Example text from chat." });
+  } else if (props.text) out.push({ text: "Example text from chat." });
   return out;
 }
 
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: every tools/call result validates against its outputSchema`, { skip: !built && "run npm run build:ui first" }, async () => {
     const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
-    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
+    // The hosted endpoint omits some live website tools (src/edition.js hostedMcpOmits).
+    const { hostedMcpOmits } = await import("../src/edition.js");
+    const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live" && !hostedMcpOmits.includes(t.id)).map((t) => t.id);
     const { result } = await rpc(path, "tools/list");
     let checked = 0;
     for (const tool of result.tools) {

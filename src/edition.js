@@ -11,3 +11,11 @@ export const directoryIds = [
 ];
 export const directoryBuild = typeof __DIRECTORY_BUILD__ !== "undefined" && __DIRECTORY_BUILD__;
 export const inEdition = id => !directoryBuild || directoryIds.includes(id);
+
+// The hosted /mcp endpoint, which ChatGPT's plugin review reads, leaves these
+// out of its tools, open_tool, find_tool and chat panel. YouTube Transcript
+// reads captions through YouTube's web player endpoints (src/worker/youtube.js),
+// and OpenAI's plugin guidelines (§3.5) allow a third-party API only with
+// authorization. The website and the CLI keep it.
+// See docs/connector-submission.md#chatgpt before changing this list.
+export const hostedMcpOmits = ["youtube"];
