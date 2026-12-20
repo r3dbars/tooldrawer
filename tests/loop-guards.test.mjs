@@ -269,3 +269,17 @@ test("Blur Faces cannot trade group mask overlap for higher overall recall", () 
   assert.equal(guardsOf(t).length, 7);
   assert.equal(guardCommands([t]).length, 1);
 });
+
+test("held-out subtitle files round-trip through the panel parser in reference order", async () => {
+  const { toolFixtures } = await import("../scripts/bench/tool-fixtures.mjs");
+  const { parseCues } = await import("../src/tools/subtitle-cues.js");
+  const cases = await toolFixtures("translate-subtitles", { guard: true });
+  assert.equal(cases.length, G.GUARD_TRANSLATE.length);
+  for (const [i, { input, reference }] of cases.entries()) {
+    const { seed, count, templates } = G.GUARD_TRANSLATE[i];
+    const pairs = G.guardCues(seed, count, templates);
+    assert.equal(typeof input, "string");
+    assert.deepEqual(parseCues(input).map(cue => cue.text), pairs.map(([source]) => source.replaceAll("\n", " ")));
+    assert.deepEqual(reference, pairs.map(([, target]) => target));
+  }
+});
