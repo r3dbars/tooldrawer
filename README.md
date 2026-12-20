@@ -1,14 +1,28 @@
 # ToolDrawer
 
-**Make a voiceover, clean up a recording or remove a photo background without another subscription.**
+**Make a voiceover and remove a photo background with one free MCP server.**
 
-Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
+ToolDrawer runs speech and image models on your device. Use the same tools in a [browser](https://tooldrawer.app), in a [compatible chat](https://tooldrawer.app/install) or from the terminal. No ToolDrawer account or API key is required.
 
 [![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
 
 Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
-Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
+## Try a complete job
+
+**Prepare a product photo and voiceover.** [Remove the photo background](https://tooldrawer.app/remove-background), check the edges against **Dark**, then switch back to **Transparent** and choose **Save transparent PNG**. For a small cutout, choose **Upscale transparent PNG** and check the enlarged image at 100% before saving. [Make a voiceover](https://tooldrawer.app/ai-voiceover) from your script, listen to the take and save the WAV. Bring the PNG and WAV into your video editor.
+
+**Turn a noisy interview into notes.** [Clean up the recording](https://tooldrawer.app/remove-background-noise) even if speech starts right away. Switch between **Original** and **Cleaned** to check the quiet words. Choose **Save clean WAV** to keep the audio. Under **More options**, select **Transcribe** to get the English transcript. Replay names and numbers before you save the text.
+
+| Open in a browser | Full hosted MCP call | What you can keep |
+| --- | --- | --- |
+| [Text to speech](https://tooldrawer.app/voice) | `read_aloud` with the script | [Narration as a WAV](https://tooldrawer.app/free-text-to-speech) |
+| [Background remover](https://tooldrawer.app/cutout) | `cutout` | Transparent PNG |
+| [Image upscaler](https://tooldrawer.app/upscale) | `upscale` | [PNG up to 3× the original dimensions](https://tooldrawer.app/upscale-small-image) |
+| [Audio enhancer](https://tooldrawer.app/clean-audio) | `clean_audio` | 48 kHz mono WAV |
+| [Speech to text](https://tooldrawer.app/transcribe) | `transcribe_audio` | [English transcript as TXT](https://tooldrawer.app/free-transcription) |
+
+Connect to `https://tooldrawer.app/mcp` for all five. The focused Claude directory connector has a smaller selection. A hosted call opens a panel or gives you a link. Choose your file in the panel and save the result there. For a script that needs to read and write files unattended, use the [local CLI](docs/agent-cli.md).
 
 ## Quick start
 
@@ -37,9 +51,9 @@ npx -y tooldrawer mcp                                          # local stdio MCP
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes 44 read-only tools with interactive panels through 37 calls. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+The full hosted connector has 45 panels available through 38 tool calls and two more calls for discovery and routing, `find_tool` and `open_tool`.
 
-- **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
+- **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). The hosted call accepts 8 Kokoro voice IDs (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`). The panel offers word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
 
 YouTube Transcript is on the website and the CLI. Neither hosted connector offers it, because it looks up captions on YouTube. For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. With the local MCP server (`npx -y tooldrawer mcp`), pass the link to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
@@ -214,6 +228,8 @@ npm run dev
 ```
 
 ### Repo map
+
+Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
 
 | Path | Ships? | What it holds |
 | --- | --- | --- |
