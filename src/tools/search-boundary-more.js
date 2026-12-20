@@ -124,7 +124,7 @@ export const moreBoundaryRules = [
     id: "metadata",
     message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
     instead: [],
-    test: (q) => /\b(?:exif|metadata|meta data|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
+    test: (q) => /\b(?:exif|metadata|meta data|creation date|last modified|date modified|file author|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
   },
   {
     id: "video-trim",
@@ -197,7 +197,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't send, schedule, publish or manage files in other services.",
     instead: [],
     test: (q) =>
-      /^ (?:(?:please|can you|could you|would you|help me) ){0,2}(?:(?:schedule|reschedule|cancel|pay|subscribe|notify|remind|invite|sync|crawl)\b|scrape (?!.*\b(?:cc|captions?|subtitles?|transcript)\b)|(?:send|email|upload|publish|post) (?:\w+ ){1,5}(?:to|on|into) )/.test(q) &&
+      /^ (?:(?:please|can you|could you|would you|help me) ){0,2}(?:(?:schedule|reschedule|cancel|pay|subscribe|notify|remind|invite|sync|crawl)\b|back up (?:\w+ ){1,6}(?:to|onto|on|in) (?:\w+ ){0,3}(?:cloud|drive|folder|server|storage|disk)\b|scrape (?!.*\b(?:cc|captions?|subtitles?|transcript)\b)|(?:send|email|upload|publish|post) (?:\w+ ){1,5}(?:to|on|into) )/.test(q) &&
       !/\b(?:but|before|first|so i can|so we can)\b/.test(q),
   },
   {
@@ -206,6 +206,12 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:rename|move|delete|zip|unzip|archive|organize|organise|sort) (?:\w+ ){0,4}(?:files|folders|directories|into folders|by (?:date|size|extension))\b/.test(q),
+  },
+  {
+    id: "document-statistics",
+    message: "ToolDrawer can't count words or characters in a file.",
+    instead: [],
+    test: (q) => /\b(?:count (?:all |the )?(?:words|characters) in|(?:word|character) count (?:of|for)|how many (?:words|characters) are in)\b/.test(q),
   },
   {
     id: "analysis",

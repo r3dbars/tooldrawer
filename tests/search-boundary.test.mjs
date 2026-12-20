@@ -67,6 +67,9 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "Back up my receipts to the cloud": ["external-action", []],
+  "Get the creation date of this screenshot": ["metadata", []],
+  "Count the words in this contract": ["document-statistics", []],
   "Email the invoice to the client": ["external-action", []],
   "Schedule a meeting about customer feedback": ["external-action", []],
   "Rename the screenshot files by date": ["file-management", []],
