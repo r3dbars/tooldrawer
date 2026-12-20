@@ -69,7 +69,9 @@ export const ledgerPath = (env = process.env) => join(ledgerHome(env), "ledger.j
 export const fieldWindowPath = ledger => join(dirname(ledger), "field-window.json");
 // v2 adds `still`: findings the window still reported as new or persistent. A v1 window cannot say
 // whether a fixed finding is still firing, so sync does not verify from one.
-export const FIELD_WINDOW_VERSION = 2;
+// v3 records positive evidence for sources whose readers suppress quiet or stable cohorts.
+export const FIELD_WINDOW_VERSION = 3;
+export const needsImprovement = e => e.source === "diagnostics" || e.source === "sentry" || e.id.startsWith("diag.") || e.id.startsWith("sentry-issue-");
 // Which source a finding came from: the edge readers set their own; every other source is a
 // section of the PostHog report.
 export const originOf = source => source === "sentry" ? "sentry" : source === "edge" ? "cloudflare" : "posthog";
@@ -445,6 +447,9 @@ export async function syncLedger({ ledger = ledgerPath(), facts = defaultFacts()
         else if (window.still.includes(e.id)) notes.push(`${e.id}: still reported after ${e.release}, so it is not verified`);
         else if (Array.isArray(window.sources) && !window.sources.includes(originOf(e.source)))
           notes.push(`${e.id}: its source (${originOf(e.source)}) did not run in the last field window`);
+        else if (needsImprovement(e) && (window.v !== FIELD_WINDOW_VERSION || !Array.isArray(window.improved) ||
+          !window.improved.includes(e.id) || !Array.isArray(window.sources) || !window.sources.includes(originOf(e.source))))
+          notes.push(`${e.id}: insufficient evidence of improvement in the last field window`);
         else move(e.id, "released", "verified_in_field", `window:${window.window.from}/${window.window.to}`, { verified: now.toISOString() });
       }
       if (e.status === "released" && e.kind === "target") {

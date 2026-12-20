@@ -282,3 +282,11 @@ test("the run export carries model, stage and version labels, joining model labe
   }
   assert.match(exportQuery(true), /INTERVAL 14 DAY - INTERVAL 1 DAY/);
 });
+
+test("only significant diagnostic improvements with intact coverage reach triage", () => {
+  const summary = diagnosticsSummary(windows(), windows({ fails: 80 }));
+  const better = diagnosticFindings(summary, W).find(f => f.direction === "improved");
+  assert.ok(better && better.source === "diagnostics" && better.upper < 0 && better.n > 0);
+  summary.coverage.dropped++;
+  assert.ok(!diagnosticFindings(summary, W).some(f => f.direction === "improved"));
+});

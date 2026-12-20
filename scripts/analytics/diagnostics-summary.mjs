@@ -423,7 +423,7 @@ const topErrors = (rows, baseRows) => breakdown(rows, baseRows, r => r.event ===
   return { stage, err_code, err_name, ...v };
 });
 
-// Turn flagged regressions into shared finding records (scripts/loop/contracts.mjs). The query
+// Turn flagged changes into shared finding records (scripts/loop/contracts.mjs). The query
 // carries no dates, so the caller names the current window.
 export function diagnosticFindings(summary, window) {
   const causes = (summary.causes ?? []).map(c => validateFinding({
@@ -433,8 +433,9 @@ export function diagnosticFindings(summary, window) {
     severity: c.severity, direction: "regressed", window: { from: window.from, to: window.to },
     ...(c.cohort.host_app && { repro: { host_app: c.cohort.host_app } }),
   }));
-  return [...causes, ...summary.flags.filter(f => f.direction === "regressed").map(f => validateFinding({
-    v: VERSION,
+  return [...causes, ...summary.flags.filter(f => f.direction === "regressed" ||
+    (f.direction === "improved" && summary.coverage?.dropped === 0 && summary.coverage.baseline_dropped === 0)).map(f => validateFinding({
+    v: VERSION, source: "diagnostics",
     id: ("diag." + f.metric + Object.entries(f.cohort).map(([k, v]) => "." + k + ":" + v).join("")).slice(0, 64).toLowerCase(),
     metric: f.metric, cohort: f.cohort, current: f.current.rate, baseline: f.baseline.rate,
     lower: f.lower, upper: f.upper, n: f.current.of, severity: f.severity, direction: f.direction,
