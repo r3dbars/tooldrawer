@@ -343,7 +343,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
       activateFallback();
       return;
     }
-    reportError("playback", audio.error);
+    reportError("playback", audio.error, { err_site: "review_player" });
     clearAudio();
   };
 

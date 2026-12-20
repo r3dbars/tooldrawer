@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { ensureReadableFile, sha256, writeOutputFile } from "../core/io.mjs";
+import { step as stageStep } from "../core/stage.mjs";
 import { EXIT_CODES, ToolError, inputError, networkError } from "../core/errors.mjs";
 import { validVideoId, videoUrl, youtubeId } from "../shared/youtube-url.js";
 import { subtitles } from "../shared/formats.js";
@@ -744,7 +745,7 @@ export async function youtubeTranscript({
     }
 
     source = "youtube";
-    const result = await fetchYouTubeCaptions(resolvedId, { fetchFn, signal });
+    const result = await stageStep("network", () => fetchYouTubeCaptions(resolvedId, { fetchFn, signal }));
     videoId = resolvedId;
     canonicalUrl = videoUrl(resolvedId);
     title = result.title;

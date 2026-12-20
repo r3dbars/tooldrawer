@@ -15,6 +15,7 @@ export const LABELS = {
   kokoro: modelLabels("Kokoro-82M-v1.0-ONNX", "q8", "tooldrawer-js"),
   moonshine: modelLabels("moonshine-tiny-ONNX", "q8", "tooldrawer-js"),
   kitten: modelLabels("KittenML/kitten-tts-nano-0.2", "q8", "onnxruntime-web@1.22.0"),
+  phonon: modelLabels("gradium/phonon-31m-en", "q8", "phonon-tts@0.10.0"),
 };
 export const KITTEN_LABELS = {
   "0.8": modelLabels("KittenML/kitten-tts-nano-0.8-int8", "q8", "onnxruntime-web@1.22.0"),
@@ -65,7 +66,7 @@ function forwardOne(r, context) {
     budget--;
     const labels = model_id === "kitten" ? KITTEN_LABELS[r.fields?.nano] ?? LABELS.kitten : LABELS[model_id];
     const fields = { ...bounded({ ...r.fields, ms: r.ms }, context), model_id, ...labels };
-    if (model_id === "kokoro" && ["used", "cached"].includes(r.fields?.compact)) {
+    if ((model_id === "kokoro" || model_id === "phonon") && ["used", "cached"].includes(r.fields?.compact)) {
       fields.compact = r.fields.compact;
       fields.model_variant = "compact";
     }

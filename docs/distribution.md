@@ -4,6 +4,8 @@ Checked December 18, 2026, from a signed-out network and official sources. Reche
 
 Per-host acceptance and the Claude and ChatGPT portals are in [directory submission](connector-submission.md).
 
+YouTube Transcript is off the hosted `/mcp` endpoint (decided 2026-12-18, for ChatGPT review §3.5) and stays on the website and the CLI. Listings that describe the hosted server should not promise YouTube in chat. The change goes live with the next approved release.
+
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
@@ -80,7 +82,7 @@ Also still open:
     --screenshot="$PWD/docs/listings/social-preview.png" "file://$PWD/docs/listings/social-preview.html"
   ```
 
-  The chip count, five named tools plus 39, matches the 44 hosted tools in `/health`. Update it when the catalog changes.
+  The image shows five named tools plus 39. Refresh it before submission to match the hosted catalog, which now has 45 panels.
 
 ## Official MCP Registry
 

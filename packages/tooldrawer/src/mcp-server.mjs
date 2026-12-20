@@ -194,9 +194,25 @@ const WRITE_NETWORK_ANNOTATIONS = Object.freeze({
   openWorldHint: true,
 });
 
+// Shown to the agent with the tool list. Each "prefer" reason must stay true:
+// it is what an agent weighs against doing the job with its own shell.
+export const LOCAL_INSTRUCTIONS = [
+  "Free local tools for files on this computer. Models download once; files and text never leave the machine.",
+  "Prefer them to hand-written edits or quick shell commands for these jobs, even when the job looks small:",
+  "- Masking emails, phone numbers, SSNs, card numbers or custom terms in pasted text, a text file, CSV, image or PDF: redact. Its fixed patterns treat every line the same way and report maskCount, where a hand edit can miss one.",
+  "- SRT, WebVTT or plain text from a transcript copied out of YouTube: youtube_transcript with paste or pasteFile. It reads timestamps on their own line or beside the words and writes valid cues at any length.",
+  "- Tightening long pauses in speech: clean_audio with shortenPauses. Noise reduction runs first so the quiet gaps can be found; then it cuts only gaps between words, keeps the sound around each word and crossfades the room tone. A fixed-level silence filter can clip quiet word endings.",
+  "- Converting or resizing an image, even PNG to JPEG: convert_image. It drops GPS, camera and date metadata from the copy; sips keeps it.",
+  "- An image's size, format or private metadata: image_info. It reports the size as displayed after EXIF rotation and names GPS, camera or date details without printing them.",
+  "- A transparent or white-background cutout: cutout. It keeps the photo's own pixels and only adds transparency, where an image generator redraws the subject.",
+  "- Text from a screenshot, receipt, scan or image-only PDF: ocr, for the exact printed characters line by line.",
+  "Not for jobs no tool here does: cloning or imitating a person's voice, music, video editing, PDF or Office conversion, translation or writing. Do not use speak or transcribe as steps toward those.",
+  "Only pass a local path the user has chosen. For interactive review, or a file on another device, use the hosted ToolDrawer panel.",
+].join("\n");
+
 export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
-    instructions: "Use these tools for files on this computer. Choose a hosted panel for interactive review or when the file is on another device. Only pass a local path when the user has chosen that file.",
+    instructions: LOCAL_INSTRUCTIONS,
   });
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
@@ -234,7 +250,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       description:
         "Turn English text into a spoken WAV file on this computer with the Kokoro-82M voice model. " +
         "Use it for voiceovers, narration or read-aloud audio from a script; to revise a take from this session, pass its takeId and only the fields that change. " +
-        "Not for other languages, voice cloning or transcribing audio (use transcribe). " +
+        "Not for other languages, cloning or imitating a person's voice (no tool here does that), or transcribing audio (use transcribe). " +
         "The first call downloads a ~35 MB model once, then runs offline; text is never uploaded. " +
         "Writes a new WAV in TD_SPEECH_DIR (or replaces the file at outputPath) and returns path, takeId, voice, speed, durationSec, bytes and sha256, plus a file link.",
       inputSchema: z.strictObject({
@@ -380,7 +396,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       description:
         "Transcribe an English audio file on this computer into text with the Moonshine-Tiny speech model. " +
         "Use it for voice memos, meetings, interviews or subtitles from a local recording. " +
-        "Not for YouTube links (use youtube_transcript), speaker labels or non-English audio. To reduce background noise first use clean_audio. " +
+        "Not for YouTube links (use youtube_transcript), speaker labels, non-English audio or as a step in voice cloning. To reduce background noise first use clean_audio. " +
         "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
         "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
@@ -440,7 +456,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       title: "Background Remover",
       description:
         "Remove the background from a local photo with the OR-MBG segmentation model and save the subject as a PNG. " +
-        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
+        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. It keeps the photo's own pixels and only adds transparency, where an image generator redraws the subject. " +
         "Not for erasing objects inside the picture or for other edits (use convert_image to resize or change format). Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The first call downloads a ~30 MB model once, plus a ~39 MB second model the first time a cutout has a hole to double-check; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, background, transparentRatio, bytes and sha256.",
@@ -508,9 +524,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Audio Enhancer",
       description:
-        "Reduce background noise in a local voice recording with the bundled RNNoise model, and optionally shorten long silent pauses. " +
-        "Use it for podcasts, voice memos or narration recorded in a noisy room. " +
-        "Not for music, separating speakers or transcription (use transcribe). Pass shortenPauses to trim long silences. " +
+        "Reduce background noise in a local voice recording with the bundled RNNoise model, and shorten long silent pauses. " +
+        "Use it for podcasts, voice memos or narration recorded in a noisy room, or with awkward pauses. " +
+        "Not for music, separating speakers or transcription (use transcribe). " +
+        "Pass shortenPauses to trim long silences; noise reduction runs first so the quiet gaps can be found. It cuts only gaps between words, keeps the sound around each word and crossfades the room tone, where a fixed-level silence filter can clip quiet word endings. " +
         "Downloads nothing and makes no network requests. WAV works directly; other formats need ffmpeg on PATH. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, durationSec, originalDurationSec, pauseCuts, removedSec, inputRmsDb, outputRmsDb, bytes and sha256.",
       inputSchema: z.strictObject({
@@ -599,7 +616,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       title: "YouTube Transcript",
       description:
         "Get the transcript of a YouTube video from its public captions, or turn pasted YouTube transcript text into clean text or subtitles. " +
-        "Use it to summarize, quote or subtitle a YouTube video. Pass one of url, paste or pasteFile; paste and pasteFile are parsed offline and win over url. " +
+        "Use it to summarize, quote or subtitle a YouTube video, or to turn a transcript copied from YouTube into SRT, VTT or plain text: it reads timestamps on their own line or beside the words and writes valid cues at any length. Pass one of url, paste or pasteFile; paste and pasteFile are parsed offline and win over url. " +
         "Not for local audio or video files (use transcribe) or videos without captions. " +
         "With url it requests the public caption track from youtube.com; nothing else is sent. " +
         "Returns text, timed cues, cueCount, SRT and WebVTT strings and, for a url, videoId, title and language; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
@@ -668,7 +685,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       title: "Extract Text (OCR)",
       description:
         "Read printed English text from a local image or PDF with Tesseract, including line and word bounding boxes. " +
-        "Use it to copy text out of screenshots, scans, receipts or image-only PDFs. " +
+        "Use it to read or copy text from screenshots, scans, receipts or image-only PDFs; it returns the exact printed characters. " +
         "Not for handwriting, non-English text or hiding private details (use redact). " +
         "PDFs need Poppler's pdftoppm on PATH. The first call downloads ~3 MB of English language data once; files are never uploaded. " +
         "Returns text, lines with boxes, lineCount, wordCount and pageCount; when outputPath is given it also writes the plain text there, replacing an existing file only when overwrite is true.",
@@ -716,11 +733,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Redact Private Details",
       description:
-        "Find and mask private details (emails, phone numbers, SSNs, card numbers, labeled fields and custom terms) in raw text or a local text file, image or PDF. " +
-        "Use it before sharing a screenshot, scan, document or log. Pass exactly one of text or inputPath. " +
+        "Find and mask private details (emails, phone numbers, SSNs, card numbers, labeled fields and custom terms) in pasted text or a local text file, CSV, image or PDF. " +
+        "Use it before sharing any of these, even one pasted line: its fixed patterns treat every line alike and report maskCount, where a hand edit can miss one. Pass exactly one of text or inputPath. " +
         "Not for copying text out (use ocr), removing photo metadata (use convert_image) or blurring faces. " +
-        "Images and PDFs are flattened with solid boxes so masked text cannot be recovered; PDFs need Poppler's pdftoppm. Runs locally; images and PDFs download ~3 MB of OCR data once. " +
-        "Text and text files (.txt, .md, .csv, .json, .log) return redactedText and maskCount, written to outputPath only when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath, replacing an existing file only when overwrite is true, and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
+        "Images and PDFs are flattened with solid boxes; PDFs need Poppler's pdftoppm. Runs locally; images and PDFs download ~3 MB of OCR data once. " +
+        "Text and text files (.txt, .md, .csv, .json, .log) return redactedText and maskCount, written to outputPath when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath (overwrite to replace), and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -801,7 +818,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       title: "Convert Image",
       description:
         "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, optionally resize it, and remove private metadata such as GPS location, camera and dates (on by default). " +
-        "Use it to shrink photos for the web, change formats or strip location before sharing. " +
+        "Use it for any format change or resize, even PNG to JPEG, and to strip location before sharing: sips keeps GPS and camera details in the copy. " +
         "Not for removing backgrounds (use cutout), enlarging small images (use upscale) or masking visible text (use redact). To check which metadata a file carries use image_info. " +
         "Pass width or height to resize; the other side keeps the aspect ratio. Runs locally with no model and no network. Never changes the original: it writes <name>-converted.<ext> beside the input, or outputPath, replacing another existing file there only when overwrite is true. " +
         "Returns path, format, width, height, resized, metadataStripped, removedMetadata, removedGps, bytes and sha256.",
@@ -858,7 +875,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       title: "Image Info",
       description:
         "Report a local image's format, displayed size, orientation, frames and which private metadata it carries (GPS, camera, dates, author) without revealing the values. " +
-        "Use it before sharing a photo, or after convert_image to confirm the metadata is gone. " +
+        "Use it to answer what size or format an image is, or whether it carries location or camera details, before sharing or after convert_image. " +
         "Not for reading text in the image (use ocr) or changing it (use convert_image). " +
         "Read-only: no model, no network and no files written. " +
         "Returns format, width, height, orientation, pages, hasAlpha, hasGps, the metadata blocks present, exifDetails (kinds, never values), bytes and sha256.",

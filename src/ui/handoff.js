@@ -8,7 +8,7 @@ function storageFailed(err) {
   try {
     const generic = err && typeof err === "object" && !["AbortError", "QuotaExceededError", "SecurityError", "TimeoutError"].includes(err.name);
     // Copy the fields: DOMException getters reject a derived object.
-    reportError("storage", generic ? { name: err.name, message: err.message, code: "idb_failed" } : err, { tool: "transcribe" });
+    reportError("storage", generic ? { name: err.name, message: err.message, code: "idb_failed" } : err, { tool: "transcribe", err_site: "file_handoff" });
     if (err && typeof err === "object") reported.add(err);
   } catch {}
 }

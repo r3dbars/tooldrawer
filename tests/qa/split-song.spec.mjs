@@ -15,7 +15,7 @@ function parseWav(buf) {
   return { channels, sampleRate, bits, dataLen, peak };
 }
 
-test("@split-song runs the sample, toggles Karaoke and saves real stereo WAVs", async ({ page }) => {
+test("@split-song website runs the sample, toggles Karaoke and saves real stereo WAVs", async ({ page }) => {
   await page.goto("/split-song");
   const panel = page.locator('[data-panel="split-song"]');
   await panel.getByText("Try a sample", { exact: true }).click();

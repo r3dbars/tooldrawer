@@ -3,7 +3,7 @@
 // a model pinned in source or a pinned inference library version.
 
 // Manifest key -> `model_rev` label (repo slug and pinned revision prefix).
-export const MODEL_REVS = Object.freeze({
+export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
   "IS-Net": "is-net-9783722",
   "Kokoro-82M-v1.0-ONNX": "kokoro-82m-v1-0-onnx-1939ad2",
   "migan": "migan-406830d",
@@ -19,7 +19,7 @@ export const MODEL_REVS = Object.freeze({
 // Model pinned in src outside the manifest -> `model_rev` label. Keys are
 // `owner/repo` at a commit, `mediapipe-models/<model>` pinned by digest, or
 // the `package@version` whose package carries its own weights.
-export const SOURCE_REVS = Object.freeze({
+export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
   "KittenML/kitten-tts-nano-0.2": "kitten-tts-nano-0-2-9c81564",
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
@@ -31,6 +31,7 @@ export const SOURCE_REVS = Object.freeze({
   "Xenova/trocr-small-handwritten": "trocr-small-handwritten-02bea33",
   "andraniksargsyan/migan": "migan-406830d",
   "bakshinghampalace/ettin-32m-nemotron-pii-onnx": "ettin-32m-nemotron-pii-onnx-c7ceb44",
+  "gradium/phonon-31m-en": "phonon-31m-en-92741c5",
   "kreiners/htdemucs-fp16-web-onnx": "htdemucs-fp16-web-onnx-6e6f405",
   "litert-community/M-LSD-tiny-LiteRT": "m-lsd-tiny-litert-ae7c569",
   "litert-community/MediaPipe-FaceLandmarker": "mediapipe-facelandmarker-cfb66f4",
@@ -48,7 +49,7 @@ export const SOURCE_REVS = Object.freeze({
 });
 
 // Pinned `package@version` -> `runtime` label.
-export const RUNTIME_LABELS = Object.freeze({
+export const RUNTIME_LABELS = /* @__PURE__ */ Object.freeze({
   "@huggingface/transformers@3.5.1": "transformers-3-5-1",
   "@huggingface/transformers@4.3.2": "transformers-4-3-2",
   "@litertjs/core@2.6.0": "litert-2-6-0",
@@ -59,5 +60,6 @@ export const RUNTIME_LABELS = Object.freeze({
   "kokoro-js@1.2.1": "kokoro-js-1-2-1",
   "onnxruntime-web@1.22.0": "ort-1-22-0",
   "onnxruntime-web@1.23.2": "ort-1-23-2",
+  "phonon-tts@0.10.0": "phonon-0-10-0",
   "tesseract.js@6.0.1": "tesseract-6-0-1",
 });

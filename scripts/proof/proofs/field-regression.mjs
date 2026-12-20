@@ -96,14 +96,14 @@ export const proof = {
   mutations: [
     { id: "no-reopen", describe: "The triage runner never reopens a fixed finding",
       patch: [{ file: "scripts/loop/triage.mjs",
-        find: `const fixFailed = status === "verified_in_field" || status === "fixed_pending_release" && releases.get(f.id)?.live;`,
+        find: `const fixFailed = status === "verified_in_field" || shipping(prev ?? {}) && releases.get(f.id)?.live;`,
         replace: "const fixFailed = false;" }] },
     { id: "severity-bound", describe: "The find step's high-severity bound is off by ten, so the regression is not flagged high",
       patch: [{ file: "scripts/analytics/findings.mjs", find: "export const HIGH_BOUND = 0.05;", replace: "export const HIGH_BOUND = 0.5;" }] },
     { id: "screen-sign", describe: "The regression screen skips rises instead of falls",
       patch: [{ file: "scripts/analytics/regressions.mjs", find: "if (r1 <= r0 || k1 < o.minCount) continue;", replace: "if (r1 >= r0 || k1 < o.minCount) continue;" }] },
     { id: "ledger-forgets-briefs", describe: "The ledger forgets briefed findings, so a finding is briefed twice",
-      patch: [{ file: "scripts/loop/triage.mjs", find: "    byId.set(r.id, r);\n", replace: "    if (r.status !== \"brief_written\") byId.set(r.id, r);\n" }] },
+      patch: [{ file: "scripts/loop/ledger.mjs", find: "    const m = migrateRecord(r);", replace: '    const m = migrateRecord(r); if (m.entry?.status === "brief_written") return;'  }] },
     { id: "release-ignored", describe: "The runner never finds the release that contains a fix",
       patch: [{ file: "scripts/loop/triage.mjs", find: `["tag", "--contains", commit, "--list", "live-*",`, replace: `["tag", "--contains", commit, "--list", "never-*",` }] },
     { id: "verify-before-release", describe: "The runner verifies a fix on a window that started before the release",
@@ -229,14 +229,14 @@ export const proof = {
     const mark = spawnSync(process.execPath, ["scripts/loop/triage.mjs", "--mark", id, "fixed", "--commit", repo.fix],
       { cwd: ctx.root, env, encoding: "utf8" });
     const l3a = ledger().byId.get(id);
-    add("stage 3: --mark fixed records fixed_pending_release", mark.status === 0 && l3a?.status === "fixed_pending_release" && l3a?.fix_commit === repo.fix,
-      "exit 0, fixed_pending_release", mark.status + ", " + (l3a?.status ?? "no entry"));
+    add("stage 3: --mark fixed records merged", mark.status === 0 && l3a?.status === "merged" && l3a?.fix_commit === repo.fix,
+      "exit 0, merged", mark.status + ", " + (l3a?.status ?? "no entry"));
     // A healthy window from day 10 to 16 started before the day-16 release: some of it ran the old code.
     const ex3a = writeExports(join(work, "exports-3a"), window("2", 10, healthy), window("0", 0, healthy));
     const s3a = triage("3a-before-release", ex3a);
     const l3b = ledger().byId.get(id);
-    add("stage 3: a window that started before the release does not verify the fix", s3a.code === 0 && l3b?.status === "fixed_pending_release" && l3b?.release === "live-proof-1",
-      "exit 0, fixed_pending_release, release live-proof-1", s3a.code + ", " + (l3b?.status ?? "no entry") + ", release " + (l3b?.release ?? "none"));
+    add("stage 3: a window that started before the release does not verify the fix", s3a.code === 0 && l3b?.status === "released" && l3b?.release === "live-proof-1",
+      "exit 0, released, release live-proof-1", s3a.code + ", " + (l3b?.status ?? "no entry") + ", release " + (l3b?.release ?? "none"));
     // A healthy window from day 20, after the day-16 release.
     const ex3 = writeExports(join(work, "exports-3"), window("3", 20, healthy), window("0", 0, healthy));
     const s3 = triage("3-verified", ex3);
@@ -258,8 +258,14 @@ export const proof = {
     const b4 = s4.briefs.includes(id) ? s4.brief(id) : "";
     add("stage 4: new brief says the fix did not hold", b4.includes("Reopened:") && b4.includes(repo.fix) && b4.includes("live-proof-1") && b4.includes("still regressed"),
       "Reopened: fix shipped in live-proof-1, still regressed", b4 ? (b4.match(/^Reopened:.*$/m)?.[0] ?? "no reopen note").replace(repo.fix, "<fix>") : "no brief");
-    const briefedTwice = ledger().all.filter(r => r.id === id && r.status === "brief_written" && r.brief).map(r => r.brief);
-    add("stage 4: two distinct briefs over the whole run (first, then reopened)", new Set(briefedTwice).size === 2, 2, new Set(briefedTwice).size);
+    // The entry's history: briefed, merged, released, verified in the field, then briefed again.
+    const moves = (l4?.history ?? []).map(h => h.status);
+    add("stage 4: history shows briefed twice (first, then reopened)", moves.filter(m => m === "brief_written").length === 2,
+      2, moves.join(" > ") || "no history");
+    const lifecycle = ["brief_written", "merged", "released", "verified_in_field", "brief_written"];
+    let step = 0;
+    for (const m of moves) if (m === lifecycle[step]) step++;
+    add("stage 4: history walks the whole lifecycle in order", step === lifecycle.length, lifecycle.join(" > "), moves.join(" > ") || "no history");
 
     return { checks, evidence };
   },

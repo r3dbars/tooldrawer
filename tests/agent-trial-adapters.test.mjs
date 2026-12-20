@@ -3,9 +3,10 @@
 // runs here. See docs/agent-trials.md.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as claude from "../scripts/agent-trials/adapters/claude.mjs";
 import * as codex from "../scripts/agent-trials/adapters/codex.mjs";
 import * as opencode from "../scripts/agent-trials/adapters/opencode.mjs";
 import * as cursor from "../scripts/agent-trials/adapters/cursor.mjs";
@@ -14,6 +15,16 @@ import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
 import { namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
+test("a provider rate limit stops the trial even with a success envelope", () => {
+  const message = { content: [{ type: "text", text: "Weekly limit reached" }] };
+  const stream = error => jsonl([
+    { type: "assistant", error, message },
+    { type: "result", subtype: "success", is_error: Boolean(error), result: "Weekly limit reached" },
+  ]);
+  assert.equal(claude.parse(stream("rate_limit")).error, "provider: rate limit reached");
+  assert.equal(claude.parse(stream()).error, undefined);
+});
+
 const LOCAL_CMD = ["/usr/bin/node", "/repo/packages/tooldrawer/bin/tooldrawer.mjs", "mcp"];
 
 // Recorded from codex-cli 0.178.0 (`codex exec --json`), trimmed. Code mode wraps calls in an
@@ -76,7 +87,25 @@ test("codex build turns off account apps and plugins and writes only in scratch"
     assert.equal(b.env.CODEX_HOME, join(home, "h"));
     assert.equal(b.env.HOME, join(home, "h"));
     assert.equal(b.model, "model-x");
-    assert.match(readFileSync(join(work, "AGENTS.md"), "utf8"), /npx -y tooldrawer/);
+    assert.match(readFileSync(join(home, "h/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
+    assert.equal(existsSync(join(work, "AGENTS.md")), false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("CLI setups install the skill as a user skill where each agent looks for one", () => {
+  const home = mkdtempSync(join(tmpdir(), "skill-install-test-"));
+  try {
+    const work = join(home, "work");
+    claude.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "claude") });
+    assert.match(readFileSync(join(home, "claude/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
+    const oc = opencode.build({ prompt: "hi", cwd: work, setup: "cli", home: join(home, "opencode") });
+    assert.equal(oc.env.XDG_CONFIG_HOME, join(home, "opencode/config"));
+    assert.match(readFileSync(join(home, "opencode/config/opencode/skills/tooldrawer/SKILL.md"), "utf8"), /npx -y tooldrawer/);
+    assert.equal(existsSync(join(work, "AGENTS.md")), false);
+    for (const [name, build] of [["claude", claude.build], ["opencode", opencode.build]]) {
+      build({ prompt: "hi", cwd: work, setup: "local", home: join(home, name + "-local"), localMcpCommand: LOCAL_CMD });
+      assert.equal(existsSync(join(home, name + "-local", name === "claude" ? "skills" : "config/opencode/skills")), false, name);
+    }
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 

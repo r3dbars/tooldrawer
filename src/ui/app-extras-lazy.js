@@ -6,7 +6,7 @@
 import { reportError } from "./metrics.js";
 
 // Report a failed chunk load with its real error, then reject as before.
-const failed = err => { reportError("network", err); throw err; };
+const failed = err => { reportError("network", err, { err_site: "lazy_chunk" }); throw err; };
 let intentMod = null;
 let intentP = null;
 let libFn = null;

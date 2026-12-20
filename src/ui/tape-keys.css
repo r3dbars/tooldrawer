@@ -133,9 +133,9 @@
   .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
   .voice-row button.hear{border:0}
   .td-keys [data-key=play].play:not(.is-playing) .i-pause,.td-keys [data-key=play].play:not(.is-loading) .i-spin,.td-keys [data-key=play]:is(.is-playing,.is-loading) .i-play{display:none}
-  #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(54vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
   @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
-  .voice-row{display:flex;align-items:center;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
+  .voice-row{display:flex;align-items:center;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
   .voice-row:has([aria-checked=true]){border-color:var(--purple-ink);background:var(--purple-tint)}
   #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:5px;text-align:left}
   .voice-row .hear{display:flex;align-items:center;justify-content:center;gap:2px;width:44px;height:44px;flex:none;border-radius:50%;color:var(--purple-ink);background:var(--purple-tint)}
@@ -297,10 +297,10 @@
   body:not(.standalone) #app:has(#v-actions) .voices{
     .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
     .v-avatar{color:var(--gold)}
-    #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
-    .voice-row{position:relative;padding:0;border:0;background:var(--card-2);color:var(--text);border-radius:13px}
+    #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px;max-height:min(46vh,280px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
+    .voice-row{position:relative;padding:0;border:0;min-width:0;overflow:hidden;background:var(--card-2);color:var(--text);border-radius:13px}
     .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
-    #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 2px;min-height:90px}
+    #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 4px;min-height:90px;max-width:100%}
     .key svg{margin:0 clamp(0px,116px - 100%,36px) 6px 0}
     .hear{position:absolute;right:1px;top:1px;width:44px;height:44px;color:inherit;background:none}
     .hear svg{width:28px;height:28px;padding:6px;background:#8883;border-radius:50%;fill:currentColor}
@@ -308,7 +308,7 @@
     .hear[aria-pressed=true] svg{color:var(--card);background:var(--text)}
     .voice-row:has([aria-checked=true]) .hear[aria-pressed=true] svg{color:var(--text);background:var(--card)}
     .krow{display:none}
-    .kname,.ktone{color:inherit;font-size:14px}
+    .kname,.ktone{color:inherit;font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .ktone{font-size:12px;line-height:1.4;opacity:.8}
     .voice-row:has([aria-checked=true]) .key svg{color:light-dark(var(--voice-yellow),var(--voice-ochre))}
     @media(hover:hover){.hear:hover svg{box-shadow:0 0 0 2px currentColor}.key:hover{background:#8882}}

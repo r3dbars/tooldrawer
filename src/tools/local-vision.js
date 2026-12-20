@@ -4,6 +4,9 @@ import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep, prepareEngine } from "./warm.js";
+import { pageText } from "./passage-search.js";
+import { ocrCachePath, ocrBlocks, pageText as ocrText } from "./ocr-setup.js";
+import { OCR, ocrMirror, ocrOutput } from "./ocr-settings.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
@@ -328,7 +331,7 @@ function ocrCached(sha) {
         const db = req.result;
         try {
           if (!db.objectStoreNames.contains("keyval")) return resolve(false);
-          const get = db.transaction("keyval").objectStore("keyval").getKey("tooldrawer-ocr-" + sha + "/eng.traineddata");
+          const get = db.transaction("keyval").objectStore("keyval").getKey(ocrCachePath(sha) + "/eng.traineddata");
           get.onsuccess = () => resolve(get.result !== undefined);
           get.onerror = () => resolve(false);
         } catch {
@@ -381,7 +384,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     // Tesseract's integer "best_int" English file, pinned in the manifest.
     load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1, ...modelLabels("tesseract", "q8", "tesseract.js@6.0.1") });
     mark("start");
-    const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
+    const { default: ocr } = await timed(import(cdn + OCR.runtime));
     signal.throwIfAborted();
     const { models } = await import("./model-manifest.js");
     signal.throwIfAborted();
@@ -392,10 +395,9 @@ async function loadOCR(engine, tool, signal, prepared) {
     function loadLanguage(langPath) {
       loading = langPath;
       return new Promise((resolve, reject) => {
-        ocr.createWorker("eng", 1, {
+        ocr.createWorker(OCR.lang, OCR.oem, {
           langPath,
-          // Scope the library's IndexedDB entry to the pinned language.
-          cachePath: "tooldrawer-ocr-" + file.sha256,
+          cachePath: ocrCachePath(file.sha256),
           cacheMethod: "write",
           errorHandler: reject,
           logger: (e) => {
@@ -417,7 +419,7 @@ async function loadOCR(engine, tool, signal, prepared) {
         }, reject);
       });
     }
-    const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
+    const primary = ocrMirror(file.sha256);
     try {
       engine.worker = await timed(loadLanguage(primary).catch((error) => {
         if (executionBlocked(error) || prepared) throw error;
@@ -437,7 +439,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     }
     signal.throwIfAborted();
     stage = "model_session";
-    await timed(engine.worker.setParameters({ preserve_interword_spaces: "1" }));
+    await timed(engine.worker.setParameters(OCR.params));
     signal.throwIfAborted();
     load.done({ tool });
     setBackend("wasm", undefined, tool);
@@ -496,10 +498,7 @@ export async function scanFiles(ctx, files, visit) {
         return { items: [] };
       });
       ctx.signal.throwIfAborted();
-      const text = items
-        .map((i) => (i.str || "") + (i.hasEOL ? "\n" : " "))
-        .join("")
-        .trim();
+      const text = pageText(items);
       if (text) return visit({ name, text });
     }
     const canvas = await raster(source, true);
@@ -512,7 +511,7 @@ export async function scanFiles(ctx, files, visit) {
     const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
     scanned++;
     if (!data.text.trim()) blank++;
-    await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
+    await visit({ name, canvas: redact ? canvas : undefined, text: ocrText(data), lines });
   }
   const log = (e) => {
     if (!ctx.signal.aborted && e?.status === "recognizing text") ctx.status("Scanning " + currentName, e.progress);
@@ -552,10 +551,10 @@ export async function scanFiles(ctx, files, visit) {
       await ready;
     }
     ctx.signal.throwIfAborted();
-    const blocks = redact || (ctx.tool.id === "spreadsheet" && ctx.mode !== "receipts");
+    const blocks = ocrBlocks(ctx.tool.id, ctx.mode);
     let data;
     try {
-      ({ data } = await within(engine.worker.recognize(input, {}, { text: true, blocks }), ctx.signal, timeouts));
+      ({ data } = await within(engine.worker.recognize(input, {}, ocrOutput(blocks)), ctx.signal, timeouts));
     } catch (error) {
       healthy = false;
       if (!ctx.signal.aborted) reportOnce("model_infer", described(error), { tool, model_id: "ocr", backend: "wasm" }, error);

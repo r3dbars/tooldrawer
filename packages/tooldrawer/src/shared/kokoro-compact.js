@@ -107,7 +107,7 @@ export async function decodeKokoroCompact(buf, defer) {
       const offset = q;
       defer(offset, 8 + ml + rec[11] * 2, () => decode(rec, offset));
     } else decode(rec, q);
-    q += kind === 3 ? n : 4 * n;
+    q += kind === 3 ? n : kind === 5 ? 2 * n : kind === 6 ? 34 * n : 4 * n;
   }
   out.set(skel.subarray(p), q);
   if (q + skel.length - p !== out.length) throw new Error("Unexpected compact model size");
@@ -115,6 +115,54 @@ export async function decodeKokoroCompact(buf, defer) {
 
   function decode(rec, q) {
     const [kind, , n] = rec;
+    if (kind === 5) {
+      // BF16 weights: rANS indices * per-row u8 minifloat steps, rounded to BF16.
+      const [, , , a, c, base, A, so, fo, bo, nblk, wo] = rec;
+      const hb = new Uint8Array(side.buffer, so, c);
+      const steps = new Float64Array(c);
+      for (let i = 0; i < c; i++) steps[i] = f16[hb[i] << 7];
+      const tmp = new Float32Array(n);
+      ecsq(words, wo, new Uint32Array(side.buffer, bo, nblk), n,
+        new Uint16Array(side.buffer, fo, A), base, 0, steps, a, c, tmp);
+      const u = new Uint32Array(tmp.buffer), bf = new Uint16Array(n);
+      for (let i = 0; i < n; i++) {
+        const v = u[i];
+        bf[i] = (v + 0x7fff + ((v >>> 16) & 1)) >>> 16;
+      }
+      out.set(new Uint8Array(bf.buffer), q);
+      return;
+    }
+    if (kind === 6) {
+      // GGUF Q8_0 blocks: 2-byte FP16 scale from side + 32 rANS int8 codes scaled by k.
+      const [, , nblocks, step, base, A, sco, fo, , nblk, wo] = rec;
+      const freq = new Uint16Array(side.buffer, fo, A);
+      const cum = new Uint32Array(A), slot = new Uint16Array(MASK + 1);
+      for (let s = 0, acc = 0; s < A; s++) { cum[s] = acc; slot.fill(s, acc, acc + freq[s]); acc += freq[s]; }
+      const scales = new Uint8Array(side.buffer, sco, nblocks * 2);
+      const total = nblocks * 32;
+      let wp = wo, blk = 0, lane = 0, dst = q;
+      for (let b = 0; b < nblk; b++) {
+        const k0 = b * BLOCK, end = Math.min(total, k0 + BLOCK);
+        const xs = [(words[wp] << 16) | words[wp + 1], (words[wp + 2] << 16) | words[wp + 3],
+          (words[wp + 4] << 16) | words[wp + 5], (words[wp + 6] << 16) | words[wp + 7]];
+        wp += 8;
+        for (let k = k0, i = 0; k < end; k++, i = (i + 1) & 3) {
+          let x = xs[i];
+          const sl = x & MASK, s = slot[sl];
+          x = freq[s] * (x >> SHIFT) + sl - cum[s];
+          if (x < LOW) x = (x << 16) | words[wp++];
+          xs[i] = x;
+          if (lane === 0) {
+            out[dst++] = scales[blk * 2];
+            out[dst++] = scales[blk * 2 + 1];
+            blk++;
+          }
+          out[dst++] = ((s + base) * step) & 255;
+          if (++lane === 32) lane = 0;
+        }
+      }
+      return;
+    }
     if (kind === 3) {
       // Q8 codes: code = zero[r] + step[r] * (symbol + base)
       const [, , , a, c, base, A, ko, fo, bo, nblk, wo, zo, signed] = rec;

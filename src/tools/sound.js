@@ -5,7 +5,6 @@ import { canCompile } from "./capabilities.js";
 import { ChapterStream, continuity, onChapterProgress } from "./chapter-stream.js";
 import { Forecast } from "./voice-stream.mjs";
 import { encodeWav } from "./encode-wav.js";
-import { splitSentences } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
 import { ctl, editSession, markReported as reported } from "./workflow-kit.js";
@@ -15,7 +14,9 @@ import { recordCaptions } from "./video.js";
 import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
-import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { quoteKey, indexTranscript, clipBounds } from "./quote-search.js";
+import { bookChapters, BOOK_CHARS, SENTENCE_PAUSE_S } from "./book-chapters.js";
+import { control, firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -633,6 +634,9 @@ async function denoise(ctx, pcm, model) {
 export const CLEAN_MAX_SECONDS = 600;
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";
+  // RNNoise runs in Wasm on every path, cold or with the model already loaded,
+  // so the run names its backend either way.
+  if (clean) setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
     clean ? mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean.") : mono(file, 16000),
     clean && (noiseModel ??= loadNoiseModel().catch(error => {
@@ -653,43 +657,6 @@ export async function soundTool(ctx, file) {
 function deferRow(row, height) {
   row.style.contentVisibility = "auto";
   row.style.containIntrinsicBlockSize = "auto " + height + "px";
-}
-
-const normalize = (text) => text.toLowerCase().replace(/[^a-z0-9' ]/g, "");
-
-// Match whole words, so "the" does not find "other". The last query word may
-// be a prefix of a transcript word, so results stay visible while typing.
-// Words that normalize to nothing, such as a lone dash, are skipped.
-export function indexTranscript(words) {
-  const tokens = [];
-  words.forEach((word, index) => {
-    for (const text of normalize(word.text).split(" ")) if (text) tokens.push({ text, index });
-  });
-
-  return (query) => {
-    const parts = normalize(query).split(" ").filter(Boolean);
-    const hits = [];
-    if (!parts.length) return hits;
-    const last = parts.length - 1;
-    let previous = -1;
-    for (let i = 0; i + last < tokens.length; i++) {
-      if (tokens[i].index === previous) continue;
-      let k = 0;
-      while (k < last && tokens[i + k].text === parts[k]) k++;
-      if (k < last || !tokens[i + last].text.startsWith(parts[last])) continue;
-      const first = tokens[i].index, end = tokens[i + last].index + 1;
-      previous = first;
-      hits.push({
-        start: words[first].start,
-        end: words[end - 1].end,
-        text: words
-          .slice(Math.max(0, first - 3), end + 3)
-          .map((word) => word.text)
-          .join(" "),
-      });
-    }
-    return hits;
-  };
 }
 
 function clip(ctx, pcm, words) {
@@ -789,8 +756,9 @@ function clip(ctx, pcm, words) {
   }
   function choose(a, b) {
     player.pause();
-    start.value = Math.max(0, a - 0.12).toFixed(2);
-    end.value = (Math.floor(Math.min(b + 0.16, duration) * 100) / 100).toFixed(2);
+    const span = clipBounds(a, b, duration);
+    start.value = span.start;
+    end.value = span.end;
     sync();
     seekTo(player, from);
   }
@@ -817,7 +785,7 @@ function clip(ctx, pcm, words) {
     mark(selected, true);
   }
   function render() {
-    const q = normalize(search.value).trim();
+    const q = quoteKey(search.value).trim();
     list.scrollTop = 0;
     const previous = hits;
     if (q !== lastQuery) {
@@ -1046,7 +1014,7 @@ export function narrate(ctx, text) {
           if (k && (ahead !== entry || entry.stop || narrating || !matches(entry, k + 1) ||
               seconds >= LOOKAHEAD_S || plan.canStart(seconds, 1, 0))) return;
           const part = await rendered(texts[k], voiceId, (e) => entry.report?.(e));
-          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * 0.18)) / rate;
+          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * SENTENCE_PAUSE_S)) / rate;
           plan.record(length, part.compute / 1000, false);
           entry.parts.push(part);
           seconds += length;
@@ -1172,7 +1140,7 @@ export function narrate(ctx, text) {
             job.signal.throwIfAborted();
             const { out } = part;
             rate = out.sampling_rate;
-            const pause = new Uint8Array(Math.round(rate * 0.18) * 2);
+            const pause = new Uint8Array(Math.round(rate * SENTENCE_PAUSE_S) * 2);
             item.audio.push(out.audio, pause);
             // The sentence queue plays 24 kHz. Anything else waits for its WAV.
             if (rate === 24000) item.stream.add(out.audio, pause.byteLength / 2, part.compute / 1000);
@@ -1194,7 +1162,7 @@ export function narrate(ctx, text) {
           throw error;
         } finally {
           narrating = area.readOnly = voice.disabled = false;
-          generate.disabled = !chapters.length || area.value.length > 30000;
+          generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
         }
         if (items.length > 1)
           output.prepend(
@@ -1206,19 +1174,10 @@ export function narrate(ctx, text) {
     true,
   );
   const update = () => {
-    chapters = [];
-    let length = 0;
-    for (const s of splitSentences(area.value)) {
-      if (!chapters.length || length + s.length > 2400 || /^chapter\s/i.test(s)) {
-        chapters.push([]);
-        length = 0;
-      }
-      chapters.at(-1).push(s);
-      length += s.length;
-    }
-    generate.disabled = !chapters.length || area.value.length > 30000;
+    chapters = bookChapters(area.value);
+    generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
     count.textContent =
-      area.value.length > 30000
+      area.value.length > BOOK_CHARS
         ? "Select up to 30,000 characters per book part."
         : chapters.length +
           (chapters.length === 1 ? " chapter" : " chapters") +

@@ -1,21 +1,30 @@
 import { auditRun, deliverPostHogRaw } from "./observability.js";
-import { ERROR_CODES, FALLBACK_REASONS, MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
-const labels = {
+// Fixed labels a local run row may carry. The diagnostics aggregate reads them too.
+export const LOCAL_EVENT_LABELS = Object.freeze({
   tool: ["speak","transcribe","upscale","cutout","clean-audio","ocr","redact","youtube","convert-image","image-info"],
   os: ["linux","darwin","win32","other"],
   surface: ["cli","stdio"],
   agent: ["terminal","claude-code","claude","codex","cursor","gemini","vscode","windsurf","openclaw","t3","other"],
-};
+});
+const labels = LOCAL_EVENT_LABELS;
 const limits = {hits:1000, attempts:1000, bytes:2**32, download_ms:86400000, ms:86400000};
 
 // return_band is optional: packages up to 0.5.2 send the 11 keys without it.
+export const LOCAL_EVENT_MAX_BYTES = 768;
 export const RETURN_BANDS = ["first","same_day","week","month","later","unknown"];
 // Optional fixed labels from newer packages: why a failed run failed, and why
 // a model download fell back to another path (src/telemetry/fallback.js).
+// Cohort labels from newer packages (packages/tooldrawer/src/core/diagnostics.mjs):
+// CPU architecture, and on a failed run the step it failed in.
+export const LOCAL_ARCHES = ["x64", "arm64", "other"];
 const optional = {return_band: RETURN_BANDS, err_code: ERROR_CODES, fallback_reason: FALLBACK_REASONS,
-  model_variant: MODEL_VARIANTS};
+  model_variant: MODEL_VARIANTS, arch: LOCAL_ARCHES, stage: ERROR_STAGES};
+// Node and OS major versions, as small integers.
+const optionalNumbers = {node_major: 999, os_major: 999};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // Which model and library ran (packages/tooldrawer/src/core/model-identity.mjs):
 // the website's labels for the shared manifest, plus the package's own models
@@ -41,7 +50,17 @@ export function validLocalEvent(row) {
     if (typeof row[k] !== "string" || !LABEL.test(row[k])) return false;
     extra++;
   }
-  if (Object.hasOwn(row, "err_code") && row.ok !== false) return false;
+  for (const [k, max] of Object.entries(optionalNumbers)) {
+    if (!Object.hasOwn(row, k)) continue;
+    if (!Number.isSafeInteger(row[k]) || row[k] < 0 || row[k] > max) return false;
+    extra++;
+  }
+  // One random ID per package process groups its rows. A UUID v4, nothing else.
+  if (Object.hasOwn(row, "process")) {
+    if (typeof row.process !== "string" || !UUID.test(row.process)) return false;
+    extra++;
+  }
+  if ((Object.hasOwn(row, "err_code") || Object.hasOwn(row, "stage")) && row.ok !== false) return false;
   return Object.keys(row).length === 11 + extra &&
     typeof row.ok === "boolean" && typeof row.version === "string" &&
     /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(row.version) &&
@@ -55,7 +74,8 @@ export async function localEvents(request, env, ctx) {
   if (request.method !== "POST" || request.headers.has("origin") ||
       request.headers.get("content-type") !== "application/json") return reply(403);
   const length = Number(request.headers.get("content-length"));
-  if (!length || length > 512 || !request.body) return reply(413);
+  // Packages up to 0.6 send at most 512 bytes; cohort labels add about 120.
+  if (!length || length > LOCAL_EVENT_MAX_BYTES || !request.body) return reply(413);
   const limiter = env.EVENT_LIMIT || env.EVENT_IP_LIMIT;
   if (limiter && !(await limiter.limit({key:"cli:" + (request.headers.get("CF-Connecting-IP") || "local")})).success)
     return reply(429);

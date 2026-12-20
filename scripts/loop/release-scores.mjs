@@ -2,7 +2,7 @@
 // candidate's stored scores with the last release's and refuses when:
 //   - the last release (newest live-* tag reachable from HEAD) has no stored scores: a missing
 //     baseline is never a pass. Seed it with `npm run score:seed`;
-//   - the candidate lacks a required check entirely (REQUIRED below);
+//   - the candidate lacks a required check entirely (requiredChecks below);
 //   - a gated key regressed or went missing, unless the owner passes --allow-regression "<reason>".
 // Only clean-tree records count. Every function takes its git runner and score loader so tests
 // need no repository.
@@ -11,8 +11,10 @@ import { score } from "./contracts.mjs";
 import { gitRunner, loadScores, resolveBaseline } from "./history.mjs";
 import { BUDGETS } from "./budgets.mjs";
 import { compareScores, FAILING } from "./score-cli.mjs";
+import { loadNoise } from "./noise.mjs";
 
 // Bench metrics that say a run happened or what it cost, not how good the result was.
+const PARITY_TOTALS = ["pairs_matched", "pairs_mismatched", "pairs_failed"];
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
 
 // The checks a release candidate must have. Bench quality for every tool with its own metric
@@ -23,6 +25,10 @@ export function requiredChecks(metrics = TOOL_METRICS) {
     { id: "discovery", check: "discovery", has: r => r.tool === null && r.metric === "top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check" },
     { id: "discovery-holdout", check: "discovery", has: r => r.tool === null && r.metric === "holdout_top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check --holdout" },
     { id: "local-package", check: "local-package", has: r => r.metric === "checks_passed" && r.value !== null, run: "npm run verify:local-package -- --release --skip-models --perf warn" },
+    // Surface parity (docs/parity.md): the run totals gate; parity.<tool> records stay in history.
+    { id: "parity", check: "parity", totals: PARITY_TOTALS, has: (r, records) => r.metric === "pairs_matched" &&
+      PARITY_TOTALS.every(metric => records.some(t => t.check === "parity" &&
+        t.tool === null && t.metric === metric && t.value !== null && t.run_id === r.run_id && t.at === r.at)), run: "npm run parity -- --port <port>" },
   ];
   for (const [tool, entry] of Object.entries(metrics)) {
     if (entry.same) continue;
@@ -40,6 +46,16 @@ export const gated = (records, required) => {
   return records.filter(r => checks.has(r.check));
 };
 
+// The required checks a commit has no clean stored score for. The release gate and
+// `npm run score:candidate` both ask this, so they always agree on what is missing.
+export function missingRequired(head, { load = commit => loadScores(commit), metrics = TOOL_METRICS } = {}) {
+  const records = load(head).filter(r => !r.dirty);
+  return requiredChecks(metrics).filter(c => !records.some(r => r.check === c.check && c.has(r, records)));
+}
+
+// The one command that fills in whatever is missing (scripts/loop/candidate-scores.mjs).
+export const CANDIDATE_COMMAND = "npm run score:candidate";
+
 export function parseReason(reason) {
   if (typeof reason !== "string" || !reason.trim()) throw Error("--allow-regression needs a reason in quotes.");
   if (reason.length > 300 || /[\r\n]/.test(reason)) throw Error("Keep the --allow-regression reason to one line under 300 characters.");
@@ -50,7 +66,7 @@ export function parseReason(reason) {
  * Compare the candidate with the last release. Returns { ok, refused, baseline, head, rows, failing,
  * missingRequired, allowed, lines }. ok is false when the release must stop.
  */
-export function scoreGate({ head, git = gitRunner(), load = commit => loadScores(commit), budgets = BUDGETS,
+export function scoreGate({ head, git = gitRunner(), load = commit => loadScores(commit), budgets = BUDGETS, noise = loadNoise(),
   allow = null, metrics = TOOL_METRICS, baselineRef } = {}) {
   const lines = [];
   const required = requiredChecks(metrics);
@@ -61,12 +77,12 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
     counts: { base: baseRecords.length, head: headRecords.length }, lines };
   lines.push(`Score gate: candidate ${head.slice(0, 7)} against ${base.ref} (${base.commit.slice(0, 7)}, ${base.source}).`);
 
-  result.missingRequired = required.filter(c => !headRecords.some(r => r.check === c.check && c.has(r)));
+  result.missingRequired = missingRequired(head, { load: () => headRecords, metrics });
   if (result.missingRequired.length) {
     result.refused = "missing-required";
-    lines.push(`The candidate has no stored scores for ${result.missingRequired.length} required check${result.missingRequired.length === 1 ? "" : "s"}. Run them at ${head.slice(0, 7)}, then release again:`,
-      ...result.missingRequired.map(c => `  ${c.id}: ${c.run}`),
-      `Or run them all in a heavy-job slot: npm run score:seed -- ${head.slice(0, 7)} --port <port>`);
+    lines.push(`The candidate has no stored scores for ${result.missingRequired.length} required check${result.missingRequired.length === 1 ? "" : "s"}: ${result.missingRequired.map(c => c.id).join(", ")}.`,
+      `Run them all at ${head.slice(0, 7)} with one command (clean tree; it takes a heavy-job slot itself), then release again:`,
+      `  ${CANDIDATE_COMMAND}`);
     if (!baseRecords.length) lines.push(`The last release ${base.ref} has no stored scores either: npm run score:seed -- --baseline --port <port>`);
     return result;
   }
@@ -76,7 +92,8 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
       `Seed it in a heavy-job slot: npm run score:seed -- --baseline --port <port>`);
     return result;
   }
-  const cmp = compareScores(gated(baseRecords, required), gated(headRecords, required), { budgets });
+  // Stored noise (scripts/loop/noise.json) judges keys with one record a side, as in score compare.
+  const cmp = compareScores(gated(baseRecords, required), gated(headRecords, required), { budgets, noise });
   result.rows = cmp.rows;
   result.failing = cmp.rows.filter(r => FAILING.has(r.status));
   const summary = Object.entries(cmp.counts).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(", ");

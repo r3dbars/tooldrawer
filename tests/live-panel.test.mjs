@@ -78,12 +78,14 @@ test("homepage chat rejects unknown tools, user arguments and cross-site calls",
   }
 });
 
-test("the chat comparison offers the same six tools and can start on YouTube", async () => {
+// YouTube Transcript is not in any hosted chat (src/edition.js hostedMcpOmits),
+// so the chat comparison leaves it out and a YouTube link starts on the first tool.
+test("the chat comparison offers the five hosted homepage tools", async () => {
   const url = "https://tooldrawer.app/compare-apps?tool=youtube";
   const html = await (await worker.fetch(new Request(url), {})).text();
   const select = html.match(/<select aria-label="Preview tool">(.+?)<\/select>/)[1];
   assert.deepEqual([...select.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]),
-    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
-  assert.ok(select.includes('value="youtube" selected'));
-  assert.ok(html.includes('src="/youtube?comparison=1"'));
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
+  assert.ok(select.includes('value="voice" selected'));
+  assert.ok(!html.includes('src="/youtube?comparison=1"'));
 });

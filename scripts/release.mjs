@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { score } from "./loop/contracts.mjs";
 import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
-import { gateRecords, parseReason, scoreGate } from "./loop/release-scores.mjs";
+import { CANDIDATE_COMMAND, gateRecords, missingRequired, parseReason, scoreGate } from "./loop/release-scores.mjs";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
 // The wrangler pinned in package.json, never a global one.
@@ -68,6 +68,18 @@ export function parseReleaseArgs(args, sha) {
   return { publish, allow };
 }
 
+// The release runs check and local-package itself (check also runs the discovery sets), never the
+// bench: that needs a heavy-job slot. Refuse in seconds, before the long checks, when the candidate
+// lacks a score only `npm run score:candidate` would make. The score gate below still decides.
+const RELEASE_RUNS = new Set(["check", "discovery", "local-package"]);
+export function requireCandidateScores(sha, { load, metrics, log = console.log } = {}) {
+  const missing = missingRequired(sha, { ...(load && { load }), ...(metrics && { metrics }) }).filter(c => !RELEASE_RUNS.has(c.check));
+  if (!missing.length) return missing;
+  log(`The candidate ${sha.slice(0, 7)} has no stored scores for ${missing.length} required check${missing.length === 1 ? "" : "s"} the release does not run itself: ${missing.map(c => c.id).join(", ")}.`,
+    `\nRun them all with one command (clean tree; it takes a heavy-job slot itself), then release again:\n  ${CANDIDATE_COMMAND}`);
+  throw Error("Release refused: missing candidate scores (" + missing.length + "). Nothing was run.");
+}
+
 // The score gate (scripts/loop/release-scores.mjs): save what the checks wrote, compare with the last
 // release, record the decision and save it too. Throws when the release must stop.
 export function requireScores(sha, { allow = null, gate = scoreGate, write = writeGateScores, save = saveCommit, log = console.log } = {}) {
@@ -96,6 +108,7 @@ async function release() {
       && /^https:\/\/[a-f0-9]{16,64}@o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io\/\d+$/.test(values.SENTRY_DSN),
       "Expected only the three ToolDrawer telemetry secrets.");
   }
+  requireCandidateScores(sha);
   requirePublishedPackage();
   run("node", "scripts/models.mjs", "--verify");
   run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");

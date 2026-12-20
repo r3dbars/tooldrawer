@@ -218,6 +218,23 @@ function fieldProblems(f, windows) {
   return p;
 }
 
+// Quiet windows can produce no edge findings. Exercise the same builder on the actual
+// request totals in isolation, without adding a finding to the export or the ledger.
+export function edgeControl(root, window, current, baseline) {
+  const code = `import { makeFinding } from "./scripts/analytics/edge-findings.mjs";
+    import { readFileSync } from "node:fs";
+    const { window, current, baseline } = JSON.parse(readFileSync(0, "utf8"));
+    const ctx = { window, ids: new Set(), invalid: 0, out: [] };
+    makeFinding(ctx, { source: "edge", metric: "edge.requests", cohort: {}, current, baseline,
+      n: current, severity: "low", direction: "new" });
+    console.log(JSON.stringify(ctx.out));`;
+  const rows = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", code],
+    { cwd: root, input: JSON.stringify({ window, current, baseline }), encoding: "utf8" }));
+  const [row] = rows;
+  return rows.length === 1 && row.source === "edge" && row.window?.from === window.from &&
+    row.window?.to === window.to && row.current === current && row.baseline === baseline ? row : null;
+}
+
 // Corrupted copies of one real finding: each breaks one rule validateFinding exists to enforce.
 function corruptions(f) {
   const c = structuredClone(f);
@@ -246,7 +263,7 @@ export const proof = {
       patch: [{ file: "scripts/telemetry-pull.mjs", find: "if (page.results.length < pageSize) {", replace: "if (true) {" },
         { file: "scripts/telemetry-pull.mjs", find: "if (results.length !== total)", replace: "if (false)" }] },
     { id: "export-drops-tool-calls", describe: "The export query silently leaves out MCP tool calls, in its count and its rows alike",
-      patch: [{ file: "scripts/analytics/export.mjs", find: `const events = ["$mcp_tool_call", ...Object.keys`, replace: "const events = [...Object.keys" }] },
+      patch: [{ file: "scripts/analytics/export.mjs", find: `["$mcp_tool_call", ...Object.keys`, replace: "[...Object.keys" }] },
     { id: "pull-keeps-test-traffic", describe: "The shared test-traffic filter no longer drops local builds and audit marks",
       patch: [{ file: "scripts/posthog-scope.mjs", find: "return `properties.release != 'local' AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL}",
         replace: "return `${NOT_DEBUG_SQL}" }] },
@@ -482,8 +499,13 @@ export const proof = {
         `invalid 0, findings = triage's ${e.source} findings`, j ? `invalid ${j.invalid}, reader ${j.findings.length}, triage ${inTriage}` : "reader exit " + r.status);
     }
 
-    // ctx.root's validateFinding rejects corrupted copies of a real finding and accepts the original.
-    const sample = findings.find(f => !fieldProblems(f, windows).length);
+    const edgeWindow = pulled["cf-mcp"].meta?.window;
+    const control = edgeWindow && edgeControl(ctx.root, edgeWindow, cfSum("current"), cfSum("baseline"));
+    add("edge builder preserves the source, window and request counts even without alerts",
+      !!control, "one complete edge record", control ? "one complete edge record" : "missing or malformed");
+
+    // Prefer a live finding. A quiet day still exercises the validator on the isolated record.
+    const sample = findings.find(f => !fieldProblems(f, windows).length) ?? control;
     if (sample) {
       const cases = { original: sample, ...corruptions(sample) };
       const casesFile = join(work, "validator-cases.json");
@@ -499,11 +521,11 @@ export const proof = {
       try { verdicts = JSON.parse(v.stdout); } catch {}
       if (!verdicts) throw Error("Could not run validateFinding: " + String(v.stderr).trim().split("\n").at(-1));
       const wrong = Object.entries(verdicts).filter(([k, r]) => (k === "original") !== (r === "accepted")).map(([k]) => k);
-      evidence.validator = { sample_source: sample.source, cases: Object.keys(verdicts).length };
-      add("validateFinding accepts a real finding and rejects each corrupted copy", wrong.length === 0,
+      evidence.validator = { isolated_control: sample === control, sample_source: sample.source, cases: Object.keys(verdicts).length };
+      add("validateFinding accepts the sample and rejects each corrupted copy", wrong.length === 0,
         `original accepted, ${Object.keys(verdicts).length - 1} corruptions rejected`, wrong.length ? "wrong on: " + wrong.join(", ") : "all as expected");
     } else {
-      add("a real, well-formed finding exists to probe validateFinding with", false, "at least one finding", findings.length + " findings, none well-formed");
+      add("a well-formed sample exists to probe validateFinding with", false, "at least one finding", findings.length + " findings, none well-formed");
     }
 
     // The ledger: every entry from the real one keeps its status unless this run's data moved it.

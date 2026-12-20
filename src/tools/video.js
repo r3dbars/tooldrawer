@@ -1,12 +1,12 @@
 import { reportError } from "../ui/metrics.js";
+import { mediaErrorCode } from "../telemetry/vocab.js";
 
 // Telemetry stand-in for a failure without an Error object of its own. The
 // name, fixed code and developer message are constants; never the source URL.
 const failure = (name, code, message) => ({ name, code, message });
 // HTMLMediaElement error codes: aborted, network, decode, source not supported.
-const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
 export function mediaFailure(error) {
-  return failure("MediaError", MEDIA_CODES[error?.code] || "decode_failed", typeof error?.message === "string" && error.message ? error.message : "Video element error");
+  return failure("MediaError", mediaErrorCode(error?.code), typeof error?.message === "string" && error.message ? error.message : "Video element error");
 }
 
 // Render in real time so the original audio clock and burned captions agree.

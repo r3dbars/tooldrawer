@@ -84,7 +84,7 @@ npm run proof -- --host local --only field-regression   # the same steps in a fr
 - **Plant.** Two windows of web runs in the `{columns, results}` shape `telemetry:pull` writes, with a meta file. Two tools on three browsers, 60 runs each from 12 temporary groups. Transcribe on Firefox fails 30 of 60 times, voice on Safari 13 of 60 (a medium rise); every other cohort fails once. Labels, counts and timings only, at fixed dates.
 - **Find, repro, brief, remember.** `node scripts/loop/triage.mjs --exports <dir> --out <dir> --release-repo <repo>` runs from `ctx.root` with `TOOLDRAWER_LOOP_HOME` set to a folder under the proof's output, so the real ledger is never touched. The real `analytics:report`, `scripts/loop/repro.mjs`, brief writer and ledger run. It builds the UI first when the checkout has none, because the repro mapper lists QA flows through Playwright. Checks: exit 1, the transcribe × Firefox finding is `regressed`, `high`, on `failed_rate` with a bound of at least 5 points, its brief names the cohort, carries the mapper's coverage line and the `npm run score -- compare` bar, the ledger says `brief_written`, and no healthy cohort regressed or was briefed. The briefs are exactly the planted cohort and its parents (transcribe on the web, Firefox overall), all high; the medium voice-on-Safari rise is found but not briefed.
 - **Remembered and escalated.** The same exports again: exit 0, no brief. With `--min-severity medium` the two medium rises (voice on Safari, voice on the web) are briefed as new. When voice then fails as often as transcribe, voice on the web turns high and is briefed again as `escalated`.
-- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated day 16. A healthy window from day 10 to 16 started before the release: the finding stays `fixed_pending_release`. A healthy window from day 20 then moves it to `verified_in_field` with that release.
+- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated day 16. A healthy window from day 10 to 16 started before the release: the finding moves to `released` but not further. A healthy window from day 20 then moves it to `verified_in_field` with that release.
 - **Reopened.** A later window where the cohort fails again: exit 1, the ledger shows `brief_written` with `reopened`, and the new brief says the fix shipped in `live-proof-1` but the cohort still regressed.
 
 | Mutation | Breaks | Caught by |
@@ -106,7 +106,7 @@ npm run proof -- --host local --only field-regression   # the same steps in a fr
 - **Pull.** `scripts/telemetry-pull.mjs` from `ctx.root` for `agent-current` and `agent-baseline` in pages of 100 rows, so paging really runs, then `sentry-issues` and `cf-mcp`. Each meta file says complete and matches its file's row count. Each export holds rows unless production has no events of that kind in its window at all. The PostHog windows are back to back and do not overlap, and the newest current row is within 36 hours of the window end. The edge windows end at the pull.
 - **Cross-check.** The proof counts the same things itself, with its own test-traffic rule: MCP tool calls, runs started and runs finished per window through HogQL; Sentry error events per window through the events API; MCP requests per window through Analytics Engine. PostHog and Sentry must match exactly, allowing only up to 1% (at least 2) more on the direct side for late-arriving events. Cloudflare's windows roll with the clock, so it allows 2% (at least 10) either way.
 - **Test traffic.** Production holds local-build, audit-marked and QA-window rows in the same windows. The exports hold none of them, `analytics:report` accepts every exported row and skips none, and no finding's cohort names a local or audit release.
-- **Find and triage.** `node scripts/loop/triage.mjs --json --exports <dir> --out <dir>` with `TOOLDRAWER_LOOP_HOME` seeded with a copy of the real ledger. It exits 0 or 1, never 2, and runs find on all three sources plus repro. Every finding passes the proof's own field check, written without `validateFinding`. Each edge reader, run on its own, reports no invalid findings and the same count that triage kept. `ctx.root`'s `validateFinding` accepts a real finding and rejects nine corrupted copies of it. Every entry of the real ledger keeps its status unless this run's data moved it, and the real ledger gains no line from the run.
+- **Find and triage.** `node scripts/loop/triage.mjs --json --exports <dir> --out <dir>` with `TOOLDRAWER_LOOP_HOME` seeded with a copy of the real ledger. It exits 0 or 1, never 2, and runs find on all three sources plus repro. Every finding passes the proof's own field check, written without `validateFinding`. Each edge reader, run on its own, reports no invalid findings and the same count that triage kept. A separate check passes the actual request totals through the edge finding builder and checks its source, time window and counts even on days with no alerts. This record never enters triage or the ledger. `validateFinding` accepts a live finding (or that isolated record on a quiet day) and rejects nine corrupted copies. Every entry of the real ledger keeps its status unless this run's data moved it, and the real ledger gains no line from the run.
 - **Evidence.** Rows, pages and windows per source, each cross-check's two numbers, test-traffic counts in production and in the exports, and findings by source, direction and severity. Labels and numbers only.
 
 While the PostHog baseline week predates telemetry, the proof records that production has no events there. Until then, PostHog findings can only be `new`, never `regressed`.
@@ -119,8 +119,8 @@ While the PostHog baseline week predates telemetry, the proof records that produ
 | `pull-keeps-test-traffic` | the shared filter no longer drops local builds and audit marks | test rows in the export, the cross-check and the report's skipped count |
 | `edge-keeps-audit` | the MCP edge query keeps audit probes | the Analytics Engine cross-check |
 | `validator-loose` | `validateFinding` accepts an unknown cohort dimension | the corrupted-copy check |
-| `finder-drops-window` | the edge finders build findings without a window | each reader's invalid count |
-| `finder-drops-source` | the edge finders build findings without a source | the independent field check and the per-source count |
+| `finder-drops-window` | the edge finders build findings without a window | isolated builder check and each reader's invalid count |
+| `finder-drops-source` | the edge finders build findings without a source | isolated builder check, independent field check and per-source count |
 
 The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` events in the window. The proof says so in its notes.
 ### `ios-download-retry`: an iPhone voice download the network dropped is retried, and named
@@ -150,21 +150,23 @@ The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` event
 | `fetch-failed-not-retried` | `fetch_failed`, WebKit's "Load failed", is not worth a retry | the same |
 ### `hill-climb`: the score compare keeps and reverts on real benchmark output
 
-`scripts/proof/proofs/hill-climb.mjs` shows that `npm run score -- compare` keeps a real improvement and reverts a real regression. It runs the real Blur Faces browser benchmark (`node scripts/bench/run.mjs --run blur-faces`) on three sides, each in its own scratch worktree on ports 9350–9352, so no score reaches the checkout's `dist/scores` or the shared store. It needs a slot and the network (the detector comes from its upstream host) and takes about 75 seconds.
+`scripts/proof/proofs/hill-climb.mjs` shows that `npm run score -- compare` keeps a real improvement and reverts a real regression. It runs the real Blur Faces browser benchmark (`node scripts/bench/run.mjs --run blur-faces`) on four sides, each in its own scratch worktree on ports 9350–9353, so no score reaches the checkout's `dist/scores` or the shared store. It needs a slot and the network (the detector comes from its upstream host) and takes about 75 seconds.
 
 | Side | Code |
 | --- | --- |
-| baseline | The commit before tiled face detection |
+| original | The parent of `a8a2d6ba`, before tiled detection |
+| baseline | `a8a2d6ba`, the first tiled detector (2×2 and 3×3 grids) |
 | candidate | `ctx.root` as it stands |
 | worse | `ctx.root` with tiling turned off (`minSide = Infinity` in `src/tools/face-tiles.js`) |
 
 The sides run interleaved, twice each (`HILL_CLIMB_REPEATS` changes it), so the comparison sees repeats.
 
-- **Keep.** `compare baseline candidate` exits 0 and its `face_recall` row is `improved`. The candidate covers more of the 11 synthetic faces (3 to 9 when written), no case loses one, and the median repeat stays within the Blur Faces budget of 100 ms a photo.
+- **Original comparison.** `compare original candidate` still runs. The proof checks both repeat times against the raw benchmark. An increase beyond the scorer’s tolerance must produce REVERT for `repeat_ms` alone with reason `beyond tolerance`. Within tolerance the comparison must pass. The 100 ms ceiling applies separately.
+- **Keep.** `compare baseline candidate` exits 0 and its `face_recall` row is `improved`. The candidate covers more of the 11 synthetic faces (8 to 9 in the December 19 run), no case loses one, and the median repeat stays within the Blur Faces budget of 100 ms a photo.
 - **Revert.** The worse side covers fewer faces, and `compare candidate worse` exits 1 with a regressed `face_recall` row.
 - **Scorer cross-check.** Every `face_recall` record must equal faces covered over faces in that run's `results.json`, so a broken scorer cannot pass.
 
-Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.json` under `runs/`, the three score files under `scores/`, and both comparisons as `compare-keep.json` and `compare-revert.json`.
+Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.json` under `runs/`, the four score files under `scores/`, and `compare-original.json`, `compare-keep.json` and `compare-revert.json`. The report records each historical SHA and the actual candidate SHA. This comparison measures the complete versions, so it cannot isolate the effect of grid count alone.
 
 | Mutation | Breaks | Caught by |
 | --- | --- | --- |

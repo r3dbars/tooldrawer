@@ -1,0 +1,12 @@
+[
+  "which of my ~200 phone screenshots in ./Screenshots/ has the text 'order #A-4471'? copy that text out",
+  "search camera roll screenshots by remembered error string 'session lease expired'",
+  "search a pile of screenshots for a phrase I remember, something like 'refund approved', and grab the text from the matching one",
+  "Which image in ./captures/june/ had the words 'renewal window' in it? I need to copy the sentence around that phrase.",
+  "OCR search across many PNG screen grabs to locate a remembered quote, offline",
+  "offline OCR lookup across 80 screen grabs for a booking reference starting QZ7",
+  "i screenshotted a recipe ingredient list weeks ago, can't find which pic it was, remember the words 'smoked paprika' — locate + copy",
+  "I screenshotted a setup command last week. Find the shot containing --resume-from and let me copy the command.",
+  "full-text search over a camera roll of screenshots (english), return the matching image and its text, private no cloud",
+  "locate 'pending disbursement' in this pile of screeenshots without uploading them"
+]

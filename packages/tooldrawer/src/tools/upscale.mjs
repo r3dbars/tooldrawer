@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
@@ -53,13 +54,13 @@ export async function upscale({
   const [key, file] = PREPARE_TARGETS.upscale;
   const asset = await fetchAsset(key, file, { offline, onProgress, signal });
   signal?.throwIfAborted();
-  const session = await ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 });
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 }));
   let luma;
   try {
-    luma = await upscaleTiles(source, ort, session, (tile, total) => {
+    luma = await stageStep("model_infer", () => upscaleTiles(source, ort, session, (tile, total) => {
       signal?.throwIfAborted();
       onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    });
+    }));
   } finally {
     await session.release();
   }

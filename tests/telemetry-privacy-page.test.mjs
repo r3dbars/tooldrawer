@@ -48,7 +48,7 @@ const FIELDS = {
   rate_pct: "speed", position_s: "position", direction: "position", jump_s: "position",
   blocked_ms: "page responsiveness", long_tasks: "page responsiveness", heap_pct: "memory", hidden: "page visibility",
   format: "broad type", reused: "stage timings",
-  err_name: "error types", err_code: "fixed error code", status: "status", online: "connection changes",
+  err_name: "error types", err_code: "fixed error code", err_site: "which part of the app’s own code caught the error", status: "status", online: "connection changes",
   mode: "card start-up", handshake_ms: "connection steps", on: "card start-up",
   ttfv_ms: "first useful result", ttfv_stage: "first useful result", input_kind: "how the input arrived",
   setup_ms: "first useful result", gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
@@ -63,6 +63,7 @@ const FIELDS = {
   cpu_reason: "why a model ran on the processor",
   // The server's random call ID on a card's run start and finish.
   call_id: "a random ID that ToolDrawer’s server created for the request that opened the card",
+  call_link: "whether it carries that ID or why not",
   // How a website visit arrived, on its first page view.
   ref_cat: "how you arrived, as one broad category", via: "that listing’s short name",
 };

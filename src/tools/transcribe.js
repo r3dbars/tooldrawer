@@ -5,6 +5,7 @@ import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { readPastedCaptions } from "./pasted-captions.js";
+import { fmtPad, captionTranscript } from "./caption-transcript.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -46,11 +47,6 @@ function safeBase(name) {
   return base || "transcript";
 }
 
-function fmtPad(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
 
 async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
@@ -112,7 +108,7 @@ export function createTranscribeTool({
   // The Claude directory edition has no YouTube panel (src/edition.js). Test
   // the build flag here, not directoryBuild, so the bundler folds this to
   // false and drops the caption lookup and tab audio paths from that bundle.
-  const youtube = typeof __DIRECTORY_BUILD__ === "undefined" && container.dataset.panel === "youtube";
+  const youtube = typeof __CHAT_RESOURCE__ === "undefined" && container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
   const toolId = youtube ? "youtube" : "transcribe";
   // The video a chat request filled in, to tell a prefilled lookup from a typed one.
@@ -549,7 +545,7 @@ export function createTranscribeTool({
     importer.open = false;
     issue.hidden = true;
     showError("");
-    for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
+    const transcript = captionTranscript(data.cues);
     const view = captionView(id, data, browserLink);
     clearAudio();
     video = videoUrl(id);
@@ -559,7 +555,7 @@ export function createTranscribeTool({
     resultId = id;
     lastFilename = id;
     hasTranscript = true;
-    lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
+    lastTranscript = transcript;
     outputEl.textContent = lastTranscript;
     outputEl.hidden = true;
     $(".yt-view")?.remove();
@@ -755,7 +751,7 @@ export function createTranscribeTool({
           source = await sampleCache.match(sampleUrl);
         } catch (err) {
           // Storage is optional.
-          reportError("storage", err, { tool: toolId });
+          reportError("storage", err, { tool: toolId, err_site: "sample_cache" });
         }
         if (job !== current) return;
         if (!source) {
@@ -784,7 +780,7 @@ export function createTranscribeTool({
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
-      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId }));
+      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId, err_site: "sample_cache" }));
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
       waveform(pcm);

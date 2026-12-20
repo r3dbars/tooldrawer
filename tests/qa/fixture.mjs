@@ -14,7 +14,8 @@ export function localMedia(route, { examples = false } = {}) {
   const { origin, pathname } = new URL(route.request().url());
   if (origin !== "https://tooldrawer.app") return;
   const art = /^\/art\/(?:(?:grid\/)?[a-z0-9-]+\.webp|flat\/[a-z0-9-]+\.svg)$/.test(pathname);
-  if (!art && !(examples && /^\/examples\/(?:speech\/v1\/|voices\/(?:names\/)?)?[a-z0-9_-]+\.[a-z0-9]+$/.test(pathname))) return;
+  const depth = /^\/examples\/depth\/[a-z0-9_-]+\.webp$/.test(pathname);
+  if (!art && !(examples && depth) && !(examples && /^\/examples\/(?:depth\/|speech\/v1\/|voices\/(?:names\/)?)?[a-z0-9_-]+\.[a-z0-9]+$/.test(pathname))) return;
   return route.fulfill({
     path: "public" + pathname,
     headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
