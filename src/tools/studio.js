@@ -348,7 +348,9 @@ export function mountDrawer(tool, options) {
         view();
         // The pressed start button is gone and the result is no longer inert.
         // Put keyboard focus on the result a tool marks, not the page body.
-        if (done && !container.hidden && document.activeElement === document.body)
+        // A background frame also reports body as active. Focusing its result
+        // would pull the visitor back to a panel they already scrolled past.
+        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
           body.querySelector(clean ? ".round" : "[data-focus-result]")?.focus({preventScroll:true});
       }
     }
