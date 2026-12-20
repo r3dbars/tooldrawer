@@ -1,5 +1,5 @@
 import { download, expect, test, localMedia } from "./fixture.mjs";
-import { directoryIds } from "../../src/edition.js";
+import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { listedCall } from "../../src/tools/call-modes.js";
 
@@ -73,7 +73,8 @@ for (const focused of [true, false]) {
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : 6);
+    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"].filter(id => !hostedMcpOmits.includes(id));
+    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : featured.length);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
@@ -95,7 +96,7 @@ for (const focused of [true, false]) {
     const search = main.getByRole("searchbox");
     if (!focused) {
       expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin)))
-        .toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
+        .toEqual(featured);
       await search.fill("spreadsheet");
       await expect(main.locator('[data-pin="spreadsheet"]')).toBeVisible();
     }
@@ -146,10 +147,10 @@ test("@mcp directory browser fallback filters deep links and switcher", async ({
 
 test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {
   test.setTimeout(200000);
-  await page.goto("/cutout");
+  await page.goto("/cutout#example");
   const main = page.getByRole("main").filter({ visible: true });
-  await main.getByText("Try a sample", { exact: true }).click();
-  const next = main.getByRole("button", { name: /Resize to .* and upscale/ });
+  await main.getByRole("button", { name: "Cut out the daisy sample" }).click();
+  const next = main.getByRole("button", { name: "Upscale transparent PNG", exact: true });
   await expect(next).toBeEnabled({ timeout: 120000 });
   await next.click();
   const width = main.getByRole("spinbutton", { name: /Export width/ });
@@ -159,7 +160,7 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
   await width.fill("320");
   const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /resized\.png$/);
   expect(data.readUInt32BE(16)).toBe(320);
-  expect(data.readUInt32BE(20)).toBeCloseTo(214, -1);
+  expect(data.readUInt32BE(20)).toBe(Math.round(320 * 440 / 680));
   const alpha = await page.evaluate(async base64 => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
     const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");

@@ -530,7 +530,7 @@ test("@site @desktop the story fits in twelve screens and links land where the p
   await expect(page.locator('#rail .stop[data-k="3"] .st')).toHaveAttribute("aria-current", "step");
   await expect(page.locator("#rail .stop.past")).toHaveCount(3);
   await expect(moment(page, "cutout").locator(".frame.live")).toBeVisible();
-  for (const k of [1, 2]) expect(s.moments[k].state, s.moments[k].tool).toBe("done");
+  await expect.poll(async () => (await story(page)).moments.slice(1, 3).map(m => m.state)).toEqual(["done", "done"]);
   await expect.poll(async () => (await events(page)).some(e => e.type === "give" && e.k === 3), { timeout: 20_000 }).toBe(true);
 });
 
@@ -861,11 +861,12 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
-  // After the hero's buttons, Tab goes through its featured tools, then onto the rail.
-  await page.locator(".lede .search-btn").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator(".lede .tool-shortcuts a").first()).toBeFocused();
+  // The shortcuts precede the two actions, then the rail.
   await page.locator(".lede .tool-shortcuts a").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .cta a")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .search-btn")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator('#rail .stop[data-k="0"] a.st')).toBeFocused();
   await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
