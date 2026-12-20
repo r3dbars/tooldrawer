@@ -31,6 +31,12 @@ describe("redact: split emails, word boxes", () => {
     assert.ok(!touches(boxes, 27, 139), "the label stays visible");
   });
 
+  it("covers a capitalized prefix after an email label even across a wide OCR gap", () => {
+    const boxes = boxesFor([ocrLine([["Email:", 27, 139], ["Jordan.", 170, 302], ["lee@example.com", 335, 636]])]);
+    assert.ok(covers(boxes, 170, 636), JSON.stringify(boxes));
+    assert.ok(!touches(boxes, 27, 139));
+  });
+
   it("glues a piece whose dot OCR dropped, by its gap (Times 20 px)", () => {
     // Gaps: label 0.50 of the line height, the dropped dot 0.17.
     const line = ocrLine([["Email:", 20, 75], ["jordan", 84, 140], ["lee@example.com", 143, 290]], { y0: 30, y1: 48 });

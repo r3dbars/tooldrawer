@@ -20,6 +20,9 @@ export const maskPattern = (text) => (text.includes("@") ? privateText : otherPr
 export function addressStart(text, start, end) {
   const at = text.indexOf("@", start);
   if (at < 0 || at >= end || !/^[\w.+\s-]*$/.test(text.slice(start, at))) return start;
+  // A labeled field can start with a capital even when OCR splits a name.
+  // Inspect a bounded prefix so repeated addresses never rescan the document.
+  if (/\be-?mail\s{0,4}:\s{0,4}$/i.test(text.slice(Math.max(0, start - 16), start))) return start;
   let cut = start;
   for (let b = text.indexOf(".", start); b >= 0 && b < at - 2; b = text.indexOf(".", b + 1)) {
     if (!/\s/.test(text[b + 1]) || !/[a-z0-9]/.test(text[b + 2])) continue;

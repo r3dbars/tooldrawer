@@ -75,3 +75,14 @@ test("Private Copy replaces a split address with one alias", () => {
   assert.equal(london.changes[0].match, "alex@example.org");
   assert.ok(maskPattern("x@y.co").test("jordan. lee@example.com"));
 });
+
+test("an email label outweighs apparent sentence casing in a split address", () => {
+  for (const address of ["Jordan. lee@example.com", "Riley.\nm.ortiz@example.com"]) {
+    const text = "Email: " + address;
+    assert.equal(mask(text), "Email: [redacted]");
+    assert.equal(substitute(text, []).copy, "Email: [Private 1]");
+    assert.deepEqual(maskedLines(lines(text)), lines(text));
+  }
+  assert.equal(mask("E-mail: Jordan. lee@example.com"), "E-mail: [redacted]");
+  assert.equal(mask("Voicemail: Thanks. sam@example.com"), "Voicemail: Thanks. [redacted]");
+});
