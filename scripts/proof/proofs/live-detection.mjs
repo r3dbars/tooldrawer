@@ -263,7 +263,7 @@ export const proof = {
       patch: [{ file: "scripts/telemetry-pull.mjs", find: "if (page.results.length < pageSize) {", replace: "if (true) {" },
         { file: "scripts/telemetry-pull.mjs", find: "if (results.length !== total)", replace: "if (false)" }] },
     { id: "export-drops-tool-calls", describe: "The export query silently leaves out MCP tool calls, in its count and its rows alike",
-      patch: [{ file: "scripts/analytics/export.mjs", find: `const events = ["$mcp_tool_call", ...Object.keys`, replace: "const events = [...Object.keys" }] },
+      patch: [{ file: "scripts/analytics/export.mjs", find: `["$mcp_tool_call", ...Object.keys`, replace: "[...Object.keys" }] },
     { id: "pull-keeps-test-traffic", describe: "The shared test-traffic filter no longer drops local builds and audit marks",
       patch: [{ file: "scripts/posthog-scope.mjs", find: "return `properties.release != 'local' AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL}",
         replace: "return `${NOT_DEBUG_SQL}" }] },
