@@ -337,8 +337,9 @@ export function cutoutScript(models) {
   const key = "ormbg-ONNX", entry = models[key], isnet = models[SECOND];
   const lock = isnet ? { [key]: entry, [SECOND]: isnet } : { [key]: entry };
   const decode = isnet ? `, undefined, ${decodeKokoroCompact.toString()}` : "";
-  const second = isnet ? `{ model: ${JSON.stringify(isnet.repo)}, guard: ${secondGuard},
-    cutoutHoles: ${cutoutHoles}, secondInput: ${secondInput}, secondMask: ${secondMask}, fillHoles: ${fillHoles} }` : "null";
+  // Explicit toString calls keep the chat packer from substituting page-only constants inside the worker.
+  const second = isnet ? `{ model: ${JSON.stringify(isnet.repo)}, guard: ${secondGuard.toString()},
+    cutoutHoles: ${cutoutHoles.toString()}, secondInput: ${secondInput.toString()}, secondMask: ${secondMask.toString()}, fillHoles: ${fillHoles.toString()} }` : "null";
   return `(${installDelivery.toString()})(${JSON.stringify(lock)}, self, self.tdDelivery = {}${decode});
     (${inference.toString()})(${JSON.stringify("onnx-community/" + key)}, true, null, ${second});`;
 }

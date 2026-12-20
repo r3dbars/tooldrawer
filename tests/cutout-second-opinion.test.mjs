@@ -1,3 +1,4 @@
+import { compactChat } from "../scripts/compact-chat.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -114,6 +115,19 @@ test("the shared helpers run from their source text, as the worker and the CLI c
   }
   const copy = readFileSync(new URL("../packages/tooldrawer/src/shared/cutout-holes.js", import.meta.url), "utf8");
   assert.equal(copy, readFileSync(new URL("../src/tools/cutout-holes.js", import.meta.url), "utf8"));
+});
+
+test("the chat packer leaves the serialized cutout helpers independent of its property pool", () => {
+  const helpers = [cutoutHoles, fillHoles, secondInput, secondMask, secondGuard];
+  const source = [
+    ...helpers.map(fn => fn.toString()), cutoutScript.toString(),
+    "const a = [];", "a.push(a.length);".repeat(150),
+    'cutoutScript({"IS-Net": {repo:"test"}})',
+  ].join("\n");
+  const worker = runInNewContext(compactChat(source), {
+    SECOND: "IS-Net", installDelivery() {}, inference() {}, decodeKokoroCompact() {},
+  });
+  for (const fn of helpers) assert.ok(worker.includes(fn.toString()), fn.name);
 });
 
 test("phones and tablets keep the first model's mask until a real device is tried", () => {
