@@ -119,15 +119,19 @@ export function hourlyMatrix(report) {
     return {qa_case,tool,qa_surface,qa_status:r?.ok===true?"passed":r?"failed":"blocked",...duration(r?.ms),
       ...(qa_case==="hostedAudit" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r?.call)?{call_id:r.call}:{})};
   });
-  return {rows};
+  const run = report.hourly?.qa_run;
+  if (run !== undefined && !validQaRun(run)) throw Error("Invalid hourly QA run");
+  return run === undefined ? {rows} : {rows, qa_run:run};
 }
 // qa_run is the runner's QA run id when it has one (src/telemetry/qa-run.js), so
 // these receipts join the audit events that run sent; otherwise a fresh UUID.
-export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target,run) {
+export function eventsFor({rows,controls=[],qa_run:reported},qa_suite,qa_build,qa_target,run) {
   if (!rows.length || !["browser","hourly","protocol","stdio","quick","repeat","gpu","baseline","candidate","followup"].includes(qa_suite) ||
     !["mac_arm64","linux_arm64"].includes(qa_target) || !/^([a-f0-9]{40}|\d{1,4}\.\d{1,4}\.\d{1,4})$/.test(qa_build))
     throw Error("Invalid QA manifest");
-  const qa_run=validQaRun(run)?run:randomUUID();
+  // The publisher may be a separate process. Only the hourly receipt can
+  // identify the probes it already sent. Older receipts have no such field.
+  const qa_run=qa_suite==="hourly" && validQaRun(reported) ? reported : validQaRun(run)?run:randomUUID();
   const event=(name,fields)=>({uuid:randomUUID(),event:"tooldrawer_qa_"+name,properties:{
     distinct_id:qa_run,$process_person_profile:false,$geoip_disable:true,release:"local",synthetic:true,
     qa_run,qa_target,qa_build,qa_suite,...fields}});

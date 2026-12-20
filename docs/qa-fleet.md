@@ -72,6 +72,17 @@ Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) 
 
 The 3090 machine is excluded. Current schedules use local machine services outside Git. A sleeping or logged-out Mac can miss a slot. The daily check compares expected slots to actual results. Do not count a manual retry as a second machine.
 
+### Hourly audit attribution
+
+The installed hourly jobs and receipt publishers live outside Git. Updating the checkout alone does not migrate them. Use [hourly-audit.mjs](../scripts/qa/hourly-audit.mjs) and its QA run dependencies from the same revision as the receipt publisher.
+
+1. In the hourly smoke process call `const audit = hourlyAudit()` once, before launching any children. A null result disables the hosted probe and diagnostics. Never put the ID in a shared service environment.
+2. For the enabled run, merge `audit.childEnv` into the CLI and stdio child environments only. Use `audit.headers` on the existing hosted MCP request with redirects disabled. The legacy diagnostics shim must pass its existing local-events POST through `hourlyProbe(url, init)` before sending it. Keep its opt-in gate and receipt checks. No extra request is needed.
+3. Write `qa_run: audit?.qa_run` next to `checks` in the hourly JSON. The parent preserves this as `report.hourly.qa_run`. Use the matching [receipt publisher](../scripts/qa-matrix.mjs) for the seven-check manifest. For a different manifest retain its existing cases and pass the validated hourly ID to `eventsFor`. Only the run ID is shared. Each event keeps its own UUID.
+4. Compare the next scheduled receipt and audit rows by run ID. Count the hosted call and one CLI and one stdio event per tested package version when diagnostics are enabled. Never match historical events by timestamp alone. Preserve the older receipt fallback for reports with no ID.
+
+Run `node --test tests/hourly-audit.test.mjs` after building the UI to check the Worker path with a recording network.
+
 ### Interpret control coverage and historical usage
 
 Count distinct registered labels from passing cases only. Keep the run ID, target and build alongside each count. A follow-up can demonstrate a missing control without making the original run green. Do not present a union across revisions as a complete run on one build. Skips, reporting suppression and error cases cannot substitute for a successful tool journey.

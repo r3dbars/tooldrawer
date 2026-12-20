@@ -572,6 +572,12 @@ The kept `loop:auto` fixes so far, checked on their own commits (`--base <fix>^ 
 
 #86's new test in `tests/drawers.test.mjs` holds 6 tuning receipt values (a tuning receipt's merchant, date and totals); tests are not read, and its rule in `formats.js` holds none.
 
+### Preserving transcript and subtitle text
+
+For Transcribe and Translate Subtitles, the fixer cannot read the output tests while working. After the fixer stops, the runner checks deliberate repetition in both the transcript preview and the final chunk. It also reads back SRT and VTT exports and checks that distinct spellings, ambiguous translations and cue timings survive. These checks supply synthetic model responses. They complement the separate held-out model scores.
+
+The same tests run when a fix changes the transcription panel, chunk helpers, subtitle codec or audio workflow. A failed assertion stops the proposal at `text-output` before it can open a PR. The runner records only a fixed reason in the ledger.
+
 ### Timing noise in fixer runs
 
 Measure the base and the proposed fix in the same session. The first `find_tool` search was only 0.05 ms apart on a quiet machine but took 11.5 and 19.4 ms under load. Even when repeats agree, a change in machine load can look like an improvement.
