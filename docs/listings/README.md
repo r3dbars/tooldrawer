@@ -55,12 +55,10 @@ Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/too
 | `private_copy` | Swap names and contact details for consistent aliases across files, keep a local restore key, export the masked text | `redact` for solid boxes on an image or PDF |
 | `blur_faces` | Blur every face in a set of photos, choose who stays visible, save flattened PNGs | `redact` for names or numbers |
 
-No tool was removed or renamed.
-
-**High tool count.** Every tool keeps one direct call because hosts open a panel in one step, and a host that only sees `open_tool` must guess IDs. Clients that want fewer tools have two answers:
+**Current development catalog.** The full endpoint lists 40 calls for 45 hosted panels. Seven pairs share a call. For example, `compare` opens the document comparison by default and `mode: "estimates"` opens the estimate comparison. Older call names for the shared modes remain available as aliases. YouTube Transcript is available on the website and CLI only. Verify the deployed list before updating the listing.
 
 - `https://tooldrawer.app/mcp/claude` is the focused edition: 16 document and transcription tools through 14 calls plus `find_tool` and `open_tool`, 16 calls in all.
-- On `/mcp`, `find_tool` and `open_tool` reach every tool, so a client can expose just those two.
+- On `/mcp`, `find_tool` and `open_tool` reach every hosted panel, so a client can expose just those two.
 
 Glama scores the listing again after its next crawl. Record the new grade here when it changes.
 
