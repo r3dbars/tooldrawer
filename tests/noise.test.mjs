@@ -16,7 +16,7 @@ import { main as repeatMain, parseRepeat } from "../scripts/loop/repeat.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const rec = (commit, value, { metric = "repeat_ms", unit = "ms", better = "lower", check = "bench.ocr", tool = "extract", host = "m5", dirty = false, i = 0 } = {}) =>
-  score({ check, tool, metric, value, unit, better, host, git: { commit, dirty }, at: `2026-12-18T10:00:${String(i).padStart(2, "0")}Z` });
+  score({ check, tool, metric, value, unit, better, host, git: { commit, dirty }, at: new Date(Date.UTC(2026, 11, 18, 10, 0, i)).toISOString() });
 const reps = (commit, values, o) => values.map((v, i) => rec(commit, v, { ...o, i }));
 const tableOf = entries => ({ v: 1, min_repeats: MIN_REPEATS, entries });
 const ONLY_DEFAULT = [{ gate: "default", why: "none" }];
