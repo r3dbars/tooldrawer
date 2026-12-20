@@ -289,7 +289,7 @@ tooldrawer ocr scan.png --json
 }
 ```
 
-Image redaction flattens black masks onto the pixels and strips image metadata:
+Image redaction flattens black masks onto the pixels and strips image metadata. A mask covers the whole address even when OCR splits it at a dot (`jordan. lee@example.com`) or a line wraps inside it:
 
 ```sh
 tooldrawer redact scan.png -o redacted.png --terms "SecretProject" --json
