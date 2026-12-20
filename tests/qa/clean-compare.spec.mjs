@@ -301,7 +301,7 @@ test("@clean-audio a silent result warns before export and the warning clears on
   await expect(get("Choose file")).toBeFocused();
 });
 
-test("@clean-audio under a voice the cleaned WAV keeps a tenth of the original, and pauses stay as cleaned", async ({ page }) => {
+test("@clean-audio under a voice the cleaned WAV filters the added original, and pauses stay as cleaned", async ({ page }) => {
   // RNNoise hears a voice in the first second of input frames only.
   await standInModel(page, `call => call < ${RATE / FRAME} ? 0.9 : 0.1`);
   await page.goto("/clean-audio");
@@ -311,18 +311,19 @@ test("@clean-audio under a voice the cleaned WAV keeps a tenth of the original, 
   const cleaned = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
   // The model's two-frame delay is undone, so input frame 2 is output frame 0: the voice
   // covers output frames 0 to 97. Its first frame glides in from silence.
-  const voiced = i => i >= FRAME && i < (RATE / FRAME - 2) * FRAME;
   const fadedOut = i => i >= 2 * RATE;
-  expect(worst(cleaned, Array.from(samples, s => exported(s, 0.6)), voiced), "half the input plus a tenth").toBeLessThanOrEqual(1);
   expect(worst(cleaned, Array.from(samples, s => exported(s, 0.5)), fadedOut), "half the input only").toBeLessThanOrEqual(1);
   // Every sample: each frame glides from the last frame's level to its own, and after the
   // voice the level falls by a tenth per frame. A frame early or late fails here.
   const level = k => k < 0 ? 0 : k < RATE / FRAME - 2 ? 1 : 0.9 ** (k - (RATE / FRAME - 3));
-  const gain = i => {
+  const decay = Math.exp(-2 * Math.PI * 350 / RATE);
+  let high = 0;
+  const expected = Array.from(samples, (s, i) => {
     const k = Math.floor(i / FRAME), from = level(k - 1);
-    return 0.5 + 0.1 * (from + ((level(k) - from) * (i - k * FRAME + 1)) / FRAME);
-  };
-  expect(worst(cleaned, Array.from(samples, (s, i) => exported(s, gain(i)))), "every sample").toBeLessThanOrEqual(1);
+    high = decay * (high + s - (samples[i - 1] ?? 0));
+    return exported(s * 0.5 + high * 0.1 * (from + ((level(k) - from) * (i - k * FRAME + 1)) / FRAME), 1);
+  });
+  expect(worst(cleaned, expected), "every sample").toBeLessThanOrEqual(1);
 });
 
 test("@clean-audio @keyboard a sample started from the keyboard lands on Play, not the page", async ({ page }) => {
