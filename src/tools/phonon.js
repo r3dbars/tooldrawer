@@ -104,7 +104,7 @@ export function phononRuntime(persist = false, report, decode) {
           if (got === spec.sha256 || (typeof decode === "function" && got === spec.compact?.decoded)) {
             marks("cache_hit", now() - began);
             marks("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
-            return { bytes: data, compact: "cached" };
+            return { bytes: data, compact: got === spec.sha256 ? "off" : "cached" };
           }
         }
         await cache.delete(spec.url).catch(noop);

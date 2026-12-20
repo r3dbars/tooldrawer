@@ -163,6 +163,14 @@ test("serialized phononRuntime decodes compact weights and falls back to origina
     );
     const speak = await fn(true, r => records.push(r), async () => decBytes).phonon();
     const pcm = await speak("Hello world.", { id: "phonon_test", file: "voices/test.safetensors", sha256: hex(voiceBytes) });
+    // The app does not supply a decoder pending mirror approval. Even a
+    // verified compact cache from an earlier experiment must be ignored.
+    const original = await fn(true).phonon();
+    assert.equal(original.compact, "off");
+    assert.equal(seenWeights[1], hex(origBytes));
+    const cached = await fn(true).phonon();
+    assert.equal(cached.compact, "off");
+    assert.equal(seenWeights[2], hex(origBytes));
     return { speak, pcm, seenWeights, records };
   };
 
