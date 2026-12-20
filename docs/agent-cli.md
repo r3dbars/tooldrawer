@@ -18,7 +18,7 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Background Remover | `cutout` | `cutout` | `cutout` |
 | Audio Enhancer | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
-| YouTube Transcript | `youtube` | `youtube_transcript` | `youtube_transcript` |
+| YouTube Transcript | `youtube` | `youtube_transcript` | Not offered; browser link or CLI |
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -448,7 +448,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 39 tools, `/mcp/claude` 16 and the package 10 | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 40 tools, `/mcp/claude` 18 and the package 10 | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
 | Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. Not in `npm run check`. |
 
@@ -459,4 +459,4 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
-- Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.
+- Publishing to npm or the MCP Registry is a production release. Do it only when the owner explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

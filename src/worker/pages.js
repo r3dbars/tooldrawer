@@ -6,6 +6,7 @@ import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
 import { websiteApps } from "../website.js";
+import { hostedMcpOmits } from "../edition.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
@@ -660,16 +661,18 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
   };
 }
 
+// A tool the hosted connector omits (src/edition.js) shows where it runs instead of a call name.
 function renderCatalogCard(tool) {
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
   const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
+  const hosted = !hostedMcpOmits.includes(tool.id);
   return `<div class="card">
         <div class="card-head">
-          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
+          <span class="tag">${escapeHtml(hosted ? tool.mcpToolName || tool.id : "Browser or CLI only")}</span>
         </div>
         <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id])}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
-        ${tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
+        ${hosted && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
       </div>`;
 }

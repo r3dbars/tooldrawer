@@ -41,13 +41,13 @@ Add the local server to Claude Code with `claude mcp add --scope user tooldrawer
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
-| Transcript of a YouTube video | `npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json` | `youtube_transcript` | https://tooldrawer.app/youtube |
+| Transcript of a YouTube video | `npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json` | Browser or CLI only | https://tooldrawer.app/youtube |
 | Copy text from a screenshot or scan (OCR) | `npx -y tooldrawer ocr ./screenshot.png --json` | `extract` | https://tooldrawer.app/extract |
 | Redact emails, phone numbers and names | `npx -y tooldrawer redact ./screenshot.png -o redacted.png --json` | `redact` | https://tooldrawer.app/redact |
 | Subtitles as SRT or VTT | `npx -y tooldrawer transcribe ./recording.wav --format srt -o subtitles.srt --json` | `caption` | https://tooldrawer.app/caption |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Mask emails, phone numbers, SSNs and card numbers in a text file or pasted text | `npx -y tooldrawer redact ./notes.txt -o notes-safe.txt --json` or `npx -y tooldrawer redact --text "..." --json` | `redact` | https://tooldrawer.app/redact |
-| SRT, VTT or plain text from a pasted YouTube transcript | `npx -y tooldrawer youtube --paste-file ./captions.txt --format srt -o captions.srt --json` | `youtube_transcript` | https://tooldrawer.app/youtube |
+| SRT, VTT or plain text from a pasted YouTube transcript | `npx -y tooldrawer youtube --paste-file ./captions.txt --format srt -o captions.srt --json` | Browser or CLI only | https://tooldrawer.app/youtube |
 | Convert or resize an image, removing GPS and camera details | `npx -y tooldrawer convert-image ./photo.jpg --format webp --width 1600 -o photo.webp --json` | | |
 | Check an image's size, format and private metadata | `npx -y tooldrawer image-info ./photo.jpg --json` | | |
 
@@ -75,7 +75,6 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Enlarge a small picture 3× | `upscale` | `upscale` |
-| Search or save public YouTube captions from a video link | `youtube` | `youtube_transcript` |
 | Extract editable text from an image or PDF | `extract` | `extract` |
 | Permanently mask sensitive details in images, PDFs or text, to share the file | `redact` | `redact` |
 | Create English SRT or VTT subtitles | `caption` | `caption` |
@@ -118,7 +117,7 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Split a song into vocals, drums, bass and other tracks | `split-song` | `split_song` |
 
 **Panel-only options**
-- For YouTube, pass the link in `youtube_url`. The user selects **Get transcript** and can share the text with chat. Opening the panel does not retrieve captions.
+- YouTube Transcript is not a hosted panel. Send the person to https://tooldrawer.app/youtube, or run `npx -y tooldrawer youtube` (in the local stdio MCP it is `youtube_transcript`).
 - **Check a quote** compares text in Extract, Speech to Text and YouTube Transcript.
 - Clean Audio offers **Shorten pauses**.
 - Caption exports TXT. Cutout exports flattened PNGs with white or dark backgrounds.

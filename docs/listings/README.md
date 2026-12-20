@@ -4,7 +4,7 @@ Drafts for directories other than Claude and ChatGPT, checked December 18, 2026.
 
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose, plus README badges
 - [Publish packet](publish-packet.md): status, ranked plan and the owner's steps for every channel
-- [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator
+- [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator and pushed to a fork branch; [test steps and pull request text](#docker-mcp-catalog)
 
 ## Shared copy
 
@@ -37,7 +37,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Demo** · `voiceover-demo.mp4` (H.264 with sound, 1100 × 780, 31 seconds, 0.4 MB), `voiceover-demo.webm` and the poster `voiceover-demo-poster.webp`, in the same folder. It pastes a fictional bakery script into Text to Speech, picks the Nova voice, plays it with the words lit and saves the WAV.
 
-Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the 400 × 400 icon with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#fix-before-submitting).
+Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the 400 × 400 icon with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#submission-packet).
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
@@ -98,16 +98,71 @@ Pull request body:
 
 ## Docker MCP Catalog
 
-Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. `go run ./cmd/validate --name tooldrawer` from a clone of `docker/mcp-registry` passed every check on December 18, 2026, including formatting, the SVG icon fetch and a live tool listing. The catalog import and gateway run were not tested because no Docker daemon was available.
+Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. The description and tags lead with the six tools. The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
 
-The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
+**Refresh before testing.** The local entry removes YouTube Transcript from hosted discovery. Copy the revised entry to the fork and repeat validation before the Desktop test. The recorded result below covers the earlier entry. The entry is committed on the fork branch [r3dbars/mcp-registry `add-tooldrawer`](https://github.com/r3dbars/mcp-registry/tree/add-tooldrawer) (commit `6bbb032`, on top of `docker/mcp-registry` `main` at `7acac06`). No pull request is open.
 
-Steps for Justin:
+**Local validation, December 19, 2026.** The catalog validator accepted the revised entry using Go 1.27.5 in a temporary copy of the catalog. It checked the YAML, remote configuration, icon and empty tool list. It skipped the license check for this remote server. The fork still contains the earlier version.
 
-1. Fork `docker/mcp-registry` and copy `docs/listings/docker-mcp-registry/servers/tooldrawer/` to `servers/tooldrawer/`.
-2. Run `task validate -- --name tooldrawer` (Go 1.24 and Node).
-3. With Docker Desktop's MCP Toolkit: `task catalog -- tooldrawer` (checked to generate the test catalog), `docker mcp catalog import $PWD/catalogs/tooldrawer/catalog.yaml`, `docker mcp server enable tooldrawer`, `docker mcp gateway run`, call `find_tool` from a connected client, then `docker mcp catalog reset`.
-4. Open the pull request with the title "Add ToolDrawer (remote)". Docker reviews and squashes it.
+**Fork validator, December 18, 2026.** `go run ./cmd/validate --name tooldrawer` (Go 1.27.5) on that branch:
+
+```text
+✅ Name is valid
+✅ Directory is valid
+✅ Title is valid
+✅ YAML formatting is valid
+✅ Commit pin not required (non-local server)
+✅ Secrets are valid
+✅ Config env is valid
+✅ License validation skipped (remote server)
+✅ Icon is valid (SVG)
+✅ tools.json is valid. Found 0 tools.
+✅ Remote is valid
+✅ OAuth dynamic configuration is valid
+```
+
+The validator no longer lists the remote's tools when `tools.json` exists, so a direct `initialize` and `tools/list` against `https://tooldrawer.app/mcp` was checked separately the same day: server 0.6.0, 46 tools including `find_tool`, no auth. `go run ./cmd/catalog tooldrawer` wrote `catalogs/tooldrawer/catalog.yaml` with the entry. The catalog import, gateway run and a client call were not tested: they need Docker Desktop.
+
+### Justin's test in Docker Desktop
+
+Needs Docker Desktop with the MCP Toolkit turned on, Go 1.24 or later and [Task](https://taskfile.dev/).
+
+```sh
+git clone -b add-tooldrawer https://github.com/r3dbars/mcp-registry.git
+cd mcp-registry
+task validate -- --name tooldrawer
+task catalog -- tooldrawer
+docker mcp catalog import $PWD/catalogs/tooldrawer/catalog.yaml
+docker mcp server enable tooldrawer
+docker mcp gateway run
+```
+
+1. With the gateway running, connect a client to it (Docker Desktop → MCP Toolkit → Clients, for example Claude Desktop or Cursor) and ask: "Use ToolDrawer's find_tool to find a tool that turns text into speech." Expect a `find_tool` call whose first result is Text to Speech (`read_aloud`), as a direct call with `{"query":"turn text into speech"}` returned on December 18.
+2. Stop the gateway and run `docker mcp catalog reset`.
+3. If `main` has moved and the pull request shows conflicts: `git remote add upstream https://github.com/docker/mcp-registry.git && git fetch upstream && git rebase upstream/main && git push -f`.
+4. Open the pull request: [compare `docker/mcp-registry` `main` with `r3dbars:add-tooldrawer`](https://github.com/docker/mcp-registry/compare/main...r3dbars:mcp-registry:add-tooldrawer?expand=1), with the text below. Docker reviews and squashes it.
+
+### Pull request text
+
+Title: `Add ToolDrawer (remote)`
+
+```markdown
+Adds ToolDrawer as a remote server.
+
+- Endpoint: `https://tooldrawer.app/mcp` (Streamable HTTP)
+- Auth: none. No account or API key.
+- Docs: https://tooldrawer.app/docs
+
+ToolDrawer opens small tools in the chat: Text to Speech, Speech to Text, Background Remover, Audio Enhancer and Image Upscaler, plus tools for documents, audio and images. `find_tool` picks the right tool for a job. Files a person chooses in a tool are processed on their own device, not uploaded.
+
+`tools.json` is `[]`, as for other remote servers; the server answers `tools/list` without auth.
+
+Checks:
+- `task validate -- --name tooldrawer` passes.
+- Imported with `task catalog -- tooldrawer` and `docker mcp catalog import`, enabled with `docker mcp server enable tooldrawer`, ran `docker mcp gateway run` and called `find_tool` from a connected client.
+```
+
+Keep the last check only once the Docker Desktop test above has passed.
 
 ## mcp.so
 

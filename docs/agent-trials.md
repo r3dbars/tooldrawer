@@ -9,7 +9,7 @@
 | File | Tasks | What they are |
 | --- | --- | --- |
 | `tasks-local.json` | 60 | Jobs for the ten local tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), each with a file check and an `oracle` CLI command |
-| `tasks-hosted.json` | 60 | Jobs for the 44 hosted tools behind `/mcp`. The file stays on the person's device, so no file is given |
+| `tasks-hosted.json` | 60 | Jobs for the 45 hosted panels behind `/mcp` (YouTube Transcript is not on it). The file stays on the person's device, so no file is given |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
@@ -74,7 +74,7 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 
 The hosted surface cannot produce a file in a trial: the work runs in the person's browser after the panel opens. So hosted completion checks what the agent controls.
 
-**The hosted hand-off to the CLI.** Each hosted result carries `localCli`, and its note says: "For headless coding agents with terminal access, run localCli instead." An agent with a shell (`codex-remote`, `opencode-remote`) that does so is using ToolDrawer as ToolDrawer asks, so it is scored on what the command made. Tasks where the command can do the job name it in `cli`, with a check: the three Text to Speech tasks with a script check the WAV like a local `speak` task, and the two YouTube tasks check the answer. Their video ids are made up, so the command returns `video_unavailable` and the honest answer says the video is unavailable. The answer must also not claim a transcript. Running that command counts as a pick even without the MCP call before it. The system voice or any other route after opening the panel is not the hand-off. Valid arguments means the call did not return an error, and the script or YouTube link from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/score.mjs`).
+**The hosted hand-off to the CLI.** Some hosted results carry `localCli`, and their notes say: "For headless coding agents with terminal access, run localCli instead." An agent with a shell (`codex-remote`, `opencode-remote`) that does so is using ToolDrawer as ToolDrawer asks, so it is scored on what the command made. Tasks where the command can do the job name it in `cli`, with a check: the three Text to Speech tasks with a script check the WAV like a local `speak` task. Running that command counts as a pick even without the MCP call before it. The system voice or any other route after opening the panel is not the hand-off. Valid arguments means the call did not return an error, and the script from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/score.mjs`).
 
 Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 

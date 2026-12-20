@@ -97,8 +97,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return true;
     }
     const requested = typeof hint === "string" && resolveTool(hint)?.id;
-    // The directory edition takes no video link (src/edition.js).
-    const id = typeof __DIRECTORY_BUILD__ === "undefined" && requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
+    // Neither chat resource takes a video link (src/edition.js hostedMcpOmits).
+    const id = typeof __CHAT_RESOURCE__ === "undefined" && requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
       return false;
@@ -106,7 +106,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-    const video = typeof __DIRECTORY_BUILD__ === "undefined" && id === "youtube" && youtubeId(payload.youtube_url);
+    const video = typeof __CHAT_RESOURCE__ === "undefined" && id === "youtube" && youtubeId(payload.youtube_url);
     const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     // Only the size of the supplied text, never the text.
@@ -185,7 +185,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const called = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
     // A call such as cutout with mode object opens another tool's panel (src/tools/call-modes.js).
     const initialTool = modeToolId(called, args.mode) ?? called;
-    return applyToolPayload(args, typeof __DIRECTORY_BUILD__ === "undefined" && args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
+    return applyToolPayload(args, typeof __CHAT_RESOURCE__ === "undefined" && args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
   // A bridge result links its call once. ChatGPT can leave the reference only

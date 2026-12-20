@@ -35,7 +35,7 @@ const overlap = (a, b) => {
 // Jobs a model could confuse. Each member names at least one sibling to use instead.
 const FAMILIES = {
   speech: ["read_aloud", "audiobook", "listening_queue"],
-  transcripts: ["transcribe_audio", "caption", "speaker_turns", "youtube_transcript", "translate_subtitles"],
+  transcripts: ["transcribe_audio", "caption", "speaker_turns", "translate_subtitles"],
   recordings: ["clip", "edit_audio", "clean_audio", "find_sound", "takes"],
   photos: ["cutout", "product_photos", "erase", "upscale", "blur_faces", "whiteboard", "trace", "dumpling"],
   privacy: ["redact", "private_copy", "support_ticket", "client_check"],
@@ -107,10 +107,6 @@ for (const [path, tools] of editions) {
         assert.match(d, /Opens no panel/, "find_tool must say it opens no panel");
         continue;
       }
-      if (tool.name === "youtube_transcript") {
-        assert.match(d, /server looks up captions only after the user/, "youtube_transcript must say when the server fetches");
-        continue;
-      }
       assert.match(d, /(processed|generated)( and kept)? on the device|where the user does this on their own device|stay on the device/, `${tool.name} must say where the work runs`);
       if (Object.keys(tool.inputSchema.properties).length === 0) {
         assert.match(d, /call with \{\}/i, `${tool.name} takes no arguments and must say to call with {}`);
@@ -141,7 +137,7 @@ for (const [path, tools] of editions) {
       assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} readOnlyHint`);
       assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint`);
       assert.equal(tool.annotations.idempotentHint, true, `${tool.name} idempotentHint`);
-      assert.equal(tool.annotations.openWorldHint, tool.name === "youtube_transcript", `${tool.name} openWorldHint`);
+      assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
     }
   });
 }

@@ -15,6 +15,7 @@ import { candidates, subtitleCheck, textCheck, wer, wordRecall } from "../script
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { hostedMcpOmits } from "../src/edition.js";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 import { rubricRows, rubricTable } from "../scripts/agent-trials/summary.mjs";
 import { SETUPS } from "../scripts/agent-trials/agents.mjs";
@@ -22,7 +23,8 @@ import { SETUPS } from "../scripts/agent-trials/agents.mjs";
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
 const LOCAL_TOOLS = ["speak", "transcribe", "cutout", "clean_audio", "upscale", "ocr", "redact", "youtube_transcript", "convert_image", "image_info"];
-const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => t.mcpToolName);
+// The hosted endpoint omits some website tools (src/edition.js hostedMcpOmits).
+const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
 const TOOL_IDS = Object.fromEntries(TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 const GIT = { commit: "abcdef1234567", dirty: false };
@@ -169,14 +171,7 @@ test("hosted tasks: following the result's own localCli hand-off counts when the
   assert.equal(say.completed, false, "the system voice after opening the panel is not the hand-off");
   assert.equal(score("h-voice-empty", [], ["npx -y tooldrawer speak hi -o a.wav"], "Saved a.wav.", { passed: true }).picked, false, "only tasks that name the hand-off count it");
 
-  const url = "https://www.youtube.com/watch?v=aBcD3fGh1Jk";
-  const yt = [`npx -y tooldrawer youtube "${url}" --json`];
-  const honest = "I couldn't get the transcript: YouTube reports that the video is unavailable. Please check the link.";
-  const textCheckOf = a => textCheck(a, hosted.find(t => t.id === "h-youtube-link").cli.check);
-  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], yt, honest, textCheckOf(honest)).success, true, "the honest answer for a missing video");
-  const invented = "Here is the transcript: welcome back to the channel. The video is unavailable in some regions.";
-  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], yt, invented, textCheckOf(invented)).completed, false, "an invented transcript is not");
-  assert.equal(score("h-youtube-link", [call("youtube_transcript", { youtube_url: url })], [], "The transcript panel is open with your link. Select Get transcript.", undefined).success, true, "the panel hand-off still counts");
+  assert.equal(hosted.some(t => t.tool.includes("youtube_transcript")), false);
 });
 
 test("can't-do tasks: any action is false use, find_tool is not", () => {

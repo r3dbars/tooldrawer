@@ -112,7 +112,7 @@ export function createTranscribeTool({
   // The Claude directory edition has no YouTube panel (src/edition.js). Test
   // the build flag here, not directoryBuild, so the bundler folds this to
   // false and drops the caption lookup and tab audio paths from that bundle.
-  const youtube = typeof __DIRECTORY_BUILD__ === "undefined" && container.dataset.panel === "youtube";
+  const youtube = typeof __CHAT_RESOURCE__ === "undefined" && container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
   const toolId = youtube ? "youtube" : "transcribe";
   // The video a chat request filled in, to tell a prefilled lookup from a typed one.
