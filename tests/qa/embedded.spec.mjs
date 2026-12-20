@@ -357,8 +357,10 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await panel.locator("#tx-edit-cancel").click();
       await panel.locator("#tx-edit").click();
       await expect(panel.locator("#tx-editor")).toHaveValue(original);
-      await panel.locator("#tx-editor").fill(original + " Reviewed.");
+      await panel.locator("#tx-editor").fill(original + " Reviewed.\n\n[00:05] Added after review.");
       await panel.locator("#tx-edit").click();
+      // A time typed while editing plays the recording like the others.
+      await expect(panel.locator("#tx-output").getByRole("button", { name: "Play from 00:05" })).toBeVisible();
       await expect.poll(() => events.filter(e => e.event === "control" &&
         ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
         .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
