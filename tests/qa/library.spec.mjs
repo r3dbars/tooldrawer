@@ -82,6 +82,11 @@ for (const focused of [true, false]) {
     await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Turn a recording into text");
     await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Remove a photo background");
     await expect(main).toContainText("No extra subscription");
+    // The active filter's underline is a straight line, not an arc under "All".
+    expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
+      const s = getComputedStyle(tab);
+      return [tab.textContent, s.borderBottomLeftRadius, s.borderBottomRightRadius, s.borderBottomWidth];
+    }))).toEqual(["All", "Favorites", "Recent"].map(name => [name, "0px", "0px", "2px"]));
     for (const width of [320, 728]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

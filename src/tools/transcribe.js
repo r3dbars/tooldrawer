@@ -237,6 +237,25 @@ export function createTranscribeTool({
   }
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
+  // Each paragraph's time plays the original from there, so a name or number
+  // can be checked by ear. The text, Copy and TXT stay the same.
+  function showTranscript(text) {
+    outputEl.replaceChildren(...text.split(/^(\[\d{2,}:\d{2}\])/m).map(part => {
+      const at = /^\[(\d+):(\d{2})\]$/.exec(part);
+      if (!at) return part;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tx-at";
+      button.textContent = part;
+      button.setAttribute("aria-label", "Play from " + part.slice(1, -1));
+      button.onclick = () => {
+        audio.currentTime = Number(at[1]) * 60 + Number(at[2]);
+        replay?.("seek");
+        if (audio.paused) $("#tx-play").click();
+      };
+      return button;
+    }));
+  }
   const edit = $("#tx-edit"), editor = $("#tx-editor");
   const cancelEdit = $("#tx-edit-cancel");
   function editing(on) {
@@ -262,7 +281,7 @@ export function createTranscribeTool({
     // One event per editing session, with sizes only.
     tdControl("transcribe.edit_save", { tool: toolId, ...editShape(lastTranscript, editor.value) });
     if (editor.value !== lastTranscript) {
-      lastTranscript = outputEl.textContent = editor.value;
+      showTranscript(lastTranscript = editor.value);
       for (const btn of exportButtons) btn.classList.remove("done");
       review.refresh();
     }
@@ -923,7 +942,7 @@ export function createTranscribeTool({
       if (!words) metaEl.textContent = label;
       if (simple) $(".tx-deck-acts").hidden = !words;
       edit.hidden = simple || !words;
-      outputEl.textContent = lastTranscript || "No speech detected. Try another file or recording.";
+      showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
       review.hidden = !words;
       review.refresh();

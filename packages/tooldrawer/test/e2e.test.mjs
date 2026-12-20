@@ -803,4 +803,29 @@ describe("tooldrawer end-to-end verification", () => {
     assert.equal(result.bytes, Buffer.byteLength(saved, "utf8"));
     assert.equal(result.sha256, sha256Hex(Buffer.from(saved, "utf8")));
   });
+
+  it("6b. youtube: a link without https:// works, and a missing track names the MCP and CLI paste options", async () => {
+    const videoId = "abcDE123_-4";
+    const mockFetch = async (url) => {
+      const href = String(url);
+      if (href === `https://www.youtube.com/watch?v=${videoId}`) {
+        return new Response('<script>ytcfg.set({"INNERTUBE_API_KEY":"MOCK_KEY"});</script>', { status: 200 });
+      }
+      if (href.startsWith("https://www.youtube.com/youtubei/v1/player")) {
+        return new Response(JSON.stringify({
+          playabilityStatus: { status: "OK" },
+          videoDetails: { videoId, title: "Quiet Garden Walk" },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+    await assert.rejects(
+      youtubeTranscript({ url: `youtube.com/watch?v=${videoId}`, fetchFn: mockFetch }),
+      (err) => {
+        assert.equal(err.code, "no_captions");
+        assert.match(err.hint, /paste \(--paste\) or pasteFile \(--paste-file\)/);
+        return true;
+      },
+    );
+  });
 });
