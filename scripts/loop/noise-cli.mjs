@@ -3,25 +3,31 @@
 //   noise build [--min 5] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
 //   noise show [pattern] [--json] [--file noise.json]     pattern: * wildcards over the key
 //   noise missing [--json]      required keys with fewer than 5 measured repeats, and how to fill them
+//   noise missing --all [--write] [--json]   every key the last stored run of each gate wrote
+//                               (scripts/loop/gate-keys.mjs); --write keeps that list in gate-keys.json
 //   noise budgets [--json]      each budget next to the noise its patterns match
+import { execFileSync } from "node:child_process";
 import { SCORES_DIR } from "./contracts.mjs";
 import { storeDir } from "./history.mjs";
 import { BUDGETS, UNMEASURED } from "./budgets.mjs";
 import { buildEntries, loadNoise, mergeTable, MIN_REPEATS, NOISE_FILE, readAll, SPREAD_K, writeNoise } from "./noise.mjs";
 import { budgetProblems, measuredFor, missingNoise, needsMeasure, releaseRequired, requirements } from "./noise-required.mjs";
+import { classify, fillFor, GATE_KEYS_FILE, inventoryOf, inventoryProblems, lastRuns, NO_RUNS, writeInventory } from "./gate-keys.mjs";
 
 const USAGE = `usage: npm run score -- noise build [--min ${MIN_REPEATS}] [--dir dist/scores] [--store <dir>] [--out file] [--fresh] [--dry-run]
        npm run score -- noise show [pattern] [--json]
-       npm run score -- noise missing [--json]
+       npm run score -- noise missing [--all [--write]] [--json]
        npm run score -- noise budgets [--json]`;
 
 function parse(argv) {
-  const o = { json: false, fresh: false, dryRun: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE }, pos = [];
+  const o = { json: false, fresh: false, dryRun: false, all: false, write: false, min: MIN_REPEATS, dir: SCORES_DIR, store: storeDir(), out: NOISE_FILE, file: NOISE_FILE }, pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") o.json = true;
     else if (a === "--fresh") o.fresh = true;
     else if (a === "--dry-run") o.dryRun = true;
+    else if (a === "--all") o.all = true;
+    else if (a === "--write") o.write = true;
     else if (["--min", "--dir", "--store", "--out", "--file"].includes(a)) { if (argv[i + 1] == null) throw Error(a + " needs a value"); o[a.slice(2)] = argv[++i]; }
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else pos.push(a);
@@ -67,6 +73,7 @@ export async function noiseMain(argv, { log = console.log, error = console.error
         `\n\n${rows.length} keys. tolerance 1v1 = ${SPREAD_K} * sqrt(2) * the larger of sigma and session rel x median: what compare allows for noise alone with one record a side.`);
       return 0;
     }
+    if (cmd === "missing" && o.all) return missingAll(o, { log }, await releaseRequired());
     if (cmd === "missing") {
       const t = loadNoise(o.file), miss = missingNoise(t, requirements({ release: await releaseRequired() }));
       if (o.json) { log(JSON.stringify(miss.map(({ id, check, tool, metric, fill }) => ({ id, check, tool, metric, fill })), null, 2)); return miss.length ? 1 : 0; }
@@ -100,4 +107,51 @@ export async function noiseMain(argv, { log = console.log, error = console.error
     error(e.message);
     return 2;
   }
+}
+
+// Every key the last stored run of each gate wrote, measured or not. Exits 1 when a key has neither
+// MIN_REPEATS repeats nor an exemption.
+function missingAll(o, { log }, release) {
+  let ancestors = null;
+  try { ancestors = new Set(execFileSync("git", ["rev-list", "HEAD"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\n").filter(Boolean)); } catch {}
+  const runs = lastRuns(readAll([o.dir, o.store].filter(Boolean)), { ancestors });
+  const inv = inventoryOf(runs), t = loadNoise(o.file);
+  const rows = classify(inv.gates, t), problems = inventoryProblems(inv, release);
+  const miss = rows.filter(r => r.status === "missing"), exempt = rows.filter(r => r.status === "exempt");
+  const empty = Object.entries(inv.gates).filter(([, keys]) => !keys.length).map(([g]) => g);
+  if (o.write && !problems.length) writeInventory(inv);
+  if (o.json) {
+    log(JSON.stringify({ problems, keys: rows.length, measured: rows.length - miss.length - exempt.length, exact: rows.filter(r => r.exact).length,
+      missing: miss.map(({ gate, id }) => ({ gate, key: id, fill: fillFor(gate, id.split("|")[0]) })),
+      exempt: exempt.map(({ gate, id, exemption }) => ({ gate, key: id, kind: exemption.kind, why: exemption.why })),
+      no_run: empty.map(g => ({ gate: g, ...(NO_RUNS[g] ?? { why: null }) })), stale: [...runs.stale].sort(),
+      skipped: [...runs.skipped].sort(), unmeasured: [...runs.unmeasured].sort(),
+      other: Object.fromEntries(Object.entries(runs.other).map(([f, keys]) => [f, Object.keys(keys).length])) }, null, 2));
+    return miss.length || problems.length ? 1 : 0;
+  }
+  const per = Object.entries(inv.gates).map(([g, keys]) => {
+    const rs = rows.filter(r => r.gate === g);
+    return [g, keys.length, rs.filter(r => r.status === "measured").length, rs.filter(r => r.exact).length, rs.filter(r => r.status === "exempt").length, rs.filter(r => r.status === "missing").length,
+      keys.length ? "" : NO_RUNS[g] ? "no stored run: " + NO_RUNS[g].why : "no stored run"];
+  });
+  log(table(["gate", "keys", "measured", "exact", "exempt", "missing", "note"], per));
+  if (miss.length) {
+    const byCheck = new Map();
+    for (const m of miss) byCheck.set(m.check, [...(byCheck.get(m.check) ?? []), m]);
+    log(`\n${miss.length} keys lack ${MIN_REPEATS} measured repeats:\n` + [...byCheck].map(([c, ms]) => `  ${c} (${ms.length}): ${ms.slice(0, 6).map(m => (m.tool ?? "-") + "|" + m.metric).join(", ")}${ms.length > 6 ? ", ..." : ""}`).join("\n"));
+    const fills = [...new Set(miss.map(m => fillFor(m.gate, m.check)))];
+    log(`\nFill them (heavy: run in a heavy-job slot):\n` + fills.map(f => "  " + f).join("\n") + "\n  then: npm run score -- noise build");
+  }
+  if (exempt.length) log(`\n${exempt.length} keys exempt (scripts/loop/gate-keys.mjs EXEMPT):\n` + [...new Set(exempt.map(r => `  ${r.gate} ${r.exemption.kind}: ${r.exemption.why}`))].join("\n"));
+  const foreign = [...new Set(rows.filter(r => !runs.gates[r.gate][r.id]?.ours).map(r => r.check))];
+  if (ancestors && foreign.length) log(`\nNo run in this checkout's history; listed from another branch's last run: ${foreign.sort().join(", ")}`);
+  if (runs.skipped.size) log(`\nNot listed, only skipped runs found: ${[...runs.skipped].sort().join(", ")}`);
+  if (runs.unmeasured.size) log(`\nNot listed, null (skipped) in the last run: ${runs.unmeasured.size} keys, such as ${[...runs.unmeasured].slice(0, 3).join(", ")}`);
+  if (runs.stale.size) log(`\nNot listed, no longer written by this code: ${[...runs.stale].sort().join(", ")}`);
+  const other = Object.entries(runs.other);
+  if (other.length) log(`\nStored by gates not in this checkout's GATES (other branches): ${other.map(([f, k]) => `${f} (${Object.keys(k).length} keys)`).join(", ")}`);
+  if (o.write && !problems.length) log(`\nWrote ${rows.length} keys to ${GATE_KEYS_FILE}.`);
+  if (problems.length) log(problems.join("\n"));
+  log(miss.length || problems.length ? "" : `\nEvery key the gates wrote has ${MIN_REPEATS}+ measured repeats or an exemption.`);
+  return miss.length || problems.length ? 1 : 0;
 }
