@@ -114,6 +114,7 @@ const tone = (n, rate, shift = 0) => wavBytes(Float32Array.from({ length: n }, (
 test("compare: identical audio matches, a changed sample does not, a missing surface fails", async () => {
   const c = { tool: "clean-audio", surfaces: ["web", "panel", "cli"] };
   const same = await compareCase(c, results({ "web.wav": tone(4800, 48000), "panel.wav": tone(4800, 48000), "cli.wav": tone(4800, 48000) }));
+  assert.equal(same.id, c.tool, "the summary always has a printable case id");
   assert.deepEqual(same.pairs.map(p => p.match), [1, 1, 1]);
   assert.equal(same.pairs[0].fields.hash_equal, 1);
   const off = await compareCase(c, results({ "web.wav": tone(4800, 48000), "panel.wav": tone(4800, 48000, 0.01), "cli.wav": tone(4790, 48000) }));

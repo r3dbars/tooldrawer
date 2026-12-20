@@ -202,7 +202,7 @@ export async function compareCase(c, dir, { hear } = {}) {
     }).map(([k]) => k);
     pairs.push({ pair, fields, failing, match: failing.length ? 0 : 1 });
   }
-  return { tool: c.tool, ...(c.id && c.id !== c.tool && { id: c.id }), ...(c.variant && { variant: c.variant }),
+  return { tool: c.tool, id: c.id ?? c.tool, ...(c.variant && { variant: c.variant }),
     surfaces: c.surfaces, ran: c.surfaces.filter(s => results[s]), pairs };
 }
 
