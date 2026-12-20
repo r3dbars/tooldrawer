@@ -1,3 +1,4 @@
+import { DISCOVERY_SETS } from "./discovery-bench.mjs";
 // Measured noise (docs/agent-loop.md, "Noise"): the stored table, how compare uses it, the repeat
 // runner, and the check that keeps every gated metric and budget backed by at least five repeats.
 import { test } from "node:test";
@@ -15,7 +16,7 @@ import { main as repeatMain, parseRepeat } from "../scripts/loop/repeat.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const rec = (commit, value, { metric = "repeat_ms", unit = "ms", better = "lower", check = "bench.ocr", tool = "extract", host = "m5", dirty = false, i = 0 } = {}) =>
-  score({ check, tool, metric, value, unit, better, host, git: { commit, dirty }, at: `2026-12-18T10:00:${String(i).padStart(2, "0")}Z` });
+  score({ check, tool, metric, value, unit, better, host, git: { commit, dirty }, at: new Date(Date.UTC(2026, 11, 18, 10, 0, i)).toISOString() });
 const reps = (commit, values, o) => values.map((v, i) => rec(commit, v, { ...o, i }));
 const tableOf = entries => ({ v: 1, min_repeats: MIN_REPEATS, entries });
 const ONLY_DEFAULT = [{ gate: "default", why: "none" }];
@@ -204,9 +205,10 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? " M x" : A, run: () => 0, dist, store, ...quiet }), 2);
   let i = 0;
   const run = () => { appendScores([rec(A, 0.9 + (i++ % 2) * 0.01, { check: "discovery", tool: null, metric: "top1_rate", unit: "ratio", better: "higher", i })], { dir: dist }); return 0; };
-  // discovery runs two commands a repeat: 5 repeats write 10 records.
+  // Discovery repeats every registered set, including new rounds.
+  assert.deepEqual(parseRepeat(["5", "discovery"]).runs.map(args => args.at(-1)), Object.keys(DISCOVERY_SETS));
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run, dist, store, ...quiet }), 0);
-  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 10);
+  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 5 * Object.keys(DISCOVERY_SETS).length);
   // A run that records nothing stops the repeat.
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run: () => 0, dist, store, ...quiet }), 1);
 });
@@ -284,4 +286,17 @@ test("parity noise requires every total even without per-run metadata", async ()
   const reqs = requirements({ metrics: {}, release });
   const entries = { matched: { check: "parity", tool: null, metric: "pairs_matched", n: 5 } };
   assert.deepEqual(missingNoise({ entries }, reqs).map(r => r.metric), ["pairs_mismatched", "pairs_failed"]);
+});
+
+test("a fully skipped QA run contributes neither duration nor skip count to measured repeats", () => {
+  const records = [];
+  for (let i = 0; i < 5; i++) {
+    const group = { check: "qa.e2e-data", tool: null, i };
+    records.push(rec(A, i ? 1 : null, { ...group, metric: "passed", unit: "count", better: "higher" }),
+      rec(A, i ? 0 : 1, { ...group, metric: "skipped", unit: "count", better: "none" }),
+      rec(A, 100, { ...group, metric: "duration_ms" }));
+    records.push(rec(A, 1, { ...group, tool: "spreadsheet", metric: "passed", unit: "count", better: "higher" }));
+  }
+  const entries = Object.values(buildEntries(records));
+  assert.deepEqual(entries.map(e => [e.tool, e.n]), [["spreadsheet", 5]]);
 });

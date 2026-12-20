@@ -69,10 +69,19 @@ export function sessionSpread(medians) {
 // repeats is deterministic: a different value at another commit is a real change, not drift.
 export const drifts = e => e.unit === "ms" && !e.exact;
 
+// The QA reporter writes numeric skipped counts and durations even when no test ran.
+// Filter that tool's whole group for this run only, before selecting a commit or counting repeats.
+export function withoutSkippedQa(records) {
+  const group = r => JSON.stringify([r.commit, r.dirty, r.check, r.tool, r.env.host ?? r.env.os, r.at, r.run_id]);
+  const skipped = new Set(records.filter(r => r.check.startsWith("qa.") && r.metric === "passed" && r.value === null).map(group));
+  return skipped.size ? records.filter(r => !r.check.startsWith("qa.") || !skipped.has(group(r))) : records;
+}
+
 // From score records, one entry per scoreKey: the newest clean commit with at least `min`
 // non-null values for that key. Repeats at different commits are never pooled; for drifting
 // timings, per-commit medians across all stored commits give session_rel_sigma.
 export function buildEntries(records, { min = MIN_REPEATS } = {}) {
+  records = withoutSkippedQa(records);
   const groups = new Map();
   for (const r of records) {
     if (r.dirty || r.value === null) continue;
@@ -127,12 +136,15 @@ const directoryPrefix = "server." + ENDPOINTS[1].slice(1).replaceAll("/", "-") +
 const storedPrefix = "server.directory.";
 const endpointKey = (key, from, to) => key.startsWith("mcp-perf|") ? key.replace("|" + from, "|" + to) : key;
 
+export const storedKey = key => endpointKey(key, directoryPrefix, storedPrefix);
+export const runtimeKey = key => endpointKey(key, storedPrefix, directoryPrefix);
+
 export function loadNoise(file = NOISE_FILE) {
   if (!file || !existsSync(file)) return emptyTable();
   const t = JSON.parse(readFileSync(file, "utf8"));
   if (t?.v !== 1 || !t.entries || typeof t.entries !== "object") throw Error(`Invalid noise table ${file}`);
   t.entries = Object.fromEntries(Object.entries(t.entries).map(([key, e]) => {
-    const k = endpointKey(key, storedPrefix, directoryPrefix);
+    const k = runtimeKey(key);
     return [k, { ...e, ...fromKey(k) }];
   }));
   return t;
@@ -156,7 +168,7 @@ export function mergeTable(old, entries, { fresh = false } = {}) {
 // One entry per line keeps the committed file reviewable and diffs small.
 export function formatTable(t) {
   const stored = e => { const { check, tool, metric, host, ...rest } = e; return rest; };
-  const lines = Object.entries(t.entries).map(([k, e]) => "    " + JSON.stringify(endpointKey(k, directoryPrefix, storedPrefix)) + ": " + JSON.stringify(stored(e)));
+  const lines = Object.entries(t.entries).map(([k, e]) => "    " + JSON.stringify(storedKey(k)) + ": " + JSON.stringify(stored(e)));
   return `{\n  "v": ${t.v},\n  "min_repeats": ${t.min_repeats},\n  "entries": {\n${lines.join(",\n")}\n  }\n}\n`;
 }
 
