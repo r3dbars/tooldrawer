@@ -363,7 +363,7 @@ test("arguments, datasets and helpers", async () => {
   assert.throws(() => parseArgs(["a", "--out", "x.csv"]), /\.json/);
   assert.throws(() => parseArgs(["a", "--bogus"]), /Unknown option/);
   assert.equal(metaPath("dist/telemetry/funnel.json"), "dist/telemetry/funnel.meta.json");
-  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing"]);
+  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing", "audit-run"]);
   assert.equal(parseTime("2026-12-18 11:00:00"), Date.parse("2026-12-18T11:00:00Z"));
   assert.equal(parseTime("2026-12-18T11:00:00.123456-06:00"), Date.parse("2026-12-18T17:00:00.123Z"));
   await assert.rejects(pull("nope", {}, {}), /Unknown dataset/);

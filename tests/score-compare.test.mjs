@@ -261,3 +261,16 @@ test("Blur Faces budget: more faces at under 100 ms a photo keeps; a lost face o
   // Other tools keep the general 10% cost budget.
   assert.equal(budgetFor({ check: "bench.cutout", tool: "cutout", metric: "repeat_ms", unit: "ms" }, BUDGETS).rel, 0.1);
 });
+
+test("a bench time near the browser's 0.1 ms clock tick moves two ticks before it regresses", () => {
+  const ms = (commit, metric, value, i) => score({ check: "bench.clean-contacts", tool: "clean-contacts", metric, unit: "ms", better: "lower",
+    host: "ci-mac", value, git: { commit, dirty: false }, at: `2026-12-18T00:00:0${i}Z` });
+  const pair = (metric, base, head) => compareScores([ms(BASE, metric, base, 0), ms(BASE, metric, base, 1)], [ms(HEAD, metric, head, 0), ms(HEAD, metric, head, 1)]).rows[0];
+  // Seen in a real fixer run: 0.8 to 0.9 ms and 0.2 to 0.3 ms between two runs, both sides spread 0.
+  assert.equal(pair("first_ms", 0.8, 0.9).status, "unchanged");
+  assert.equal(pair("repeat_ms", 0.2, 0.3).status, "unchanged");
+  assert.equal(pair("repeat_ms", 0.2, 0.5).status, "regressed");
+  // Past a few milliseconds the 10% budget decides, as before.
+  assert.equal(pair("repeat_ms", 20, 23).status, "regressed");
+  assert.equal(budgetFor({ check: "guard.bench.clean-contacts", metric: "repeat_ms", unit: "ms" }).abs, undefined);
+});

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { example, report } from "../scripts/agent-report.mjs";
 import { validateFinding } from "../scripts/loop/contracts.mjs";
-import { findings, failing, findingId, rateSeverity, nextSteps, takeFindingFlags, ADVICE }
+import { findings, failing, findingId, rateSeverity, nextSteps, takeFindingFlags, ADVICE, DISCOVERY_MIN_REGRESSED }
   from "../scripts/analytics/findings.mjs";
 
 // 100 synthetic runs; the first `cut` lose their ending (start only).
@@ -88,6 +88,24 @@ test("a steady baseline suppresses findings and an improvement is reported but n
   // The regression screen only ranks rises, and with a comparable baseline the runs module defers to it.
   assert.deepEqual(better.findings.filter(f => f.direction === "regressed"), []);
   assert.deepEqual(nextSteps(better.findings), []);
+});
+
+test("discovery misses: small counts never regress; a real spike does, and stays low", () => {
+  const data = window(0, 30);
+  const dir = (now, before) => report([...data, ...miss(now)], [...data, ...miss(before)]).findings
+    .find(f => f.metric === "discovery_miss.speech")?.direction ?? "none";
+  // A clean audit control (same traffic, another seed) moved one category from 1 to 3: noise, not a regression.
+  assert.equal(DISCOVERY_MIN_REGRESSED, 5);
+  for (const [now, before] of [[3, 1], [4, 2], [4, 1], [3, 3], [6, 4], [9, 5]]) assert.equal(dir(now, before), "persistent", `${before} to ${now}`);
+  assert.equal(dir(2, 1), "none", "below MIN_COUNT nothing is reported");
+  assert.equal(dir(3, 0), "new");
+  // At least five now and at least double: a regression.
+  for (const [now, before] of [[5, 1], [5, 2], [12, 2], [10, 5]]) {
+    const r = report([...data, ...miss(now)], [...data, ...miss(before)]);
+    const f = r.findings.find(f => f.metric === "discovery_miss.speech");
+    assert.deepEqual([f.direction, f.severity, f.current, f.baseline], ["regressed", "low", now, before], `${before} to ${now}`);
+    assert.deepEqual(failing(r.findings, "medium"), [], "low severity never fails a medium gate");
+  }
 });
 
 test("latency, experiment and hand-off comparisons map to findings", () => {

@@ -1,6 +1,7 @@
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { DEV_FAULT } from "./dev-fault.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
@@ -2002,7 +2003,8 @@ async function route(request, env, ctx) {
               }
               catch { /* Reporting must never prevent a launch. */ }
             }
-            response = await handleRpc(message, origin, pathname, getHostHint, ref, url.search);
+            // A local audit build may plant a fault here (src/worker/dev-fault.js); never set in production.
+            response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, pathname, getHostHint, ref, url.search);
             return response;
           } catch (err) {
             thrown = err;
