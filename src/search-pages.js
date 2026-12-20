@@ -156,7 +156,7 @@ export const SEARCH_PAGES = [
         h: "Limits",
         list: [
           "English speech only.",
-          "Background noise lowers accuracy. Clean the recording first with [Audio Enhancer](/remove-background-noise).",
+          "Background noise lowers accuracy. Clean the recording first with [Clean Up Audio](/remove-background-noise).",
           "Check names and numbers against the recording before you quote them.",
         ],
       },
@@ -231,7 +231,7 @@ export const SEARCH_PAGES = [
       {
         h: "How to check a voice recording for fan noise",
         steps: [
-          "Open [Audio Enhancer with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
+          "Open [Clean Up Audio with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
           "Press Play. Switch between Original and Cleaned as the speaker talks. Listen for the fan between words and for the first syllable after a pause.",
           "If a soft word fades or sounds muffled, keep the original. Otherwise select Cleaned, choose Save clean WAV and replay the file.",
         ],
@@ -255,10 +255,10 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
-      { q: "Do I need a separate noise sample?", a: "No. Audio Enhancer works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
+      { q: "Do I need a separate noise sample?", a: "No. Clean Up Audio works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
       { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
-      { q: "Will my recording stay in stereo?", a: "No. Audio Enhancer exports one channel. Keep the original stereo file if you need separate channels for editing." },
+      { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
     ],
     related: ["/free-transcription", "/free-text-to-speech"],

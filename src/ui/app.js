@@ -1,7 +1,7 @@
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
-import { transcribe as transcriptIcon } from "./atelier/icons.json";
+import { websiteApps } from "../website.js";
 import { browseTools } from "./browse-tools.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
@@ -459,7 +459,7 @@ export function syncSwitcher(tabId) {
   } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
   const audioTool = ["transcribe", "youtube", "clean-audio"].includes(tabId);
-  const target = appEl.querySelector(tabId === "voice" || audioTool ? ".hd" : ".tool-info");
+  const target = appEl.querySelector((site && websiteApps[tabId]) || tabId === "voice" || audioTool ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
@@ -468,8 +468,8 @@ export function syncSwitcher(tabId) {
   }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
-  switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
+  introEl.querySelector("p").textContent = narration || audioTool ? "" : site && tabId === "cutout" ? "Cut out the subject of a photo." : def.blurb + ".";
+  switchIconEl.innerHTML = site && websiteApps[tabId] ? `<img alt="" width="60" height="42" src="/art/tools/${tabId}.svg">` : toolIcon(def.id);
   const ready = drawerTools.length;
   switchBtn.setAttribute(
     "aria-label",

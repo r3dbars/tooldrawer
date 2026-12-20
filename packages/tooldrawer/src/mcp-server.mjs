@@ -551,7 +551,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   server.registerTool(
     "clean_audio",
     {
-      title: "Audio Enhancer",
+      title: "Clean Up Audio",
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +

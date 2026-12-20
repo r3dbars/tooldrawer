@@ -40,7 +40,7 @@ function showHelpButton(guide) {
 // when switching between tools or using browser history.
 export function layoutGuide(id, guide) {
   showResultExample(id);
-  if ((id === "transcribe" || id === "clean-audio") && !guide.hidden) {
+  if (["voice", "transcribe", "clean-audio", "cutout", "upscale"].includes(id) && !guide.hidden) {
     storage?.remove();
     showHelpButton(guide);
     return;
@@ -50,7 +50,7 @@ export function layoutGuide(id, guide) {
     dialog.before(guide);
     help.replaceWith(cache);
   }
-  if (["voice", "youtube", "cutout", "upscale"].includes(id)) {
+  if (id === "youtube") {
     foldGuide(guide);
     if (!storage) {
       storage = document.createElement("details");

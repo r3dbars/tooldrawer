@@ -3,7 +3,7 @@ import { workflows } from "./workflow-list.js";
 // payloads and searches can still use them, so they keep resolving.
 export const FORMER_NAMES = Object.freeze({
   transcribe: ["Transcribe", "Audio Transcriber"],
-  "clean-audio": ["Clean Audio"],
+  "clean-audio": ["Clean Audio", "Audio Enhancer"],
   cutout: ["Cutout"],
   upscale: ["Photo Upscaler"],
 });
@@ -47,7 +47,7 @@ export const DRAWERS = [
   }),
   drawer({
     id: "clean-audio",
-    name: "Audio Enhancer",
+    name: "Clean Up Audio",
     category: "Audio",
     model: "RNNoise",
     tagline: "Reduce background noise in a recording.",

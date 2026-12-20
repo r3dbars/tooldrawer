@@ -153,3 +153,31 @@ test("@site All tools matches the five homepage tools and their illustrations", 
   expect(await illustrations("#tools .tool")).toEqual(home);
   await expect(page.getByRole("searchbox")).toHaveCount(0);
 });
+
+for (const width of [320, 390, 1280]) {
+  test(`@site shared navigation and tool headings at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:844});
+    for (const id of ["", "tools", ...Object.keys(websiteApps)]) {
+      await page.goto("/" + id);
+      const header = page.locator("#topbar, body > header").first();
+      await expect(header.locator(".feedback-link")).toHaveAttribute("href","mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback");
+      await expect(header.locator(".github")).toHaveAttribute("href","https://github.com/r3dbars/tooldrawer");
+      await expect(header.getByText("Add to AI",{exact:true})).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      let right = 0;
+      for (const control of await header.locator('a[aria-label="ToolDrawer home"],.github,.feedback-link,.add-ai,.add-btn').all()) {
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(right);
+        right = box.x + box.width;
+      }
+      expect(right).toBeLessThanOrEqual(width);
+      if (!websiteApps[id]) continue;
+      await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[id]);
+      await expect(page.locator("#toolSwitchIcon img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
+      await expect(page.locator("#standaloneBar #td-actions")).toBeVisible();
+      await expect(page.locator("#app .hd #sound")).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    }
+  });
+}

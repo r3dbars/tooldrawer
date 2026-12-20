@@ -587,7 +587,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(now.on, where).toEqual(now.on.map((_, i) => i === k));
     expect(now.past, where).toEqual(now.past.map((_, i) => i < k));
     expect(now.current[k], where).toBe("step");
-    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Audio Enhancer", "Background Remover", "Image Upscaler", "All tools"][k]);
+    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Clean Up Audio", "Background Remover", "Image Upscaler", "All tools"][k]);
     // The pips sit above the chat's view, never over the composer or a panel.
     const [row, view, composer] = await Promise.all(["#pips", "#view", "#composer"].map(sel => page.locator(sel).boundingBox()));
     expect(row.y + row.height, where).toBeLessThanOrEqual(view.y + 1);
@@ -595,7 +595,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(composer.y, where).toBeGreaterThan(row.y + row.height);
   }
   // A tap on a pip lands where a rail click lands: the moment's panel, ready.
-  const box = await pips.getByRole("link", { name: "Audio Enhancer" }).boundingBox();
+  const box = await pips.getByRole("link", { name: "Clean Up Audio" }).boundingBox();
   // As wide as the row allows beside the longest name (42px at 390), and a thumb tall with its pad.
   expect(box.width).toBeGreaterThanOrEqual(41);
   expect(box.height).toBeGreaterThanOrEqual(34);
@@ -609,7 +609,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     return (Math.max(dot, win) + 0.05) / (Math.min(dot, win) + 0.05);
   });
   expect(contrast).toBeGreaterThanOrEqual(3);
-  await pips.getByRole("link", { name: "Audio Enhancer" }).tap();
+  await pips.getByRole("link", { name: "Clean Up Audio" }).tap();
   await expect.poll(async () => (await story(page)).settled).toBe(true);
   const after = await story(page);
   expect(Math.abs(after.pos - at(after, 2, after.moments[2].beats.land))).toBeLessThanOrEqual(2);
@@ -683,7 +683,7 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   const field = drawer.getByRole("searchbox", { name: "Search tools" });
   // A longer request that no tool matches word for word still suggests the right one.
   await field.fill("remove hiss from my voice memo");
-  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Audio Enhancer");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Clean Up Audio");
   await expect(drawer.locator(".tdd-count")).toHaveText(/suggestion/);
   await field.fill("youtube");
   await expect(drawer.locator(".tdd-item.is-top")).toHaveText("YouTube Transcript");

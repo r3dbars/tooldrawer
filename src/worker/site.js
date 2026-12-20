@@ -1,4 +1,4 @@
-import registry from "../../server.json" with { type: "json" };
+import { projectLinks } from "../ui/project-links.js";
 import * as build from "./html.generated.js";
 import { siteName, wordmarkSvg } from "../brand.js";
 import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
@@ -47,7 +47,7 @@ function startPage(site) {
     <header>
       <a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
       <nav aria-label="Project">
-        <a class="github" href="${registry.repository.url}" aria-label="ToolDrawer on GitHub" title="ToolDrawer on GitHub"><img src="/art/apps/github-white.svg" width="23" height="23" alt=""></a>
+        ${projectLinks}
         <a class="add-ai" href="#add-to-ai">Add to AI</a>
       </nav>
     </header>

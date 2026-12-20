@@ -380,7 +380,7 @@ for (const tab of TABS) {
     if (dynamic !== "(") bytes += Buffer.byteLength(toolAssets.get(name));
   }
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
-  assert(style.includes(".td-theme") && page.text.includes(siteName) && page.text.includes(iconSvg), route + " missing shared brand artwork");
+  assert(style.includes(".td-theme") && page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), route + " missing shared brand artwork");
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }

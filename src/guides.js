@@ -385,7 +385,7 @@ export const guides = {
     output: "48 kHz mono WAV",
     limit: "Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
     linkText: "Clean up audio",
-    title: "Audio Enhancer | Remove Background Noise from Voice Recordings",
+    title: "Clean Up Audio | Remove Background Noise from Voice Recordings",
     description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
     heading: "How to clean up a noisy recording",
     steps: [
@@ -394,7 +394,7 @@ export const guides = {
       "Select Cleaned and choose Save clean WAV. Leave Shorten pauses off to preserve timing. Open More options to transcribe the recording.",
     ],
     question: "Will my recording stay in stereo?",
-    answer: "Audio Enhancer exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
+    answer: "Clean Up Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
     related: ["transcribe", "voice"],
   },
   cutout: {

@@ -1,7 +1,8 @@
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
-import { siteName, iconSvg, markSvg, tagline } from "../src/brand.js";
+import { projectLinks } from "../src/ui/project-links.js";
+import { wordmarkSvg, siteName, iconSvg, markSvg, tagline } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
 import { receipt } from "../src/tools/formats.js";
 import fs from "node:fs";
@@ -924,6 +925,8 @@ async function runBuild() {
     const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.firstElementChild)return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.
     const standalone = shell
+      .replace(siteName, () => wordmarkSvg)
+      .replace('<a class="tb-link" href="/support">Help</a>', () => projectLinks)
       .replace('<html lang="en">', '<html lang="en" data-theme="dark">')
       .replace('name="theme-color" content="#fffaf0"', 'name="theme-color" content="#0b0b0c"')
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')

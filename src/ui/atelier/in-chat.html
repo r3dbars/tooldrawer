@@ -48,7 +48,7 @@
         <ol class="stops">
           <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a data-td-control="atelier.rail_open_tool" href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Speech to Text</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a data-td-control="atelier.rail_open_tool" href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Audio Enhancer</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Clean Up Audio</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Background Remover</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a data-td-control="atelier.rail_open_tool" href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Image Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a data-td-control="atelier.rail_open_tool" href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">Which tools can I use?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
@@ -59,7 +59,7 @@
 
     <div class="stage" id="stage">
       <section class="chat" id="chat" aria-label="Example chat">
-        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Audio Enhancer</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
+        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Clean Up Audio</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
         <div class="view" id="view">
           <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to see them in a chat</span></p>
           <div class="thread" id="thread">
@@ -101,7 +101,7 @@
           </div>
         </div>
       </article>
-      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Audio Enhancer, in chat">
+      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Clean Up Audio, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -111,11 +111,11 @@
           <div class="ai">
             <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Audio Enhancer</span></span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Clean Up Audio</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Audio Enhancer opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Audio Enhancer</a></div>
+              <div class="fallback"><span>Clean Up Audio opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Clean Up Audio</a></div>
             </div>
           </div>
         </div>

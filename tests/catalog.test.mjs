@@ -183,7 +183,7 @@ test("the site, chat and MCP share one name per tool, and former names still res
     assert.equal(TOOL_REGISTRY.find(t => t.id === id)?.label, name, id);
   }
   for (const [former, id] of [
-    ["Transcribe", "transcribe"], ["Audio Transcriber", "transcribe"], ["Clean Audio", "clean-audio"],
+    ["Transcribe", "transcribe"], ["Audio Transcriber", "transcribe"], ["Clean Audio", "clean-audio"], ["Audio Enhancer", "clean-audio"],
     ["Cutout", "cutout"], ["photo upscaler", "upscale"],
   ]) {
     assert.equal(getToolById(former)?.id, id, former);

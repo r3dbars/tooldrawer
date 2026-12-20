@@ -94,7 +94,7 @@ test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup
     assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
     assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
-      [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Audio Enhancer"],
+      [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"],
     ]);
   }

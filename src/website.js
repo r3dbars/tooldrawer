@@ -4,7 +4,7 @@ export const websiteApps = Object.freeze({
   voice: "Text to Speech",
   transcribe: "Speech to Text",
   cutout: "Background Remover",
-  "clean-audio": "Audio Enhancer",
+  "clean-audio": "Clean Up Audio",
   upscale: "Image Upscaler",
 });
 

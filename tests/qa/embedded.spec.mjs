@@ -24,7 +24,7 @@ const calls = [
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
-  ["clean_audio", "clean-audio", "Audio Enhancer", "Choose file"],
+  ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["extract", "extract", "Extract", "Choose an image or PDF"],
   ["spreadsheet", "spreadsheet", "Spreadsheet", "Choose receipts or a table"],
