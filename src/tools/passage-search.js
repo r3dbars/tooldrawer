@@ -1,6 +1,14 @@
 // The passage search behind Find the Source and Find a Screenshot, shared with the quality
 // benchmark (scripts/bench) so it ranks the way the panel does. Pure, no imports.
 
+// A PDF page's text layer as the panels read it: each item's text, a line break where the
+// item ends a line, else a space. items is pdf.js getTextContent().items.
+export const pageText = (items) =>
+  items
+    .map((i) => (i.str || "") + (i.hasEOL ? "\n" : " "))
+    .join("")
+    .trim();
+
 // Pages split into passages of up to 640 characters. Adjacent passages overlap by 100, so a
 // match across a boundary stays quotable. lower holds each passage lowercased once.
 export function passagesOf(pages) {
@@ -42,4 +50,17 @@ export function rankPassages(passages, lower, q, { vectors, target } = {}) {
     .filter((p) => p.score >= (semantic ? 0.35 : 0.4))
     .sort((a, b) => b.score - a.score)
     .slice(0, 25);
+}
+
+// Find the Source's search: exact words, or related wording through embed(q), which returns
+// { vectors, target } for the passages and the phrase. Related wording is offered for up to
+// RELATED_LIMIT passages.
+export const RELATED_LIMIT = 250;
+export async function searchPassages(passages, lower, query, embed) {
+  const q = searchPhrase(query);
+  if (!q) throw Error("Enter a search phrase.");
+  if (!embed) return rankPassages(passages, lower, q);
+  if (passages.length > RELATED_LIMIT)
+    throw Error("Use exact search or select fewer than 250 passages for related wording.");
+  return rankPassages(passages, lower, q, await embed(q));
 }

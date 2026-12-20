@@ -3,6 +3,7 @@
 //
 //   npm run telemetry:pull -- <dataset> [--out dist/telemetry/<dataset>.json] [--max-age 36h]
 //                                       [--allow-empty] [--page-size 10000] [--days 7] [--since 24h] [--json]
+//   npm run telemetry:pull -- audit-run --qa-run <id> [--days 2] [--max-age 2d] [--allow-empty]
 //   npm run telemetry:pull -- --list
 //
 // Writes <out> ({columns, results}) and <out minus .json>.meta.json (fetched_at, query hash,
@@ -34,6 +35,8 @@ import { WORKER_GRAPHQL, WORKER_SCRIPT, WORKER_TIMING_COLUMNS, UPSTREAM_LIMIT, u
 import { SENTRY_COLUMNS, SENTRY_TAGS } from "./analytics/sentry-issues.mjs";
 import { diagnosticsQuery, MAX_ROWS as DIAGNOSTICS_MAX_ROWS } from "./analytics/diagnostics-summary.mjs";
 import { agentsQuery, agentsCfQuery, DEFAULT_DAYS as AGENTS_DAYS, MAX_ROWS as AGENTS_MAX_ROWS } from "./analytics/agents.mjs";
+import { auditRunQuery, fromPosthog } from "./loop/audit-cohort.mjs";
+import { validQaRun } from "../src/telemetry/qa-run.js";
 
 export const OUT_DIR = "dist/telemetry";
 export const PAGE_SIZE = 10000;
@@ -56,11 +59,16 @@ export class PullError extends Error {
 
 // Each dataset names the query builder its reader already pairs with. `lag` is how far the
 // window ends before now, so freshness is judged against the window, not the wall clock.
+export const AUDIT_DAYS = 2;
+const auditWindow = o => {
+  const days = o.days ?? AUDIT_DAYS;
+  return { from: o.startedAt - days * DAY, to: o.startedAt, days };
+};
 export const DATASETS = {
   "agent-current": { source: "posthog", paged: true, previous: false, max: MAX_EVENTS, lag: 0,
-    reader: "npm run analytics:report -- <file> [baseline]" },
+    page: (o, q) => exportQuery(false, q), reader: "npm run analytics:report -- <file> [baseline]" },
   "agent-baseline": { source: "posthog", paged: true, previous: true, max: MAX_EVENTS, lag: 7 * DAY,
-    reader: "npm run analytics:report -- <current> <file>" },
+    page: (o, q) => exportQuery(true, q), reader: "npm run analytics:report -- <current> <file>" },
   // Error, model-load and panel aggregates for the same two windows (scripts/analytics/diagnostics-summary.mjs).
   "diagnostics-current": { source: "posthog", sql: () => diagnosticsQuery(false), limit: DIAGNOSTICS_MAX_ROWS + 1, max: DIAGNOSTICS_MAX_ROWS,
     window: () => ({ days: 7 }), time: null, reader: "npm run analytics:report -- <current> [baseline] --diagnostics <file> [baseline]" },
@@ -88,6 +96,17 @@ export const DATASETS = {
   // Worker CPU, wall and request time quantiles (Workers analytics) and the Worker's upstream waits.
   "cf-worker-timing": { source: "cloudflare", worker: true, time: null, emptyOk: true,
     reader: "npm run analytics:worker-timing -- <file> [--findings-out f]" },
+  // One synthetic audit run (npm run loop:audit-traffic) by its QA run id: audit rows only, in a
+  // fixed window of --days (default 2, at most 30) ending now. Written in the audit cohort's export
+  // shape (scripts/loop/audit-cohort.mjs), not {columns, results}. A run is as old as it is, so
+  // --max-age defaults to the window: a row inside it is never stale.
+  "audit-run": { source: "posthog", paged: true, qaRun: true, max: MAX_EVENTS, lag: 0, maxDays: 30,
+    page: (o, q) => auditRunQuery(o.qaRun, { ...auditWindow(o), ...q }),
+    window: o => { const w = auditWindow(o); return { days: w.days, qa_run: o.qaRun }; },
+    maxAge: o => (o.days ?? AUDIT_DAYS) + "d",
+    shape: (got, o) => fromPosthog(got, { qaRun: o.qaRun }),
+    file: o => "audit-run-" + o.qaRun,
+    reader: "npm run loop:triage -- --cohort audit --qa-run <id> --source posthog" },
 };
 
 // ---- Credentials ----
@@ -159,10 +178,10 @@ export async function hogql(api, sql, { retries = 2, sleep = sleeper } = {}) {
 // Keyset pages over an export ordered by (timestamp, uuid). A count of the window runs first,
 // so a silent per-response cap or a lost page shows up as a mismatch instead of a short file.
 async function pullPaged(api, def, { pageSize = PAGE_SIZE, ...opts }) {
-  const counted = await hogql(api, exportQuery(def.previous, { count: true }), opts);
+  const counted = await hogql(api, def.page(opts, { count: true }), opts);
   const [[expected, from, to] = []] = counted.results;
   const total = Number(expected);
-  const window = { from: from ?? null, to: to ?? null, days: 7 };
+  const window = { from: from ?? null, to: to ?? null, ...(def.window ? def.window(opts) : { days: 7 }) };
   const progress = { pages: 0, rows: 0, window, expected: Number.isFinite(total) ? total : null };
   if (!Number.isSafeInteger(total) || total < 0) throw Object.assign(new PullError("PostHog returned no row count"), { progress });
   if (total > def.max)
@@ -172,7 +191,7 @@ async function pullPaged(api, def, { pageSize = PAGE_SIZE, ...opts }) {
   const maxPages = Math.ceil((def.max + 1) / pageSize) + 2;
   for (;;) {
     if (progress.pages >= maxPages) throw Object.assign(new PullError("Pagination did not finish"), { progress });
-    const page = await hogql(api, exportQuery(def.previous, { after, limit: pageSize }), opts);
+    const page = await hogql(api, def.page(opts, { after, limit: pageSize }), opts);
     progress.pages++;
     if (!columns) {
       columns = page.columns;
@@ -199,7 +218,7 @@ async function pullPaged(api, def, { pageSize = PAGE_SIZE, ...opts }) {
   }
   if (results.length !== total)
     throw Object.assign(new PullError(`Incomplete pagination: the window counts ${total} rows, pages returned ${results.length}. Retry.`), { progress });
-  return { columns, results, pages: progress.pages, window, query: exportQuery(def.previous) };
+  return { columns, results, pages: progress.pages, window, query: def.page(opts, {}) };
 }
 
 async function pullSingle(api, def, opts) {
@@ -438,12 +457,16 @@ export async function pull(name, opts = {}, deps = {}) {
   const def = DATASETS[name];
   if (!def) throw new PullError("Unknown dataset " + JSON.stringify(name) + ". Try --list.");
   const { now = () => Date.now(), env = process.env, fetch = globalThis.fetch } = deps;
-  const out = opts.out ?? join(deps.outDir ?? OUT_DIR, name + ".json");
+  if (def.qaRun ? !validQaRun(opts.qaRun) : opts.qaRun != null)
+    throw new PullError(def.qaRun ? name + " needs --qa-run <id> (a QA run id from npm run loop:audit-traffic)" : "--qa-run is only for audit-run");
+  const out = opts.out ?? join(deps.outDir ?? OUT_DIR, (def.file ? def.file(opts) : name) + ".json");
   const meta = metaPath(out);
-  const maxAge = duration(opts.maxAge ?? DEFAULT_MAX_AGE);
+  const maxAgeText = opts.maxAge ?? (def.maxAge ? def.maxAge(opts) : DEFAULT_MAX_AGE);
+  const maxAge = duration(maxAgeText);
   if (opts.pageSize != null && !(Number.isInteger(opts.pageSize) && opts.pageSize >= 100 && opts.pageSize <= 50000))
     throw new PullError("--page-size takes 100 to 50000");
-  if (opts.days != null && !(Number.isInteger(opts.days) && opts.days >= 1 && opts.days <= 90)) throw new PullError("--days takes 1 to 90");
+  const maxDays = def.maxDays ?? 90;
+  if (opts.days != null && !(Number.isInteger(opts.days) && opts.days >= 1 && opts.days <= maxDays)) throw new PullError("--days takes 1 to " + maxDays);
   if (opts.since != null) duration(opts.since);
 
   // Credentials first: a missing token changes no file.
@@ -453,9 +476,10 @@ export async function pull(name, opts = {}, deps = {}) {
       fetch, host: env.POSTHOG_HOST || HOST, project: env.POSTHOG_PROJECT_ID || PROJECT });
   }
   const started = now();
-  const record = { dataset: name, source: def.source, fetched_at: new Date(started).toISOString(), out };
+  const record = { dataset: name, source: def.source, fetched_at: new Date(started).toISOString(), out,
+    ...(def.qaRun && { qa_run: opts.qaRun }) };
   try {
-    const qopts = { ...opts, sleep: deps.sleep };
+    const qopts = { ...opts, startedAt: started, sleep: deps.sleep };
     const edge = { env, fetch, now: started, keychain: { exec: deps.exec, user: deps.user ?? env.USER, platform: deps.platform } };
     const got = def.source === "sentry" ? await pullSentry(opts, edge)
       : def.worker ? await pullWorkerTiming(opts, edge)
@@ -471,11 +495,19 @@ export async function pull(name, opts = {}, deps = {}) {
       if (newest == null) throw Object.assign(new PullError("No readable " + timeColumn + " in the rows"), { progress: got });
       const age = started - (def.lag ?? 0) - newest;
       if (age > maxAge)
-        throw Object.assign(new PullError(`Stale: the newest row is ${span(age)} old${def.lag ? " at the window end" : ""}, past --max-age ${opts.maxAge ?? DEFAULT_MAX_AGE}.`), { progress: got });
+        throw Object.assign(new PullError(`Stale: the newest row is ${span(age)} old${def.lag ? " at the window end" : ""}, past --max-age ${maxAgeText}.`), { progress: got });
+    }
+    let data = { columns: got.columns, results: got.results };
+    if (def.shape) {
+      try {
+        const shaped = def.shape(got, qopts);
+        data = shaped.file;
+        record.stats = shaped.stats;
+      } catch (err) { throw Object.assign(new PullError(err.message), { progress: got }); }
     }
     record.elapsed_ms = now() - started;
     record.complete = true;
-    writeJson(out, { columns: got.columns, results: got.results });
+    writeJson(out, data);
     writeJson(meta, record);
     return record;
   } catch (err) {
@@ -499,6 +531,7 @@ export async function pull(name, opts = {}, deps = {}) {
 
 const USAGE = `Usage: npm run telemetry:pull -- <dataset> [--out file.json] [--max-age 36h] [--allow-empty]
                                      [--page-size 10000] [--days 7] [--since 24h] [--json]
+       npm run telemetry:pull -- audit-run --qa-run <id> [--days 2] [--out file.json] [--max-age 2d] [--allow-empty]
        npm run telemetry:pull -- --list`;
 
 export function parseArgs(argv) {
@@ -518,6 +551,7 @@ export function parseArgs(argv) {
     else if (a === "--page-size") o.pageSize = Number(value());
     else if (a === "--days") o.days = Number(value());
     else if (a === "--since") o.since = value();
+    else if (a === "--qa-run") o.qaRun = value();
     else if (a === "--help" || a === "-h") o.help = true;
     else if (a.startsWith("--")) throw new PullError("Unknown option " + a);
     else if (o.dataset) throw new PullError("Give one dataset");

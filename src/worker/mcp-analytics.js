@@ -455,15 +455,23 @@ function missingCapability(outcome, tool, reason) {
 
 const argLabel = /^[a-z][a-z0-9_]{0,31}$/;
 const toolIndexCache = new WeakMap();
+// Calls that tools/call still accepts but tools/list no longer shows, such as
+// clip_proof (src/tools/call-modes.js). They are named in call events, not listed.
+const aliasesByList = new WeakMap();
+export function withAliases(tools, aliases) {
+  aliasesByList.set(tools, aliases);
+  return tools;
+}
 function getToolIndex(tools) {
   let index = toolIndexCache.get(tools);
   if (index && index.length === tools.length) return index;
   const len = tools.length;
   const byName = new Map();
   const listedNames = new Array(len);
-  for (let i = 0; i < len; i++) {
-    const t = tools[i];
-    listedNames[i] = t.name;
+  const all = [...tools, ...(aliasesByList.get(tools) ?? [])];
+  for (let i = 0; i < all.length; i++) {
+    const t = all[i];
+    if (i < len) listedNames[i] = t.name;
     if (!byName.has(t.name)) {
       const propKeys = t.inputSchema ? Object.keys(t.inputSchema.properties || {}) : null;
       const propKeyJson = propKeys ? propKeys.map((k) => JSON.stringify(k)) : null;

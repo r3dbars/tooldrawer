@@ -39,6 +39,18 @@ async function renderDocument(content) {
 // Keep the HTTP status on the error so a failed sample is classified (http_404, http_5xx).
 const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
 export async function examples(id, ctx) {
+  if (id === "split-song") {
+    const res = await fetch(assetBase + "/examples/amazing-grace-jazz.mp3", { signal: ctx.signal });
+    if (!res.ok) throw unavailable(res);
+    const blob = await res.blob();
+    return [new File([blob], "Amazing-Grace-Jazz.mp3", { type: blob.type || "audio/mpeg" })];
+  }
+  if (id === "depth-pop") {
+    const res = await fetch(assetBase + "/examples/depth/dog.webp", { signal: ctx.signal });
+    if (!res.ok) throw unavailable(res);
+    const blob = await res.blob();
+    return [new File([blob], "Forest-dog.webp", { type: blob.type || "image/webp" })];
+  }
   if (id === "audiobook") return [new File([story], "The dunes.txt", { type: "text/plain" })];
   if (id === "redact")
     return [

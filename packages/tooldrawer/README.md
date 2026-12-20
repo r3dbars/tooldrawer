@@ -249,10 +249,15 @@ package version, success, a fixed error code when a run fails (such as
 back to another path (such as `mirror_http_5xx`), which pinned model file,
 weight variant and library version ran (fixed labels such as
 `kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-24-3`), elapsed time, asset cache
-hits, network attempts, downloaded bytes and download time, and a coarse
+hits, network attempts, downloaded bytes and download time, the CPU
+architecture (`x64`, `arm64` or `other`), the Node.js and operating system
+major versions, the step a failed run stopped in (such as `model_fetch` or
+`model_session`), a random ID made fresh for each process so the reports
+of one run or one MCP server session can be grouped, and a coarse
 return band (`first`, `same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
 UTC day number of the last reported run in a `report-day` file in the cache
-directory; delete it at any time. They exclude arguments, file names,
+directory; delete it at any time. The process ID is never stored and is
+different every time the package starts. They exclude arguments, file names,
 contents, output, raw client names and persistent identifiers. The endpoint
 receives the network address as part of the connection. Counts measure runs.
 Test runners that also set `TOOLDRAWER_QA_RUN` to a ToolDrawer QA run id (ten lowercase

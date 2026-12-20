@@ -299,6 +299,11 @@ test("the local package's codes come from the same vocabulary", () => {
   assert.equal(errorCode(Object.assign(new Error("Bad"), { code: "invalid_input" })), "invalid_input");
   assert.equal(errorCode(Object.assign(new Error("x"), { name: "AbortError" })), "cancelled");
   assert.equal(errorCode(new Error("plain")), "unknown");
+  // A cache folder that is a file (or a file where a folder belongs) used to read as unknown.
+  for (const code of ["ENOTDIR", "EISDIR", "EEXIST"]) {
+    assert.equal(nodeErrorCode(Object.assign(new Error("x"), { code })), "cache_unavailable", code);
+    assert.equal(errorCode(Object.assign(new Error("x"), { code })), "cache_unavailable", code);
+  }
 });
 
 test("the local run collector accepts a fixed err_code only on failures, and a known fallback reason", () => {

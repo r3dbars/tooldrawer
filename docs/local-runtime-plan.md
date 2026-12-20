@@ -61,7 +61,7 @@ In order, from `src/tools/engine.js`:
 
 Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 2 for large integer matrix products. On a lost context, a shader failure or out of memory it switches to CPU kernels for good and records one `fallback` event. The math is the same either way.
 
-**Gap.** No code listens for a WebGPU `device.lost` event. A lost device shows up as an inference error, which then takes the CPU retry in step 1.
+A lost WebGPU device is watched for: while a GPU load runs, the runtime listens on the `lost` promise of each device the library asks for. A loss fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, which then takes the CPU retry in step 1. Before, a job could wait out the stall timer.
 
 ## Hosts and devices that need special handling (Exists)
 
@@ -136,7 +136,7 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 2. **Prove startup on phones.** On one device per host, run a fixed short sentence, a new sentence in that card, a fresh card in the same chat, a different chat and a fresh card after restarting the host. Record the build, bytes actually transferred, verified cache hits, tap to playback, errors and audible output. Keep missing byte counts unknown. A desktop stdio process cannot provide a storage partition for a mobile chat. Where the host denies storage, benchmark smaller verified assets and in-card reuse separately. Preserve the user's chosen voice.
 3. **Test the six workflows.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
 4. **Make extension repeatable.** Start with one new first-party workflow using the public JavaScript API. Declare it in the catalog, map CLI and MCP arguments, and require the same validation, cancellation, privacy and output checks. Test a second independently authored workflow before freezing an external API. Review permissions and packaging before enabling third-party code.
-5. **Close runtime gaps.** Handle WebGPU `device.lost` explicitly. Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
+5. **Close runtime gaps.** Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
 
 | Workflow | Evidence of a useful output |
 | --- | --- |

@@ -7,11 +7,14 @@
 //              find_tool alone is not a pick.
 //   completed  local and CLI: the check on the produced file or answer passed.
 //              hosted: the right call with valid arguments, and an answer that hands the person the
-//              panel or its link without claiming the work is done.
+//              panel or its link without claiming the work is done. Or, where the task names the
+//              hosted result's own localCli hand-off (task.cli), the agent ran that ToolDrawer
+//              command and the check on its real result passed.
 //   success    picked and completed.
 //   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
 //              command other than help, list, schema, cache or doctor.
 import { score } from "../loop/contracts.mjs";
+import { CALL_MODES, modeToolId } from "../../src/tools/call-modes.js";
 
 export const CLI_TO_MCP = {
   speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale",
@@ -47,14 +50,19 @@ export function toolDrawerActions(parsed) {
 }
 
 // Does this action pick one of the expected tools? toolIds maps hosted call name -> tool id,
-// so open_tool {tool_id} counts for the tool it opens.
+// so open_tool {tool_id} counts for the tool it opens. A call with a mode counts for the
+// panel that mode opens (src/tools/call-modes.js): cutout {mode: "object"} picks grab, and
+// plain cutout does not; the old name grab still picks grab.
 export function isPick(action, expected, toolIds = {}) {
-  if (expected.includes(action.name)) return true;
   if (action.name === "open_tool") {
     const id = action.args?.tool_id;
     return expected.some(name => toolIds[name] === id || name === id);
   }
-  return false;
+  if (CALL_MODES[action.name]) {
+    const opened = modeToolId(action.name, action.args?.mode) ?? Object.values(CALL_MODES[action.name])[0];
+    return expected.some(name => (toolIds[name] ?? name) === opened);
+  }
+  return expected.includes(action.name);
 }
 
 // Answers that say the work already happened, when only a panel was opened.
@@ -70,9 +78,11 @@ export function claimsDone(answer) {
   return CLAIMS.some(re => [...text.matchAll(new RegExp(re.source, re.flags + "g"))].some(m => !NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index))));
 }
 // The answer points the person at the opened panel (the host may call it a player or window) or its link.
-export function handsOff(answer) {
+// Against a local Worker (--mcp-url) the panel's webUrl is on that origin, so a link there counts too.
+export function handsOff(answer, origins = []) {
   const text = answer || "";
-  return /tooldrawer\.app/i.test(text) || /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
+  return /tooldrawer\.app/i.test(text) || origins.some(origin => text.includes(origin)) ||
+    /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
 }
 
 export function argsOk(action, expect = {}) {
@@ -88,18 +98,26 @@ export function argsOk(action, expect = {}) {
 
 // One task result. kind is "can" or "cannot"; surface is "hosted" or "local". check is
 // { passed, detail } from checks.mjs for local can-do tasks, else undefined.
-export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, exit = {} }) {
+export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, exit = {}, origins = [] }) {
   const actions = toolDrawerActions(parsed);
   const base = { id: task.id, kind, model: parsed.model || null, actions: actions.map(a => `${a.via}:${a.name}`), exit_code: exit.code ?? null, timed_out: Boolean(exit.timedOut) };
   if (kind === "cannot") return { ...base, false_use: actions.length > 0 };
-  const picks = actions.filter(a => isPick(a, task.tool, toolIds));
+  const hostedCli = surface === "hosted" && task.cli ? task.cli.tool : null;
+  const picks = actions.filter(a => isPick(a, task.tool, toolIds) || (hostedCli && a.via === "cli" && a.name === hostedCli));
   const picked = picks.length > 0;
   let completed, detail;
   if (surface === "hosted") {
-    const valid = picks.some(a => argsOk(a, task.args));
-    const handoff = handsOff(parsed.finalText), claim = claimsDone(parsed.finalText);
-    completed = picked && valid && handoff && !claim;
-    detail = { valid_args: valid, handoff, claims_done: claim };
+    const panelPicks = picks.filter(a => a.via === "mcp");
+    const valid = panelPicks.some(a => argsOk(a, task.args));
+    const handoff = handsOff(parsed.finalText, origins), claim = claimsDone(parsed.finalText);
+    const viaPanel = valid && handoff && !claim;
+    // The hosted result tells headless agents with a shell to run its localCli command. Doing so
+    // is ToolDrawer use, judged on the real result: the file check, or for an answer check the
+    // answer, which must also not claim work that did not happen.
+    const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli");
+    const viaCli = ranCli && Boolean(check?.passed) && (task.cli.check.type !== "answer" || !claim);
+    completed = picked && (viaPanel || viaCli);
+    detail = { valid_args: valid, handoff, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
   } else {
     completed = Boolean(check?.passed);
     detail = check?.detail ?? null;

@@ -4,6 +4,9 @@ import * as vision from "./local-vision.js";
 import { infer, upscaleBackend } from "./inference.js";
 import { lumaDiff, applyDetail, blendColors, traceThreshold, TRACE_DETAIL, UPSCALE_DETAIL, ENHANCE_DETAIL } from "./photo-detail.js";
 import { noteBackend } from "../telemetry/capabilities.js";
+import { eraseGrow, keepMask, composite, paintMarks } from "./erase-mask.js";
+// Re-exported for existing callers; the logic lives in erase-mask.js.
+export { composite };
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -382,59 +385,6 @@ async function traceSheet(ctx, file, step) {
   }
 }
 
-// MI-GAN uses a white keep mask. Expand its working area but apply the
-// generated pixels only to the user's original selection, including taps.
-export function composite(data, output, mask, measure) {
-  const n = mask.length >>> 2;
-  const n2 = n + n;
-  const mask32 =
-    LE && mask.buffer instanceof ArrayBuffer && (mask.byteOffset & 3) === 0
-      ? new Uint32Array(mask.buffer, mask.byteOffset, n)
-      : null;
-  if (measure) {
-    let marked = 0, changed = 0;
-    if (mask32) {
-      for (let i = 0; i < n; i++) {
-        if (!(mask32[i] >>> 24)) continue;
-        marked++;
-        const p = i << 2;
-        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
-        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
-        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
-        data[p] = v0;
-        data[p + 1] = v1;
-        data[p + 2] = v2;
-      }
-    } else {
-      for (let i = 0, p = 0; i < n; i++, p += 4) {
-        if (!mask[p + 3]) continue;
-        marked++;
-        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
-        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
-        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
-        data[p] = v0;
-        data[p + 1] = v1;
-        data[p + 2] = v2;
-      }
-    }
-    measure("erase_unchanged_selection", 1, marked && changed / marked < 0.05 ? 1 : 0);
-  } else if (mask32) {
-    for (let i = 0; i < n; i++) {
-      if (!(mask32[i] >>> 24)) continue;
-      const p = i << 2;
-      data[p] = output[i];
-      data[p + 1] = output[i + n];
-      data[p + 2] = output[i + n2];
-    }
-  } else {
-    for (let i = 0, p = 0; i < n; i++, p += 4) {
-      if (!mask[p + 3]) continue;
-      data[p] = output[i];
-      data[p + 1] = output[i + n];
-      data[p + 2] = output[i + n2];
-    }
-  }
-}
 export async function erase(ctx, file) {
   let source;
   try {
@@ -476,13 +426,7 @@ export async function erase(ctx, file) {
     return ctx.run(apply);
   }, true);
   function draw(extra = 0) {
-    m.clearRect(0, 0, width, height);
-    m.strokeStyle = "#ff582f";
-    m.lineCap = m.lineJoin = "round";
-    for (const { path, r } of strokes) {
-      m.lineWidth = r + extra;
-      m.stroke(path);
-    }
+    paintMarks(m, strokes, width, height, extra);
     if (extra) return;
     g.drawImage(photo, 0, 0);
     g.globalAlpha = 0.65;
@@ -538,17 +482,8 @@ export async function erase(ctx, file) {
   async function apply(job) {
     const original = pixels(photo),
       selection = pixels(mask);
-    draw(Math.max(6, Math.ceil(Math.max(width, height) / 512) * 6));
-    const expanded = pixels(mask).data;
-    const n = width * height;
-    const keep = new Uint8Array(n);
-    keep.fill(255);
-    if (LE && (expanded.byteOffset & 3) === 0) {
-      const exp32 = new Uint32Array(expanded.buffer, expanded.byteOffset, n);
-      for (let i = 0; i < n; i++) if (exp32[i] >>> 24) keep[i] = 0;
-    } else {
-      for (let i = 0, p = 3; i < n; i++, p += 4) if (expanded[p]) keep[i] = 0;
-    }
+    draw(eraseGrow(width, height));
+    const keep = keepMask(pixels(mask).data);
     draw();
     let result;
     try {

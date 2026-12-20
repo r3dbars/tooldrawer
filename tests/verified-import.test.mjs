@@ -49,14 +49,20 @@ test("refuses a failed download", async (t) => {
 });
 
 test("tool runtimes from jsDelivr load through a pinned SHA-256", () => {
-  for (const [file, pkg] of [
+  for (const [file, pkg, url] of [
     ["sound.js", "@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js"],
-    ["workflow-audio.js", "@mediapipe/tasks-audio@0.10.21/"],
+    // Find a Sound keeps the pinned URL in sound-labels.js, which the quality benchmark shares.
+    ["workflow-audio.js", "@mediapipe/tasks-audio@0.10.21/", "sound-labels.js"],
     ["documents.js", "pdf-lib@1.17.1/dist/pdf-lib.esm.min.js"],
     ["sticker.js", "gifenc@1.0.3/dist/gifenc.esm.js"],
   ]) {
-    const code = readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8");
-    assert.ok(code.includes("cdn.jsdelivr.net/npm/" + pkg), file);
-    assert.match(code, /verifiedImport\([^)]*"[0-9a-f]{64}"\)/, file);
+    const read = (name) => readFileSync(new URL("../src/tools/" + name, import.meta.url), "utf8");
+    const code = read(file), urls = url ? read(url) : code;
+    assert.ok(urls.includes("cdn.jsdelivr.net/npm/" + pkg), file);
+    // The digest sits in the call, or beside the URL in the shared file the call reads it from.
+    if (url) {
+      assert.match(code, /verifiedImport\([^)]*YAMNET\.bundleSha256\)/, file);
+      assert.match(urls, /bundleSha256: "[0-9a-f]{64}"/, url);
+    } else assert.match(code, /verifiedImport\([^)]*"[0-9a-f]{64}"\)/, file);
   }
 });

@@ -5,6 +5,9 @@ import { unknownWorkflow } from "./workflow-list.js";
 import { infer } from "./inference.js";
 import { raster, png, scanFiles, release } from "./local-vision.js";
 import { detectTiled, canvasMaker } from "./face-tiles.js";
+import { productBox, productPlacement, PRODUCT_SIDE } from "./product-layout.js";
+import { searchablePdf } from "./searchable-pdf.js";
+import { fieldKey, signedForm, fillableFields, fillForm } from "./form-fill.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
@@ -28,21 +31,19 @@ export async function formSample() {
   return new File([await pdf.save()], "Guest.pdf", { type: "application/pdf" });
 }
 export async function forms(ctx, files) {
-  const { PDFDocument, PDFTextField, PDFSignature } = await pdfLib().catch(staged("network"));
+  const lib = await pdfLib().catch(staged("network"));
   const items = [],
     fields = new Map();
   for (const file of files) {
     const bytes = await file.arrayBuffer().catch(staged("input_read"));
-    const pdf = await PDFDocument.load(bytes).catch(staged("input_decode"));
+    const pdf = await lib.PDFDocument.load(bytes).catch(staged("input_decode"));
     const form = pdf.getForm();
-    if (form.getFields().some((f) => f instanceof PDFSignature && f.acroField.getValue()))
+    if (signedForm(lib, form))
       throw fail("Choose an unsigned copy. Editing would invalidate an existing signature.", "input_read", "invalid_state");
     const refs = [];
-    for (const f of form.getFields()) {
-      if (!(f instanceof PDFTextField) || f.isReadOnly() || f.isPassword()) continue;
+    for (const f of fillableFields(lib, form)) {
       const name = f.getName();
-      if (/signature|signedby/i.test(name)) continue;
-      const key = name.toLowerCase().replace(/[\s_.-]/g, "");
+      const key = fieldKey(name);
       if (!fields.has(key)) fields.set(key, { name, input: field(name), targets: [] });
       const group = fields.get(key);
       const ref = { group, name, selected: false };
@@ -77,9 +78,8 @@ export async function forms(ctx, files) {
         const results = [];
         try {
           for (const { bytes, refs } of items) {
-            const pdf = await PDFDocument.load(bytes);
-            for (const r of refs) if (r.selected) pdf.getForm().getTextField(r.name).setText(r.group.input.value);
-            results.push(new Blob([await pdf.save()], { type: "application/pdf" }));
+            const answers = refs.filter((r) => r.selected).map((r) => [r.name, r.group.input.value]);
+            results.push(new Blob([await fillForm(lib, bytes, answers)], { type: "application/pdf" }));
           }
         } catch (e) {
           throw markStage(e, "output");
@@ -103,7 +103,7 @@ export async function forms(ctx, files) {
 }
 
 export async function searchable(ctx, files) {
-  const { PDFDocument, degrees } = await pdfLib().catch(staged("network"));
+  const lib = await pdfLib().catch(staged("network"));
   const pages = [];
   await scanFiles(ctx, files, async ({ canvas, name, lines }) => {
     if (!canvas) throw fail("Select an image or scanned PDF.", "input_read", "unsupported_format");
@@ -143,25 +143,9 @@ export async function searchable(ctx, files) {
       return ctx.run(async (job) => {
         let result;
         try {
-          const pdf = await PDFDocument.create();
-          const font = await pdf.embedFont("Helvetica");
-          const supported = new Set(font.getCharacterSet());
-          for (const { width, height, blob, words, rotation } of pages) {
-            job.signal.throwIfAborted();
-            const page = pdf.addPage([width, height]);
-            page.setRotation(degrees(rotation));
-            page.drawImage(await pdf.embedPng(await blob.arrayBuffer()), { x: 0, y: 0, width, height });
-            for (const { text, bbox: b } of words) {
-              const clean = Array.from(text)
-                .filter((c) => supported.has(c.codePointAt(0)))
-                .join("")
-                .trim();
-              if (!clean) continue;
-              const size = Math.min(b.y1 - b.y0, (b.x1 - b.x0) / font.widthOfTextAtSize(clean, 1));
-              if (size > 0) page.drawText(clean, { x: b.x0, y: height - b.y1, font, size, opacity: 0 });
-            }
-          }
-          result = new Blob([await pdf.save()], { type: "application/pdf" });
+          const ready = [];
+          for (const p of pages) ready.push({ ...p, png: await p.blob.arrayBuffer() });
+          result = new Blob([await searchablePdf(lib, ready, job.signal)], { type: "application/pdf" });
         } catch (e) {
           throw markStage(e, "output");
         }
@@ -252,28 +236,16 @@ async function product(ctx, file) {
   const cut = await timeModel(ctx, "cutout", (c) => infer(c, "cutout", file));
   const pic = await raster(cut).catch(staged("output"));
   const { width: w, height: h } = pic;
-  const data = pic.getContext("2d").getImageData(0, 0, w, h).data;
-  let l = w,
-    t = h,
-    r = 0,
-    b = 0;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++)
-      if (data[(y * w + x) * 4 + 3] > 70) {
-        l = Math.min(x, l);
-        r = Math.max(x, r);
-        t = Math.min(y, t);
-        b = Math.max(y, b);
-      }
-  ctx.measure?.("product_regions", 1, r <= l || b <= t ? 1 : 0);
-  if (r <= l || b <= t) throw fail("No product found. Try a clearer photo.", "output", "empty_input");
-  const scale = 1056 / Math.max(r - l, b - t);
+  const box = productBox(pic.getContext("2d").getImageData(0, 0, w, h).data, w, h);
+  ctx.measure?.("product_regions", 1, box ? 0 : 1);
+  if (!box) throw fail("No product found. Try a clearer photo.", "output", "empty_input");
+  const at = productPlacement(box, w, h);
   const canvas = el("canvas", "wf-preview");
-  canvas.width = canvas.height = 1200;
+  canvas.width = canvas.height = PRODUCT_SIDE;
   const g = canvas.getContext("2d");
   g.fillStyle = "white";
-  g.fillRect(0, 0, 1200, 1200);
-  g.drawImage(pic, 600 - ((l + r) * scale) / 2, 600 - ((t + b) * scale) / 2, w * scale, h * scale);
+  g.fillRect(0, 0, PRODUCT_SIDE, PRODUCT_SIDE);
+  g.drawImage(pic, at.x, at.y, at.width, at.height);
   release(pic);
   return canvas;
 }

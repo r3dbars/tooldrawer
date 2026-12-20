@@ -58,52 +58,56 @@ async function getRoute(pathname) {
 
 // Independent release contract. MCP names, payload tabs and web paths can differ.
 const FILE_DRAWERS = [
-  { name: "find_source", tab: "find-source" },
+  { name: "find_source", tab: "find-source", fields: ["mode"] },
   { name: "private_copy", tab: "private-copy" },
-  { name: "clip_proof", tab: "clip-proof" },
   { name: "missing_receipts", tab: "missing-receipts" },
   { name: "blur_faces", tab: "blur-faces" },
   { name: "support_ticket", tab: "support-ticket" },
-  { name: "compare_estimates", tab: "compare-estimates" },
   { name: "speaker_turns", tab: "speaker-turns" },
   { name: "product_photos", tab: "product-photos" },
   { name: "searchable_pdf", tab: "searchable-pdf" },
-  { name: "bleep", tab: "bleep" },
   { name: "clean_contacts", tab: "clean-contacts" },
-  { name: "feedback", tab: "feedback" },
   { name: "translate_subtitles", tab: "translate-subtitles" },
-  { name: "edit_audio", tab: "edit-audio" },
+  { name: "edit_audio", tab: "edit-audio", fields: ["mode"] },
   { name: "fill_forms", tab: "fill-forms" },
-  { name: "find_screenshot", tab: "find-screenshot" },
-  { name: "handwriting", tab: "handwriting" },
   { name: "listening_queue", tab: "listening-queue" },
   { name: "find_sound", tab: "find-sound" },
   { name: "redact", tab: "redact", fields: ["text"] },
   { name: "clean_audio", tab: "clean-audio" },
-  { name: "cutout", tab: "cutout" },
-  { name: "extract", tab: "extract" },
+  { name: "cutout", tab: "cutout", fields: ["mode"] },
+  { name: "extract", tab: "extract", fields: ["mode"] },
   { name: "spreadsheet", tab: "spreadsheet" },
   { name: "caption", tab: "caption" },
   { name: "audiobook", tab: "audiobook", fields: ["text"] },
-  { name: "clip", tab: "clip" },
+  { name: "clip", tab: "clip", fields: ["mode"] },
   { name: "trace", tab: "trace" },
   { name: "erase", tab: "erase" },
-  { name: "compare", tab: "compare", fields: ["text"] },
+  { name: "compare", tab: "compare", fields: ["text", "mode"] },
   { name: "client_check", tab: "client-check", fields: ["text"] },
   { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
-  { name: "cluster", tab: "cluster", fields: ["text"] },
+  { name: "cluster", tab: "cluster", fields: ["text", "mode"] },
   { name: "attention", tab: "attention" },
   { name: "charts", tab: "charts" },
-  { name: "grab", tab: "grab" },
   { name: "whiteboard", tab: "whiteboard" },
   { name: "takes", tab: "takes" },
   { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
+  { name: "depth_pop", tab: "depth-pop" },
+  { name: "split_song", tab: "split-song" },
+];
+// Absorbed calls: unlisted, still callable, and opened by a listed call's mode (src/tools/call-modes.js).
+const ALIASES = [
+  { name: "clip_proof", tab: "clip-proof", call: "clip", mode: "context" },
+  { name: "grab", tab: "grab", call: "cutout", mode: "object" },
+  { name: "handwriting", tab: "handwriting", call: "extract", mode: "handwriting" },
+  { name: "compare_estimates", tab: "compare-estimates", call: "compare", mode: "estimates" },
+  { name: "feedback", tab: "feedback", call: "cluster", mode: "feedback" },
+  { name: "find_screenshot", tab: "find-screenshot", call: "find_source", mode: "screenshots" },
+  { name: "bleep", tab: "bleep", call: "edit_audio", mode: "mute" },
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
   { name: "transcribe_audio", tab: "transcribe", fields: [] },
-  { name: "youtube_transcript", tab: "youtube", fields: ["youtube_url"] },
   ...FILE_DRAWERS,
 ];
 const CONTRACTS = [
@@ -112,7 +116,9 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
-const TABS = DRAWERS.map(({ tab }) => tab);
+const TABS = [...DRAWERS, ...ALIASES].map(({ tab }) => tab);
+// Live on the website and in the CLI but on neither hosted endpoint (src/edition.js hostedMcpOmits).
+const WEBSITE_ONLY = ["youtube"];
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
@@ -166,7 +172,8 @@ const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
-deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
+// /health lists live website tools: the MCP tabs plus the website-only tools.
+deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS, ...WEBSITE_ONLY].sort(), "/health live catalog");
 for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
@@ -186,7 +193,7 @@ assert(status.release === health.release, `/api/status release ${status.release}
 assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
 deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
 assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
-assert(status.tools.live === TABS.length, "/api/status live tool count");
+assert(status.tools.live === TABS.length + WEBSITE_ONLY.length, "/api/status live tool count");
 const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
 deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
 assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
@@ -392,9 +399,11 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
+    // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
+    assert(!page.text.includes(">youtube_transcript<") && page.text.includes(">Browser or CLI only<"), "/docs YouTube card is browser or CLI only");
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
     assert(/<p class="prompt">[^<]*\?/i.test(findCard), "/docs missing find_tool example prompt");
   }
@@ -444,7 +453,7 @@ for (const contract of CONTRACTS) {
   assert(tool.annotations?.readOnlyHint === true, `${tool.name} readOnlyHint !== true`);
   assert(tool.annotations?.destructiveHint === false, `${tool.name} destructiveHint !== false`);
   assert(tool.annotations?.idempotentHint === true, `${tool.name} idempotentHint !== true`);
-  assert(tool.annotations?.openWorldHint === (tool.name === "youtube_transcript"), `${tool.name} unexpected openWorldHint`);
+  assert(tool.annotations?.openWorldHint === false, `${tool.name} unexpected openWorldHint`);
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
 
@@ -522,8 +531,8 @@ const currentHtml = current.text || "";
 assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
 // 540 KB since the compact Kokoro decoder, 565 KB since merging it with the audit
-// fixes, 570 KB since Image Upscaler's compact 4x model (see tests/perf-build-bundle.test.mjs).
-assert(Buffer.byteLength(currentHtml) < 570_000, "Embedded UI must stay under 570000 bytes");
+// fixes, 620 KB since adding 3D Photo Pop and Split Any Song (see tests/perf-build-bundle.test.mjs).
+assert(Buffer.byteLength(currentHtml) < 620_000, "Embedded UI must stay under 620000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"
@@ -565,31 +574,45 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
+for (const { name, tab, call, mode } of ALIASES) {
+  await launch(name, tab, {});
+  await launch(call, tab, { mode });
+}
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
-await expectInvalidParams("youtube_transcript", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
-// transcribe_audio no longer takes a link: the open-world lookup belongs to youtube_transcript alone.
+// transcribe_audio takes no link, and the hosted endpoint has no YouTube lookup.
 const linkToTranscribe = await rpcResponse("tools/call", {
   name: "transcribe_audio", arguments: { youtube_url: "https://fixture.invalid/abcDE123_-4" },
 });
-assert(linkToTranscribe.error?.code === -32602 && /youtube_transcript/.test(linkToTranscribe.error.message), "Point YouTube links to youtube_transcript");
+assert(linkToTranscribe.error?.code === -32602 && /takes no arguments/.test(linkToTranscribe.error.message), "transcribe_audio rejects a link");
 assert(!JSON.stringify(linkToTranscribe).includes("fixture.invalid"), "Error reflected an unsupported argument");
 // Older tool lists declared an unused hint. Ignore it instead of failing the launch.
 for (const [name, args] of [["transcribe_audio", { hint: "HINT_CANARY_7" }], ["open_tool", { tool_id: "transcribe", hint: "HINT_CANARY_7" }]]) {
   const legacy = await rpc("tools/call", { name, arguments: args });
   assert(legacy.structuredContent.tab === "transcribe" && !JSON.stringify(legacy).includes("HINT_CANARY_7"), `${name} legacy hint`);
 }
-for (const path of ["/mcp"]) {
-  const result = await rpc("tools/call", {
-    name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
-  }, 1, {}, path);
-  const prefix = path === "/mcp" ? "" : "/claude";
-  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
-  assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
+// The hosted endpoint, which ChatGPT's review reads, reaches no third-party caption
+// service (src/edition.js hostedMcpOmits). The website and CLI keep YouTube.
+assert(!JSON.stringify(toolsResult.tools).toLowerCase().includes("youtube"), "/mcp tool list must not mention YouTube");
+for (const call of [
+  { name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
+  { name: "open_tool", arguments: { tool_id: "youtube" } },
+  { name: "open_tool", arguments: { tool_id: "youtube_transcript" } },
+]) {
+  const rejected = await rpcResponse("tools/call", call);
+  assert(rejected.error?.code === -32602 && !("result" in rejected), `/mcp must reject ${call.name} ${call.arguments.tool_id ?? ""}`);
+  if (call.name === "open_tool") assert(rejected.error.message.includes(ORIGIN + "/youtube"), "Point YouTube to the browser tool");
 }
+const ytSearch = await rpc("tools/call", { name: "find_tool", arguments: { query: "get the transcript of a youtube video" } });
+assert(ytSearch.structuredContent.readyNow.length === 0 && ytSearch.structuredContent.unsupported === "youtube" &&
+  ytSearch.structuredContent.note.includes(ORIGIN + "/youtube"), "find_tool sends YouTube requests to the browser link");
+const allTools = await rpc("tools/call", { name: "find_tool", arguments: {} });
+assert(!allTools.structuredContent.readyNow.some(t => t.id === "youtube"), "find_tool list omits YouTube");
+const fullCsp = (await rpc("resources/list", {}, 1, { "user-agent": "ChatGPT-local-QA" })).resources[0]._meta;
+assert(![...fullCsp.ui.csp.resourceDomains, ...fullCsp["openai/widgetCSP"].resource_domains].includes("https://i.ytimg.com"), "/mcp CSP omits YouTube thumbnails");
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");
 await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");
@@ -664,7 +687,9 @@ const findWordPayload = parseToolText(findWord, "find_tool(pdf to word)");
 deepStrictEqual(findWordPayload.readyNow, [], "find_tool(pdf to word) must not list loose matches");
 assert(findWordPayload.unsupported === "word-file", `find_tool(pdf to word) unsupported: ${findWordPayload.unsupported}`);
 deepStrictEqual(findWordPayload.instead.map((t) => t.id), ["extract"], "find_tool(pdf to word) instead");
-assert(findWordPayload.instead[0].webUrl === `${ORIGIN}/extract`, "find_tool(pdf to word) instead webUrl");
+assert(!findWordPayload.instead[0].webUrl && !findWordPayload.instead[0].howToOpen, "find_tool(pdf to word) instead offers no way to open it");
+assert(/no Word/.test(findWordPayload.instead[0].makes), `find_tool(pdf to word) instead makes: ${findWordPayload.instead[0].makes}`);
+assert(/don't open a ToolDrawer tool/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
 assert(/can't make Word files/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
 console.log("tools/call find_tool(pdf to word) OK: unsupported, instead", findWordPayload.instead.map((t) => t.id).join(", "));
 
@@ -679,6 +704,11 @@ for (const { name, tab } of DRAWERS) {
     new RegExp(`\\b${name}\\b`).test(match.howToOpen) && match.howToOpen.includes("open_tool"),
     `Missing launch instructions for ${name}`
   );
+}
+for (const { tab, call, mode } of ALIASES) {
+  const match = findAllPayload.readyNow.find(t => t.id === tab);
+  assert(match.mcpToolName === call && match.mcpArgs?.mode === mode, `find_tool must name ${call} with mode ${mode} for ${tab}`);
+  assert(match.howToOpen.includes(`Call ${call} with {"mode":"${mode}"}`), `Missing mode launch instructions for ${tab}`);
 }
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 
@@ -716,7 +746,7 @@ const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
   "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
   "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
-  "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
+  "support_ticket", "fill_forms", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

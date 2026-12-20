@@ -144,6 +144,19 @@ async function transcript() {
           await call(tool.name + " blank text", tool.name, { text: "   " });
         }
       }
+      // Absorbed calls are no longer listed but stay callable (src/tools/call-modes.js).
+      // Same labels as when they were listed, so their recorded replies must not move.
+      // Both endpoints get all seven, as before: /mcp/claude still rejects the five it never served.
+      for (const name of ["clip_proof", "grab", "handwriting", "compare_estimates", "feedback", "find_screenshot", "bleep"]) {
+        await call(name + " {}", name, {});
+        await call(name + " no args", name, undefined);
+      }
+      for (const [name, mode] of [["clip", "context"], ["cutout", "object"], ["extract", "handwriting"], ["compare", "estimates"],
+        ["cluster", "feedback"], ["find_source", "screenshots"], ["edit_audio", "mute"], ["clip", "excerpt"], ["compare", "versions"]]) {
+        await call(name + " mode " + mode, name, { mode });
+      }
+      await call("cutout bad mode", "cutout", { mode: "Alex's photo" });
+      await call("cluster feedback text", "cluster", { mode: "feedback", text: "Synthetic reply from Example Co." });
       await call("read_aloud voice", "read_aloud", { text: "Hi there", voice: "bella" });
       await call("read_aloud voice prefix", "read_aloud", { text: "Hi there", voice: "AM_Adam" });
       await call("read_aloud bad voice", "read_aloud", { text: "Hi", voice: "robot" });
@@ -153,7 +166,7 @@ async function transcript() {
       await call("youtube bad url", "youtube_transcript", { youtube_url: "https://example.com/v" });
       await call("transcribe hint", "transcribe_audio", { hint: "meeting notes" });
       await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" });
-      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
+      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf", "transcript of a youtube video", "transcript"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
       for (const id of ["home", "HOME ", "Voice", "missing", "", ...liveIds]) await call("open " + id, "open_tool", { tool_id: id });
       await call("open home extra", "open_tool", { tool_id: "home", text: "x" });
       await call("open voice text", "open_tool", { tool_id: "voice", text: "Read me", voice: "George" });

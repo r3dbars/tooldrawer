@@ -89,7 +89,7 @@ for (const [width, height] of [[320, 568], [390, 844]]) {
     const [popup] = await Promise.all([page.waitForEvent("popup"), guide.getByRole("link", { name: "Add to ChatGPT", exact: true }).click()]);
     await popup.close();
     await expect(guide.getByRole("status")).toHaveText(/URL copied\. In ChatGPT, choose \+ → Add custom MCP server/);
-    await guide.getByText("Coding agents", { exact: true }).click();
+    await guide.locator(".terminal summary").click();
     await atLeast44(guide.locator(".commands button"));
     await guide.getByRole("button", { name: "Copy Other agents command" }).click();
     expect(await page.evaluate(() => window.copied)).toBe("npx -y tooldrawer mcp");

@@ -562,7 +562,8 @@ async function runBuild() {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
+        define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
         plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
       });
     };
@@ -620,7 +621,7 @@ async function runBuild() {
       setup(build) {
         build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
         build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
-          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,beforeFirstRun=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
           loader: "js",
         }));
       },

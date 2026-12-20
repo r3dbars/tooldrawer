@@ -58,11 +58,11 @@ test("atelier control calls pass only fixed fields, never text, links or names",
 
 test("search and sample failures report the original error before the existing fallback", () => {
   const search = js["atelier/chat-search.js"];
-  assert.match(search, /\.catch\(err => \{\n\s+reportError\("network", err\);\n\s+searchDataP = null;/);
-  assert.match(search, /takeAudio\(\)\.catch\(err => reportError\("storage", err\)\)/);
+  assert.match(search, /\.catch\(err => \{\n\s+reportError\("network", err, \{ err_site: "chat_search" \}\);\n\s+searchDataP = null;/);
+  assert.match(search, /takeAudio\(\)\.catch\(err => reportError\("storage", err, \{ err_site: "file_handoff" \}\)\)/);
   const home = js["atelier/home.client.js"];
   assert.match(home, /reportError\("playback", error, \{ tool: d\.id \}\);\n\s+clear\(\);/);
-  assert.match(home, /reportError\("storage", err, \{ tool: "transcribe" \}\);\n\s+notify\(/);
+  assert.match(home, /reportError\("storage", err, \{ tool: "transcribe", err_site: "file_handoff" \}\);\n\s+notify\(/);
   assert.match(home, /reportError\("output", err\);\n\s+metric\("action_taken", "copy_failed"/);
   assert.match(js["atelier/walk.js"], /reportError\("output", err, \{ tool: d\.id \}\);/);
 });

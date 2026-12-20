@@ -162,6 +162,10 @@ test("classifyError maps real browser, runtime and model loader messages to fixe
     [new TypeError("Importing a module script failed."), "module_load_failed"],
     [new TypeError("error loading dynamically imported module"), "module_load_failed"],
     [new Error("Refused to connect because it violates the Content Security Policy"), "csp_blocked"],
+    // A policy that blocks WebAssembly compiles is a compile failure, not a blocked download.
+    [Object.assign(new Error("WebAssembly.instantiate(): Refused to compile or instantiate WebAssembly module because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive"), { name: "CompileError" }), "wasm_compile"],
+    [new Error("Refused to create a WebAssembly object because 'unsafe-eval' or 'wasm-unsafe-eval' is not an allowed source of script"), "wasm_compile"],
+    [new Error("call to WebAssembly.instantiate() blocked by CSP"), "wasm_compile"],
     [new Error("GPU device lost"), "webgpu_device_lost"],
     [new Error("Device was destroyed."), "webgpu_device_lost"],
     [new Error("Failed to get GPU adapter."), "webgpu_no_adapter"],

@@ -12,8 +12,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
-import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "opencode";
 export const DEFAULT_MODEL = "opencode/big-pickle";
@@ -37,9 +37,11 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
   mkdirSync(home, { recursive: true });
   const file = join(home, "opencode.json");
   writeFileSync(file, JSON.stringify(config({ setup, mcpUrl, localMcpCommand, env }), null, 2));
-  if (setup === "cli") writeSkillInstructions(cwd);
   const m = model || DEFAULT_MODEL;
   const xdg = { XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state") };
+  // A user skill in opencode's global skills folder (~/.config/opencode/skills). `opencode debug
+  // skill` lists it from there.
+  if (setup === "cli") installSkill(join(xdg.XDG_CONFIG_HOME, "opencode/skills"));
   const command = {
     cmd: "opencode", args: ["run", "--format", "json", "-m", m, prompt], model: m,
     env: baseEnv({ HOME: home, TMPDIR: scratchTmp(home), ...xdg, OPENCODE_CONFIG: file, OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_SHARE: "1", ...env }),

@@ -235,7 +235,9 @@ function fakeSentry({ orgs = [{ slug: "example-org" }], projects = [{ id: "42", 
   const calls = [];
   const current = [
     { "issue.id": 101, level: "error", release: "abc1234", "tags[runtime]": "", "tags[tool]": "voice", "tags[surface]": "panel", "tags[stage]": "load",
-      "tags[err_code]": "gpu_lost", "tags[host_app]": "browser", "tags[backend]": "webgpu", title: "TypeError: secret message", "count()": 40 },
+      "tags[err_code]": "gpu_lost", "tags[host_app]": "browser", "tags[backend]": "webgpu", "tags[browser]": "safari", "tags[major]": "0",
+      "tags[platform]": "ios", "tags[os_major]": "18", "tags[device_class]": "iphone", "tags[model_id]": "kokoro", "tags[err_name]": "TypeError",
+      "tags[app_build]": "0123456789ab", title: "TypeError: secret message", "count()": 40 },
   ];
   const fetch = async (url, init) => {
     calls.push({ url, auth: init.headers.Authorization });
@@ -271,14 +273,19 @@ test("sentry-issues finds the org and project, pulls both windows by fixed tags 
   const data = readFileSync(join(dir, "sentry-issues.json"), "utf8");
   assert.ok(!data.includes("secret message") && !data.includes("sntry-t"));
   const parsed = JSON.parse(data);
-  assert.deepEqual(parsed.columns, ["period", "issue_id", "level", "release", "runtime", "tool", "surface", "stage", "err_code", "host_app", "backend", "events"]);
-  assert.deepEqual(parsed.results[0], ["current", "101", "error", "abc1234", null, "voice", "panel", "load", "gpu_lost", "browser", "webgpu", 40]);
-  assert.deepEqual(parsed.results[2], ["baseline", "101", "error", null, null, null, null, null, null, null, null, 7]);
+  assert.deepEqual(parsed.columns, ["period", "issue_id", "level", "release", "runtime", "tool", "surface", "stage", "err_code", "host_app", "backend", "destination",
+    "browser", "major", "platform", "os_major", "device_class", "model_id", "err_name", "status", "route", "client", "app_build", "events"]);
+  assert.deepEqual(parsed.results[0], ["current", "101", "error", "abc1234", null, "voice", "panel", "load", "gpu_lost", "browser", "webgpu", null,
+    "safari", "0", "ios", "18", "iphone", "kokoro", "TypeError", null, null, null, "0123456789ab", 40]);
+  assert.deepEqual(parsed.results[2], ["baseline", "101", "error", ...Array(20).fill(null), 7]);
 
   // The reader turns it into a regressed finding with labels only.
   const r = sentryFindings(readPulled(join(dir, "sentry-issues.json")));
   assert.equal(r.findings.length, 1);
-  assert.deepEqual(r.findings[0].cohort, { release: "abc1234", tool: "voice", surface: "panel", stage: "load", err_code: "gpu_lost", host_app: "browser", backend: "webgpu" });
+  // Every tag the Worker sends names the cohort. A chat app's webview reports browser version 0, which names none.
+  assert.deepEqual(r.findings[0].cohort, { release: "abc1234", tool: "voice", surface: "panel", stage: "load", err_code: "gpu_lost", host_app: "browser",
+    backend: "webgpu", browser: "safari", platform: "ios", os_major: "18", device_class: "iphone", model: "kokoro", err_name: "typeerror",
+    app_build: "0123456789ab" });
 });
 
 test("sentry-issues asks for SENTRY_ORG or SENTRY_PROJECT when the token sees several", async () => {
@@ -363,7 +370,7 @@ test("arguments, datasets and helpers", async () => {
   assert.throws(() => parseArgs(["a", "--out", "x.csv"]), /\.json/);
   assert.throws(() => parseArgs(["a", "--bogus"]), /Unknown option/);
   assert.equal(metaPath("dist/telemetry/funnel.json"), "dist/telemetry/funnel.meta.json");
-  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing"]);
+  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing", "audit-run"]);
   assert.equal(parseTime("2026-12-18 11:00:00"), Date.parse("2026-12-18T11:00:00Z"));
   assert.equal(parseTime("2026-12-18T11:00:00.123456-06:00"), Date.parse("2026-12-18T17:00:00.123Z"));
   await assert.rejects(pull("nope", {}, {}), /Unknown dataset/);

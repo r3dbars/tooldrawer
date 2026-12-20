@@ -949,7 +949,15 @@ for (const id of Object.keys(TOOLS)) {
     await test.info().attach(id + "-web-failure.json", { body: JSON.stringify(events, null, 1), contentType: "application/json" });
     checkBasic(events, "web");
     const errors = events.filter((e) => e.event === "error" && e.tool === id);
-    expect(errors, "one error report per failure").toHaveLength(1);
+    // A failed background preparation can precede a separate foreground load.
+    const terminal = errors.filter(e => !e.fallback);
+    expect(terminal, "one terminal error per failed run").toHaveLength(1);
+    const recovery = errors.filter(e => e.fallback);
+    expect(recovery.length).toBeLessThanOrEqual(1);
+    if (recovery.length) {
+      expect(recovery[0].load).toBeTruthy();
+      expect(recovery[0].load).not.toBe(terminal[0].load);
+    }
     for (const e of errors) {
       expect(e.err_code, JSON.stringify(e)).toBeTruthy();
       expect(e.err_code, JSON.stringify(e)).not.toBe("unknown");

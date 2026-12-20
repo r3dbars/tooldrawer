@@ -233,6 +233,36 @@ export const DRAWERS = [
     }),
     size: "18 MB",
   },
+  {
+    ...drawer({
+      id: "depth-pop",
+      name: "3D Photo Pop",
+      category: "Images",
+      model: "Depth Anything V2",
+      tagline: "Turn a photo into a tilting 3D view or portrait blur.",
+      keywords: "3d depth parallax tilt portrait blur bokeh focus photo pop spatial stereo wiggle",
+      examplePrompt: "Turn my photo into a 3D tilting view",
+      accept: "image/*",
+      pick: "Choose a photo",
+      formats: "JPG, PNG or WebP",
+    }),
+    size: "27 MB",
+  },
+  {
+    ...drawer({
+      id: "split-song",
+      name: "Split Any Song",
+      category: "Audio",
+      model: "HTDemucs v4",
+      tagline: "Separate a song into vocals, drums, bass and other tracks.",
+      keywords: "stems karaoke vocals instrumental drums bass separate split song music track acapella backing",
+      examplePrompt: "Split a song into vocals, drums and bass",
+      accept: "audio/*,video/*",
+      pick: "Choose a song",
+      formats: "MP3, WAV, M4A or video · up to 4 minutes",
+    }),
+    size: "92 MB",
+  },
   ...workflows,
   {
     ...drawer({

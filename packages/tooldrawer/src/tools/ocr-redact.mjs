@@ -9,7 +9,7 @@ import tesseract from "tesseract.js";
 import { ensureTesseractLangDir } from "../core/assets.mjs";
 import { inputError, unsupportedError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
-import { mask, maskedLines, maskPattern } from "../shared/formats.js";
+import { mask, maskedLines, privateSpans } from "../shared/formats.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -721,11 +721,16 @@ function termToRegex(term) {
   return new RegExp(parts.join("\\s+"), "gi");
 }
 
+// OCR word boxes can end a few pixels inside the glyphs' left and right edges
+// (5 px at 44 px Helvetica), so widen each box by a share of its height first.
+const INK_MARGIN = 0.15;
+
 function clampAndPadBox(bbox, pad, imageWidth, imageHeight) {
   if (!bbox) return null;
-  const x0 = Math.max(0, Math.floor(bbox.x0 - pad));
+  const side = pad + INK_MARGIN * (bbox.y1 - bbox.y0);
+  const x0 = Math.max(0, Math.floor(bbox.x0 - side));
   const y0 = Math.max(0, Math.floor(bbox.y0 - pad));
-  const x1 = Math.min(imageWidth, Math.ceil(bbox.x1 + pad));
+  const x1 = Math.min(imageWidth, Math.ceil(bbox.x1 + side));
   const y1 = Math.min(imageHeight, Math.ceil(bbox.y1 + pad));
   const width = x1 - x0;
   const height = y1 - y0;
@@ -774,90 +779,79 @@ function groupWordsByLineAndUnion(words) {
   return boxes;
 }
 
-function computeRedactionBoxes(lines, normalizedTerms, { width, height, pad }) {
-  const rawBoxes = [];
-  const linesWithPerLineMatches = new Set();
+// Words closer than this share one printed token: OCR split it, or dropped
+// the dot inside it ("jordan" "lee@example.com"). Measured word spaces run
+// from 0.27 of the line height (serif) to 0.95 (monospace); splits from
+// -1.8 to 0.17.
+const GLUE_GAP = 0.2;
+const GLUE_TEXT = /^[\w.+-]+$/;
 
-  // 1. Automatic PII detection using shared formats.js (`maskedLines` + `maskPattern`).
-  const piiLines = maskedLines(lines);
-  for (const line of piiLines) {
-    const words = Array.isArray(line.words) ? line.words.filter((w) => w?.bbox) : [];
-    let matchedCount = 0;
-
-    if (words.length > 0) {
-      const { text: joined, spans } = buildWordSpanMap(words);
-      const baseRe = maskPattern(joined);
-      const re = new RegExp(baseRe.source, baseRe.flags);
-      let match;
-      while ((match = re.exec(joined)) !== null) {
-        if (match[0].length === 0) {
-          re.lastIndex += 1;
-          continue;
-        }
-        const span = trimMatchSpan(joined, match.index, match.index + match[0].length);
-        if (!span) continue;
-        const hitWords = overlappingWords(spans, span[0], span[1]);
-        const union = unionBboxes(hitWords.map((w) => w.bbox));
-        if (union) {
-          rawBoxes.push(union);
-          matchedCount += 1;
-        }
-      }
-    }
-
-    if (matchedCount > 0) {
-      linesWithPerLineMatches.add(line);
+// Add the words glued to each end of the matched run on every line it touches.
+function glueTightWords(hitWords, lineWords, lines) {
+  const runs = new Map();
+  for (const word of hitWords) {
+    const run = runs.get(word.lineIndex);
+    if (!run) runs.set(word.lineIndex, { lo: word.wordIndex, hi: word.wordIndex });
+    else {
+      run.lo = Math.min(run.lo, word.wordIndex);
+      run.hi = Math.max(run.hi, word.wordIndex);
     }
   }
+  const glued = [...hitWords];
+  for (const [lineIndex, run] of runs) {
+    const words = lineWords[lineIndex];
+    const box = lines[lineIndex].bbox ?? unionBboxes(words.map((word) => word.bbox));
+    const limit = GLUE_GAP * (box ? box.y1 - box.y0 : 0);
+    // `added` is the neighbor being glued on; the matched word may hold an @.
+    const tight = (left, right, added) => right.bbox.x0 - left.bbox.x1 < limit && GLUE_TEXT.test(added.text);
+    for (let i = run.lo; i > 0 && tight(words[i - 1], words[i], words[i - 1]); i--) glued.push(words[i - 1]);
+    for (let i = run.hi; i < words.length - 1 && tight(words[i], words[i + 1], words[i + 1]); i++) glued.push(words[i + 1]);
+  }
+  return glued;
+}
 
-  // Handle cross-line wrapped PII matches precisely where words exist; fall back to whole line bbox otherwise.
+export function computeRedactionBoxes(lines, normalizedTerms, { width, height, pad }) {
+  const rawBoxes = [];
+
+  // 1. Automatic PII detection with the shared matcher in formats.js, run once
+  // over the page so a match can cross a stray space or a line wrap. Each match
+  // masks the union of its words on every line it touches, plus words glued to
+  // them. Lines with a match but no word boxes are masked whole.
+  const piiLines = maskedLines(lines);
   if (piiLines.length > 0) {
-    let pageLineText = "";
+    let pageText = "";
     const pageWordSpans = [];
+    const lineWords = [];
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
       const line = lines[lineIndex];
-      if (lineIndex > 0) pageLineText += "\n";
-      const words = Array.isArray(line.words) ? line.words.filter((w) => w?.bbox) : [];
+      if (lineIndex > 0) pageText += "\n";
+      const words = (Array.isArray(line.words) ? line.words : [])
+        .filter((w) => w?.bbox && typeof w.text === "string" && w.text.trim())
+        .map((w, wordIndex) => ({ ...w, text: w.text.trim(), lineIndex, wordIndex }));
+      lineWords.push(words);
       if (words.length > 0) {
-        for (let wIdx = 0; wIdx < words.length; wIdx++) {
-          const word = words[wIdx];
-          const wordText = typeof word.text === "string" ? word.text.trim() : "";
-          if (!wordText) continue;
-          if (wIdx > 0) pageLineText += " ";
-          const start = pageLineText.length;
-          pageLineText += wordText;
-          const end = pageLineText.length;
-          pageWordSpans.push({ start, end, word: { ...word, lineIndex } });
+        for (const word of words) {
+          if (word.wordIndex > 0) pageText += " ";
+          const start = pageText.length;
+          pageText += word.text;
+          pageWordSpans.push({ start, end: pageText.length, word });
         }
       } else if (line.text) {
-        pageLineText += line.text.trim();
+        pageText += line.text.trim();
       }
     }
 
-    const basePageRe = maskPattern(pageLineText);
-    const pageRe = new RegExp(basePageRe.source, basePageRe.flags);
-    let pageMatch;
-    while ((pageMatch = pageRe.exec(pageLineText)) !== null) {
-      if (pageMatch[0].length === 0) {
-        pageRe.lastIndex += 1;
-        continue;
-      }
-      if (!pageMatch[0].includes("\n")) continue;
-      const span = trimMatchSpan(pageLineText, pageMatch.index, pageMatch.index + pageMatch[0].length);
+    const covered = new Set();
+    for (const [matchStart, matchEnd] of privateSpans(pageText)) {
+      const span = trimMatchSpan(pageText, matchStart, matchEnd);
       if (!span) continue;
-      const hitWords = overlappingWords(pageWordSpans, span[0], span[1]);
-      for (const box of groupWordsByLineAndUnion(hitWords)) {
-        rawBoxes.push(box);
-      }
-      for (const hit of hitWords) {
-        if (lines[hit.lineIndex]) linesWithPerLineMatches.add(lines[hit.lineIndex]);
-      }
+      const hitWords = glueTightWords(overlappingWords(pageWordSpans, span[0], span[1]), lineWords, lines);
+      for (const box of groupWordsByLineAndUnion(hitWords)) rawBoxes.push(box);
+      for (const hit of hitWords) covered.add(lines[hit.lineIndex]);
     }
 
     for (const line of piiLines) {
-      if (!linesWithPerLineMatches.has(line) && line.bbox) {
-        rawBoxes.push(line.bbox);
-      }
+      if (!covered.has(line) && line.bbox) rawBoxes.push(line.bbox);
     }
   }
 

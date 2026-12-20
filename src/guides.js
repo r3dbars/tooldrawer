@@ -25,6 +25,40 @@ const DUMPLING_LIMIT = "The first two seconds are sampled. A single photo become
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
   ...workflowGuides,
+  "split-song": {
+    input: "MP3, WAV, M4A or video · up to 4 minutes",
+    output: "Separated WAV stems or custom mix WAV",
+    limit: "Runs on this device up to 4 minutes. Quiet backing parts or dense mixes can bleed slightly between tracks; listen to Solo before saving.",
+    linkText: "Split a song into stems",
+    title: "Split Any Song | Separate vocals, drums, bass and other tracks",
+    description: "Split a song into vocals, drums, bass and other tracks on your device. Toggle Karaoke or Solo while listening and save any stem or mix as WAV.",
+    heading: "How to split a song into stems",
+    steps: [
+      "Choose a song or try the built-in groove sample.",
+      "Play the mix and toggle Vocals, Drums, Bass or Other—or tap Karaoke or Solo.",
+      "Save your custom mix or any individual track as a stereo WAV.",
+    ],
+    question: "Can I make a karaoke track?",
+    answer: "Yes. Tap Karaoke to mute the vocals while keeping drums, bass and other instruments, listen to check the mix, and click Save WAV.",
+    related: ["clean-audio", "clip"],
+  },
+  "depth-pop": {
+    input: "JPG, PNG or WebP photo",
+    output: "Looping 3D tilt clip or portrait blur / depth PNG",
+    limit: "Depth is estimated from a single photo. Thin wires, glass, reflections and busy edges can warp slightly when tilted far.",
+    linkText: "Turn a photo into 3D",
+    title: "3D Photo Pop | Turn any photo into a tilting 3D view or portrait blur",
+    description: "Estimate depth in a photo on your device to preview an interactive 3D tilt, tap-to-focus portrait blur or grayscale depth map, and save a clip or PNG.",
+    heading: "How to turn a photo into a 3D view",
+    steps: [
+      "Choose a photo with a clear subject or try the sample.",
+      "Move across the preview to tilt in 3D, or switch to Portrait blur and tap anywhere to move focus.",
+      "Save a looping 3D clip or a PNG on your device.",
+    ],
+    question: "Does it work on portraits and pets?",
+    answer: "Yes. Photos with a clear foreground subject and background separate best. Switch to Portrait blur and tap the subject to check the edge.",
+    related: ["cutout", "upscale"],
+  },
   attention: {
     input: "Screenshot, photo or poster",
     output: "Heatmap PNG",

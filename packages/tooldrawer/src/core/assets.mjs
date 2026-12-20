@@ -288,7 +288,7 @@ export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, {
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true } = {},
 ) {
   signal?.throwIfAborted();
   const file = modelFor(modelKey)?.files?.[fileName];
@@ -301,7 +301,8 @@ async function fetchAssetImpl(
   }
 
   const cacheDir = getCacheDir();
-  const searchDirs = getSearchDirs();
+  // Fault probes must exercise the configured cache even when browser QA has a verified copy.
+  const searchDirs = allowFallbackCache ? getSearchDirs() : [cacheDir];
 
   const lookup = () => lookupCached(file, preferCompact, searchDirs);
   const cached = await lookup();

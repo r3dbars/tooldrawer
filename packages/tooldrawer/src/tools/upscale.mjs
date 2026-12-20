@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
@@ -44,7 +45,7 @@ export const UPSCALE_MODELS = Object.freeze({
 });
 
 async function session(bytes) {
-  return ort.InferenceSession.create(bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 });
+  return stageStep("model_session", () => ort.InferenceSession.create(bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 }));
 }
 
 // The compact model's RGB at 3x, or null when its file or session is unavailable.
@@ -57,10 +58,10 @@ async function enhanced(source, [key, file], { offline, onProgress, signal }) {
     return null;
   }
   try {
-    return await enhanceTiles(source, ort, model, (tile, total) => {
+    return await stageStep("model_infer", () => enhanceTiles(source, ort, model, (tile, total) => {
       signal?.throwIfAborted();
       onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    });
+    }));
   } finally {
     await model.release();
   }
@@ -105,10 +106,10 @@ export async function upscale({
     const fallback = await session(asset.bytes);
     let luma;
     try {
-      luma = await upscaleTiles(source, ort, fallback, (tile, total) => {
+      luma = await stageStep("model_infer", () => upscaleTiles(source, ort, fallback, (tile, total) => {
         signal?.throwIfAborted();
         onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-      });
+      }));
     } finally {
       await fallback.release();
     }

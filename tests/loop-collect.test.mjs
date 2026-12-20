@@ -68,7 +68,7 @@ test("bench: missing or malformed input is an error, a missing value is never a 
   assert.throws(() => fromBench({ head: SHA, dirty: false, utc: "2026-12-18T10:00:00Z", results: [] }), /no results/);
   const r = benchReport();
   delete r.results[0].scores[0].rate;
-  assert.equal(fromBench(r).find(x => x.check === "bench.transcribe" && x.metric === "wer.clean").verdict, "skip");
+  assert.equal(fromBench(r).find(x => x.check === "bench.transcribe" && x.metric === "wer.clean").verdict, "fail", "a finished run that lost a gated value fails it");
   const t = benchReport();
   t.results[0].task = "Dance Party";
   assert.throws(() => fromBench(t), /unknown task/);
@@ -109,6 +109,9 @@ test("mcp-perf: server, app boot and voice timings; queries pooled, not labelled
   assert.equal(find(rs, "server.mcp.call_args.median_ms", "read_aloud").value, 0.4);
   assert.equal(find(rs, "server.mcp.call_args.cold_ms", "read_aloud").verdict, "skip");
   assert.equal(find(rs, "server.mcp.tools_call.max_median_ms").value, 0.7);
+  assert.equal(find(rs, "server.mcp.call_query.median_ms", "find_tool").value, 0.7);
+  assert.equal(find(rs, "server.mcp.call_query.median_cold_ms", "find_tool").value, 2);
+  assert.equal(find(rs, "server.mcp.call_query.median_cold_ms", "find_tool").n, 1);
   assert.equal(find(rs, "app.app.1x.ready_ms", "read_aloud").verdict, "skip");
   assert.equal(find(rs, "app.app.1x.not_ready").verdict, "fail");
   assert.equal(find(rs, "app.app.4x.not_ready").verdict, "pass");
@@ -277,4 +280,10 @@ test("CLI: writes from files, and a missing or malformed file fails", () => {
   logs.length = 0;
   assert.equal(main(["bench", bench, "--dry-run", "--json", "--dir", join(dir, "none")], io), 0);
   assert.ok(JSON.parse(logs[0]).records.length > 0);
+});
+
+test("every discovery set has a score prefix", async () => {
+  const { DISCOVERY_SETS } = await import("./discovery-bench.mjs");
+  const { DISCOVERY_PREFIX } = await import("../scripts/loop/collect.mjs");
+  for (const set of Object.keys(DISCOVERY_SETS)) assert.ok(set in DISCOVERY_PREFIX, `${set} needs a prefix in DISCOVERY_PREFIX`);
 });

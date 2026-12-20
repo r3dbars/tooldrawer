@@ -20,8 +20,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
-import { scratchTmp, writeSkillInstructions } from "./isolate.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { scratchTmp } from "./isolate.mjs";
 
 export const cli = "codex";
 export const AUTH_FILE = join(homedir(), ".codex/auth.json");
@@ -87,7 +87,8 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
   const auth = join(home, "auth.json");
   if (existsSync(AUTH_FILE)) { copyFileSync(AUTH_FILE, auth); chmodSync(auth, 0o600); }
   writeFileSync(join(home, "config.toml"), configToml({ setup, mcpUrl, localMcpCommand, env }));
-  if (setup === "cli") writeSkillInstructions(cwd);
+  // A user skill in Codex's own folder ($CODEX_HOME/skills), as its docs tell a person to add one.
+  if (setup === "cli") installSkill(join(home, "skills"));
   const m = model || defaultModel();
   const addDirs = env.TOOLDRAWER_CACHE_DIR ? ["--add-dir", env.TOOLDRAWER_CACHE_DIR] : [];
   const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", ...DISABLED_FEATURES.flatMap(f => ["--disable", f]),

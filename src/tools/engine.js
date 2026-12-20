@@ -188,6 +188,10 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // A frame or the compact voice may time itself; then "start" waits for its
   // first note, and a self-contained record replaces this timer entirely.
   let load = null, loadReady = false, started = false, phase = "model_fetch";
+  // The timer of a load a prepare or warm-up finished. Its first real job is
+  // timed as that load's first_infer: shader compile and first-run warm-up,
+  // apart from later compute.
+  let firstPending = null;
   // Whether the last failed attempt failed before its model was ready.
   let failedCold = false;
   // A worded error that stands in for a worker event, mapped to the event.
@@ -203,18 +207,21 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     worker = direct = runtimeModule = compact = null;
     ready = false;
     servedBy = undefined;
+    firstPending = null;
   }
 
   const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
-    : voice ? (input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
-  const backendOf = (gpu, input) => gpu && !input?.quick ? "webgpu" : "wasm";
+    : voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
+  const backendOf = (gpu, input) => gpu && !input?.quick && !input?.phonon ? "webgpu" : "wasm";
   // Which pinned file, weights and library a load uses (engine-runtime.js:
   // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8
-  // through Transformers; kitten.js for quick voices, Nano 0.8 or 0.2, both Q8).
+  // through Transformers; phonon.js for Phonon 31M Q8; kitten.js for quick
+  // voices, Nano 0.8 or 0.2, both Q8).
   const labelsOf = (input, gpu) => safe(() => {
     const model = modelOf(input);
     return model === "kokoro" ? modelLabels("Kokoro-82M-v1.0-ONNX", gpu ? "fp32" : "q8", "kokoro-js@1.2.1")
       : model === "moonshine" ? modelLabels("moonshine-tiny-ONNX", "q8", "@huggingface/transformers@4.3.2")
+      : model === "phonon" ? modelLabels("gradium/phonon-31m-en", "q8", "phonon-tts@0.10.0")
       : model === "kitten" ? modelLabels(input?.quick === "kitten08" ? "KittenML/kitten-tts-nano-0.8-int8"
         : "KittenML/kitten-tts-nano-0.2", "q8", "onnxruntime-web@1.22.0") : {};
   }) || {};
@@ -248,10 +255,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     safe(() => {
       if (ready) return void (load = null);
       if (!timing || !timed || load) return;
+      firstPending = null;
       load = timer(modelOf(input), backendOf(gpu, input), attemptNo, labelsOf(input, gpu));
       loadReady = false;
       phase = "model_fetch";
-      started = !frame && !input?.quick;
+      started = !frame && !input?.quick && !input?.phonon;
       if (started) load.mark("start");
     });
   }
@@ -272,6 +280,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   function stageFor(error, code) {
     // A frame failure keeps the stage its source gave it (voice-frame.js: worker).
     if (FRAME_ERRORS.has(error?.name)) return ERROR_STAGES.includes(error?.stage) ? error.stage : "panel";
+    // A GPU device can be lost while the session loads or while it runs: keep
+    // the stage the worker saw, else how far this engine got.
+    if (code === "webgpu_device_lost") return ERROR_STAGES.includes(error?.stage) ? error.stage : ready ? "model_infer" : phase;
     for (const [re, stage] of STAGE_BY_CODE) if (re.test(code)) return stage;
     if (ERROR_STAGES.includes(error?.stage)) return error.stage;
     return ready ? "model_infer" : phase;
@@ -339,7 +350,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         backend: backendOf(gpu, input), attempt: attemptNo, ...extra };
       if (load && !loadReady && !extra.fallback) failLoad(error, stage, fields);
       else report(stage, error, fields);
-      return true;
+      // A recovery (a cache write that failed while the model loaded) is not
+      // this attempt's failure, which still gets its own report.
+      return !extra.fallback;
     });
   }
   // Report the original error before anyone turns it into a sentence, and
@@ -385,7 +398,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     return new Promise((resolve, reject) => {
       const controller = new AbortController();
       let timer, forwarded = false;
-      const cold = !ready;
+      const cold = !ready, began = performance.now();
       const live = () => pending === finish;
       function finish(error, result) {
         if (!live()) return;
@@ -401,10 +414,17 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         } else {
           ready = true;
           safe(() => {
-            if (!load) return;
-            loaded();
-            if (cold && input && !input.prepare) load.mark("first_infer");
-            load = null;
+            const real = input && !input.prepare;
+            if (load) {
+              loaded();
+              if (cold && real) load.mark("first_infer");
+              else if (!real) firstPending = load;
+              load = null;
+            } else if (firstPending && real) {
+              // This job alone, not the idle time since the load was ready.
+              firstPending.mark("first_infer", { ms: Math.round(performance.now() - began) });
+              firstPending = null;
+            }
           });
           resolve(result);
         }
@@ -470,12 +490,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         }
         if (!worker) {
           arm(stallMs);
-          const [runtime, quick] = await Promise.all([
-            import("./engine-runtime.js"), input?.quick ? import("./kitten.js") : null,
+          const [runtime, alt] = await Promise.all([
+            import("./engine-runtime.js"),
+            input?.phonon ? import("./phonon.js") : input?.quick ? import("./kitten.js") : null,
           ]);
           if (!live()) return;
           runtimeModule = runtime;
-          compact = quick?.kittenRuntime;
+          compact = alt?.phononRuntime ?? alt?.kittenRuntime;
           worker = runtime.makeWorker(compact);
         }
         let booted = !starting;
@@ -552,7 +573,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       if (frame) return;
       const backend = backendOf(useGPU, input);
       const cpu_reason = backend === "webgpu" ? undefined : gpuFailed ? "gpu_failed"
-        : !voice || input?.quick ? "cpu_only" : smallChosen ? "small_model" : cpuWhy || "policy_other";
+        : !voice || input?.quick || input?.phonon ? "cpu_only" : smallChosen ? "small_model" : cpuWhy || "policy_other";
       noteBackend(withTool({ model_id: modelOf(input), backend, cpu_reason, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) }),
         relay ? capabilityNote("backend") : undefined);
     });

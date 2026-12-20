@@ -71,9 +71,9 @@ export function inventory() {
     }
   }
   for (const [id, module] of [
-    ["sticker", "sticker"],
+    ["sticker", "sticker-face"],
     ["blur-faces", "workflow-images"],
-    ["find-sound", "workflow-audio"],
+    ["find-sound", "sound-labels"],
   ])
     add(
       id,

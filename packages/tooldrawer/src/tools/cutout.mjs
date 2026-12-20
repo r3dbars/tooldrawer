@@ -1,4 +1,5 @@
 import ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
@@ -125,10 +126,10 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       message: "Initializing background removal model",
       progress: 0.4,
     });
-    const session = await ort.InferenceSession.create(asset.path, {
+    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path, {
       executionProviders: ["cpu"],
       logSeverityLevel: 3,
-    });
+    }));
     cachedSession = session;
     return { session, cachedModel: Boolean(asset.cached) };
   })();
@@ -250,7 +251,7 @@ export async function cutout({
   const inputName = session.inputNames[0] || "pixel_values";
   const outputName = session.outputNames[0] || "alphas";
   const inputTensor = buildInputTensor(rgb1024);
-  const outputs = await session.run({ [inputName]: inputTensor });
+  const outputs = await stageStep("model_infer", () => session.run({ [inputName]: inputTensor }));
   signal?.throwIfAborted();
 
   const alphaTensor = outputs[outputName];

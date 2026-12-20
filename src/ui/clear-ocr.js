@@ -7,7 +7,7 @@ export async function clearOCR() {
     await clearStore();
   } catch (err) {
     // The caller only shows that clearing was denied. Keep the real reason.
-    reportError("storage", err, { model_id: "ocr" });
+    reportError("storage", err, { model_id: "ocr", err_site: "clear_ocr" });
     throw err;
   }
 }

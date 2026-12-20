@@ -281,3 +281,17 @@ test("the bridge borrows the window.openai reference only for the same result", 
   output("Third script");
   assert.equal(started("voice"), undefined);
 });
+
+// A listed call with a mode opens another tool's panel (src/tools/call-modes.js).
+// Its input names only the call, so the panel must read the mode before the result.
+test("a call's mode picks the panel from the input, before the result arrives", t => {
+  const { app, state } = simulate(t);
+  app.getHostContext = () => ({ toolInfo: { tool: { name: "cutout" } } });
+  app.ontoolinput({ arguments: { mode: "object" } });
+  assert.equal(state.activeTab, "grab");
+  app.ontoolinput({ arguments: {} });
+  assert.equal(state.activeTab, "cutout");
+  app.getHostContext = () => ({ toolInfo: { tool: { name: "edit_audio" } } });
+  app.ontoolinput({ arguments: { mode: "unknown" } });
+  assert.equal(state.activeTab, "edit-audio");
+});

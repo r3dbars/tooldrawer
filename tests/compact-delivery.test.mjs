@@ -242,3 +242,14 @@ test("upscale falls back to the small model when no copy of the compact one veri
   assert.deepEqual([result.model, result.backend, result.fallback], ["quick", "wasm", true]);
   assert.equal(result.pixels.length, 2 * 2 * 9);
 });
+
+test("upscale reports a prepared cache hit once and keeps the session for the job", async () => {
+  const { w, weights } = upscaleRun(() => assert.fail("unexpected download"));
+  w.cached.set(UP_PINNED, weights);
+  await w.sandbox.onmessage({ data: { type: "upscale", prepare: true } });
+  assert.deepEqual(loadedNote(w), { prepare: true, loaded: true });
+  await w.sandbox.onmessage({ data: w.job });
+  assert.equal(w.posted.at(-1).result.model, "enhance");
+  assert.equal(w.posted.filter(m => m.loaded).length, 1);
+  assert.equal(w.loaded.length, 1);
+});

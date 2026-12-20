@@ -248,3 +248,50 @@ test("the CLI refuses a failed pull and writes nothing but labels", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("card runs without a call ID are counted by the card's own reason", () => {
+  const rows = [
+    card("td_run_started", 20, { action: "script" }),
+    { ...card("td_run_started", 21, { action: "script" }), call_link: "edited" },
+    { ...card("td_run_started", 22, { action: "script" }), call_link: "edited" },
+    { ...card("td_run_started", 23, { action: "script" }), call_link: "no_meta" },
+    { ...card("td_run_started", 24, { action: "script", call_id: id(30) }), call_link: "linked" },
+    { ...card("td_run_started", 25, { action: "script" }), call_link: "made-up" },
+    // Before the call link shipped, and test traffic: neither counts.
+    { ...card("td_run_started", 26, { action: "script", at: BEFORE }), call_link: "edited" },
+    { ...card("td_run_started", 27, { action: "script", scope: "test" }), call_link: "edited" },
+  ];
+  const cov = summarize(rows).periods.current.coverage;
+  assert.equal(cov.unlinked_runs, 5);
+  assert.deepEqual(cov.unlinked_by, { not_sent: 1, edited: 2, no_meta: 1, invalid: 1 });
+  const md = render(summarize(rows));
+  assert.match(md, /### Card runs without a call ID, by reason/);
+  assert.match(md, /\| edited \| 2 \| 0 \|/);
+  assert.match(md, /\| all \| 5 \| 0 \|/);
+  const scores = agentScores(summarize(rows), { at: "2026-12-19T00:00:00Z" });
+  assert.equal(scores.find(s => s.metric === "coverage.unlinked.edited").value, 2);
+  scores.forEach(validateScore);
+});
+
+test("local package failures group by OS, architecture, Node major and step, counting processes", () => {
+  const fail = (process, extra = {}) => ({ ...local({ agent: "terminal", surface: "cli", ok: "false" }), os: "linux", arch: "arm64",
+    node_major: "22", stage: "model_session", err_code: "unknown", process, ...extra });
+  const rows = [
+    fail(id(40)), fail(id(40)), fail(id(40)), fail(id(41)),
+    fail(id(42), { arch: "x64", stage: "model_fetch", err_code: "timeout" }),
+    // A package from before the labels.
+    local({ agent: "terminal", surface: "cli", ok: "false" }),
+    local({ ok: "true" }),
+  ];
+  const f = summarize(rows).periods.current.local_failures;
+  const arm = Object.values(f).find(x => x.arch === "arm64");
+  assert.deepEqual({ ...arm }, { os: "linux", arch: "arm64", node_major: "22", stage: "model_session", err_code: "unknown",
+    runs: 4, processes: 2, unknown_process: 0 });
+  const old = Object.values(f).find(x => x.arch === "unknown");
+  assert.equal(old.runs, 1);
+  assert.equal(old.unknown_process, 1);
+  assert.equal(Object.keys(f).length, 3);
+  const md = render(summarize(rows));
+  assert.match(md, /\| linux \| arm64 \| 22 \| model_session \| unknown \| 4 \| 2 \|/);
+  assert.doesNotMatch(md, /00000000-0000-4000/, "no process ID is printed");
+});

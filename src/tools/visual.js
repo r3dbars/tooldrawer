@@ -1,11 +1,14 @@
 import { el, line, button, save, select, scrollSafe } from "./controls.js";
 import { raster, png, readPDF, reportOnce, fault, watchSlider, tag, markReported } from "./local-vision.js";
 import { recordCaptions } from "./video.js";
-import { visualWorker, sources } from "./visual-model.js";
-import { corners, rectify, watchCorners, watchFinish, boardFailed } from "./board.js";
+import { visualWorker, sources, workerType } from "./visual-model.js";
+import { watchCorners, watchFinish, boardFailed } from "./board.js";
+import { corners, rectify, insetCorner } from "./board-geometry.js";
+import { focusPeak, grabAlpha, grabSelected, TAKE_STEP, addMarker, takeRanges } from "./visual-post.js";
+import { figureCrops } from "./figure-crops.js";
 import { claim, keep, prepare } from "./warm.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
-import { classifyError, sessionReason, modelLabels } from "../telemetry/vocab.js";
+import { classifyError, sessionReason, modelLabels, mediaErrorCode } from "../telemetry/vocab.js";
 
 const note = (text) => el("span", "note", text);
 // The message stays the person's guidance. err.code is a fixed reason for diagnostics.
@@ -50,10 +53,12 @@ export function watchLoad(worker, id) {
     // The worker crashed or never answered: name the stage it was in.
     lost(err) {
       try {
-        const stage = ready ? "model_infer" : !last || ["start", "cache_miss", "fetch_start"].includes(last) ? "model_fetch"
+        // A reply the page could not read is the worker's failure, whatever the load reached.
+        const stage = err?.code === "worker_failed" ? "worker" : ready ? "model_infer"
+          : !last || ["start", "cache_miss", "fetch_start"].includes(last) ? "model_fetch"
           : last === "fetch_done" ? "model_verify" : "model_session";
         if (timer && !ready) timer.fail(err, stage, { tool: id });
-        else reportOnce(ready ? "model_infer" : "worker", err, { tool: id, model_id, backend: BACKEND });
+        else reportOnce(ready && stage !== "worker" ? "model_infer" : "worker", err, { tool: id, model_id, backend: BACKEND });
         ready = true;
         state.reported = true;
       } catch {}
@@ -94,7 +99,7 @@ function spawn(id) {
     new Blob(["(" + visualWorker.toString() + ")()"], { type: "text/javascript" }),
   );
   try {
-    const worker = new Worker(url, { type: id === "attention" || id === "whiteboard" ? "classic" : "module" });
+    const worker = new Worker(url, { type: workerType(id) });
     watchLoad(worker, id);
     return worker;
   } catch (error) {
@@ -128,6 +133,8 @@ async function session(ctx, work) {
   } = ctx;
   signal.throwIfAborted();
   let w = claim("visual:" + id), kept = false;
+  // A claimed worker loaded before this run; the run still names its backend.
+  setBackend(BACKEND, undefined, id);
   try {
     ctx.status("Preparing " + ctx.tool.model + " on this device…");
     try {
@@ -152,7 +159,7 @@ async function session(ctx, work) {
         return await new Promise((resolve, reject) => {
           const fail = (cause) => {
             // The original crash event or a timeout, before the generic message.
-            loads.get(w)?.lost(cause?.type === "error" ? cause : fault("timeout", "TimeoutError"));
+            loads.get(w)?.lost(cause?.type === "error" || cause?.code ? cause : fault("timeout", "TimeoutError"));
             reject(markReported(Error("Local model unavailable. Check your connection or try a different browser.")));
           };
           // Reported once by watchLoad; the drawer shows it without reporting again.
@@ -167,6 +174,8 @@ async function session(ctx, work) {
           wait();
           signal.addEventListener("abort", abort, { once: true });
           w.onerror = fail;
+          // A reply that cannot be cloned would otherwise wait out the timeout.
+          w.onmessageerror = () => fail(fault("worker_failed", "DataCloneError"));
           w.onmessage = ({ data }) => {
             // Load stages and failure details are telemetry for watchLoad, not results.
             if (data.load) return wait(data.load);
@@ -205,8 +214,7 @@ function saveImage(ctx, c, id, name = "Save PNG") {
   );
 }
 function attention(ctx, photo, values) {
-  const max = values.reduce((a, b) => Math.max(a, b), -Infinity);
-  const peak = values.indexOf(max);
+  const { max, place } = focusPeak(values);
   ctx.measure?.("attention_flat_map", 1, Number.isFinite(max) && values.some((v) => v < max) ? 0 : 1);
   const heat = surface(256, 256),
     h = heat.getContext("2d"),
@@ -233,17 +241,6 @@ function attention(ctx, photo, values) {
     g.drawImage(heat, 0, 0, photo.width, photo.height);
   };
   opacity.oninput();
-  const place = [
-    "top left",
-    "top center",
-    "top right",
-    "left",
-    "center",
-    "right",
-    "bottom left",
-    "bottom center",
-    "bottom right",
-  ][Math.floor((peak * 3) / 65536) * 3 + Math.floor(((peak % 256) * 3) / 256)];
   ctx.show(
     result,
     el("strong", "", "Predicted focus · " + place),
@@ -311,8 +308,8 @@ function grab(ctx, photo) {
         data = m.createImageData(mask.width, mask.height);
       let count = 0;
       mask.alpha.forEach((v, i) => {
-        if (v > 0.5) count++;
-        data.data[i * 4 + 3] = 255 * clamp((v - 0.25) * 2);
+        if (grabSelected(v)) count++;
+        data.data[i * 4 + 3] = grabAlpha(v);
       });
       job.measure?.("grab_empty_mask", 1, count ? 0 : 1);
       if (!count) throw Error("No object found. Tap closer to its center.");
@@ -349,8 +346,7 @@ function grab(ctx, photo) {
 }
 function board(ctx, photo, values) {
   const pts = corners(values);
-  const fallback = (v) => Math.abs(v - 0.04) < 1e-9 || Math.abs(v - 0.96) < 1e-9;
-  ctx.measure?.("board_default_corners", 4, pts.filter((p) => p.every(fallback)).length);
+  ctx.measure?.("board_default_corners", 4, pts.filter((p) => p.every(insetCorner)).length);
   const frame = el("div", "visual-board");
   const box = surface(photo.width, photo.height),
     g = box.getContext("2d");
@@ -443,30 +439,10 @@ async function charts(ctx, file) {
       pages = num;
       const c = await raster(page, true);
       try {
-        const rows = await infer(c);
-        const found = [];
-        for (let i = 0; i < rows.length; i += 6) {
-          const [label, score, x, y, r, b] = rows.slice(i, i + 6),
-            kind = { 1: "Figure", 8: "Table", 18: "Chart" }[label];
-          if (!kind || score < 0.4) continue;
-          const pad = Math.ceil(c.width * 0.016);
-          const left = Math.max(0, Math.floor(x) - pad),
-            top = Math.max(0, Math.floor(y) - pad),
-            w = Math.min(c.width, Math.ceil(r) + pad) - left,
-            h = Math.min(c.height, Math.ceil(b) + pad) - top;
-          if (
-            w < 16 ||
-            h < 16 ||
-            found.some(
-              ([a, b, d, e]) =>
-                Math.max(0, Math.min(left + w, a + d) - Math.max(a, left)) *
-                  Math.max(0, Math.min(top + h, b + e) - Math.max(b, top)) >
-                0.85 * Math.min(w * h, d * e),
-            )
-          )
-            continue;
+        const found = figureCrops(await infer(c), c.width, c.height);
+        for (const { kind, box } of found) {
+          const [left, top, w, h] = box;
           if (cards.length >= 50) throw coded("More than 50 figures. Try a shorter PDF.", "too_large");
-          found.push([left, top, w, h]);
           const crop = surface(w, h);
           crop.getContext("2d").drawImage(c, left, top, w, h, 0, 0, w, h);
           const blob = await png(crop, true),
@@ -516,7 +492,7 @@ async function charts(ctx, file) {
 }
 // MediaError codes: 1 aborted, 2 network, 3 decode, 4 source not supported.
 function mediaFault(error) {
-  const code = ["unknown", "aborted", "fetch_failed", "decode_failed", "unsupported_format"][error?.code] || "unknown";
+  const code = mediaErrorCode(error?.code);
   return { name: "MediaError", code, message: typeof error?.message === "string" ? error.message : "" };
 }
 function waitVideo(video, event, signal, action) {
@@ -562,25 +538,16 @@ async function takes(ctx, file) {
     g = c.getContext("2d"),
     markers = [];
   await session(ctx, async (infer) => {
-    for (let t = 0; t < duration; t += 0.25) {
+    for (let t = 0; t < duration; t += TAKE_STEP) {
       ctx.status("Finding thumbs-up markers · " + Math.round(t) + "s", t / duration);
       if (t) await waitVideo(video, "seeked", ctx.signal, () => (video.currentTime = t));
       g.drawImage(video, 0, 0, c.width, c.height);
-      const score = await infer(c);
-      if (score < 0.55) continue;
-      const last = markers.at(-1);
-      if (last && t - last.last <= 0.75) last.last = t;
-      else markers.push({ start: t, last: t });
+      addMarker(markers, t, await infer(c));
     }
   });
   ctx.signal.throwIfAborted();
   video.controls = true;
-  const ranges = [];
-  let from = 0;
-  for (const mark of markers) {
-    if (mark.start - from >= 0.25) ranges.push([from, mark.start]);
-    from = mark.last + 0.25;
-  }
+  const ranges = takeRanges(markers);
   ctx.measure?.("takes_without_markers", 1, ranges.length ? 0 : 1);
   const options = select(
     "Take",

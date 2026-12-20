@@ -68,6 +68,31 @@ export function workerError(data) {
   return error;
 }
 
+// Speech is read in overlapping windows so a word spanning a boundary is heard on both sides:
+// one every 24 seconds, each from 2 seconds before its start to 26 seconds after it (28 s).
+// Self-contained: the quality benchmark evaluates its source on the page.
+export function speechWindows(length, rate = 16000) {
+  const windows = [];
+  for (let at = 0; at < length; at += rate * 24) windows.push({ at, first: Math.max(0, at - 2 * rate), end: at + 26 * rate });
+  return windows;
+}
+
+// One window's word chunks in the whole recording's time: offset by the window's first sample,
+// at least 40 ms long, cut at the recording's end. Runs inside the speech worker.
+export function chunkWords(chunks, first, length) {
+  const words = [];
+  for (const {
+    text,
+    timestamp: [s, e],
+  } of chunks) {
+    if (s == null || !text.trim()) continue;
+    const start = first / 16000 + s,
+      end = Math.min(length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
+    if (end > start) words.push({ start, end, text: text.trim() });
+  }
+  return words;
+}
+
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
   // Anchor the splice to the closest shared word. Keep each window intact
@@ -151,13 +176,39 @@ export function trimPauses(words, pcm, rate = 16000) {
   return words;
 }
 
-export function inference(model, photo, align) {
+export function inference(model, photo, align, chunkWords) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
-  let loading, ready = false, helper = false, RawImage;
+  let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
+  // Note once a weights write the library fails silently.
+  let unsaved = false;
+  try {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = function (request, response) {
+      const pending = put.call(this, request, response);
+      pending.catch((e) => {
+        if (unsaved) return;
+        unsaved = true;
+        self.postMessage({ recovered: { stage: "model_cache", name: typeof e?.name === "string" ? e.name.slice(0, 40) : "Error",
+          code: e?.name === "QuotaExceededError" ? "quota_exceeded" : "cache_unavailable" } });
+      });
+      return pending;
+    };
+  } catch {}
+  // A refused download during a preparation means nothing is cached.
+  try {
+    const fetch = self.fetch;
+    self.fetch = function (...args) {
+      return fetch.apply(this, args).catch((e) => {
+        if (self.onlyCachedModels) skipped = true;
+        throw e;
+      });
+    };
+  } catch {}
   const load = () => (async () => {
     const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
     const lib = await import(url), { env, pipeline } = lib;
+    imported = true;
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
     const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
@@ -199,11 +250,16 @@ export function inference(model, photo, align) {
       if (cached) self.onlyCachedModels = helper = true;
       if (prepare) {
         self.onlyCachedModels = true;
+        skipped = false;
         try {
           await (loading ??= load());
           ready = true;
-        } catch {
-          // Nothing cached yet: the first job loads normally.
+          self.postMessage({ prepare: true, loaded: true });
+        } catch (e) {
+          // Nothing cached: the first job loads. Report anything else.
+          if (!skipped && e?.code !== "cancelled" && !/uncached|not cached/i.test(e?.message))
+            self.postMessage({ prepare: true, errorName: e?.name, errorStage: imported ? "model_session" : "model_fetch",
+              errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
         } finally {
           self.onlyCachedModels = helper;
         }
@@ -250,17 +306,7 @@ export function inference(model, photo, align) {
         // `first`. The page joins the windows in order.
         self.postMessage({ status: "Listening for words…", window: true });
         const { chunks } = await pipe(input, { return_timestamps: "word" });
-        const windowWords = [];
-        for (const {
-          text,
-          timestamp: [s, e],
-        } of chunks) {
-          if (s == null || !text.trim()) continue;
-          const start = first / 16000 + s,
-            end = Math.min(length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
-          if (end > start) windowWords.push({ start, end, text: text.trim() });
-        }
-        self.postMessage({ result: windowWords });
+        self.postMessage({ result: chunkWords(chunks, first, length) });
       }
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, error: e.message || "The local model stopped." });
@@ -269,29 +315,35 @@ export function inference(model, photo, align) {
 }
 // Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
+// The program of a workflow model worker (Handwriting, Translate Subtitles, Who Said What).
+// Weights come from the pinned mirror, gzip first, with the source as the fallback. Tokenizer
+// and config files still load from the pinned Hugging Face revision. The library keeps its own
+// cache keys.
+export function workflowScript(type, models) {
+  const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
+    "speaker-turns": "pyannote-segmentation-3.0" }[type];
+  const entry = models?.[key];
+  const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
+  return delivery + "(" + workflowModels.toString() + ")()";
+}
 function workerScript(type, models) {
-  if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
-    // Weights come from the pinned mirror, gzip first, with the source as the
-    // fallback. Tokenizer and config files still load from the pinned
-    // Hugging Face revision. The library keeps its own cache keys.
-    const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
-      "speaker-turns": "pyannote-segmentation-3.0" }[type];
-    const entry = models?.[key];
-    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
-    return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
-  }
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
+    return new Blob([workflowScript(type, models)],{type:"text/javascript"});
   if (type !== "speech" && type !== "cutout") {
     return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
   const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
-  if (!scripts.has(key)) {
-    const entry = models[key];
-    const model = entry.repo || "onnx-community/" + key;
-    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()});`;
-    scripts.set(key, new Blob([script], { type: "text/javascript" }));
-  }
+  if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
   return scripts.get(key);
+}
+// The worker program for the cutout and speech pipelines, through verified delivery. The
+// quality benchmark runs the same program (scripts/bench/run.mjs).
+export function pipelineScript(type, models) {
+  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  const entry = models[key];
+  const model = entry.repo || "onnx-community/" + key;
+  return `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
+      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()}, ${chunkWords.toString()});`;
 }
 
 export function executionBlocked(error) {
@@ -299,25 +351,44 @@ export function executionBlocked(error) {
     /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
 }
 
-function spawn(type, models) {
+function spawn(type, models, tool) {
   const source = URL.createObjectURL(workerScript(type, models));
   try {
-    return new Worker(source, { type: "module" });
+    return watchWorker(new Worker(source, { type: "module" }), type, tool);
   } finally {
     URL.revokeObjectURL(source);
   }
+}
+
+// A worker's storage notes ({recovered}) arrive outside any job's reply: a
+// cache write or read that failed while the model still loaded. Reported as a
+// recovery with its fixed code, so repeated full downloads show their cause. A
+// listener, so it keeps working while warm.js parks the worker.
+const RECOVERED_STAGES = ["model_cache", "model_verify"];
+const RECOVERED_CODES = ["quota_exceeded", "cache_unavailable", "hash_mismatch", "size_mismatch"];
+function watchWorker(worker, type, tool) {
+  try {
+    worker.addEventListener("message", ({ data }) => {
+      const note = data?.recovered;
+      if (!note || typeof note !== "object") return;
+      report(RECOVERED_STAGES.includes(note.stage) ? note.stage : "model_cache",
+        { name: typeof note.name === "string" ? note.name : "Error", code: RECOVERED_CODES.includes(note.code) ? note.code : "cache_unavailable" },
+        { tool, model_id: modelOf(type), backend: "wasm", fallback: true });
+    });
+  } catch {}
+  return worker;
 }
 
 // Workers that download through verified delivery need the pinned hashes.
 const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns", "upscale"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
-export function prepareModel(type) {
+export function prepareModel(type, tool) {
   const message = { type, prepare: true };
   prepare(type, async () => {
     if (type === "upscale") message.gpu = (await upscaleBackend()).gpu;
-    return spawn(type, await manifest(type));
-  }, message);
+    return spawn(type, await manifest(type), tool);
+  }, message, { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
 }
 
 // Whether Image Upscaler may run its model on the GPU: the voice's rules
@@ -336,6 +407,41 @@ export function upscaleBackend(nav = globalThis.navigator) {
       return { gpu: false, reason: "no_adapter" };
     }
   })();
+}
+
+// The model_load timeline of a preparation, from the worker's {prepare: true}
+// note. A preparation reads only cached weights, so a ready one is a cache hit
+// and its time is the session's. One that found nothing cached sends nothing.
+// A real failure (the library, a cache read, the session) is reported at its
+// stage as a recovery, and the worker is dropped so the next job starts a
+// fresh one instead of waiting on a broken one. The first result a job gets
+// from the prepared worker marks first_infer. Never throws.
+function preparedLoad(type, tool) {
+  return (worker, discard) => {
+    let clock, state = "open";
+    const began = performance.now();
+    const safe = f => { try { f(); } catch {} };
+    safe(() => { clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] }); });
+    worker.addEventListener("message", ({ data }) => safe(() => {
+      if (!data || typeof data !== "object" || !clock) return;
+      if (data.prepare && state === "open" && (data.error || data.loaded)) {
+        state = "closed";
+        clock.mark("start", { tool, ms: 0 });
+        if (data.error) {
+          const error = workerError(data);
+          clock.fail(error, error.stage || "model_session", { tool, fallback: true });
+          return discard();
+        }
+        clock.mark("cache_hit", { tool });
+        clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
+        clock.done({ tool, ...variantOf(data.compact) });
+        state = "ready";
+      } else if (state === "ready" && !data.prepare && data.result !== undefined) {
+        state = "closed";
+        clock.mark("first_infer", { tool });
+      }
+    }));
+  };
 }
 
 // One model_load timeline for a cold Whisper worker, from its own messages:
@@ -452,13 +558,16 @@ export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   let main = claim(type);
   ctx.warm ??= !!main;
+  // Every worker type runs on Wasm. A claimed, prepared worker skips the load
+  // clock, so name the backend here for the run either way.
+  setBackend("wasm", undefined, ctx?.tool?.id);
   // A claimed worker whose preparation found nothing cached still loads:
   // its first "Loading" status starts the timeline then.
   let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
   const claimed = !!main;
   const cold = type === "speech" ? null : loadClock(ctx, type, input);
   if (!main) cold?.start();
-  main ??= spawn(type, models);
+  main ??= spawn(type, models, ctx.tool?.id);
   const workers = [main];
   // Why the speech worker's download switched hosts, if it did.
   let timer, abort, kept, hostSwitch;
@@ -476,7 +585,7 @@ export async function infer(ctx, type, input) {
       }, 120000);
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
-    const tags = { model_id: modelOf(type), backend: "wasm" };
+    const tags = { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" };
     // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
       event.preventDefault();
@@ -489,11 +598,21 @@ export async function infer(ctx, type, input) {
       cold?.fail(error);
       reject(error);
     };
+    // A reply that cannot be cloned would otherwise wait out the stall timer.
+    const unreadable = () => {
+      const info = { name: "DataCloneError", code: "worker_failed" };
+      if (!cold?.fail(info, "worker")) report("worker", info, tags);
+      const error = Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" });
+      Object.defineProperty(error, REPORTED, { value: true });
+      reject(error);
+    };
     arm();
     if (type !== "speech") {
       main.onerror = blocked;
+      main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
-        if (!data || ctx.signal.aborted) return;
+        // Preparation and storage notes belong to their listeners, not this job.
+        if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
         else if (data.loaded) {
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
@@ -511,18 +630,16 @@ export async function infer(ctx, type, input) {
       };
       return main.postMessage({ type, input });
     }
-    // Overlap 28-second windows every 24 seconds so a word spanning a boundary
-    // is heard on both sides. Windows are independent, so helper workers can
+    // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.
-    const rate = 16000, length = input.length, starts = [], results = [];
-    for (let i = 0; i < length; i += rate * 24) starts.push(i);
+    const rate = 16000, length = input.length, windows = speechWindows(length, rate), starts = windows.map((w) => w.at), results = [];
     const queue = starts.map((_, k) => k);
     let done = 0, helped;
     const send = w => {
-      const i = starts[w.k = queue.shift()];
-      if (i == null) return;
+      const win = windows[w.k = queue.shift()];
+      if (win == null) return;
       // Each window is a copy, so the caller's audio stays intact.
-      const first = Math.max(0, i - 32000), pcm = input.slice(first, i + 26 * rate);
+      const { first } = win, pcm = input.slice(first, win.end);
       w.postMessage({ type, input: pcm, first, length, cached: w != main }, [pcm.buffer]);
     };
     const attach = w => {
@@ -539,7 +656,12 @@ export async function infer(ctx, type, input) {
         report("worker", { name: "ErrorEvent", message: e?.message || "Worker error", code: "worker_crashed" }, { ...tags, fallback: true });
         drop();
       };
+      w.onmessageerror = w == main ? unreadable : () => {
+        report("worker", { name: "DataCloneError", code: "worker_failed" }, { ...tags, fallback: true });
+        drop();
+      };
       w.onmessage = ({ data }) => {
+        if (!data || data.prepare || data.recovered) return;
         if (data.loaded) {
           if (w == main && data.fallback_reason) hostSwitch = data.fallback_reason;
           return;
@@ -557,7 +679,7 @@ export async function infer(ctx, type, input) {
           ctx.status(data.status, starts[done] / length);
           if (!helped && w == main) {
             helped = 1;
-            for (let n = helperCount(queue.length); n--;) attach(workers[workers.length] = spawn(type, models));
+            for (let n = helperCount(queue.length); n--;) attach(workers[workers.length] = spawn(type, models, ctx.tool?.id));
           }
         } else if (data.status) {
           if (w == main) ctx.status(data.status, data.fraction);
@@ -574,7 +696,7 @@ export async function infer(ctx, type, input) {
     attach(main);
   }).then((result) => {
     load?.done(hostSwitch);
-    kept = !ctx.signal.aborted && keep(type, main);
+    kept = !ctx.signal.aborted && keep(type, main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: "wasm" });
     return result;
   }, (error) => {
     load?.failed(error, ctx.signal.aborted);

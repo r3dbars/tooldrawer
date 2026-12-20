@@ -9,7 +9,7 @@ export function browseTools(event, value) {
   control("library.browse_tools", { chars: query.length });
   const handoff = () => {
     try { sessionStorage.setItem("td:find", JSON.stringify({ query, time: Date.now() })); }
-    catch (err) { if (err?.name !== "SecurityError") reportError("storage", err); }
+    catch (err) { if (err?.name !== "SecurityError") reportError("storage", err, { err_site: "find_handoff" }); }
   };
   addEventListener("pagehide", handoff, { once: true });
   setTimeout(() => removeEventListener("pagehide", handoff), 10000);
