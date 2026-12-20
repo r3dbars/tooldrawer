@@ -25,6 +25,7 @@ export const RUNTIME_PACKAGES = {
   "onnxruntime-web": "ort",
   "@huggingface/transformers": "transformers",
   "kokoro-js": "kokoro-js",
+  "phonon-tts": "phonon",
   "tesseract.js": "tesseract",
   "@mediapipe/tasks-vision": "mediapipe-vision",
   "@mediapipe/tasks-audio": "mediapipe-audio",

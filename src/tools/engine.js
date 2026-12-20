@@ -206,15 +206,17 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   }
 
   const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
-    : voice ? (input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
-  const backendOf = (gpu, input) => gpu && !input?.quick ? "webgpu" : "wasm";
+    : voice ? (input?.phonon ? "phonon" : input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
+  const backendOf = (gpu, input) => gpu && !input?.quick && !input?.phonon ? "webgpu" : "wasm";
   // Which pinned file, weights and library a load uses (engine-runtime.js:
   // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8
-  // through Transformers; kitten.js for quick voices, Nano 0.8 or 0.2, both Q8).
+  // through Transformers; phonon.js for Phonon 31M Q8; kitten.js for quick
+  // voices, Nano 0.8 or 0.2, both Q8).
   const labelsOf = (input, gpu) => safe(() => {
     const model = modelOf(input);
     return model === "kokoro" ? modelLabels("Kokoro-82M-v1.0-ONNX", gpu ? "fp32" : "q8", "kokoro-js@1.2.1")
       : model === "moonshine" ? modelLabels("moonshine-tiny-ONNX", "q8", "@huggingface/transformers@4.3.2")
+      : model === "phonon" ? modelLabels("gradium/phonon-31m-en", "q8", "phonon-tts@0.10.0")
       : model === "kitten" ? modelLabels(input?.quick === "kitten08" ? "KittenML/kitten-tts-nano-0.8-int8"
         : "KittenML/kitten-tts-nano-0.2", "q8", "onnxruntime-web@1.22.0") : {};
   }) || {};
@@ -251,7 +253,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       load = timer(modelOf(input), backendOf(gpu, input), attemptNo, labelsOf(input, gpu));
       loadReady = false;
       phase = "model_fetch";
-      started = !frame && !input?.quick;
+      started = !frame && !input?.quick && !input?.phonon;
       if (started) load.mark("start");
     });
   }
@@ -470,12 +472,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         }
         if (!worker) {
           arm(stallMs);
-          const [runtime, quick] = await Promise.all([
-            import("./engine-runtime.js"), input?.quick ? import("./kitten.js") : null,
+          const [runtime, alt] = await Promise.all([
+            import("./engine-runtime.js"),
+            input?.phonon ? import("./phonon.js") : input?.quick ? import("./kitten.js") : null,
           ]);
           if (!live()) return;
           runtimeModule = runtime;
-          compact = quick?.kittenRuntime;
+          compact = alt?.phononRuntime ?? alt?.kittenRuntime;
           worker = runtime.makeWorker(compact);
         }
         let booted = !starting;
@@ -552,7 +555,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       if (frame) return;
       const backend = backendOf(useGPU, input);
       const cpu_reason = backend === "webgpu" ? undefined : gpuFailed ? "gpu_failed"
-        : !voice || input?.quick ? "cpu_only" : smallChosen ? "small_model" : cpuWhy || "policy_other";
+        : !voice || input?.quick || input?.phonon ? "cpu_only" : smallChosen ? "small_model" : cpuWhy || "policy_other";
       noteBackend(withTool({ model_id: modelOf(input), backend, cpu_reason, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) }),
         relay ? capabilityNote("backend") : undefined);
     });

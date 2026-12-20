@@ -193,6 +193,18 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   }
 
   async function run({ kind, gpu, input }, progress, current, note) {
+    if (kind === "voice" && input?.phonon) {
+      if (!model) {
+        const began = now();
+        // Compact delivery remains disabled pending mirror approval and device QA.
+        model = await compact(true, note).phonon(progress);
+        progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began), compact: model.compact });
+      }
+      if (input.prepare || !current()) return {};
+      const pcm = await model(input.text, input.voice, current);
+      if (!pcm) return {};
+      return pack(pcm, model.sampleRate || 24000);
+    }
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
