@@ -55,8 +55,8 @@ export function sentryFindings({ rows, skipped = 0, window, days, baseline_days 
   let currentEvents = 0, baselineEvents = 0;
   for (const raw of rows) {
     const id = typeof raw.issue_id === "string" && /^\d{1,20}$/.test(raw.issue_id) ? raw.issue_id : null;
-    const events = Number(raw.events);
-    if (!id || !Number.isFinite(events) || events < 0 || !["current", "baseline"].includes(raw.period)) { skipped++; continue; }
+    const events = typeof raw.events === "number" || /^\d+$/.test(raw.events) ? Number(raw.events) : NaN;
+    if (!id || !Number.isSafeInteger(events) || events < 0 || !["current", "baseline"].includes(raw.period)) { skipped++; continue; }
     const issue = issues.get(id) ?? { id, c: 0, b: 0, rows: [], level: null };
     if (raw.period === "current") {
       issue.c += events; currentEvents += events;
@@ -68,6 +68,14 @@ export function sentryFindings({ rows, skipped = 0, window, days, baseline_days 
   const ctx = { window, out: [], ids: new Set(), invalid: 0 };
   const hasBaseline = baselineEvents > 0;
   for (const issue of issues.values()) {
+    // Silence alone is inconclusive. Require an active stream, a complete week and a
+    // significant drop to zero for this issue. Even one recurrence rules out "gone".
+    if (!issue.c && issue.b && currentEvents && !skipped && days >= 7 && baseline_days >= 7 &&
+        window.baseline_to === window.from) {
+      const change = countChange(0, days, issue.b, baseline_days);
+      if (change.upper < 0) makeFinding(ctx, { id: "sentry-issue-" + issue.id, source: "sentry",
+        metric: "sentry.issue_events_per_day", cohort: {}, n: 0, ...change, direction: "gone", severity: "low" });
+    }
     if (issue.c < MIN_COUNT) continue;
     const cohort = {};
     for (const k of ["release", ...SENTRY_TAGS]) {

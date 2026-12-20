@@ -184,3 +184,17 @@ test("readers refuse an incomplete pull and write a findings file from the CLI",
   const q = spawnSync(process.execPath, ["scripts/analytics/mcp-edge.mjs", "--query", "--since", "6h", "--baseline"], { encoding: "utf8" });
   assert.match(q.stdout, /INTERVAL '10440' MINUTE/);
 });
+
+test("a missing issue needs a working stream and intact rows before it counts as gone", () => {
+  const window = { ...WINDOW, from: WINDOW.baseline_from, baseline_to: WINDOW.baseline_from, baseline_from: "2026-12-03T12:00:00Z" };
+  const rows = [issue("baseline", "101", 100)];
+  const read = () => sentryFindings({ window, days: 8, baseline_days: 7, rows }).findings.find(f => f.id === "sentry-issue-101");
+  assert.equal(read(), undefined);
+  rows.push(issue("current", "202", 1));
+  assert.equal(read().direction, "gone");
+  rows.push(issue("current", "101", null));
+  assert.equal(read(), undefined);
+  rows.pop();
+  rows.push(issue("current", "bad", 1));
+  assert.equal(read(), undefined);
+});
