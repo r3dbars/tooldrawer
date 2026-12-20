@@ -263,16 +263,22 @@ function serve(run) {
 let defaultBlob;
 const compactBlobs = new WeakMap();
 
+// The module worker program for Kokoro and Moonshine. The quality benchmark
+// runs this same program (scripts/bench/run.mjs, tests/tool-quality-legacy.test.mjs).
+export function engineScript(compact) {
+  // Pass the compact decoder, or the reason this page keeps the original
+  // files. Name each serialized function directly so the chat build leaves
+  // its source intact (see scripts/compact-chat.mjs).
+  return `const files = ${JSON.stringify(modelFiles)};
+    const stats = {};
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
+}
+
 export function makeWorker(compact) {
   let blob = compact ? compactBlobs.get(compact) : defaultBlob;
   if (!blob) {
-    // Pass the compact decoder, or the reason this page keeps the original
-    // files. Name each serialized function directly so the chat build leaves
-    // its source intact (see scripts/compact-chat.mjs).
-    blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
-    const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
+    blob = new Blob([engineScript(compact)], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
   const url = URL.createObjectURL(blob);

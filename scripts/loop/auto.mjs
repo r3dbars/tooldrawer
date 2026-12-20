@@ -602,5 +602,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(e.message + "\nUsage: npm run loop:auto -- [--dry-run] [--json] [--max 3] [--parallel 1] [--max-minutes 180] [--only id,...] [--no-pr]");
     process.exit(EXIT.broken);
   }
-  process.exit(await runAuto(o));
+  // A full dry-run report can exceed the stdout pipe buffer. Let Node drain it.
+  process.exitCode = await runAuto(o);
 }

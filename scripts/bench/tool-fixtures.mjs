@@ -16,7 +16,7 @@ function canvas(w, h) {
 }
 const alphaOf = (c) => c.getImageData(0, 0, c.canvas.width, c.canvas.height).data.filter((_, i) => i % 4 === 3);
 
-async function resample(pcm, from, to) {
+export async function resample(pcm, from, to) {
   const ctx = new OfflineAudioContext(1, Math.ceil(pcm.length * to / from), to);
   const src = ctx.createBufferSource();
   src.buffer = ctx.createBuffer(1, pcm.length, from);
@@ -27,7 +27,7 @@ async function resample(pcm, from, to) {
 }
 
 // The span of a clip's own sound: 5 ms frames within 40 dB of its loudest frame.
-function trimSilence(pcm, rate) {
+export function trimSilence(pcm, rate) {
   const hop = Math.round(rate / 200), frames = Math.floor(pcm.length / hop), level = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
     let sum = 0;
@@ -67,7 +67,7 @@ async function captionCases({ sentences = CAPTION_SENTENCES, voices = ["af_heart
   ];
 }
 
-async function decode(path, rate = 16000) {
+export async function decode(path, rate = 16000) {
   const data = await (await fetch(path)).arrayBuffer();
   return (await new OfflineAudioContext(1, 1, rate).decodeAudioData(data)).getChannelData(0);
 }
@@ -483,6 +483,7 @@ export async function toolFixtures(task, { guard = false } = {}) {
     upscaleCase("shapes", 73, { shapes: 14, lines: 1 }),
   ];
   if (task === "trace") return [toyCase("plain", 51, { soft: false }), toyCase("soft", 53, { soft: true })];
+  if (task === "split-song") return (await import("./tasks/split-song.mjs")).songCases(decode);
   if (task === "speaker-turns") return dialogueCases();
   if (task === "clean-contacts") return [
     contactsCase("easy", 41, { people: 16, duplicates: 6, variants: ["email", "spacing"] }),
@@ -492,11 +493,14 @@ export async function toolFixtures(task, { guard = false } = {}) {
     screenshotsCase("light", 81, { dark: false, crowded: false }),
     screenshotsCase("crowded-dark", 83, { dark: true, crowded: true }),
   ];
-  if (task === "translate-subtitles") {
-    const { tiers } = await (await fetch("/references/translate-es-en.json")).json();
-    return Object.entries(tiers).map(([name, pairs]) => ({
-      name, input: pairs.map(([es]) => es), reference: pairs.map(([, en]) => en),
-    }));
-  }
-  return null;
+  // The committed cues and seeded held-out cues, each as an SRT file (tasks/legacy.mjs).
+  if (task === "translate-subtitles") return (await import("./tasks/legacy.mjs")).subtitleCases();
+  // Node also builds the tuning cases above for the memorization check. Load
+  // browser-only adapters only when a task needs them.
+  const { TEXT_TASKS, textFixtures } = await import("./text-bench.mjs");
+  if (TEXT_TASKS.includes(task)) return textFixtures(task);
+  const docs = await import("./tasks/docs.mjs");
+  if (docs.TASKS.has(task)) return docs.fixtures(task);
+  const { audioFixtures } = await import("./tasks/audio.mjs");
+  return (await audioFixtures(task)) ?? null;
 }

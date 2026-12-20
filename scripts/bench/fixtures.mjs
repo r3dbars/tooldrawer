@@ -1,4 +1,4 @@
-import { noisy } from "./metrics.mjs";
+import { noisy, NOISE_SEED } from "./metrics.mjs";
 import { toolFixtures } from "./tool-fixtures.mjs";
 
 const story = "A red kite flew across the sky. I could hear the ocean.";
@@ -63,8 +63,9 @@ function mug(pattern) {
 export async function fixtures(task, { guard = false } = {}) {
   const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
-  if (task === "voice") return prompts.map((input, i) => ({ name: "sentence-" + i, input, reference: input }));
-  if (task === "ocr") return [scan(1), scan(0.5)];
+  // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).
+  if (task === "voice") return (await import("./tasks/legacy.mjs")).voiceCases(prompts);
+  if (task === "ocr") return (await import("./tasks/legacy.mjs")).ocrCases([scan(1), scan(0.5)]);
   if (task === "cutout") return [mug(false), mug(true)];
   const rate = task === "transcribe" ? 16000 : 48000;
   const context = new OfflineAudioContext(1, 1, rate);
@@ -73,6 +74,7 @@ export async function fixtures(task, { guard = false } = {}) {
   const dbs = task === "transcribe" ? [null, 10, 0] : [10, 0];
   return dbs.map(db => ({
     name: db === null ? "clean" : db + "dB",
+    ...(db !== null && { seed: NOISE_SEED }),
     input: db === null ? clean : noisy(clean, db),
     reference: task === "transcribe" ? story : clean,
   }));

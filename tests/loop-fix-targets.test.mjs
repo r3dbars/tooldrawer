@@ -95,7 +95,7 @@ test("a score target runs without a repro command and is judged by its scores al
   assert.deepEqual(r.gates.repro, { command: null, head: "none", base: "none" });
   assert.ok(!deps.calls.sh.some(([c]) => c.startsWith("npm run bench")), "no repro ran");
   assert.match(deps.calls.agent[0].prompt, /No repro command: this is a score target/);
-  assert.equal(r.compare.counts.improved, 1, "a 20% cut clears the 10% bytes budget");
+  assert.equal(r.compare.counts.improved, 1, "a 20% cut clears the measured bytes budget");
   // A field finding without a repro still needs one.
   assert.throws(() => run(setup(), fakeDeps(), { extraScores: [] }), /no runnable repro command/);
 });
@@ -112,16 +112,14 @@ test("--repeat alternates the sides so load lands on both, and compare reads the
   assert.equal(row.n_head, 3);
 });
 
-test("the target score counts a move inside its regression budget once repeats show the move is past the noise", () => {
-  // 100000 -> 97000 bytes: 3%, inside the 10% bytes budget, so compare calls it unchanged.
-  const one = run(setup(), fakeDeps(), { target: TARGET });
-  assert.equal(one.verdict, "revert", "one run a side cannot measure noise");
-  assert.equal(one.step, "improvement");
-  assert.equal(one.target.rows[0].noise, null);
-
+test("a repeated size gain can count without a compare improvement, a single observation cannot", () => {
+  const rec = (commit, value) => score({ check: "c", tool: null, metric: "m", value, unit: "bytes", better: "lower", git: { commit, dirty: false } });
+  const base = rec("aaaaaaa", 100000), head = rec("bbbbbbb", 97000);
+  assert.equal(targetMoves([base], [head], "c/m")[0].improved, false);
+  assert.equal(targetMoves([base, base], [head, head], "c/m")[0].improved, true);
   const kept = run(setup(), fakeDeps(), { target: TARGET, repeat: 3 });
   assert.equal(kept.verdict, "keep", kept.reason);
-  assert.equal(kept.compare.counts.improved, 0, "compare alone would not keep it");
+  assert.equal(kept.compare.counts.improved, 1, "the measured size budget also detects this reduction");
   assert.deepEqual(kept.target.rows.map(r => [r.base, r.head, r.noise, r.improved]), [[100000, 97000, 0, true]]);
   const body = prBody({ ...kept, brief: "# Fix brief", repro: null, scores: [BYTES], repeat: 3 });
   assert.match(body, /\| Repro \| none: a score target \|/);
@@ -139,6 +137,9 @@ test("a noisy target does not count as improved when its move is inside the spre
   assert.equal(r.step, "improvement");
   assert.equal(r.target.rows[0].improved, false);
   assert.ok(r.target.rows[0].noise > 1);
+  const drift = run(setup(), fakeDeps({ timing: { base: [10], head: [7] } }),
+    { target: "mcp-perf/server.mcp.resources_read.cold_ms", repeat: 3 });
+  assert.equal(drift.verdict, "revert", "steady repeats still have to clear measured session drift");
 });
 
 test("no-op control: a comment-only change on a noisy machine comes out REVERT, never KEEP", () => {
@@ -153,7 +154,7 @@ test("no-op control: a comment-only change on a noisy machine comes out REVERT, 
 });
 
 test("a fix that edits the measurement (queries, references, fixtures, scoring) is refused", () => {
-  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
+  for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tasks/", "scripts/bench/text-quality.mjs", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
     assert.ok(MEASURE_PATHS.includes(p) && GATE_PATHS.includes(p), p);
   assert.ok(GATE_PATHS.includes("scripts/bench/browser.mjs"), "it holds the scoring dispatch");
   assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "model adapters stay editable");
@@ -212,28 +213,28 @@ test("no-op control: timings that drift the better way once a side are not evide
   // Seen on the shared Mac: a comment-only change, one mcp-perf run a side, 96 timings "improved"
   // past their 10% budget and none regressed in one draw. That must not be a KEEP.
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  // The drift clears mcp-perf's cold-call noise budget (1.5 ms, scripts/loop/budgets.mjs) in one draw.
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [7] } }));
+  // Use a change beyond the measured 96% MCP timing allowance.
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10], head: [0.2] } }));
   assert.equal(r.compare.counts.improved, 1, "compare sees the drift");
   assert.equal(r.compare.counts.regressed, 0);
   assert.equal(r.verdict, "revert");
   assert.equal(r.step, "improvement");
   assert.match(r.reason, /timings measured once a side do not count/);
   // Repeated, a timing move the better way does count when it clears budget and spread.
-  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [7, 7, 7.1] } }), { repeat: 3 });
+  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3 });
   assert.equal(kept.verdict, "keep", kept.reason);
   assert.deepEqual(kept.evidence, [kept.compare.rows.find(x => x.status === "improved").key]);
 });
 
 test("with --target, only the target's own move is evidence", () => {
   const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
-  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [7, 7, 7.1] } }), { repeat: 3, target: TARGET });
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [10, 10.1, 10], head: [0.2, 0.2, 0.21] } }), { repeat: 3, target: TARGET });
   assert.equal(r.compare.counts.improved, 1, "a timing improved");
   assert.equal(r.verdict, "revert", "but it is not the target");
   assert.equal(r.step, "improvement");
   assert.match(r.reason, /the target mcp-perf\/server\.mcp\.resources_read\.gzip_bytes did not move/);
   // The target is reported even when compare reverts.
-  const reg = run(setup(), fakeDeps({ timing: { base: [5, 5, 5], head: [9, 9, 9] } }), { repeat: 3, target: TARGET });
+  const reg = run(setup(), fakeDeps({ timing: { base: [5, 5, 5], head: [12, 12, 12] } }), { repeat: 3, target: TARGET });
   assert.equal(reg.step, "compare");
   assert.equal(reg.target.rows[0].improved, true);
 });

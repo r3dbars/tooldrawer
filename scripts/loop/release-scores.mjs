@@ -11,6 +11,7 @@ import { score } from "./contracts.mjs";
 import { gitRunner, loadScores, resolveBaseline } from "./history.mjs";
 import { BUDGETS } from "./budgets.mjs";
 import { compareScores, FAILING } from "./score-cli.mjs";
+import { loadNoise } from "./noise.mjs";
 
 // Bench metrics that say a run happened or what it cost, not how good the result was.
 const COST = new Set(["completed", "first_ms", "repeat_ms", "cold_bytes", "rss_delta_mib"]);
@@ -50,7 +51,7 @@ export function parseReason(reason) {
  * Compare the candidate with the last release. Returns { ok, refused, baseline, head, rows, failing,
  * missingRequired, allowed, lines }. ok is false when the release must stop.
  */
-export function scoreGate({ head, git = gitRunner(), load = commit => loadScores(commit), budgets = BUDGETS,
+export function scoreGate({ head, git = gitRunner(), load = commit => loadScores(commit), budgets = BUDGETS, noise = loadNoise(),
   allow = null, metrics = TOOL_METRICS, baselineRef } = {}) {
   const lines = [];
   const required = requiredChecks(metrics);
@@ -76,7 +77,8 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
       `Seed it in a heavy-job slot: npm run score:seed -- --baseline --port <port>`);
     return result;
   }
-  const cmp = compareScores(gated(baseRecords, required), gated(headRecords, required), { budgets });
+  // Stored noise (scripts/loop/noise.json) judges keys with one record a side, as in score compare.
+  const cmp = compareScores(gated(baseRecords, required), gated(headRecords, required), { budgets, noise });
   result.rows = cmp.rows;
   result.failing = cmp.rows.filter(r => FAILING.has(r.status));
   const summary = Object.entries(cmp.counts).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(", ");

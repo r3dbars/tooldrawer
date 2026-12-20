@@ -216,7 +216,28 @@ test("bench rows become valid score records with gates on the shipped model only
   const caption = benchScores({ task: "caption", id: "whisper-words", scores: [{ name: "10dB", matchRate: 1, meanMs: 20, p95Ms: 40 }] }, { git });
   assert.ok(caption.some((r) => r.metric === "word_mean_ms.10db" && r.value === 20 && r.verdict === "pass"));
   assert.ok(caption.some((r) => r.metric === "word_p95_ms.10db" && r.value === 40 && r.verdict === "info"));
-  assert.ok(caption.some((r) => r.metric === "word_mean_ms.clean" && r.verdict === "skip"));
+  // A case the finished run did not produce leaves its gate unmet: fail, not skip.
+  assert.ok(caption.some((r) => r.metric === "word_mean_ms.clean" && r.value === null && r.verdict === "fail"));
+});
+
+test("a finished run with a missing or non-numeric gated metric fails that gate", () => {
+  // No error, but no scores at all: every gate fails, so a run that measured nothing is not green.
+  const empty = benchScores({ task: "blur-faces", id: "blazeface", coldBytes: 1, firstMs: 2, medianMs: 3 }, { git });
+  empty.forEach(validateScore);
+  assert.deepEqual(empty.filter((r) => r.threshold).map((r) => [r.metric, r.verdict]),
+    [["completed", "pass"], ["face_recall.one", "fail"], ["face_recall.group", "fail"]]);
+  // NaN and null values from a scorer fail their gate; an ungated NaN stays not measured.
+  const nan = benchScores({ task: "blur-faces", id: "blazeface", scores: [
+    { name: "one", covered: NaN, faces: 1, iou: NaN }, { name: "group", covered: null, faces: 4, iou: 0.5 }] }, { git });
+  nan.forEach(validateScore);
+  const by = Object.fromEntries(nan.map((r) => [r.metric, r]));
+  assert.equal(by["face_recall.one"].value, null);
+  assert.equal(by["face_recall.one"].verdict, "fail");
+  assert.equal(by["face_recall.group"].verdict, "fail");
+  assert.ok(nan.filter((r) => !r.threshold && r.value === null).every((r) => r.verdict === "skip"));
+  // A candidate adapter has no gates, so its missing values are not failures.
+  const candidate = benchScores({ task: "blur-faces", id: "other", scores: [] }, { git });
+  assert.ok(candidate.every((r) => r.metric === "completed" || r.verdict !== "fail"));
 });
 
 test("the scorecard summarizes the tool tasks", () => {
@@ -350,7 +371,7 @@ test("new tool tasks become score records with their seeds and gates", () => {
   Object.values(by).forEach(validateScore);
   assert.equal(by["bench.upscale psnr_gain_db.text"].verdict, "pass");
   assert.equal(by["bench.upscale psnr_gain_db.text"].seed, 71);
-  assert.equal(by["bench.upscale psnr_gain_db.shapes"].verdict, "skip");
+  assert.equal(by["bench.upscale psnr_gain_db.shapes"].verdict, "fail", "a gated case the run did not produce fails");
   assert.equal(by["bench.trace line_f.soft"].verdict, "pass");
   assert.equal(by["bench.speaker-turns speaker_accuracy.similar-voices-10db"].verdict, "fail");
   assert.equal(by["bench.clean-contacts pair_f1.messy"].tool, "clean-contacts");

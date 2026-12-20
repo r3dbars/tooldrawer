@@ -116,11 +116,12 @@ test("rankTargets: failing gates first, then headroom, then unmeasured; clean re
 test("rankTargets: spread over repeats, flagged noisy past the compare tolerance", () => {
   const target = T("ms", { metric: "t_ms", better: "lower", goal: 10 });
   const at = v => rec({ check: "c.ms", tool: "voice", metric: "t_ms", value: v, unit: "ms", better: "lower" });
-  const steady = rankTargets([at(100), at(104)], { targets: [target] })[0];
+  const budgets = [{ unit: "ms", rel: 0.1 }];
+  const steady = rankTargets([at(100), at(104)], { targets: [target], budgets })[0];
   assert.equal(steady.value, 102);
   assert.equal(steady.spread, 4);
   assert.equal(steady.noisy, false); // ms may move 10%
-  const noisy = rankTargets([at(100), at(140)], { targets: [target] })[0];
+  const noisy = rankTargets([at(100), at(140)], { targets: [target], budgets })[0];
   assert.equal(noisy.noisy, true);
   assert.equal(targetScores(target, [at(1), rec({ check: "c.ms", tool: null, metric: "t_ms", value: 2 })]).length, 1);
 });
@@ -129,20 +130,21 @@ test("targetProgress: improved only past the run-to-run spread, else the budget"
   const target = T("ms", { metric: "t_ms", better: "lower", goal: 30 });
   const at = (v, commit = "abcdef1234567") => score({ git: { commit, dirty: false }, at: "2026-12-18T12:00:00.000Z",
     check: "c.ms", tool: "voice", metric: "t_ms", value: v, unit: "ms", better: "lower" });
+  const progress = (base, head) => targetProgress(target, base, head, { budgets: [{ unit: "ms", rel: 0.1 }] });
   const base = [at(44), at(50)];
-  assert.equal(targetProgress(target, base, [at(30), at(32)]).verdict, "improved");
-  assert.equal(targetProgress(target, base, [at(42), at(45)]).verdict, "unchanged"); // within the 6 ms spread
-  assert.equal(targetProgress(target, base, [at(60), at(61)]).verdict, "worse");
-  const p = targetProgress(target, base, [at(30), at(32)]);
+  assert.equal(progress(base, [at(30), at(32)]).verdict, "improved");
+  assert.equal(progress(base, [at(42), at(45)]).verdict, "unchanged"); // within the 6 ms spread
+  assert.equal(progress(base, [at(60), at(61)]).verdict, "worse");
+  const p = progress(base, [at(30), at(32)]);
   assert.equal(p.delta, -16);
   assert.equal(p.noise, 6);
   assert.equal(p.headroom_after, 1 / 31);
   // A timing must also beat its budget (10% for ms), even when both sides repeat closely.
-  assert.equal(targetProgress(target, [at(100), at(100.2)], [at(93), at(93.5)]).verdict, "unchanged");
-  assert.equal(targetProgress(target, [at(100), at(100.2)], [at(85), at(85.5)]).verdict, "improved");
+  assert.equal(progress([at(100), at(100.2)], [at(93), at(93.5)]).verdict, "unchanged");
+  assert.equal(progress([at(100), at(100.2)], [at(85), at(85.5)]).verdict, "improved");
   // One run each side: the budget tolerance (10% for ms) decides.
-  assert.equal(targetProgress(target, [at(100)], [at(95)]).verdict, "unchanged");
-  assert.equal(targetProgress(target, [at(100)], [at(80)]).verdict, "improved");
+  assert.equal(progress([at(100)], [at(95)]).verdict, "unchanged");
+  assert.equal(progress([at(100)], [at(80)]).verdict, "improved");
   // An exact metric (bytes, quality) moves on any change when both sides repeat exactly.
   const q = T("q", {});
   const r = (v) => rec({ check: "c.q", tool: "voice", metric: "m", value: v });

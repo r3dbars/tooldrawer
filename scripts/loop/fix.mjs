@@ -61,7 +61,9 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // is a real fix. This is the one list of protected measuring sticks: loop:auto names the ones a
 // target's score reads in its brief, and every run refuses all of them.
 export const MEASURE_PATHS = ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(set => `tests/${set}/`), "scripts/bench/references/",
-  "scripts/bench/guards.mjs",
+  "scripts/bench/guards.mjs", "scripts/bench/tasks/", "scripts/bench/image-metrics.mjs", "scripts/bench/image-tasks.mjs",
+  "scripts/bench/quality-docs.mjs", "scripts/bench/references-docs.mjs", "scripts/bench/references-legacy.mjs",
+  "scripts/bench/scores-docs.mjs", "scripts/bench/text-bench.mjs", "scripts/bench/text-quality.mjs", "scripts/bench/text-references.mjs",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
   "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
   "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
@@ -356,8 +358,10 @@ export function targetMoves(baseRecords, headRecords, target, compareRows = [], 
     const better = h.better === "higher" ? delta > 0 : h.better === "lower" ? delta < 0 : false;
     const big = Math.abs(delta) >= minGain * Math.abs(b.median) - eps;
     const compared = compareRows.find(r => r.key === key)?.status === "improved";
+    // Tight repeats in a single session cannot rule out drift between sessions.
+    const evidence = h.unit === "ms" ? enough && compared : compared || (enough && Math.abs(delta) > noise + eps);
     out.push({ key, base: b.median, head: h.median, delta, noise, n_base: b.values.length, n_head: h.values.length,
-      improved: better && big && (compared || (enough && Math.abs(delta) > noise + eps)) });
+      improved: better && big && evidence });
   }
   return out;
 }
