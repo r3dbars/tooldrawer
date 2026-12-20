@@ -2,6 +2,7 @@
 // from the seeded data in references.mjs: no evaluation audio or image is stored in Git.
 // toolFixtures(task, { guard: true }) builds a task's guard set instead, with the same code from
 // the seeds and words in guards.mjs (see scripts/loop/targets.mjs, "guard").
+import { srtOf } from "./references-legacy.mjs";
 import { noisy } from "./metrics.mjs";
 import { CAPTION_SENTENCES, captionGaps, HARD_SPEECH, speechText, tableReference, receiptReferences,
   faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns, contactList,
@@ -451,7 +452,7 @@ async function guardFixtures(task) {
     { screens: g.GUARD_SCREENSHOTS, lookalikes: g.GUARD_SCREENSHOT_LOOKALIKES, filler: g.GUARD_SCREEN_FILLER }));
   if (task === "translate-subtitles") return g.GUARD_TRANSLATE.map(({ name, seed, count, templates }) => {
     const pairs = g.guardCues(seed, count, templates);
-    return { name, seed, input: pairs.map(([es]) => es), reference: pairs.map(([, en]) => en) };
+    return { name, seed, input: srtOf(pairs.map(([es]) => es)), reference: pairs.map(([, en]) => en) };
   });
   throw Error("No guard set for " + task);
 }
