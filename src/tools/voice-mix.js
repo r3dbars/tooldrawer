@@ -35,9 +35,10 @@ export function keepVoice(cleaned, original, voice, frame) {
     for (let i = start; i < end; i++) power += cleaned[i] * cleaned[i];
     const next = end > start && Math.sqrt(power / (end - start)) >= QUIET ? levels[k] : 0;
     for (let i = start; i < end; i++) {
-      low += blend * (original[i] - low);
+      const sample = Number.isFinite(original[i]) ? original[i] : 0;
+      low += blend * (sample - low);
       const level = previous + ((next - previous) * (i - start + 1)) / frame;
-      cleaned[i] += VOICE_MIX * level * (original[i] - low);
+      if (level) cleaned[i] += VOICE_MIX * level * (sample - low);
     }
     previous = next;
   }

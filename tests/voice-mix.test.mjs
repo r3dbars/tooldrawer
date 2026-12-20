@@ -59,3 +59,13 @@ test("the added voice rejects hum without filtering the cleaned signal", () => {
   assert.ok(gain(60) < 0.02);
   assert.ok(gain(2000) > 0.095);
 });
+
+test("an invalid input sample cannot poison the filter for the rest of the recording", () => {
+  const clean = new Float32Array(12).fill(SPEECH);
+  const input = new Float32Array(12).fill(0.25);
+  input[1] = NaN;
+  input[5] = Infinity;
+  keepVoice(clean, input, Float32Array.of(0, 1, 1), FRAME);
+  assert.ok(clean.every(Number.isFinite));
+  assert.ok(clean[11] > SPEECH);
+});
