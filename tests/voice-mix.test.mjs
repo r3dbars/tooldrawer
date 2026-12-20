@@ -69,3 +69,10 @@ test("an invalid input sample cannot poison the filter for the rest of the recor
   assert.ok(clean.every(Number.isFinite));
   assert.ok(clean[11] > SPEECH);
 });
+
+test("uncorrelated residual samples leave the speech mix unchanged", () => {
+  const input = Float32Array.from({ length: 960 }, (_, i) => SPEECH + [0.5, 0, -0.5, 0][i % 4]);
+  const out = new Float32Array(960).fill(SPEECH);
+  keepVoice(out, input, Float32Array.of(1, 1), 480);
+  for (let i = 480; i < out.length; i++) assert.ok(near(out[i], SPEECH + VOICE_MIX * input[i]));
+});
