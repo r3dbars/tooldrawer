@@ -1387,49 +1387,20 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
 });
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@youtube @mcp @connectors simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
-    const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
-    const result = await rpc(request, "tools/call", { name: "youtube_transcript", arguments: args });
-    expect(result.structuredContent.webUrl).toContain("/youtube#youtube=abcDE123_-4");
-    expect(JSON.stringify(result)).not.toContain("private");
+  test(`@youtube @mcp @connectors simulated ${host} starts the hosted library without video lookup`, async ({ page, request }) => {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
     await connect(page, request, false, host);
-    let hits = 0;
-    await page.route("https://tooldrawer.app/api/youtube/abcDE123_-4", route => {
-      hits++;
-      if (hits > 1) return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" },
-        json: { error: "lookup_blocked" } });
-      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
-        json: { title: "Field notes", language: "en", cues: [{ ms: 2900, text: "Lemon trees." }] } });
-    });
-    const notify = (method, params) => page.evaluate(([method, params]) =>
-      document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"),
-      ["ui/notifications/tool-" + method, params]);
-    if (host === "Claude") await notify("input", { arguments: args });
-    await notify("result", result);
-    const panel = page.frameLocator("iframe");
-    const video = "https://www.youtube.com/watch?v=abcDE123_-4";
-    await expect(panel.locator("#yt-url")).toHaveValue(video);
-    await expect(panel.locator("#yt-share")).toHaveCount(0);
-    await expect(panel.getByText("Transcribe tab audio in desktop Chrome or Edge"))
-      .toHaveAttribute("href", "https://tooldrawer.app/youtube#youtube=abcDE123_-4");
-    expect(hits).toBe(0);
-    await panel.locator("#yt-submit").click();
-    await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
-    expect(hits).toBe(1);
+    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const frame = page.frameLocator("iframe");
+    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
+    await expect(frame.locator("#tx-sampleBtn")).toBeVisible();
+    await expect(frame.locator('[data-tool="youtube"], #yt-url')).toHaveCount(0);
+    expect(errors).toEqual([]);
     expect(await page.evaluate(() => window.sent)).toEqual([]);
-    await panel.locator("#tx-sendBtn").click();
-    await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
-      .toMatchObject({ tool: "youtube_transcript", video, transcript: "[00:02] Lemon trees." });
-    await panel.locator("#yt-submit").click();
-    await expect(panel.locator("#yt-issue")).toContainText("blocked");
-    await panel.locator("#yt-paste").fill("0:04\nA second passage.");
-    await panel.locator("#yt-use").click();
-    await expect(panel.locator(".yt-list")).toHaveText("00:04A second passage.");
-    expect(await page.evaluate(() => window.sent.length)).toBe(1);
-    await panel.locator("#tx-sendBtn").click();
-    await expect.poll(() => page.evaluate(() => window.sent[1]?.structuredContent))
-      .toMatchObject({ video, transcript: "[00:04] A second passage." });
-    expect(hits).toBe(2);
   });
 }
 
