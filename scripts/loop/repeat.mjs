@@ -19,7 +19,7 @@ import { collect, store } from "./collect.mjs";
 import { gitRunner, saveFromDist, storeDir } from "./history.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const DISCOVERY_SETS = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"];
+import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
 
 // Each gate: the commands one repeat runs, the checks its records use, and the score:collect kind
 // that converts its report when the gate does not write records itself.
@@ -27,7 +27,7 @@ export const GATES = {
   "mcp-perf": { runs: [["node", "scripts/bench/mcp-perf.mjs"]], checks: ["mcp-perf"], collect: "mcp-perf" },
   "local-package": { runs: [["node", "scripts/verify-local-package.mjs", "--skip-models", "--perf", "warn"]], checks: ["local-package"], collect: "local-package" },
   // Every query set, as npm run check scores them (scripts/check.mjs, the discovery step).
-  discovery: { runs: DISCOVERY_SETS.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]), checks: ["discovery"] },
+  discovery: { runs: Object.keys(DISCOVERY_SETS).map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]), checks: ["discovery"] },
   // A fixed file set, so every repeat runs the same plan and the durations are comparable.
   "check-fast": { runs: [["node", "scripts/check-fast.mjs", "--files", "scripts/loop/score-cli.mjs"]], checks: ["check-fast"] },
   check: { runs: [["node", "scripts/check.mjs"]], checks: ["check"] },

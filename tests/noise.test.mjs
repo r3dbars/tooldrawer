@@ -1,3 +1,4 @@
+import { DISCOVERY_SETS } from "./discovery-bench.mjs";
 // Measured noise (docs/agent-loop.md, "Noise"): the stored table, how compare uses it, the repeat
 // runner, and the check that keeps every gated metric and budget backed by at least five repeats.
 import { test } from "node:test";
@@ -204,10 +205,10 @@ test("repeat runner: refuses a dirty tree, records each repeat and saves them", 
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? " M x" : A, run: () => 0, dist, store, ...quiet }), 2);
   let i = 0;
   const run = () => { appendScores([rec(A, 0.9 + (i++ % 2) * 0.01, { check: "discovery", tool: null, metric: "top1_rate", unit: "ratio", better: "higher", i })], { dir: dist }); return 0; };
-  // discovery runs one command per query set (nine, as npm run check does): 5 repeats write 45 records.
-  assert.equal(parseRepeat(["5", "discovery"]).runs.length, 9);
+  // Discovery repeats every registered set, including new rounds.
+  assert.deepEqual(parseRepeat(["5", "discovery"]).runs.map(args => args.at(-1)), Object.keys(DISCOVERY_SETS));
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run, dist, store, ...quiet }), 0);
-  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 45);
+  assert.equal(readFileSync(join(store, A + ".jsonl"), "utf8").trim().split("\n").length, 5 * Object.keys(DISCOVERY_SETS).length);
   // A run that records nothing stops the repeat.
   assert.equal(repeatMain(["5", "discovery"], { git: a => a === "status" ? "" : A, run: () => 0, dist, store, ...quiet }), 1);
 });
