@@ -181,6 +181,8 @@ test("the CLI writes the findings file and exits 1 only for regressions at the c
     assert.ok(file.findings.length >= 1);
     file.findings.forEach(validateFinding);
     assert.deepEqual(file.findings, JSON.parse(plain.stdout).findings);
+    // The report's named causes ride along for loop:triage's briefs.
+    assert.deepEqual(file.causes, JSON.parse(plain.stdout).causes);
 
     const gated = run("--fail-on", "high");
     assert.equal(gated.status, 1);
@@ -211,4 +213,24 @@ test("CLI: --findings-out and --fail-on combine with --diagnostics given last", 
   execFileSync(process.execPath, ["scripts/agent-report.mjs", cur, base, "--findings-out", out, "--fail-on", "high", "--diagnostics", diag, diag],
     { stdio: "pipe" });
   assert.ok(Array.isArray(JSON.parse(readFileSync(out, "utf8")).findings));
+});
+
+test("a rise in card runs that went hidden and never finished becomes a finding with its stage", () => {
+  // `cut` runs lose their ending and go hidden while the model loads.
+  const hidden = (cut, total = 100) => Array.from({ length: total }, () => example()).flatMap((rows, i) => {
+    if (i >= cut) return rows;
+    const started = rows[3];
+    return [...rows.slice(0, 4), { ...structuredClone(started), uuid: randomUUID(), event: "td_run_hidden",
+      timestamp: rows[4].timestamp, properties: { ...started.properties, action: "load", heap_pct: 88 } }];
+  });
+  const r = report(hidden(30), hidden(0));
+  const f = r.findings.find(f => f.metric === "vanished_hidden_rate");
+  assert.ok(f, "expected a vanished_hidden_rate finding");
+  validateFinding(f);
+  assert.deepEqual(f.cohort, { tool: "voice", surface: "panel" });
+  assert.equal(f.direction, "regressed");
+  assert.equal(f.current, 0.3);
+  assert.match(f[ADVICE], /stage load/);
+  // No rise, no finding.
+  assert.ok(!report(hidden(0), hidden(0)).findings.some(f => f.metric === "vanished_hidden_rate"));
 });

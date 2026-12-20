@@ -5,7 +5,7 @@ import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
 import lock from "../model-files.json" with { type: "json" };
-import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError, withCode } from "./telemetry.js";
+import { isAbort, loadRecorder, recordError, setTelemetrySink, storageNote, tagError, withCode } from "./telemetry.js";
 import { compressedModel, piecewiseModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
 
 export { compressedModel, downloadModel };
@@ -44,7 +44,7 @@ async function fetchAsset(name, signal, progress, load, parts) {
         load?.mark("cache_miss");
         return loadAsset(name, spec, signal, progress, load, parts);
       },
-      name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
+      name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache", storageNote("kokoro", assetLabel(name)));
     if (!missed) {
       load?.mark("cache_hit");
       load?.mark("fetch_done", {bytes_mb:spec.bytes / 1e6, cache:true});
@@ -91,7 +91,7 @@ async function lexicon(signal) {
       }
     }
     throw withCode(Error("Dictionary download failed"), "fetch_failed", status);
-  }).catch(error => { throw tagError(error, "model_fetch", "lexicon"); });
+  }, undefined, storageNote("kokoro", "lexicon")).catch(error => { throw tagError(error, "model_fetch", "lexicon"); });
   const body = utf8.decode(data);
   const pos = body.indexOf(LEXICON_PREFIX);
   if (pos === -1) throw tagError(withCode(Error("Dictionary download failed"), "bad_format"), "model_decode", "lexicon");

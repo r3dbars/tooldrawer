@@ -1,4 +1,4 @@
-import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting } from "../ui/metrics.js";
+import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
@@ -316,7 +316,7 @@ export function mountDrawer(tool, options) {
       if (!signal.aborted) {
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
         const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
-          reportError("network", err, { tool: tool.id });
+          reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
         try {
@@ -329,7 +329,11 @@ export function mountDrawer(tool, options) {
             reportError(stage, e, { tool: tool.id });
           }
         } catch {}
-        finish(blocked ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
+        // The stage the run reached (model load, inference, output) when the
+        // page knows one; else whether a result had been shown.
+        const reached = runReached(tool.id);
+        finish(blocked ? "blocked" : timedOut ? "timeout" : "failed",
+          {stage: reached && reached !== "work" ? reached : face.hidden ? "work" : "load", warm:ctx.warm}, e);
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
@@ -556,7 +560,7 @@ export function mountDrawer(tool, options) {
       if (tool.id === "blur-faces") hold("detect:blur-faces");
       if (key || ocr) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
-        const failed = (err) => reportError("network", err, { tool: tool.id });
+        const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
         if (ocr) import("./local-vision.js").then((m) => opened === activation && m.prepareOCR(tool.id), failed);
         if (!key) return;
         if (key.startsWith("visual:"))
@@ -565,7 +569,7 @@ export function mountDrawer(tool, options) {
           import("./depth-pop.js").then((m) => opened === activation && m.prepareDepthPop(), failed);
         else if (key === "split-song")
           import("./split-song.js").then((m) => opened === activation && m.prepareSplitSong(), failed);
-        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), failed);
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);
     },
     onHostConnected() {

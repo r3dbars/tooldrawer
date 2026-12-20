@@ -621,7 +621,7 @@ async function runBuild() {
       setup(build) {
         build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
         build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
-          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,beforeFirstRun=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
           loader: "js",
         }));
       },

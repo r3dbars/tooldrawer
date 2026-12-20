@@ -132,7 +132,7 @@ export function workflowModels() {
       } catch { /* Cache Storage can be unavailable in embedded tools. */ }
       url = href;
     }
-    if (cachedOnly && href.startsWith(hub)) throw Error("Not cached");
+    if (cachedOnly && href.startsWith(hub)) throw Object.assign(Error("Not cached"), { code: "cancelled" });
     return send(url, options);
   };
   // The library keeps finished downloads under their pinned URLs. Preparing
@@ -182,6 +182,7 @@ export function workflowModels() {
             : ["translation", "Xenova/opus-mt-es-en"];
           const revision = PINNED[model];
           if (prepare && !(await stored(model, revision))) return;
+          if (prepare) stage = "model_session";
           cachedOnly = prepare;
           run = await (loaded = pipeline(task, model, { ...opts, revision })).catch((e) => {
             loaded = null;
@@ -191,7 +192,7 @@ export function workflowModels() {
           const net = self.tdDelivery;
           if (!prepare && net?.mirror_fallback) self.postMessage({ loaded: true, fallback_reason: net.fallback_reason || "other" });
         }
-        if (prepare) return;
+        if (prepare) return void (run && stage === "model_session" && self.postMessage({ prepare: true, loaded: true }));
         stage = "model_infer";
         if (type === "handwriting") {
           tell("Reading line…");
@@ -235,8 +236,8 @@ export function workflowModels() {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare)
-        self.postMessage({ error: e.message || "Could not load this model.", errorName: e?.name, stage });
+      if (!prepare || e?.code !== "cancelled")
+        self.postMessage({ ...(prepare && { prepare: true }), error: e.message || "Could not load this model.", errorName: e?.name, stage });
     }
   };
 }

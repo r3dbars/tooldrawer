@@ -64,7 +64,9 @@
     "score:seed": "node scripts/loop/seed-scores.mjs",
     "dev:merge": "node scripts/loop/dev-merge.mjs",
     "telemetry:pull": "node scripts/telemetry-pull.mjs",
-    "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs"
+    "host:visibility": "node scripts/host-visibility.mjs",
+    "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs",
+    "faults": "node scripts/faults/run.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "2.0.4"

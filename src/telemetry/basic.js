@@ -45,6 +45,9 @@ export const BASIC_DATA = Object.freeze([
   // A load switched to a backup download host or backend, and the fixed reason.
   "mirror_fallback", "fallback_reason",
   "err_name", "err_code", "status", "online",
+  // Which catch site in our own code reported an error: a fixed id from
+  // ERROR_SITES (src/telemetry/vocab.js), never derived from the error.
+  "err_site",
   "mode", "handshake_ms", "on",
   // Time to first value (fixed stage and input labels, and the setup step
   // before narration) and speech continuity counts.
@@ -68,8 +71,11 @@ export const BASIC_DATA = Object.freeze([
 // in it. Only on a card's run_started and run_finished, only in UUID form, and
 // held in memory for that card. metrics.js and the collector each check this
 // themselves; see stripUnsafeFields in src/worker/observability.js.
-export const BASIC_LINK = Object.freeze(["call_id"]);
+// `call_link` says, as one fixed label from CALL_LINKS (src/telemetry/vocab.js),
+// whether a card's run carries that ID or why not. Only on a card's run_started.
+export const BASIC_LINK = Object.freeze(["call_id", "call_link"]);
 export const BASIC_LINK_EVENTS = Object.freeze(["run_started", "run_finished"]);
+export const CALL_LINK_EVENTS = Object.freeze(["run_started"]);
 
 // How a website visit arrived, on the visit's first page_viewed only: a fixed
 // referrer category computed in the browser (never the host name or address)

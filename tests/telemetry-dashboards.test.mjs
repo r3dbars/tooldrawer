@@ -156,7 +156,8 @@ test("a run's regression score does not change when diagnostics arrive with it",
 });
 
 test("the weekly export leaves out diagnostic events so they cannot fill the bounded window", () => {
-  const q = exportQuery();
+  // The rows selected; the load join reads td_model_load for model labels only, one row per load.
+  const q = exportQuery().match(/\nWHERE event IN \([^)]*\)/)[0];
   for (const e of DIAGNOSTIC_EVENTS) assert.doesNotMatch(q, new RegExp("'" + e + "'"));
   for (const e of ["$mcp_tool_call", "td_run_started", "td_run_finished", "td_host", "td_export"]) assert.ok(q.includes("'" + e + "'"), e);
   for (const e of DIAGNOSTIC_EVENTS) assert.ok(Object.hasOwn(eventSchema.actions, e.slice(3)), e);

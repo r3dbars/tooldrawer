@@ -19,7 +19,7 @@ export function reportCaptionLookup({ error, status, err, timedOut, cancelled, e
     else if (LOOKUP_CODES[error]) failure = { name: "CaptionError", code: LOOKUP_CODES[error], message: "Caption lookup " + error };
     else if (error) failure = { name: "CaptionError", status: Number.isInteger(status) ? status : undefined, message: "Caption lookup failed" };
     else failure = err ?? { name: "CaptionError", message: "Caption lookup failed" };
-    reportError("network", failure, { tool: "youtube" });
+    reportError("network", failure, { tool: "youtube", err_site: "caption_lookup" });
   } catch {}
 }
 

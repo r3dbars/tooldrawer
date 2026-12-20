@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { runTriage, readLedger, markFinding, recordFindings, recordFixRun, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
+import { runTriage, readLedger, markFinding, recordFindings, recordFixRun, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT, causesFor } from "../scripts/loop/triage.mjs";
 import { syncLedger, fieldWindowPath } from "../scripts/loop/ledger.mjs";
 
 const NOW = new Date("2026-12-18T00:00:00Z");
@@ -526,6 +526,51 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });
 
+// Causes: the diagnostics screen names a fault; its brief and the briefs it explains say which.
+const faultFinding = finding({ id: "diag.fault.model_download_failed", fault: "model_download_failed", source: "diagnostics",
+  metric: "fault.model_download_failed", cohort: { platform: "ios", stage: "model_fetch", err_code: "fetch_failed" }, repro: undefined });
+const iosLoads = finding({ id: "diag.model_load_failure_rate.platform:ios", metric: "model_load_failure_rate", cohort: { platform: "ios" }, repro: undefined });
+const reported = [{ fault: "model_download_failed", stage: "model_fetch", cohort: { platform: "ios" }, sources: ["posthog", "sentry"],
+  evidence: [{ source: "posthog", id: "diag.fault.model_download_failed", metric: "fault.model_download_failed" }], err_code: "fetch_failed" }];
+
+test("briefs name the fault, cohort and stage the diagnostics screen traced", () => {
+  const ctx = setup();
+  const steps = fakeSteps({ findings: [faultFinding, iosLoads, finding()] });
+  const find = steps.find;
+  steps.find = (cur, base, out) => {
+    const r = find(cur, base, out);
+    writeFileSync(out, JSON.stringify({ ...JSON.parse(readFileSync(out, "utf8")), causes: reported }));
+    return r;
+  };
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.new_findings);
+  const brief = id => readFileSync(r.briefs.find(b => b.id === id).path, "utf8");
+  for (const id of [faultFinding.id, iosLoads.id]) {
+    const text = brief(id);
+    assert.match(text, /Likely cause: fault `model_download_failed` at stage `model_fetch`/);
+    assert.match(text, /## Likely cause[\s\S]*- Fault `model_download_failed` at stage `model_fetch`, cohort platform `ios`, error code `fetch_failed` \(seen in posthog and sentry\)\. Inject it with `npm run faults -- --only model_download_failed`/);
+  }
+  // A finding on another cohort gets no borrowed cause.
+  assert.doesNotMatch(brief("voice-run-failed-phone"), /Likely cause/);
+  assert.equal(readLedger(ctx.ledger).get(faultFinding.id).fault, "model_download_failed");
+});
+
+test("causesFor joins the report's causes with the edge findings' own and keeps labels only", () => {
+  const sentry = finding({ id: "sentry-issue-101", source: "sentry", metric: "sentry.issue_events_per_day",
+    cohort: { tool: "voice", stage: "model_fetch", err_code: "fetch_failed", browser: "safari" }, repro: undefined });
+  const map = causesFor([faultFinding, sentry, finding()], reported);
+  const own = map.get(faultFinding.id)[0];
+  assert.deepEqual([own.fault, own.stage, own.cohort], ["model_download_failed", "model_fetch", { platform: "ios" }]);
+  assert.deepEqual(own.sources.sort(), ["posthog", "sentry"]);
+  assert.ok(own.evidence.includes("sentry-issue-101"), "the Sentry finding is evidence for the same fault");
+  assert.equal(map.get("sentry-issue-101")[0].fault, "model_download_failed");
+  assert.equal(map.has("voice-run-failed-phone"), false);
+  // A fault finding with no reported cause still names itself.
+  const alone = causesFor([faultFinding]).get(faultFinding.id)[0];
+  assert.deepEqual([alone.fault, alone.stage, alone.err_code], ["model_download_failed", "model_fetch", "fetch_failed"]);
+  assert.doesNotMatch(JSON.stringify([...map.values()]), /[A-Z ]{2,}|https?:/);
+});
+
 // Facts for loop:ledger sync with no network: the field window triage just saved, nothing else.
 const syncFacts = ledger => ({ fetchTags: () => true, pr: () => { throw Error("no PRs here"); }, release: () => null, resolve: () => null,
   parent: () => null, isAncestor: () => false, onDev: () => false, scoreCommits: () => [], scores: async () => [],
@@ -625,4 +670,19 @@ test("a repro step that cannot list the QA flows says to build the UI first", ()
   assert.equal(r.steps.find(s => s.step === "repro").state, "failed");
   assert.deepEqual(r.next, ["repro.mjs failed. Run npm run build:ui, then rerun loop:triage."]);
   assert.ok(!existsSync(ctx.ledger));
+});
+
+test("an audit fault keeps its stage and QA run without opening a field finding", () => {
+  const ctx = setup();
+  const qaRuns = ["abc123def4"];
+  const result = run(ctx, fakeSteps({ findings: [faultFinding] }), { audit: { qaRuns } });
+  assert.equal(result.code, EXIT.new_findings);
+  const id = "audit-" + faultFinding.id;
+  const brief = readFileSync(result.briefs.find(b => b.id === id).path, "utf8");
+  assert.match(brief, /Cohort: audit.*abc123def4/);
+  assert.match(brief, /Likely cause: fault `model_download_failed` at stage `model_fetch`/);
+  const ledger = readLedger(ctx.ledger);
+  assert.equal(ledger.get(id).fault, faultFinding.fault);
+  assert.equal(ledger.has(faultFinding.id), false);
+  assert.equal(existsSync(fieldWindowPath(ctx.ledger)), false);
 });

@@ -13,7 +13,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 (() => {
   "use strict";
   startMetrics("home");
-  void takeAudio().catch(err => reportError("storage", err));
+  void takeAudio().catch(err => reportError("storage", err, { err_site: "file_handoff" }));
   const doc = document;
   const root = doc.documentElement;
   const reduce = !!matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -605,7 +605,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     stash(file).then(
       token => { location.href = "/transcribe#handoff=" + token; },
       err => {
-        reportError("storage", err);
+        reportError("storage", err, { err_site: "file_handoff" });
         toast("Could not open that file here. Open Speech to Text and choose the file directly.");
       },
     );
