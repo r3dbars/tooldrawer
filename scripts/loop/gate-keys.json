@@ -3678,7 +3678,9 @@
       "guard.bench.translate-subtitles|translate-subtitles|chrf.everyday",
       "guard.bench.translate-subtitles|translate-subtitles|chrf.hard",
       "guard.bench.translate-subtitles|translate-subtitles|completed",
-      "guard.bench.translate-subtitles|translate-subtitles|empty_cues"
+      "guard.bench.translate-subtitles|translate-subtitles|empty_cues",
+      "guard.bench.translate-subtitles|translate-subtitles|empty_cues.everyday",
+      "guard.bench.translate-subtitles|translate-subtitles|empty_cues.hard"
     ],
     "release": [
       "release|-|allow_regression",
