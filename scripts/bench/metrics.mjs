@@ -265,10 +265,13 @@ export function snr(clean, output) {
   return 10 * Math.log10(signal / Math.max(residual, Number.EPSILON));
 }
 
-export function noisy(clean, db) {
+// The seed of the white noise every noisy fixture adds. Cases that use it carry it, so their
+// score records name it.
+export const NOISE_SEED = 73;
+export function noisy(clean, db, start = NOISE_SEED) {
   const len = clean.length;
   const out = new clean.constructor(len);
-  let seed = 73, energy = 0, cleanEnergy = 0;
+  let seed = start, energy = 0, cleanEnergy = 0;
   for (let i = 0; i < len; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     out[i] = seed * INV_2_31 - 1;

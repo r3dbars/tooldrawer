@@ -210,3 +210,17 @@ test("post-merge hook: installs once, never replaces another hook", () => {
   assert.throws(() => installHook({ git }), /already holds another hook/);
   assert.ok(existsSync(file));
 });
+
+test("release judges one record a side against the stored noise, as score compare does", () => {
+  // A timing on a required check: 1000 ms at the release, 1300 ms now, one record each.
+  const t = (commit, v) => rec(commit, "bench.ocr", "repeat_ms", v, { unit: "ms", better: "lower", tool: "extract" });
+  const byCommit = { [BASE]: [...full(BASE), t(BASE, 1000)], [HEAD]: [...full(HEAD), t(HEAD, 1300)] };
+  const zero = [{ gate: "default", why: "none" }];
+  const key = "bench.ocr|extract|repeat_ms|" + full(HEAD)[0].env.os;
+  const noise = { v: 1, min_repeats: 5, entries: { [key]: { check: "bench.ocr", tool: "extract", metric: "repeat_ms", unit: "ms", n: 5, sigma: 80, rel_sigma: 0.08 } } };
+  // 3 * sqrt(2) * 80 = 339 ms of measured noise covers +300 ms; with no table it is a regression.
+  assert.equal(gate(byCommit, { budgets: zero, noise }).ok, true);
+  const without = gate(byCommit, { budgets: zero, noise: null });
+  assert.equal(without.ok, false);
+  assert.deepEqual(without.failing.map(r => r.metric), ["repeat_ms"]);
+});

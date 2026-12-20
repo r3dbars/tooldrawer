@@ -5,6 +5,7 @@ import { raster } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { modelTimer, reportError } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
+import { LANDMARKER, faceSize, blendshapes, expression, EYE_CLOSED } from "./sticker-face.js";
 
 const REPORTED = Symbol.for("td.reported");
 
@@ -66,12 +67,12 @@ function frame(g, s, i) {
     g.quadraticCurveTo(k * 20, -49, k * 39, -30);
     g.stroke();
   }
-  const smile = (s.mouthSmileLeft + s.mouthSmileRight) / 2 || 0;
+  const { smile, jaw, blink: eyes } = expression(s);
   for (const k of [-1, 1]) {
-    const blink = k === -1 ? s.eyeBlinkRight : s.eyeBlinkLeft;
+    const blink = eyes[k === -1 ? 0 : 1];
     oval(k * 58, 29, 15, 8, "#ffb599");
-    oval(k * 39, 9, 8, Math.max(2, 13 - 14 * (blink || 0)), "#38211a");
-    if (!(blink > 0.5)) oval(k * 39 - 2, 5, 2, 3, "#fff");
+    oval(k * 39, 9, 8, Math.max(2, 13 - 14 * blink), "#38211a");
+    if (!(blink > EYE_CLOSED)) oval(k * 39 - 2, 5, 2, 3, "#fff");
   }
   g.strokeStyle = "#38211a";
   g.fillStyle = "#9f392d";
@@ -79,7 +80,7 @@ function frame(g, s, i) {
   const width = 12 + smile * 16;
   g.moveTo(-width, 28 - 10 * smile);
   g.quadraticCurveTo(0, 32 + 6 * smile, width, 28 - 10 * smile);
-  g.quadraticCurveTo(0, 32 + 6 * smile + Math.min(40, (s.jawOpen || 0) * 65), -width, 28 - 10 * smile);
+  g.quadraticCurveTo(0, 32 + 6 * smile + Math.min(40, jaw * 65), -width, 28 - 10 * smile);
   g.fill();
   g.stroke();
   g.restore();
@@ -112,20 +113,16 @@ async function landmarker(ctx) {
   let stage = "model_fetch";
   try {
     timer.mark("fetch_start");
-    const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
+    const cdn = LANDMARKER.runtime;
     const { FilesetResolver, FaceLandmarker } = await import(cdn + "vision_bundle.mjs");
     const wasm = await FilesetResolver.forVisionTasks(cdn + "wasm");
     ctx.signal.throwIfAborted();
-    const modelAssetPath =
-      "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/face_landmarker.task";
-    const modelAssetBuffer = await modelBytes(modelAssetPath,
-      "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff", 3758596, ctx.signal);
+    const modelAssetBuffer = await modelBytes(LANDMARKER.model, LANDMARKER.sha256, LANDMARKER.bytes, ctx.signal);
     timer.mark("fetch_done", { bytes_mb: 4 });
     stage = "model_session";
     const face = await FaceLandmarker.createFromOptions(wasm, {
       baseOptions: { modelAssetBuffer },
-      outputFaceBlendshapes: true,
-      numFaces: 1,
+      ...LANDMARKER.options,
     });
     timer.mark("session_created");
     timer.done();
@@ -156,9 +153,7 @@ async function expressions(ctx, file) {
     if (!(w > 0 && h > 0))
       throw Object.assign(Error(movie ? "This clip has no picture. Choose a clip with video." : "This image has no usable dimensions."), { code: "bad_format" });
     c = el("canvas");
-    const scale = Math.min(1, 640 / Math.max(w, h));
-    c.width = Math.max(1, Math.round(w * scale));
-    c.height = Math.max(1, Math.round(h * scale));
+    Object.assign(c, faceSize(w, h));
     const seq = [];
     for (let i = 0; i < (movie ? 24 : 1); i++) {
       ctx.status("Reading your expression…", i / 24);
@@ -176,7 +171,7 @@ async function expressions(ctx, file) {
       const scores = face.detect(c).faceBlendshapes[0]?.categories;
       if (!i) timer.mark("first_infer");
       stage = "input_decode";
-      if (scores) seq.push(Object.fromEntries(scores.map((s) => [s.categoryName, s.score])));
+      if (scores) seq.push(blendshapes(scores));
       else seq.push(null);
     }
     ctx.measure?.("expression_frames", seq.length, seq.filter(s => !s).length);

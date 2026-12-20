@@ -5,6 +5,7 @@ import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { readPastedCaptions } from "./pasted-captions.js";
+import { fmtPad, captionTranscript } from "./caption-transcript.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -46,11 +47,6 @@ function safeBase(name) {
   return base || "transcript";
 }
 
-function fmtPad(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
 
 async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
@@ -549,7 +545,7 @@ export function createTranscribeTool({
     importer.open = false;
     issue.hidden = true;
     showError("");
-    for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
+    const transcript = captionTranscript(data.cues);
     const view = captionView(id, data, browserLink);
     clearAudio();
     video = videoUrl(id);
@@ -559,7 +555,7 @@ export function createTranscribeTool({
     resultId = id;
     lastFilename = id;
     hasTranscript = true;
-    lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
+    lastTranscript = transcript;
     outputEl.textContent = lastTranscript;
     outputEl.hidden = true;
     $(".yt-view")?.remove();

@@ -41,6 +41,8 @@ Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_
 | `npm run release` · `scripts/release.mjs` | `release` | null | `score_gate`, `allow_regression`, `published` (bool); `baseline_records`, `required_missing`, `compared`, `regressed`, `missing` (count) | `score_gate == 1`, `required_missing <= 0` |
 | `tests/discovery-bench.mjs --set <set>` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, prefixed by set (`holdout_`, `holdout_v2_`, `adversarial_`, `adversarial_dev_`, `dev2_`, …; none for `queries`); `<prefix>unsupported_rate` for requests no tool can do (ratio, higher) | per set: `DISCOVERY_SETS` in the bench ([search measurement](search-measurement.md)) |
 | `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
+| `tests/discovery-bench.mjs --scores` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, `holdout_` prefix for `--holdout` (ratio, higher) | all tools: ≥ 0.90 and ≥ 0.95 |
+| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>`, and for the text tools `change_f1.<case>`, `name_recall.<case>`, `span_recall.<case>`, `leaked.<case>`, `excerpt_recall.<case>`, `ari.<case>`, `quotes_verbatim.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
 | `mcp-perf` · `dist/mcp-perf/<sha>.json` | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
 | `fleet` · `dist/fleet/<id>/summary.json`, or `hosts/*/report.json` | `fleet.<suite>` | null; `env.host` is the target, `env.os/arch/node` the host's own, `seed` per run, `run_id` the fleet id | `host_passed` (bool); `passed`, `failed`, `missing` (count); `duration_ms` | `host_passed == 1`, `passed >= total`, `failed`/`missing <= 0` |
 | `local-package` · `dist/local-package/report-<os>-<arch>.json` | `local-package` | package tool name (`speak`, `transcribe`, …), null for `cli`, `mcp`, `npm` | each perf key as reported, such as `speak.cli` (ms) or `speak.rtf` (x, lower); `checks_passed`, `checks_failed`, `checks_skipped` | each step's budget (`<=`), `checks_failed <= 0` |
@@ -65,7 +67,48 @@ A ref is a commit, a short sha, a git ref or a path to a `.jsonl` file. Add `:cl
 | `changed` | Moved beyond the tolerance on a metric with no better direction | no |
 | `improved`, `unchanged` | Moved the better way, or stayed within the tolerance | no |
 
-Repeated records for one key at one commit are repeats. The comparison uses their median. The tolerance is the larger of the key's budget and three robust standard deviations of the difference (1.4826 × the median absolute deviation, pooled over both sides). A single record per side uses the budget alone. Budgets live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). The first entry whose check, tool, metric and unit patterns match wins. Each entry gives an absolute or relative tolerance and optional hard limits. The proposed swap gates from [model benchmarks](model-benchmarks.md#proposed-swap-gates) are entries there. Times, bytes and memory may move 10%. Anything without a budget must not move the worse way. Pass `--budgets <file.mjs>` to try other budgets.
+Repeated records for one key at one commit are repeats. The comparison uses their median. The tolerance is
+
+```
+tolerance = max(budget, 3 × √(σ_base² + σ_head²))
+```
+
+where each side's σ is:
+
+1. its own robust standard deviation (1.4826 × the median absolute deviation) when it has two or more records at the commit;
+2. else the stored σ for its key from the [noise table](#noise), so one record a side is still judged against measured noise. For a timing that also has a session spread, it is the larger of the repeats' σ and `session_rel_sigma` × the side's own value, because a single record is one draw at some other time;
+3. else the other side's σ. With none on either side the noise term is 0 and the budget alone applies.
+
+With one record a side and a stored σ, that is 3 × √2 × σ ≈ 4.24 σ. For example, a timing with a stored σ of 10 ms allows 42 ms either way; a key stored as exact (σ 0 in five or more repeats) fails on any worse move. A key measured on another host uses that entry's relative σ times its own value. `--json` rows add `sigma_base`, `sigma_head` and `noise` (`repeats`, `stored`, `mixed` or null), and the text output has a `sigma` column. `--noise <file>` reads another table and `--no-noise` ignores it.
+
+Budgets live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). The first entry whose check, tool, metric and unit patterns match wins. Each entry gives an absolute or relative tolerance and optional hard limits. The proposed swap gates from [model benchmarks](model-benchmarks.md#proposed-swap-gates) are entries there. A `gate: "noise"` entry is a tolerance derived from the noise table for a family of keys, such as bench timings: 3 × √2 × the 90th percentile relative σ over the keys it judges, the larger of repeats and sessions. It covers keys with no entry of their own and repeats taken in one sitting, which understate drift between sittings. Every entry is applied as `max(budget, noise)`. Entries with `scope: "swap"`, such as the 10% cost rule for a candidate model, apply only to `scorecard.mjs --budgets`, not to `score compare`. Anything without a budget must not move the worse way beyond its noise. Pass `--budgets <file.mjs>` to try other budgets.
+
+## Noise
+
+Better or worse is only a change when it is bigger than the run-to-run wobble of the same code. Every key's wobble is measured from at least five repeats at one clean commit and kept in [`scripts/loop/noise.json`](../scripts/loop/noise.json), one entry per line, keyed by `scoreKey()` (check, tool, metric and host): `unit`, `better`, `n`, `median`, `sigma`, `rel_sigma` (σ over the median), `min`, `max`, `exact` when every repeat agreed, `commit` and `date`. It holds labels and numbers only.
+
+`sigma` is 1.4826 × the median absolute deviation. When more than half the repeats tie, that is 0 although the rest moved, so the table uses 1.2533 × the mean absolute deviation from the median instead. Only a metric that never varied is stored as 0, with its `n` as the evidence.
+
+Five repeats in one sitting share one machine state, so for timings they understate how far a run at another time lands. On the shared Mac, bench `repeat_ms` moved 18% (90th percentile) within a sitting and 30% between sittings, and one task ran twice as slow in one sitting as in three others. So a timing that varies in its repeats (unit `ms`, not exact) also gets `sessions` and `session_rel_sigma`: 1.2533 × the mean absolute log ratio of each stored commit's median to the median of those medians, over at least three commits. Commits may differ in code too, so this errs wide. A metric that never varied in its repeats never gets it: a different value at another commit is a real change.
+
+Measure repeats, inside one heavy-job slot, at a clean commit:
+
+| Gate | Command |
+| --- | --- |
+| Bench tasks | `QA_PORT=<port> npm run bench:models -- --run <task ...> --repeat 5 [--shipped]`, then `npm run score:history -- save`. `--shipped` skips candidate adapters |
+| `mcp-perf`, `local-package`, `discovery`, `check`, `check-fast`, `qa` | `npm run score:repeat -- 5 <gate> [-- extra args]`. For `qa` pass the spec after `--`. `check-fast` runs a fixed file set so every repeat runs the same plan |
+| Anything else that writes score records | `npm run score:repeat -- 5 -- <command ...>` |
+
+`score:repeat` refuses a dirty tree, collects a gate's report with `score:collect` when the gate did not write records itself, fails when HEAD moves during the runs, and saves the commit's scores to the durable store.
+
+| Command | Does |
+| --- | --- |
+| `score -- noise build [--min 5] [--fresh] [--dry-run]` | Reads `dist/scores` and the durable store, keeps keys with at least five non-null clean repeats at one commit (the newest such commit; never pooled across commits), and merges them into the table. Keys with no new evidence stay unless `--fresh` |
+| `score -- noise show [pattern]` | Lists entries, with `tolerance 1v1` = 3 × √2 × σ |
+| `score -- noise missing` | Required keys with fewer than five repeats, and the command that fills each. Exits 1 when any |
+| `score -- noise budgets` | Each budget next to the noise of the keys it judges (90th percentile σ and relative σ) and whether it cites a measurement. Exits 1 when one does not |
+
+`tests/noise.test.mjs` keeps it honest. It fails when a metric with a threshold in `TOOL_METRICS`, the `completed`, timing and byte keys and at least one quality key of each shipped bench task, or a required check of the release gate (`requiredChecks()` in `scripts/loop/release-scores.mjs`, when the checkout has it) has no entry with five or more repeats. It also fails when a non-zero `drift` or `noise` budget has no `measured` field (σ or relative σ, n, number of keys), when no table entry backs it, or when the budget is tighter than 3 × √2 × the σ it cites (the larger of its repeat and session σ). `UNMEASURED` in `budgets.mjs` lists the budgets still waiting for a measurement, each with the reason and the command. A new bench task or gated metric therefore lands with its repeats: run it five times, `npm run score -- noise build`, and commit `noise.json`.
 
 ## Score history and baselines
 

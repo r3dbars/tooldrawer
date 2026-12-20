@@ -42,6 +42,7 @@
     "score:collect": "node scripts/loop/collect.mjs",
     "score": "node scripts/loop/score-cli.mjs",
     "agents:isolation": "node scripts/agent-trials/isolation.mjs",
+    "score:repeat": "node scripts/loop/repeat.mjs",
     "agents:trial": "node scripts/agent-trials/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "loop:triage": "node scripts/loop/triage.mjs",

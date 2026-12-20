@@ -55,7 +55,7 @@ const LOAD_SITES = {
   "src/tools/sticker.js": { loaders: 1, labels: "modelLabels Face Landmarker fp16" },
   "src/tools/workflow-audio.js": { loaders: 1, labels: "modelLabels YAMNet fp32" },
   "src/tools/workflow-images.js": { loaders: 1, labels: "modelLabels BlazeFace fp16" },
-  "src/tools/depth-pop.js": { loaders: 1, labels: "modelLabels Depth Anything V2 Small q8" },
+  "src/tools/depth-map.js": { loaders: 1, labels: "depth-pop.js modelLabels Depth Anything V2 Small q8" },
   "src/tools/split-song.js": { loaders: 1, labels: "modelLabels HTDemucs v4 fp16" },
 };
 
