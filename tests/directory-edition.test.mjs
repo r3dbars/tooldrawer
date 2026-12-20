@@ -93,3 +93,14 @@ test("Claude edition bundle ships no YouTube lookup or tab audio", { skip }, asy
   const read = await focused("resources/read", { uri: resources[0].uri });
   assert.equal(read.result.contents[0].text, DIRECTORY_HTML, "/mcp/claude serves the directory bundle");
 });
+
+test("the full chat library starts with only available panels", async () => {
+  const { websiteApps } = await import("../src/website.js");
+  globalThis.__CHAT_RESOURCE__ = true;
+  try {
+    const { startingTools } = await import("../src/tools/registry.js?full-chat");
+    assert.deepEqual(startingTools.map(tool => tool?.id), Object.keys(websiteApps).filter(id => id !== "youtube"));
+  } finally {
+    delete globalThis.__CHAT_RESOURCE__;
+  }
+});

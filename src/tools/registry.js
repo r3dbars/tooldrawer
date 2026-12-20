@@ -98,9 +98,9 @@ export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;
 }
 
-// The regular chat panel and site start with the same six. The separate
+// Keep the site order and skip panels unavailable in this chat build. The
 // directory edition has its own allowlist and cannot offer the same set.
-export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById);
+export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById).filter(Boolean);
 
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();
