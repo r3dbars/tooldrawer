@@ -44,7 +44,7 @@ async function plain(input) {
   return { out, voice };
 }
 
-test("clean-audio keeps a tenth of the original under a voice, exactly as the website does", async () => {
+test("clean-audio keeps a tenth of the filtered original under a voice, exactly as the website does", async () => {
   const input = vowel();
   const cli = await denoiseSamples48k(input);
   const { out, voice } = await plain(input);
@@ -57,8 +57,13 @@ test("clean-audio keeps a tenth of the original under a voice, exactly as the we
     mixed = Math.max(mixed, Math.abs(cli[i] - out[i]));
   }
   assert.ok(worst < 1e-6, `CLI differs from the shared mix by ${worst}`);
-  // The mix is audible under the vowel, and never more than VOICE_MIX of the original's peak...
-  const peak = input.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  // The mix is audible under the vowel, and never more than VOICE_MIX of the filtered signal's peak...
+  const decay = Math.exp(-2 * Math.PI * 350 / RATE);
+  let high = 0, peak = 0;
+  for (let i = 0; i < input.length; i++) {
+    high = decay * (high + input[i] - (input[i - 1] ?? 0));
+    peak = Math.max(peak, Math.abs(high));
+  }
   assert.ok(mixed > 0.01 && mixed <= VOICE_MIX * peak + 1e-6, `mix under the voice: ${mixed} (peak ${peak})`);
   // ...and the hiss before the vowel stays exactly as RNNoise cleaned it.
   for (let i = 0; i < RATE * 0.3; i++) assert.equal(cli[i], out[i], `sample ${i} before the voice`);
