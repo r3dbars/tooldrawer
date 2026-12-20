@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { requiredTitles } from "./qa.mjs";
+import { requiredTitles } from "./titles.mjs";
 // collect.mjs imports this file too; both only use each other's functions after loading.
 import { fromVoiceGate } from "../loop/collect.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
