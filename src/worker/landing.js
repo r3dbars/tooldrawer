@@ -302,7 +302,7 @@ const LIVE_TOOLS = websiteCatalog.map(tool => ({
 }));
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
-const TITLE = "ToolDrawer | Free AI tools for audio and images";
+const TITLE = "ToolDrawer | Free AI tools that run on your device";
 export const DESCRIPTION =
   "Turn text into speech, transcribe or clean up audio, search YouTube captions, remove backgrounds and enlarge images on your device. Free to use without an account.";
 

@@ -15,7 +15,7 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 
 // The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
 const headline = "Free AI tools that run on your device.";
-const intro = "Use them in your browser without uploading your files or creating an account.";
+const intro = "Use them in your browser or with your favorite AI agent. No account or subscription needed.";
 export const HOME_DESCRIPTION = headline + " " + intro;
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
@@ -25,11 +25,11 @@ const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPT
 const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
 const features = [
-  ["voice", "Turn your script into a voiceover."],
-  ["transcribe", "Turn audio into text you can copy."],
-  ["cutout", "Get a cutout you can use anywhere."],
-  ["clean-audio", "Reduce noise for clearer speech."],
-  ["upscale", "Enlarge a small photo to 3× its size."],
+  ["voice", "Turn your writing into a voiceover."],
+  ["transcribe", "Turn recordings into text you can copy."],
+  ["cutout", "Remove the background from any photo."],
+  ["clean-audio", "Reduce background noise and make voices clearer."],
+  ["upscale", "Make small images bigger and sharper."],
 ];
 
 function outcomes() {
@@ -53,7 +53,7 @@ function startPage(site) {
     `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="22" height="22" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}</a>`).join("");
   // Bookmarks into the original chat walkthrough keep their chapter.
   return homeHead(site) + `</script>
-    <script>function chapter(){if(location.hash&&!["#main","#top"].includes(location.hash)){const url=new URL(location.href);url.searchParams.set("demo","1");location.replace(url)}}chapter();addEventListener("hashchange",chapter)</script>
+    <script>function chapter(){if(location.hash&&!["#main","#top","#why"].includes(location.hash)){const url=new URL(location.href);url.searchParams.set("demo","1");location.replace(url)}}chapter();addEventListener("hashchange",chapter)</script>
     <style>${build.DESIGN.start}</style></head><body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${build.DESIGN.initialSymbols}</defs></svg>
     <header><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
@@ -63,28 +63,28 @@ function startPage(site) {
       <h2>All tools</h2>
       <nav class="tool-shortcuts" aria-label="Choose a tool">${links}</nav>
       <section class="info">
-        <h2>Add ToolDrawer to your AI</h2>
-        <p>Connect once, then ask “Use ToolDrawer to read my draft aloud.”</p>
+        <h2>Use ToolDrawer with your favorite AI</h2>
+        <p>Give ChatGPT or Claude new tools to work with, right inside your conversations.</p>
         <nav class="apps" aria-label="Add ToolDrawer">
-          <a href="/install#chatgpt"><img src="/art/apps/openai.svg" width="20" height="20" alt="">ChatGPT</a>
-          <a href="/install#claude"><img src="/art/apps/claude-color.svg" width="20" height="20" alt="">Claude</a>
+          <a href="/install#chatgpt"><img src="/art/apps/openai.svg" width="20" height="20" alt="">Add to ChatGPT</a>
+          <a href="/install#claude"><img src="/art/apps/claude-color.svg" width="20" height="20" alt="">Add to Claude</a>
           <a href="/install"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Other agents</a>
         </nav>
       </section>
-      <section class="info">
-        <h2>How it works</h2>
-        <p>Pick a tool, add your text or file, then check and save the result.</p>
-        <p>Your browser downloads the model and runs it on your device. Text to Speech can use your graphics chip through WebGPU. You don’t need Ollama or a local server.</p>
-      </section>
-      <section class="info founder">
+      <section class="info founder" id="why">
         <img class="portrait" src="/art/justin-headphones.webp" width="96" height="96" loading="lazy" decoding="async" alt="Justin wearing gold headphones">
         <h2>Why I built ToolDrawer</h2>
-        <p>Hey, I’m Justin. I love messing around with open-weight models to see what’ll run on my phone.</p>
-        <p>In one experiment I got the download for Kokoro, the model behind Text to Speech, down from 301 MB to 32 MB. Then I tested it on 288 clips to see if I’d screwed up the voice.</p>
-        <p>That’s my idea of fun. But when I text a friend “You’ve gotta try this,” following it up with “First, install Python” is a pretty good way to end the conversation.</p>
-        <p>So I built ToolDrawer. I send you a link. You paste in some text and hit Play. Your phone does the work, so your text stays with you and I can keep the tool free.</p>
-        <p>I built the MCP server for the same reason. If I’m writing a script in Claude, I want to say “Cool, now make me a voiceover” and listen to it right there.</p>
-        <p>I love the idea that the phone you already own could do a hell of a lot more a year from now. If you’ve found a model you think I should play with, send it my way.</p>
+        <p>I think some of the most exciting work in AI right now is happening with open-weight models.</p>
+        <p>Every week, I see something on Hugging Face and think, <em>Oh, that’s really cool. I know exactly what I’d use that for.</em></p>
+        <p>Then I start figuring out how to actually use it.</p>
+        <p>Do I need to set up Python? Can I run it with Ollama? Has somebody built an app for this, or am I going to have to build one myself?</p>
+        <p>Honestly, it’s a bit of a mess. And I think it’s keeping a lot of people from using some really incredible technology.</p>
+        <p>So I started building the little apps I wish came with these models. I put them all in one place and called it ToolDrawer.</p>
+        <p>You open a tool, and your browser downloads the model and runs it on your own hardware. Thanks to a technology called WebGPU, your browser can even use your device’s graphics chip to run these models. Many of them work on the phone you already have in your pocket.</p>
+        <p>My goal is to find the best open models, make them small enough to run on everyday devices and build an interface around each one that anyone can use.</p>
+        <p>I’m also bringing these tools to ChatGPT, Claude, Muse, Grok Bot, your favorite AI coding tools and as many other AI agents as I can.</p>
+        <p>I want you to be able to use ToolDrawer wherever you’re already working.</p>
+        <p>And I love the idea that the phone or computer you own today could be more capable a year from now, simply because the models got better.</p>
         <nav class="profiles" aria-label="Find Justin">
           <a href="https://x.com/betkerbuilds" rel="me">X @betkerbuilds</a>
           <a href="https://github.com/r3dbars" rel="me">GitHub @r3dbars</a>

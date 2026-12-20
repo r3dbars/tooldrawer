@@ -34,9 +34,12 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({width, height: 760});
     await page.goto("/");
     await expect(page.locator("main > h2, main > section > h2")).toHaveText([
-      "All tools", "Add ToolDrawer to your AI", "How it works", "Why I built ToolDrawer",
+      "All tools", "Use ToolDrawer with your favorite AI", "Why I built ToolDrawer",
     ]);
-    const portrait = page.locator(".founder img");
+    const note = page.locator(".founder");
+    await expect(note).toContainText("Hugging Face");
+    await expect(note).toContainText("the little apps I wish came with these models");
+    const portrait = note.locator("img");
     await portrait.scrollIntoViewIfNeeded();
     await portrait.evaluate(image => image.decode());
     expect(await portrait.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
@@ -92,6 +95,9 @@ test("@site help opens one answer and demo bookmarks keep their chapter", async 
   await expect(page.locator("#connect")).toBeInViewport();
   await page.locator("#connect").click();
   await expect(page.locator("details[open]")).toContainText("https://tooldrawer.app/mcp");
+  await page.goto("/#why");
+  await expect(page.getByRole("heading", { name: "Why I built ToolDrawer" })).toBeInViewport();
+  await expect(page).toHaveURL(/\/#why$/);
   await page.goto("/#m-cutout");
   await expect(page).toHaveURL(/demo=1#m-cutout$/);
   await expect(page.locator("#chat-story")).toBeVisible();
