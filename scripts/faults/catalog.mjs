@@ -96,8 +96,7 @@ export const BASELINE = [
 // Each fault: what is injected (templates and weights added to the current window), how, and what
 // the loop must name. `cohort` lists the dimensions that define who was hit; the named cohort may
 // add others only when every injected visit carries them (checked by the suite). `method`: real
-// (the emitting code runs, inputs faked at the browser, network or binding boundary) or builder
-// (the Worker's own row builder, called with the arguments the code path passes).
+// (the emitting code runs, inputs faked at the browser, network or binding boundary).
 export const FAULTS = [
   { fault: "mirror_http_4xx", stage: "model_fetch", cohort: { tool: "voice", model: "kokoro" }, method: "real",
     path: "src/tools/delivery.js: the mirror answers 404 for the Kokoro file; the backup host serves it",
@@ -182,7 +181,7 @@ export const FAULTS = [
   { fault: "mcp_method_not_found", stage: "mcp", cohort: { method: "prompts_list", client: "claude" }, method: "real",
     path: "src/worker/index.js handleRpc: one client calls prompts/list, which the server does not answer (-32601)",
     inject: [["mcp_prompts_claude", 60]] },
-  { fault: "mcp_server_error", stage: "mcp", cohort: {}, method: "builder",
-    path: "src/worker/observability.js observeRpc with no response, as the MCP handler calls it when a handler throws",
+  { fault: "mcp_server_error", stage: "mcp", cohort: { method: "tools_call", tool: "voice" }, method: "real",
+    path: "src/worker/index.js: throw inside the measured tool call using the local audit binding",
     inject: [["mcp_thrown_claude", 60]] },
 ];
