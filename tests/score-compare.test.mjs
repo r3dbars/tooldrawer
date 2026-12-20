@@ -43,23 +43,25 @@ test("higher-is-better and relative cost budgets", () => {
   assert.equal(only([top(BASE, 0.93)], [top(HEAD, 0.95)]).status, "improved");
   assert.equal(only([top(BASE, 0.93)], [top(HEAD, 0.93)]).status, "unchanged");
   const ms = (commit, value) => mk(commit, { check: "bench.mcp", metric: "p95_ms", unit: "ms", value });
-  assert.equal(only([ms(BASE, 100)], [ms(HEAD, 109)]).status, "unchanged"); // within 10%
-  assert.equal(only([ms(BASE, 100)], [ms(HEAD, 111)]).status, "regressed");
-  assert.equal(only([ms(BASE, 100)], [ms(HEAD, 80)]).status, "improved");
+  const tenPct = [{ unit: "ms", rel: 0.1, gate: "drift", why: "10%" }];
+  const rel = (b, h) => compareScores([ms(BASE, b)], [ms(HEAD, h)], { budgets: tenPct }).rows[0];
+  assert.equal(rel(100, 109).status, "unchanged"); // within 10%
+  assert.equal(rel(100, 111).status, "regressed");
+  assert.equal(rel(100, 80).status, "improved");
 });
 
 test("repeats use the median and a spread-based tolerance", () => {
   const ms = (commit, values) => many(commit, values, { check: "bench.mcp", metric: "ready_ms", unit: "ms" });
   // Noisy repeats: medians 100 and 125, spread wide enough to call it noise (10% budget alone would not).
-  const noisy = only(ms(BASE, [80, 100, 120]), ms(HEAD, [105, 125, 145]));
+  const noisy = compareScores(ms(BASE, [80, 100, 120]), ms(HEAD, [105, 125, 145]), { budgets: [{ unit: "ms", rel: 0.1, gate: "drift", why: "10%" }] }).rows[0];
   assert.equal(noisy.base, 100);
   assert.equal(noisy.head, 125);
   assert.equal(noisy.status, "unchanged");
   assert.equal(noisy.reason, "within noise");
   assert.ok(noisy.tolerance > 25);
   assert.equal(noisy.n_base, 3);
-  // Tight repeats with a clear shift regress.
-  assert.equal(only(ms(BASE, [100, 101, 99]), ms(HEAD, [130, 131, 129])).status, "regressed");
+  // Tight repeats with a clear shift regress (with a 10% budget; the measured timing budgets are wider).
+  assert.equal(compareScores(ms(BASE, [100, 101, 99]), ms(HEAD, [130, 131, 129]), { budgets: [{ unit: "ms", rel: 0.1, gate: "drift", why: "10%" }] }).rows[0].status, "regressed");
   // One outlier repeat does not move the median.
   assert.equal(only(ms(BASE, [100, 100, 100]), ms(HEAD, [100, 100, 900])).status, "unchanged");
   // Deterministic repeats fall back to the budget instead of zero tolerance.
@@ -148,7 +150,9 @@ test("budgets: first match wins, patterns, tolerance and validation", () => {
   assert.equal(budgetFor({ check: "bench.ocr", metric: "cer", unit: "ratio" }).abs, 0.005);
   assert.equal(budgetFor({ check: "bench.transcribe", metric: "wer_0db", unit: "ratio" }).abs, 0.01);
   assert.deepEqual(budgetFor({ check: "bench.cutout", metric: "alpha_mae", unit: "ratio" }).limits, [{ op: "<=", value: 0.03 }]);
-  assert.equal(budgetFor({ check: "bench.voice", metric: "first_ms", unit: "ms" }).rel, 0.1);
+  // Costs between commits come from measured noise; the 10% swap rule only in the swap scorecard.
+  assert.equal(budgetFor({ check: "bench.voice", metric: "first_ms", unit: "ms" }).gate, "noise");
+  assert.equal(budgetFor({ check: "bench.voice", metric: "first_ms", unit: "ms" }, BUDGETS, "swap").rel, 0.1);
   assert.equal(budgetFor({ check: "anything", metric: "x", unit: "count" }).gate, "default");
   assert.equal(budgetFor({ check: "x", metric: "y", unit: "z" }, [{ check: "q" }]), null);
   assert.equal(budgetFor({ check: "bench.ocr", tool: "redact", metric: "cer" }, [{ tool: /^red/, abs: 2 }]).abs, 2);
@@ -258,6 +262,6 @@ test("Blur Faces budget: more faces at under 100 ms a photo keeps; a lost face o
   assert.equal(budgetFor(r("iou.small-tilted", "ratio"), BUDGETS).abs, 0.01);
   const ms = budgetFor(r("repeat_ms", "ms"), BUDGETS);
   assert.deepEqual(ms.limits, [{ op: "<=", value: 100 }]);
-  // Other tools keep the general 10% cost budget.
-  assert.equal(budgetFor({ check: "bench.cutout", tool: "cutout", metric: "repeat_ms", unit: "ms" }, BUDGETS).rel, 0.1);
+  // Other tools use the bench repeat-time budget measured from noise.
+  assert.equal(budgetFor({ check: "bench.cutout", tool: "cutout", metric: "repeat_ms", unit: "ms" }, BUDGETS).why, "Bench repeat run");
 });

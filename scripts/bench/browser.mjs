@@ -1,14 +1,26 @@
 import { fixtures } from "./fixtures.mjs";
 import { errors, audioStats, maskScores, cleanupScores } from "./metrics.mjs";
+import { songScore } from "./tasks/split-song.mjs";
 import { load, smooth3x } from "./models.mjs";
 import { wordTiming, tableScores, regionScores, binaryMask, boxMask, coverage, chrF, psnr, lineScores, speakerAccuracy,
   pairScores, rankScores, enclosedHoles } from "./quality.mjs";
 import { tableRows, receipt } from "/formats.js";
+import { depthCases, depthScore } from "./tasks/depth-pop.mjs";
 import { traceThreshold } from "/photo-detail.js";
 import { turnAt, speakerLabel } from "/speaker-labels.js";
+import { TEXT_TASKS, textScore } from "./text-bench.mjs";
+import { speakable } from "./references-legacy.mjs";
+import { IMAGE_TASKS, imageFixtures, imageScore } from "./image-tasks.mjs";
+
+import { TASKS as DOC_TASKS, score as docScore } from "./tasks/docs.mjs";
+import { AUDIO_TASKS, audioScore } from "./tasks/audio.mjs";
 
 // Scores for the tool quality tasks. Each returns numbers only.
 function toolScore(task, reference, out, input) {
+  if (AUDIO_TASKS.has(task)) return audioScore(task, reference, out, input);
+  if (TEXT_TASKS.includes(task)) return textScore(task, reference, out);
+  if (DOC_TASKS.has(task)) return docScore(task, reference, out);
+  if (task === "depth-pop") return depthScore(reference, out);
   if (task === "caption") return wordTiming(reference, out);
   if (task === "spreadsheet") return tableScores(reference, tableRows(out));
   if (task === "missing-receipts")
@@ -39,6 +51,7 @@ function toolScore(task, reference, out, input) {
     const { width, height, outline } = reference, threshold = traceThreshold();
     return lineScores(outline, Uint8Array.from(out.subarray(0, width * height), e => (e > threshold ? 1 : 0)), width, height, 3);
   }
+  if (task === "split-song") return songScore(reference, out, input);
   if (task === "speaker-turns") {
     // The panel labels each word by the turn around it, else the previous word's speaker.
     let last;
@@ -50,11 +63,11 @@ function toolScore(task, reference, out, input) {
     const { words, related } = rankScores(out.map(h => ({ mode: h.mode, rank: h.pages.indexOf(reference[h.query]) + 1 })));
     return { queries: words.queries, wordsTop1: words.top1, wordsMrr: words.mrr, relatedTop1: related.top1, relatedMrr: related.mrr };
   }
-  return null;
+  return imageScore(task, reference, out, input);
 }
 
 export async function prepare(task, id) {
-  const cases = await fixtures(task);
+  const cases = task === "depth-pop" ? depthCases() : (await imageFixtures(task)) ?? await fixtures(task);
   const hashes = [];
   for (const { input } of cases) {
     const value = input instanceof HTMLCanvasElement ? input.toDataURL()
@@ -71,8 +84,9 @@ export async function prepare(task, id) {
     async first() {
       const start = performance.now();
       infer = await load(id, task);
-      if (task === "transcribe-hard") {
-        // Longer than one recognizer window: cut near pauses as the app does (speechCuts).
+      if (task === "transcribe-hard" && id !== "moonshine") {
+        // Longer than one recognizer window: cut near pauses as the app does (speechCuts). The
+        // shipped adapter cuts inside, as the panel does (tasks/legacy.mjs transcribe).
         const one = infer;
         infer = async pcm => {
           const cuts = window.appSpeech.speechCuts(pcm, 16000), texts = [];
@@ -105,16 +119,16 @@ export async function prepare(task, id) {
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
         // No face, speaker turn or suggested pair found is a scored miss, not a failed run.
-        else if (!["blur-faces", "speaker-turns", "clean-contacts"].includes(task) && !(output.length ?? output.lines?.length)) throw Error("Empty repeat");
+        else if (!["blur-faces", "speaker-turns", "clean-contacts"].includes(task) && !(task in IMAGE_TASKS) && !(output.length ?? output.lines?.length)) throw Error("Empty repeat");
       }
       for (const c of cases.slice(1)) outputs.push(await infer(c.input));
       return { repeatMs: timings, medianMs: [...timings].sort((a, b) => a - b)[1] };
     },
     async score() {
       const scores = [];
-      for (const [i, { name, seed, input, reference }] of cases.entries()) {
+      for (const [i, { name, seed, input, reference, spoken }] of cases.entries()) {
         const out = outputs[i];
-        const tool = toolScore(task, reference, out, input);
+        const tool = await toolScore(task, reference, out, input);
         if (tool) {
           // Synthetic words with times, for reading a result by eye in results.json.
           const words = task === "caption" && {
@@ -136,23 +150,24 @@ export async function prepare(task, id) {
           src.connect(ctx.destination);
           src.start();
           const pcm = (await ctx.startRendering()).getChannelData(0);
-          clips.push({ reference, data: new Uint8Array(pcm.buffer).toBase64() });
-          scores.push({ name, ...stats });
+          clips.push({ reference, spoken, data: new Uint8Array(pcm.buffer).toBase64() });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...stats });
         } else if (task === "cleanup") {
-          scores.push({ name, ...audioStats(out, 48000), ...cleanupScores(reference, input, out) });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...audioStats(out, 48000), ...cleanupScores(reference, input, out) });
         } else if (task === "cutout") {
           scores.push({ name, ...maskScores(reference, out) });
         } else {
-          scores.push({ name, text: out, ...errors(reference, out, task === "ocr" ? "char" : "word") });
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), text: out, ...errors(reference, out, task === "ocr" ? "char" : "word") });
         }
       }
       return { scores, clips };
     },
     async grade(clips) {
       const results = [];
-      for (const { reference, data } of clips) {
+      for (const { reference, data, spoken } of clips) {
         const text = await infer(new Float32Array(Uint8Array.fromBase64(data).buffer));
-        results.push({ text, ...errors(reference, text) });
+        // Seeded passages score the words a listener hears, so "$42.50" heard as words counts.
+        results.push({ text, ...(spoken ? errors(speakable(reference), speakable(text)) : errors(reference, text)) });
       }
       return results;
     },

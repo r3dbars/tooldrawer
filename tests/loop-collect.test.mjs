@@ -68,7 +68,7 @@ test("bench: missing or malformed input is an error, a missing value is never a 
   assert.throws(() => fromBench({ head: SHA, dirty: false, utc: "2026-12-18T10:00:00Z", results: [] }), /no results/);
   const r = benchReport();
   delete r.results[0].scores[0].rate;
-  assert.equal(fromBench(r).find(x => x.check === "bench.transcribe" && x.metric === "wer.clean").verdict, "skip");
+  assert.equal(fromBench(r).find(x => x.check === "bench.transcribe" && x.metric === "wer.clean").verdict, "fail", "a finished run that lost a gated value fails it");
   const t = benchReport();
   t.results[0].task = "Dance Party";
   assert.throws(() => fromBench(t), /unknown task/);
