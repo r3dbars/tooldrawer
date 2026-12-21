@@ -1,5 +1,4 @@
-// The postMessage target for a chat host, shared by both MCP Apps clients
-// (directory-app.js and panel-app.js) so their origin pinning cannot drift.
+// The postMessage target for a chat host, used by directory-app.js.
 // The host's origin is learned from the first message its window sends (the
 // ui/initialize reply) and then pinned: later messages must come from it and
 // replies are addressed to it. Sandboxed hosts have an opaque origin ("null",

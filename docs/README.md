@@ -78,7 +78,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 
 These notes record proposals and past tests. Check the live catalog before following an older walkthrough.
 
-[Caption reader](caption-origin.md) · [Distribution experiments](organic-distribution.md) · [Installation study](installed-100.md)
+[Distribution experiments](organic-distribution.md) · [Installation study](installed-100.md)
 
 
 | Doc | Use it for |

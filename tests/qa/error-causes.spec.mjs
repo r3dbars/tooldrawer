@@ -23,21 +23,6 @@ function capture(page) {
 }
 const flush = page => page.evaluate(() => window.dispatchEvent(new Event("pagehide"))).catch(() => {});
 
-test("@telemetry @site an example clip that will not load names its media cause and site", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const events = await capture(page);
-  // Example clips live under /examples/ (the voiceover one under /examples/speech/v1/).
-  await page.route(/\/examples\/.+\.mp3$/, route => route.fulfill({ status: 404, body: "" }));
-  await page.goto("/?classic=1#drawer");
-  await page.locator("#liveGroup").getByRole("button", { name: "Play voiceover sample" }).click();
-  await expect.poll(() => events.some(e => e.event === "error" && e.action === "playback"), { timeout: 15_000 }).toBe(true);
-  const error = events.find(e => e.event === "error" && e.action === "playback");
-  expect(error.err_site).toBe("card_preview");
-  expect(["unsupported_format", "fetch_failed", "decode_failed"]).toContain(error.err_code);
-  expect(error.basic).toBe(true);
-  expect(validEvent(structuredClone(error))).toBe(true);
-});
-
 test("@telemetry @voice a same-origin script error with no thrown value gets a fixed code", async ({ page }) => {
   const events = await capture(page);
   // A script file of our own origin throws nothing: the browser's ErrorEvent has error null and

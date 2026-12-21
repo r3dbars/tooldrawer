@@ -53,9 +53,7 @@
     "@shiguredo/rnnoise-wasm": "2025.1.5",
     "cmu-pronouncing-dictionary": "3.0.0",
     "onnxruntime-node": "1.24.3",
-    "pdf-lib": "1.17.1",
     "sharp": "0.35.6",
-    "tesseract.js": "6.0.1",
     "zod": "4.6.7"
   }
 }

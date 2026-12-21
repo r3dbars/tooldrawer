@@ -4,8 +4,6 @@
 export default [
   "studio.cancel",
   "studio.pick",
-  "studio.replace_accept",
-  "studio.replace_keep",
   "studio.retry",
   "studio.sample",
   "studio.start_over",

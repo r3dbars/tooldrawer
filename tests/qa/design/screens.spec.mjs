@@ -31,9 +31,9 @@ if (process.env.QA_DESIGN === "1") {
       });
 
       test("home", async ({ page }, info) => {
-        await page.goto("/#drawer");
+        await page.goto("/");
         expectLiveRoutes();
-        await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(6);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await capture(page, info, "home");
       });
 
@@ -63,8 +63,7 @@ if (process.env.QA_DESIGN === "1") {
       });
 
       test("connect", async ({ page }, info) => {
-        await page.goto("/?atelier=1#drawer");
-        await page.getByRole("region", { name: "About ToolDrawer" }).locator(".actions [href='#add']").click();
+        await page.goto("/voice#add-claude");
         const dialog = page.getByRole("dialog", { name: "Add ToolDrawer to your AI", exact: true });
         await expect(dialog.locator("#addTitle")).toBeVisible();
         await capture(page, info, "connect", dialog);

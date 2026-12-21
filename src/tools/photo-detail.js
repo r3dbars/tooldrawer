@@ -1,5 +1,5 @@
-// Pure pixel steps shared by the Image Upscaler and Trace My Toy panels and by the quality
-// benchmark (scripts/bench), so the benchmark scores what the panel shows. No imports.
+// Pure pixel steps shared by the Image Upscaler panel and the quality benchmark
+// (scripts/bench), so the benchmark scores what the panel shows. No imports.
 
 // Upscale: the model returns luminance only. The panel keeps the smoothly enlarged photo's
 // chroma and transparency and adds the luminance correction, faded at translucent pixels so
@@ -24,8 +24,3 @@ export function applyDetail(base, diff, strength, out) {
   }
   return out;
 }
-
-// Trace: a pixel gets ink where the edge strength is above this, for the Detail slider value
-// (1 to 95). Ink fades in over the next 0.2 of edge strength.
-export const TRACE_DETAIL = 55;
-export const traceThreshold = (detail = TRACE_DETAIL) => 0.86 - detail * 0.006;

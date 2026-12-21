@@ -72,7 +72,7 @@ Known misses on the second sealed round include requests that mention a side job
 
 The word model learns from the same kind of synthetic requests the sets hold, so it measures well on them. Real agent traffic may phrase things differently; the [monthly checks below](#monthly-chatgpt-and-claude-discovery-check) and `find_tool` telemetry are the outside view.
 
-The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) and `catalog.js` without the job vocabulary or the word model, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
+The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) without the job vocabulary or the word model, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
 
 The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
 

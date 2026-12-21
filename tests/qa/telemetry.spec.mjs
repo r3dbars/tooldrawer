@@ -133,7 +133,7 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
   verify(events, "panel");
 });
 
-test("@telemetry transcript errors and empty captions never report file names or video IDs", async ({ page }) => {
+test("@telemetry transcript errors never report file names", async ({ page }) => {
   const events = await capture(page);
   await page.goto("/privacy");
   await page.locator("#usage-choice").check();
@@ -143,13 +143,6 @@ test("@telemetry transcript errors and empty captions never report file names or
     .setInputFiles({ name: canary + ".wav", mimeType: "audio/wav", buffer: Buffer.from(canary) });
   await expect(page.locator("#tx-err")).toBeVisible();
   await expect.poll(() => events.some((e) => e.action === "failed" && e.stage === "decode")).toBe(true);
-  const id = "abcDE123_-4";
-  await page.route("**/api/youtube/" + id, (r) => r.fulfill({ status: 404, json: { error: "no_captions" } }));
-  await page.route("https://i.ytimg.com/**", (r) => r.abort());
-  await page.goto("/transcribe#youtube=" + id);
-  await page.locator("#yt-submit").click();
-  await expect.poll(() => events.some((e) => e.action === "empty")).toBe(true);
-  expect(JSON.stringify(events)).not.toContain(id);
   verify(events, "web");
 });
 
@@ -160,41 +153,36 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
     localStorage.setItem("td-metrics-v1", "on");
     sessionStorage.setItem("td-metrics-v1", "malformed");
   });
-  await page.goto("/?demo=1");
-  const find = page.locator("dialog#find");
-  const search = find.getByRole("searchbox", { name: "Search tools" });
-  const results = find.locator("#results a");
-  await page.keyboard.press("/");
-  await expect(find).toBeVisible();
-  await expect(search).toBeFocused();
+  await page.goto("/voice");
+  const search = page.locator("#drawerSearch");
+  const results = page.locator("button.dr-item:visible");
+  await page.locator("#toolSwitch").click();
+  await expect(search).toBeVisible();
   await search.fill(canary);
   await expect(results).toHaveCount(0);
-  await expect(find.locator("#results")).toContainText("No matching tools");
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_empty")).toBe(true);
   await search.fill("transcribe");
+  await expect(results.first()).toHaveAttribute("data-tool", "transcribe");
   const hits = await results.count();
   expect(hits).toBeGreaterThan(0);
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_hit")).toBe(true);
   expect(events.filter(e => e.action === "search_empty")).toEqual([expect.objectContaining({ matches: 0 })]);
   expect(events.filter(e => e.action === "search_hit")).toEqual([expect.objectContaining({ matches: hits })]);
-  await find.getByRole("button", { name: "Close search" }).click();
-  await expect(find).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
   expect(events.every(e => e.ram === 1)).toBe(true);
-  await page.goto("/#add-claude");
-  const modal = page.locator("td-add-to-ai");
-  await expect(modal).toBeVisible();
-  await expect(modal.getByRole("link", { name: "Add to Claude" })).toBeInViewport();
-  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "claude")).toBe(true);
+  await page.goto("/voice#add-claude");
+  const modal = page.locator("#addModal");
+  await expect(modal.getByRole("link", { name: /Connect Claude/ })).toBeVisible();
+  await modal.getByRole("tab", { name: "ChatGPT" }).click();
+  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "chatgpt")).toBe(true);
   // Keep the setup click local. The connector test separately checks the popup.
-  const chat = modal.getByRole("link", {name:"Add to ChatGPT"});
+  const chat = modal.getByRole("link", { name: /Open ChatGPT/ });
   await chat.evaluate(el => el.addEventListener("click", e => e.preventDefault(), {once:true}));
   await chat.click();
-  await expect(page).toHaveURL(/#add-chatgpt$/);
-  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "chatgpt")).toBe(true);
   await expect.poll(() => events.some(e => e.action === "install_open" && e.target === "chatgpt")).toBe(true);
-  await expect.poll(() => events.some(e => ["copied","copy_failed"].includes(e.action) && e.target === "mcp")).toBe(true);
   verify(events,"web");
 });
 

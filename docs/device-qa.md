@@ -39,22 +39,6 @@ Agents with device tools can open an iOS Simulator or Android Emulator and drive
 - [ ] **Android Chrome, local.** Run `npm run dev` on the computer. Enable USB debugging, connect by data cable, unlock and authorize. In desktop Chrome open `chrome://inspect/#devices` → **Discover USB devices** → **Port forwarding**. Map phone port `8787` to `127.0.0.1:8787` (use Wrangler’s port on the right). Enable forwarding → **Done**. Open `http://localhost:8787/voice` on the phone. Check `/health` reports `local`. Remove forwarding and restore debugging settings afterward. [Chrome guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server)
 - [ ] **Android Chrome and iPhone Safari, hosted.** Match [health](https://tooldrawer.app/health) → `release` to the intended SHA. Open [Text to Speech](https://tooldrawer.app/voice) on each phone. For diagnostics use [Safari Web Inspector](https://webkit.org/web-inspector/enabling-web-inspector/).
 
-## Automated physical Safari check
-
-On a paired, unlocked iPhone, enable Web Inspector and Remote Automation in Safari’s advanced settings. Use the paired device identifier locally. Start a dedicated `safaridriver -p 51962` on the Mac. For an authorized production audit, set `QA_IPHONE_UDID` in the environment and run the following in another terminal.
-
-```sh
-mkdir -p dist
-receipt=$(mktemp dist/iphone-audit.XXXXXX)
-node scripts/qa-iphone.mjs > "$receipt" && cat "$receipt"
-```
-
-Stop only the driver you started. The script requests physical iOS Safari, checks for an iPhone with fresh automation storage, respects GPC and DNT, and enables detailed reporting in that temporary session. It opens the live classic tour with `td_probe=audit`. It activates Cut, Play, Save and Undo using WebDriver Enter, checks playback progress and compares the download target sample by sample with the original after removing the 1.41 second repeat. The before and after release must match.
-
-Match each receipt ID to exactly one PostHog `td_control` UUID with the same action, `surface=web`, `release=local` and `audit_release` equal to the receipt build. Allow for ingestion delay. A collector acknowledgment alone leaves delivery unverified. Keep receipts outside Git. Touch accuracy, hearing the result and reopening a file from Files are separate checks. The script suppresses the system download.
-
-`scripts/qa-iphone.mjs` and the six-tool proof below share `scripts/iphone-safari.mjs`. Set `QA_SAFARIDRIVER_URL` to point either one at a driver on another port.
-
 ## Six homepage tools on a physical iPhone
 
 `npm run proof -- --only iphone-six` runs Text to Speech, Speech to Text, Background Remover, Audio Enhancer, Image Upscaler and YouTube Transcript on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. YouTube uses a known public video. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:

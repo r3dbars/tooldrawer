@@ -1,11 +1,9 @@
-// Shared tool search. Its only import is the plain search-boundary module, which
-// scripts/site-assets.mjs inlines ahead of it for the /tools page. Aliases are
+// Tool search on the website. Aliases are
 // phrases: an exact phrase hit beats a phrase that only contains the query, so
 // "remove background" prefers Cutout over "remove background noise".
 import { searchBoundary } from "../../tools/search-boundary.js";
 
 const aliases = {
-  youtube: ["transcribe", "youtube link", "link", "url", "subtitles", "captions", "transcript", "video"],
   voice: [
     "tts", "text to speech", "text to audio", "read it aloud", "read aloud", "read out loud", "speak",
     "narration", "narrate", "voiceover", "voice over", "generate voice", "read directions", "half speed",
@@ -24,10 +22,6 @@ const aliases = {
     "remove background noise", "background noise", "remove noise", "reduce noise", "noise reduction",
     "denoise", "hiss", "hum", "echo", "clean up audio", "enhance voice", "recording", "sound",
     "shorten pauses", "pauses", "silence", "silences", "dead air", "gaps", "clean up",
-  ],
-  extract: ["pdf to text", "image to text", "photo to text", "picture to text", "screenshot to text", "scan to text"],
-  "searchable-pdf": [
-    "searchable pdf", "merge pdfs", "merge pdf", "combine pdfs", "combine pdf", "can search", "search inside",
   ],
   upscale: [
     "enlarge", "sharpen", "enhance image", "photo", "picture", "higher resolution", "improve quality",

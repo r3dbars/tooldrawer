@@ -8,14 +8,8 @@ const searches = [
   ["MP4 to text", "transcribe"],
 ];
 
-// The homepage search dialog, the /tools directory and the in-tool switcher.
+// The /tools directory and the in-tool switcher.
 const surfaces = {
-  home: {
-    path: "/",
-    open: page => page.getByRole("button", { name: "Search tools" }).click(),
-    scope: page => page.locator("dialog#find"),
-    result: (scope, id) => scope.locator(`#results a[href="/${id}"]`),
-  },
   directory: {
     path: "/tools",
     scope: page => page.locator("body"),

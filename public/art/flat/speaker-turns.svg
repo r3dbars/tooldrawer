@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Who Said What">
-  <circle cx="17" cy="20" r="9" fill="#5915BD"/>
-  <path d="M3 45q0-15 14-15t14 15Z" fill="#5915BD"/>
-  <circle cx="47" cy="20" r="9" fill="#FF591F"/>
-  <path d="M33 45q0-15 14-15t14 15Z" fill="#FF591F"/>
-  <path d="M22 53H43M26 48l-5 5 5 5M38 48l5 5-5 5" fill="none" stroke="#279EEB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

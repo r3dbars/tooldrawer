@@ -3,7 +3,7 @@
 import { keySound } from "./sfx.js";
 import { closest } from "./closest.js";
 
-const selector = '[data-key], .tx-actions button, [data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
+const selector = '[data-key], .tx-actions button, [data-panel="voice"] :is(button,summary), #sound';
 const pitches = { record: 1.12, file: .85, play: .85, speed: 1.14, save: 1.05 };
 
 export function setupTapeKeys() {

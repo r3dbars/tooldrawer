@@ -276,7 +276,7 @@ test("the launch pages, tasks and benchmark appear in the sitemap, with other ro
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();
   const paths = tools.map(t => new URL(t.webUrl).pathname);
-  for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home", "/?demo=1"]) {
+  for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home"]) {
     const res = await get(path, { method: "HEAD" });
     assert.equal(res.status, 200, path);
     assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);

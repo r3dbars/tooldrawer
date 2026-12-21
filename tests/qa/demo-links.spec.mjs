@@ -1,6 +1,6 @@
 import { test, expect, download, wav } from "./fixture.mjs";
 
-// Each homepage demo links to its standalone tool with #example. The page
+// A link can open a standalone tool with #example. The page
 // must offer the promised sample and wait for the visitor to start it.
 const idle = (page, id) => {
   const main = page.locator(`main[data-panel="${id}"]`);
@@ -29,19 +29,11 @@ const idle = (page, id) => {
   }[id];
 };
 
-test("@example the homepage shows five demo links", async ({ page }) => {
-  await page.goto("/?atelier=1");
-  await expect(page.locator("#demo .try-example")).toHaveCount(5);
-});
-
 for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
-  test(`@example demo ${id} opens /${id}#example with its sample ready`, async ({ page }) => {
-    await page.goto("/?atelier=1");
-    const link = page.locator(`#show-${id} .try-example`);
-    await expect(link).toHaveAttribute("href", `/${id}#example`);
+  test(`@example /${id}#example opens with its sample ready`, async ({ page }) => {
     const requests = [];
     page.on("request", (r) => requests.push(new URL(r.url()).pathname));
-    await link.click();
+    await page.goto(`/${id}#example`);
     await expect(page).toHaveURL(new RegExp(`/${id}#example$`));
     await page.waitForTimeout(800);
     await idle(page, id)(requests);

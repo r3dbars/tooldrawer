@@ -1,7 +1,0 @@
-<path fill="url(#soft)" d="M28 56h64q3 0 3 3v33q-19-3-35 5-16-8-35-5V59q0-3 3-3z"/>
-<path fill="url(#main)" d="M57.5 57C48 50.5 37 49 27 51.5v35C38 84.5 48 86 57.5 92z"/>
-<path fill="url(#main)" d="M62.5 57C72 50.5 83 49 93 51.5v35C82 84.5 72 86 62.5 92z"/>
-<path fill="url(#accent)" d="M27 54a33 33 0 0 1 66 0h-6.5a26.5 26.5 0 0 0-53 0z"/>
-<rect x="20.5" y="50" width="14" height="25" rx="7" fill="url(#accent)"/>
-<rect x="85.5" y="50" width="14" height="25" rx="7" fill="url(#accent)"/>
-<rect x="24" y="54" width="3" height="10" rx="1.5" fill="#ffffff" opacity=".35"/>

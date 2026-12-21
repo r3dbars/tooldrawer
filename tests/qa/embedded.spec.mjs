@@ -1,14 +1,11 @@
+import { createHash } from "node:crypto";
 import models from "../../src/tools/model-files.json" with { type: "json" };
 import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
-import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
-
-const workflowCalls = [];
-const withoutMode = ({ mode, ...args } = {}) => args;
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -18,7 +15,6 @@ const calls = [
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
-
 
 async function openVoiceLibrary(frame) {
   await frame.locator("#toolSwitch").click();
@@ -123,34 +119,6 @@ test("@mobile @mcp auto-sized chat panels settle in one resize per edit", async 
   expect(await settle()).toBe(editing);
   await editor.press("Escape");
   expect(await settle()).toBeLessThanOrEqual(initial);
-
-  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "edit-audio" } });
-  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
-    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
-  }, "*"), result);
-  const output = app.locator('main[data-panel="edit-audio"] .output');
-  await output.waitFor({ state: "attached" });
-  const idle = await settle();
-  // Isolate the panel layout from model downloads and audio decoding.
-  await output.evaluate(el => {
-    const transcript = document.createElement("div");
-    transcript.className = "wf-words";
-    for (let i = 0; i < 160; i++) {
-      const word = document.createElement("button");
-      word.textContent = "lemon";
-      transcript.append(word);
-    }
-    el.append(transcript);
-  });
-  expect(await settle()).toBeGreaterThan(idle);
-  await output.evaluate(el => {
-    const photo = document.createElement("canvas");
-    photo.className = "wf-preview";
-    photo.width = 800;
-    photo.height = 1700;
-    el.replaceChildren(photo);
-  });
-  expect(await settle()).toBeGreaterThan(idle);
 });
 
 for (const [profile, { defaultBrowserType, ...options }] of [
@@ -170,9 +138,9 @@ for (const [profile, { defaultBrowserType, ...options }] of [
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
-      for (const [name, id, label, action, args = {}] of [...calls, ...workflowCalls]) {
+      for (const [name, id, label, action, args = {}] of calls) {
         await test.step(name + " " + id, async () => {
-          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...withoutMode(args) } } : { name, arguments: args };
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
           if (routed) {
             await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
               jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
@@ -275,8 +243,8 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflowCalls]) {
-  test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")) {
+  test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
     const frame = page.frameLocator("iframe");
@@ -293,40 +261,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     const panel = app.getByRole("main");
     const click = name => panel.getByRole("button", { name, exact: true }).click();
     await expect(panel).toHaveAttribute("data-panel", id);
-    if(false){
-      const ready=async()=>{
-        await expect(panel.locator("progress")).toBeHidden({timeout:150000});
-        await expect(panel.locator(".readout")).toHaveText("");
-      };
-      await click("Try a sample");
-      await ready();
-      if(id==="find-source"||id==="find-screenshot"){
-        await panel.locator(".wf-input").fill(id==="find-source"?"delivery":"lemon");
-        await click("Search");
-        await panel.getByRole("checkbox").first().check();
-      }
-      if(id==="fill-forms")await panel.locator(".wf-input").fill("Cedar");
-      if(id==="support-ticket")await click("Build report");
-      if(["private-copy","support-ticket","blur-faces","fill-forms"].includes(id))
-        await panel.getByRole("checkbox").last().check();
-      if(id==="handwriting")await click("Read line");
-      if(id==="listening-queue"){
-        await click("Set up chapters");await click("Make audiobook");
-      }
-      if(id==="bleep"||id==="edit-audio"){
-        await panel.locator(".wf-words button").first().click();
-        await click("Preview edit");
-      }
-      if(id==="find-sound"||id==="clip-proof")await panel.locator(".wf-list button").first().click();
-      await ready();
-      const label={
-        "searchable-pdf":"Save PDF","fill-forms":"Save filled forms",
-        "blur-faces":"Save PNG","product-photos":"Save PNG","missing-receipts":"Save exceptions",
-        "clean-contacts":"Save CSV","translate-subtitles":"Save SRT",
-        "clip-proof":"Save WAV","listening-queue":"Save WAV","find-sound":"Save WAV",bleep:"Save WAV","edit-audio":"Save WAV",
-      }[id]||"Save TXT";
-      await panel.getByRole("button",{name:label,exact:true}).first().click();
-    } else if (id === "transcribe") {
+    if (id === "transcribe") {
       const picker = page.waitForEvent("filechooser");
       await panel.locator("#tx-pickBtn").click();
       await (await picker).setFiles("public/examples/story.mp4");
@@ -354,7 +289,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await expect(panel.locator("progress")).toBeHidden({ timeout: 120_000 });
         await expect(panel.locator(".readout")).toHaveText("");
       };
-      await click(id === "cluster" ? "Continue" : id === "redact" ? "Review text" : id === "audiobook" ? "Set up chapters" : "Try a sample");
+      await click("Try a sample");
       await ready();
       if (id === "cutout") {
         const preview = panel.getByRole("img", { name: "Transparent cutout" });
@@ -365,42 +300,11 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
             pixels.some((v, i) => i % 4 === 3 && v < 20);
         })).toBe(true);
       }
-      if (id === "audiobook") {
-        await click("Make audiobook");
-        await ready();
-      }
-      if (id === "caption") await panel.locator(".cue").first().fill("An edited line.");
-      if (id === "spreadsheet") {
-        await expect(panel.getByText(/Source includes filenames/)).toBeVisible();
-        const cells = panel.locator("tr").last().locator("input");
-        await cells.first().clear();
-        await cells.last().fill("43.21");
-      }
-      if (id === "erase") await panel.locator(".brush").click();
-      if (id === "grab") { await panel.locator(".visual-touch").click(); await ready(); }
-      const analyze = { whiteboard: "Straighten", cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
-      if (analyze[id]) {
-        await click(analyze[id]);
-        await ready();
-      }
       const save = {
-        "split-song": "Save WAV",
-        "depth-pop": "Save PNG",
-        grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
-        cluster: "Save TXT", upscale: "Save PNG",
-        trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
-        compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
-        "clean-audio": "Save clean WAV", clip: "Save clip WAV", caption: "Save SRT",
-        cutout: "Save transparent PNG", spreadsheet: "Save CSV", extract: "Save TXT",
-        redact: "Save TXT", audiobook: "Save WAV",
+        "clean-audio": "Save clean WAV",
+        cutout: "Save transparent PNG",
+        upscale: "Save PNG",
       };
-      if (id === "clip") {
-        await click(save[id]);
-        await app.getByRole("dialog").getByText("Close").click();
-        await panel.getByLabel("Start in seconds").fill("0.5");
-        await panel.getByLabel("End in seconds").fill("1.75");
-        await expect(panel.locator('.quotes [aria-pressed="true"]')).toHaveCount(0);
-      }
       await click(save[id]);
     }
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
@@ -422,24 +326,14 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     const file = await page.evaluate(() => window.saves[0]);
     expect(await page.evaluate(() => window.downloads[0].map(item => item.type))).toEqual(["resource"]);
     if (file.text) expect(file).not.toHaveProperty("blob");
-    if (id === "clip") {
-      const expected = await panel.locator("audio").evaluate(async audio => {
-        const source = await (await fetch(audio.src)).arrayBuffer();
-        const rate = new DataView(source).getUint32(28, true);
-        const pcm = source.slice(44 + rate * 0.5, 44 + rate * 1.75);
-        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pcm)));
-      });
-      const pcm = Buffer.from(file.blob, "base64").subarray(44);
-      expect(createHash("sha256").update(pcm).digest()).toEqual(Buffer.from(expected));
-    }
-    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
+    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
-    else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling","depth-pop"].includes(id)) {
+    else if (id === "upscale") {
       const bytes = Buffer.from(file.blob, "base64");
-      expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
+      expect(bytes.toString("ascii", 1, 4)).toBe("PNG");
+      expect(bytes.readUInt32BE(16)).toBe(768);
       expect(bytes.length).toBeGreaterThan(1000);
-    } else if (id === "cutout" || id === "grab") {
+    } else if (id === "cutout") {
       const { clear, solid } = await page.evaluate(async () => {
         const img = new Image();
         img.src = "data:image/png;base64," + window.saves[0].blob;
@@ -457,56 +351,23 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       expect(clear).toBeGreaterThan(1000);
       expect(solid).toBeGreaterThan(1000);
     } else expect(file.text.trim().length).toBeGreaterThan(5);
-    if (id === "cluster") expect(file.text).toContain("Book a flight to Rome\nReserve a hotel in Rome");
-    if (id === "upscale") expect(Buffer.from(file.blob, "base64").readUInt32BE(16)).toBe(768);
-    if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
-    if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
-    if (id === "handwriting") expect(file.text.trim()).toBe("Bread and butter");
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b.*Reviewed\./is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
-    if(false&&file.uri.endsWith(".txt")){
-      const area=panel.locator(".wf-report .paper");
-      const approved=await area.inputValue();
-      if(id==="private-copy"||id==="support-ticket"){
-        await area.fill(approved+" (reviewed)");
-        await expect(panel.getByRole("button",{name:"Send to chat"})).toBeDisabled();
-        await panel.getByRole("checkbox").last().check();
-      }
-      await click("Send to chat");
-      await expect.poll(()=>page.evaluate(()=>window.sent.length)).toBe(1);
-      const shared=await page.evaluate(()=>window.sent[0].structuredContent);
-      expect(shared).toEqual({text:await area.inputValue()});
-      if(id==="private-copy"||id==="support-ticket")expect(shared.text).not.toMatch(/@example\.com/);
-    }
-    if (["transcribe", "redact", "caption", "spreadsheet", "extract", "fit-thread", "client-check", "compare", "cluster"].includes(id)) {
-      if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
+    if (id === "transcribe") {
+      await page.evaluate(() => window.delaySend = true);
       await click("Send to chat");
       await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
       const [sent] = await page.evaluate(() => window.sent);
       expect(sent).not.toHaveProperty("content");
-      const text = JSON.stringify(sent.structuredContent);
-      if (id === "transcribe") {
-        expect(sent.structuredContent.transcript).toBe(file.text.trim());
-        for (const tool of ["voice", "transcribe"]) {
-          await app.locator("#toolSwitch").click();
-          await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
-        }
-        await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
-        await page.evaluate(() => window.confirmSend());
-        await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
-        expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      expect(sent.structuredContent.transcript).toBe(file.text.trim());
+      for (const tool of ["voice", "transcribe"]) {
+        await app.locator("#toolSwitch").click();
+        await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
       }
-      if (["fit-thread", "client-check", "compare", "cluster"].includes(id))
-        expect(sent.structuredContent.text).toBe(file.text);
-      if (id === "redact") {
-        expect(text).not.toContain("alex@example.org");
-        expect(file.text).not.toContain("alex@example.org");
-      }
-      if (id === "caption") {
-        expect(text).toContain("An edited line.");
-        expect(sent.structuredContent).toEqual({ text: file.text });
-      }
-      if (id === "spreadsheet") expect(sent.structuredContent).toEqual({ csv: file.text.slice(1) });
+      await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
+      await page.evaluate(() => window.confirmSend());
+      await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+      expect(await page.evaluate(() => window.sent.length)).toBe(1);
     }
   });
 }
@@ -892,7 +753,7 @@ test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser t
       if (e.target.type === "file") { e.preventDefault(); window.picks++; }
     }, true);
   });
-  for (const name of ["attention", "charts", "grab", "takes", "whiteboard"]) {
+  for (const name of ["cutout", "upscale"]) {
     const result = await rpc(request, "tools/call", { name, arguments: {} });
     await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
       jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
@@ -1368,24 +1229,6 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
   await expect(frame.locator("iframe")).toHaveCount(0);
   expect(await page.evaluate(() => window.unexpectedInput)).toBe(false);
 });
-
-for (const host of ["Claude", "ChatGPT"]) {
-  test(`@youtube @mcp @connectors simulated ${host} starts the hosted library without video lookup`, async ({ page, request }) => {
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await connect(page, request, false, host);
-    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
-    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
-      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
-    }, "*"), result);
-    const frame = page.frameLocator("iframe");
-    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
-    await expect(frame.locator("#tx-sampleBtn")).toBeVisible();
-    await expect(frame.locator('[data-tool="youtube"], #yt-url')).toHaveCount(0);
-    expect(errors).toEqual([]);
-    expect(await page.evaluate(() => window.sent)).toEqual([]);
-  });
-}
 
 test("@voice @mcp edited narration replaces the original speech in the host WAV", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, true, true);

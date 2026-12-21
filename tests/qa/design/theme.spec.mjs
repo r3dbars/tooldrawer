@@ -66,7 +66,6 @@ test("@design Add to your AI is a high-contrast ink key and honors increased con
   // page's text color with the page's surface color for its label.
   for (const [url, selector, ink, face] of [
     ["/", 'header.top a.btn-primary[href="#add"]', "rgb(10, 10, 11)", "rgb(238, 238, 240)"],
-    ["/?tour=1#connect", "#connect .primary", "rgb(255, 255, 255)", "rgb(39, 39, 41)"],
     ["/voice", "#topbar .add-btn", "rgb(255, 255, 255)", "rgb(41, 41, 44)"],
   ]) {
     await page.emulateMedia({ colorScheme: "light", contrast: "no-preference" });

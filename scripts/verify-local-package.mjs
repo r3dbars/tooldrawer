@@ -385,7 +385,6 @@ async function main() {
     await mod({ create: { width: 2, height: 2, channels: 4, background: "#000" } }).png().toBuffer();
     return mod;
   }, { critical: true });
-  const pdfLib = await check("install", "PDF library loads (pdf-lib)", () => requireFromProject("pdf-lib"), { critical: true });
 
   // ---------------------------------------------------------------- shared env
   const baseEnv = { ...process.env };
@@ -562,7 +561,6 @@ async function main() {
     speechDir: dirs.speech,
     state: {},
     sharp,
-    pdfLib,
     measure,
     cli: (args, opts) => cli(args, opts),
     mcp: null,

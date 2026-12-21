@@ -4,7 +4,6 @@ import { watchPanel } from "../src/ui/panel-app.js";
 import { validEvent } from "../src/worker/observability.js";
 import { hostApp } from "../src/telemetry/host-app.js";
 import { PANEL_ACTIONS, PANEL_MODES } from "../src/telemetry/vocab.js";
-import { CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 const IOS_WEBVIEW = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const CLAUDE_ORIGIN = "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com";
@@ -335,10 +334,9 @@ test("telemetry failures never reach the product", async () => {
   env.dispatchEvent(new Event("pagehide"));
 });
 
-test("every action used is a PANEL_ACTION and the panel control is registered", () => {
+test("every action used is a PANEL_ACTION", () => {
   for (const action of ["mount", "mode", "handshake_start", "handshake_ok", "handshake_failed", "handshake_timeout", "ticket", "resize", "theme", "teardown"])
     assert.ok(PANEL_ACTIONS.includes(action), action);
-  assert.ok(CONTROL_SET.has("panel.tab_audio"));
 });
 
 // End to end with the real metrics module: a Claude iPhone panel that mounts and

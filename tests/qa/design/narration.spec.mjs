@@ -1,7 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 
-test("@voice switching to another tool and back keeps both drafts", async ({ page }) => {
-  // The website lists six apps and has no Script and Document toggle.
+test("@voice switching to another tool and back keeps the script", async ({ page }) => {
   // Switch with the tool switcher, as a visitor would.
   const switchTo = async (query, path) => {
     await page.locator("#toolSwitch").click();
@@ -12,16 +11,15 @@ test("@voice switching to another tool and back keeps both drafts", async ({ pag
     await expect(page).toHaveURL(new RegExp("/" + path + "$"));
   };
   await page.goto("/voice");
-  await expect(page.locator("#voiceModes")).toBeHidden();
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill("Here is my script.");
-  await switchTo("youtube transcript", "youtube");
-  const link = page.getByLabel("YouTube video link");
-  await link.fill("https://youtu.be/example");
+  await switchTo("remove background", "cutout");
   await switchTo("text to speech", "voice");
   await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
   await page.goBack();
-  await expect(link).toHaveValue("https://youtu.be/example");
+  await expect(page).toHaveURL(/\/cutout$/);
+  await page.goBack();
+  await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
 });
 
 test("@voice all 54 previews play without starting a model download", async ({ page }) => {

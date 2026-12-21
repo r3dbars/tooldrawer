@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { runInNewContext } from "node:vm";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { rank } from "../src/ui/atelier/rank.client.js";
 import { siteTools } from "../src/worker/site-tools.js";
@@ -219,22 +218,4 @@ test("no supported request in the tuned discovery sets is treated as unsupported
 
 test("searchBoundary ignores blank and non-string input", () => {
   for (const q of ["", "   ", null, undefined, 3, "word", "pdf"]) assert.equal(searchBoundary(q), null);
-});
-
-// The /tools page runs rank() as one classic script with the boundary inlined.
-test("the built /tools page ranking keeps the boundary", async (t) => {
-  let build;
-  try {
-    build = await import("../src/worker/html.generated.js");
-  } catch {
-    t.skip("run npm run build:ui first");
-    return;
-  }
-  const code = build.DESIGN?.rank;
-  if (!code) return t.skip("no site ranking in this build");
-  const run = runInNewContext(`${code}\n;rank`);
-  const found = run(siteTools, "convert a PDF to Word", { suggest: true });
-  assert.equal(found.length, 0);
-  assert.equal(found.boundary.id, "word-file");
-  assert.equal(run(siteTools, "make this photo bigger", { suggest: true })[0].id, "upscale");
 });

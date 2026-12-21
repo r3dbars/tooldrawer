@@ -1,5 +1,5 @@
 import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";

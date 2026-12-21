@@ -273,8 +273,6 @@ test(
     const livePaths = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.path);
     const htmlRoutes = [
       "/",
-      "/?tour=1",
-      "/?atelier=1",
       "/tools",
       "/docs",
       "/support",

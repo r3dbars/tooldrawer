@@ -119,7 +119,7 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
   const app = await connect(page, request, portrait);
   await app.locator("#toolSwitch").tap();
   const search = app.getByRole("searchbox");
-  await search.fill("extract");
+  await search.fill("upscale");
   for (const width of [466, 951]) {
     await page.setViewportSize({ width, height: 669 });
     await search.evaluate(async () => {
@@ -130,16 +130,16 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
       visualViewport.dispatchEvent(new Event("resize"));
       await new Promise(requestAnimationFrame);
     });
-    for (const control of [search, app.locator('.dr-cat[aria-pressed="true"]'), app.locator('.dr-item[data-tool="extract"]'), app.locator(".dr-x")]) {
+    for (const control of [search, app.locator('.dr-cat[aria-pressed="true"]'), app.locator('.dr-item[data-tool="upscale"]'), app.locator(".dr-x")]) {
       const box = await control.boundingBox();
       expect(box.y).toBeGreaterThanOrEqual(47);
       expect(box.y + box.height).toBeLessThanOrEqual(230);
     }
   }
-  const extract = app.locator('.dr-item[data-tool="extract"]');
-  await expect.poll(() => extract.locator("img").evaluate(el => el.naturalWidth)).toBe(180);
-  await extract.tap();
-  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
+  const upscale = app.locator('.dr-item[data-tool="upscale"]');
+  await expect.poll(() => upscale.locator("img").evaluate(el => el.naturalWidth)).toBe(180);
+  await upscale.tap();
+  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "upscale");
   await expect.poll(() => app.locator("#toolSwitchIcon img").evaluate(el => el.naturalWidth)).toBe(180);
 });
 
@@ -148,12 +148,12 @@ test("@mcp @keyboard tiny inset frame keeps category and result reachable", asyn
   const app = await connect(page, request, portrait);
   await app.locator("#toolSwitch").tap();
   const search = app.getByRole("searchbox");
-  await search.fill("extract");
-  const item = app.locator('.dr-item[data-tool="extract"]');
+  await search.fill("upscale");
+  const item = app.locator('.dr-item[data-tool="upscale"]');
   await reachable(search, portrait);
   await reachable(app.locator('.dr-cat[data-cat="all"]'), portrait);
   await reachable(item, portrait);
   await item.tap();
-  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
+  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "upscale");
   await expect(app.locator("#toolDrawer")).toHaveAttribute("hidden", "");
 });

@@ -1,25 +1,7 @@
-import { test, expect, rpc, download } from "./fixture.mjs";
+import { test, expect, rpc } from "./fixture.mjs";
 
 // Simulated iOS 27 Safari floating bottom liquid-glass pill occlusion (~96px).
 const SIMULATED_PILL_HEIGHT = 96;
-
-async function makeSyntheticPng(page, w = 64, h = 48) {
-  const b64 = await page.evaluate(async ({ w, h }) => {
-    const c = document.createElement("canvas");
-    c.width = w;
-    c.height = h;
-    const g = c.getContext("2d");
-    g.fillStyle = "#f4efe6";
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = "#1d1209";
-    g.beginPath();
-    g.arc(w / 2, h / 2, Math.min(w, h) * 0.3, 0, Math.PI * 2);
-    g.fill();
-    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
-    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (b) => String.fromCharCode(b)).join(""));
-  }, { w, h });
-  return { name: "synthetic-circle.png", mimeType: "image/png", buffer: Buffer.from(b64, "base64") };
-}
 
 test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () => {
   for (const [label, viewport] of [
@@ -31,7 +13,7 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
       const ctx = await browser.newContext({ baseURL, viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
       const page = await ctx.newPage();
       try {
-        for (const path of ["/voice", "/cutout", "/transcribe", "/trace"]) {
+        for (const path of ["/voice", "/cutout", "/transcribe", "/upscale"]) {
           await page.goto(path, { waitUntil: "networkidle" });
           const main = page.getByRole("main");
           await expect(main).toBeVisible();
@@ -244,93 +226,5 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
     } finally {
       await embCtx.close();
     }
-  });
-});
-
-test.describe("@trace @error trace TypeError edge cases in browser", () => {
-  test("trace handles null 2D canvas context gracefully without uncaught TypeError", async ({ page }) => {
-    const pageErrors = [];
-    page.on("pageerror", (e) => pageErrors.push(e));
-    await page.addInitScript(() => {
-      const orig = HTMLCanvasElement.prototype.getContext;
-      let calls = 0;
-      HTMLCanvasElement.prototype.getContext = function (type, opts) {
-        if (type === "2d" && this.classList.contains("photo-preview")) {
-          calls++;
-          if (calls >= 1) return null;
-        }
-        return orig.call(this, type, opts);
-      };
-    });
-    await page.goto("/trace", { waitUntil: "networkidle" });
-    const panel = page.locator('main[data-panel="trace"]');
-    await expect(panel).toBeVisible();
-    const img = await makeSyntheticPng(page);
-    await panel.locator('input[type="file"]').setInputFiles(img);
-    await expect(panel.locator(".readout")).toContainText(/Could not allocate image memory/i, { timeout: 10_000 });
-    expect(pageErrors).toEqual([]);
-  });
-
-  test("trace handles malformed worker output and offline PDF export while keeping PNG export working", async ({ page }) => {
-    const pageErrors = [];
-    page.on("pageerror", (e) => pageErrors.push(e));
-    await page.addInitScript(() => {
-      window.__traceWorkerMode = "bad";
-      const OrigWorker = window.Worker;
-      window.Worker = class extends OrigWorker {
-        constructor(url, opts) {
-          super(url, opts);
-          const self = this;
-          this.postMessage = (msg) => {
-            if (msg?.type === "trace" && !msg?.prepare) {
-              const mode = window.__traceWorkerMode;
-              queueMicrotask(() => {
-                if (mode === "bad") {
-                  self.onmessage?.({ data: { result: null } });
-                } else {
-                  const n = msg.input.width * msg.input.height;
-                  const out = new Float32Array(n);
-                  for (let i = 0; i < n; i++) out[i] = i % 7 === 0 ? 0.9 : 0.1;
-                  self.onmessage?.({ data: { result: out } });
-                }
-              });
-            }
-          };
-        }
-      };
-    });
-    await page.route("**/pdf-lib*", (route) => route.abort("failed"));
-
-    await page.goto("/trace", { waitUntil: "networkidle" });
-    const panel = page.locator('main[data-panel="trace"]');
-    const img = await makeSyntheticPng(page);
-
-    // 1. Malformed worker output produces clean user error (no TypeError).
-    await panel.locator('input[type="file"]').setInputFiles(img);
-    await expect(panel.locator(".readout")).toContainText(/Could not generate an outline/i, { timeout: 10_000 });
-
-    // 2. Retry with valid worker output succeeds; sliders work; blocked PDF shows clean error; PNG still exports.
-    await page.evaluate(() => (window.__traceWorkerMode = "ok"));
-    await panel.getByRole("button", { name: "Retry", exact: true }).click();
-    const savePng = panel.getByRole("button", { name: "Save PNG", exact: true });
-    await expect(savePng).toBeVisible({ timeout: 10_000 });
-
-    const [detail, ink] = await panel.getByRole("slider").all();
-    await detail.fill("80");
-    await detail.dispatchEvent("input");
-    await ink.fill("60");
-    await ink.dispatchEvent("input");
-
-    await panel.getByRole("button", { name: "Save PDF", exact: true }).click();
-    await expect(panel.locator(".readout")).toContainText(/Could not load PDF export/i, { timeout: 10_000 });
-
-    // Result survives failed PDF export and PNG still downloads validly.
-    const pngBytes = await download(page, savePng, /outline\.png$/);
-    expect(pngBytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-
-    // Start over cleans up cleanly.
-    await panel.getByRole("button", { name: "Start over", exact: true }).click();
-    await expect(panel.locator(".pick")).toBeVisible();
-    expect(pageErrors).toEqual([]);
   });
 });

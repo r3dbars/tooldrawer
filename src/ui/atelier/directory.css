@@ -335,13 +335,6 @@ footer a {
   }
 }
 
-svg[data-signature] {
-  display: block;
-  width: min(calc(100% - 2 * var(--gutter)), 636px);
-  height: auto;
-  margin: 30px auto 0;
-  opacity: .25;
-}
 @media (pointer:coarse) {
   nav a, input[type=search], .filters button { min-height: 44px }
 }
