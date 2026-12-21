@@ -11,8 +11,3 @@ export const websiteApps = Object.freeze({
 export function websiteIcon(id) {
   return `/art/flat/${id}.svg`;
 }
-
-export function exactApp(query) {
-  const term = query.trim().toLowerCase();
-  return Object.keys(websiteApps).find(id => websiteApps[id].toLowerCase() === term);
-}

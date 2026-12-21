@@ -1,5 +1,5 @@
 // Shell start-up: pick the first tool from the URL, apply links that carry
-// text or a video, pick up an audio handoff, and wire the page-wide listeners.
+// text or a video, and wire the page-wide listeners.
 // app.js owns the tools, the switcher and the drawer.
 import { startMetrics, reportError, control } from "./metrics.js";
 import { watchCapabilities } from "../telemetry/capabilities.js";
@@ -24,7 +24,6 @@ import {
   standaloneBar,
   loadStage,
   lazyFailed,
-  chunkFailed,
   copyText,
   refreshCacheInfo,
   canWriteUrl,
@@ -193,19 +192,9 @@ function setupStandalone(installAddDialog) {
     syncTitle(state.activeTab);
   }
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
-  const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
-  if (token !== null && state.activeTab === "transcribe") {
-    const tool = state.mountedTools.get("transcribe");
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(err => {
-      lazyFailed("transcribe", "panel")(err);
-      tool?.handoffFailed();
-    });
-  } else {
-    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(chunkFailed);
-    if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
-    else setTimeout(sweep, 1500);
-  }
+  // Earlier homepages parked a dropped recording here for Transcribe. Nothing
+  // writes it now, so remove any file one left behind.
+  try { indexedDB.deleteDatabase("tooldrawer-handoff"); } catch {}
   window.addEventListener("hashchange", () => {
     state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));

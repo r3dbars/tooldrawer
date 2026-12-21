@@ -1,5 +1,5 @@
 import { download, expect, test, localMedia } from "./fixture.mjs";
-import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
+import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 
 function client(request, path) {
@@ -26,7 +26,7 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
   expect(all.structuredContent.readyNow.map(t => t.id).sort()).toEqual([...directoryIds].sort());
   for (const tool of TOOL_REGISTRY) {
     const denied = !directoryIds.includes(tool.id);
-    const direct = await invoke(tool.mcpToolName, {}, denied);
+    const direct = await invoke(tool.mcpToolName, tool.id === "voice" ? { text: "A short line." } : {}, denied);
     const routed = await invoke("open_tool", { tool_id: tool.id }, denied);
     if (denied) continue;
     for (const result of [direct, routed]) {
@@ -71,7 +71,7 @@ for (const focused of [true, false]) {
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"].filter(id => !hostedMcpOmits.includes(id));
+    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
     await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : featured.length);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
@@ -168,24 +168,6 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
   }, data.toString("base64"));
   expect(alpha).toEqual([0, true]);
 });
-
-test("@workflow grouped notes pass the edited draft to Redact", async ({ page }) => {
-  await page.goto("/claude/cluster");
-  const main = page.locator("main[data-panel]:visible");
-  await main.getByRole("textbox").fill("Visit Rome\nEmail Sam\nBook Rome hotel");
-  await main.getByRole("button", { name: "Continue", exact: true }).click();
-  await main.getByText("Group notes", { exact: true }).click();
-  const grouped = main.getByRole("textbox", { name: "Grouped notes" });
-  await expect(grouped).toHaveValue(/Visit Rome/, { timeout: 90000 });
-  const edited = (await grouped.inputValue()) + "\nContact test@example.org";
-  await grouped.fill(edited);
-  await main.getByRole("button", { name: "Redact", exact: true }).click();
-  await expect(main.getByRole("textbox")).toHaveValue(edited);
-  await page.getByRole("button", { name: "Open ToolDrawer home" }).click();
-  await expect(main).toHaveAttribute("data-panel", "home");
-  await expect(page).toHaveURL(/\/claude\/home$/);
-});
-
 
 test("@mcp first sample works without WebAssembly or external downloads", async ({ page }) => {
   await page.addInitScript(() => { WebAssembly.Module = class { constructor() { throw Error("blocked"); } }; });

@@ -3,12 +3,6 @@ import { test, expect } from "../fixture.mjs";
 // A job no tool can finish says so and offers only a related tool, on every
 // website search that uses the shared site ranking.
 const surfaces = {
-  "home dialog": {
-    path: "/",
-    open: page => page.getByRole("button", { name: "Search tools" }).click(),
-    items: "dialog#find #results a",
-    message: page => page.locator("dialog#find .find-hint"),
-  },
   directory: {
     path: "/tools",
     items: ".tool[data-tool]",

@@ -48,38 +48,6 @@ async function writeScript(page) {
   await expect(page.locator("#v-reader")).toContainText(SCRIPT);
 }
 
-async function chooseInDrawer(page, id) {
-  await page.locator("#toolSwitch").click();
-  await page.locator('.dr-item[data-tool="' + id + '"]').click();
-  await expect(page.locator('main[data-panel="' + id + '"]')).toBeVisible();
-}
-
-test("@e2e @mcp detached resource: Script and Document switch tools and keep the script", async ({ page, request }) => {
-  const events = await detached(page, request);
-  if (await page.locator("#toolSwitchName").textContent() !== "Text to Speech") await chooseInDrawer(page, "voice");
-  await writeScript(page);
-  const modes = page.locator("#voiceModes");
-  const script = modes.locator('[data-voice-mode="voice"]'), doc = modes.locator('[data-voice-mode="audiobook"]');
-  await expect(modes).toBeVisible();
-  await expect(script).toHaveAttribute("aria-pressed", "true");
-
-  await doc.click();
-  await expect(page.locator('main[data-panel="audiobook"]')).toBeVisible();
-  await expect(page.locator('main[data-panel="voice"]')).toBeHidden();
-  await expect(page.locator("#toolSwitchName")).toHaveText("Audiobook");
-  await expect(doc).toHaveAttribute("aria-pressed", "true");
-  await doc.click(); // already chosen: no switch, no second report
-
-  await script.click();
-  await expect(page.locator('main[data-panel="voice"]')).toBeVisible();
-  await expect(page.locator("#toolSwitchName")).toHaveText("Text to Speech");
-  await expect(page.locator("#v-reader")).toContainText(SCRIPT); // the draft survived the round trip
-  await expect(script).toHaveAttribute("aria-pressed", "true");
-
-  await expect.poll(() => controls(events, "app.voice_mode").map(e => e.tool)).toEqual(["audiobook", "voice"]);
-  clean(events, "lighthouse");
-});
-
 test("@e2e @mcp detached resource: Add to your AI opens the site's setup dialog", async ({ page, request, baseURL }) => {
   const events = await detached(page, request);
   // The browser carries the original #add fragment across the redirect.

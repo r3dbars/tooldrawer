@@ -17,16 +17,16 @@ test("writeStaticFiles replaces the previous build's files and keeps everything 
     writeFileSync(path.join(dir, "static/aaaaaaaaaaaa/tools.js"), "old");
     const { design, staticAssets } = writeStaticFiles({
       chunks: { "/chunk-new11111.js": "export const a=1;", "/kokoro-local-0123456789ab.js": "k" },
-      design: { home: "<p>", assets: { "/in-chat/page.js": { version: "bbbbbbbbbbbb", data: "page", type: "js" } } },
+      design: { home: "<p>", assets: { "/pages.js": { version: "bbbbbbbbbbbb", data: "page", type: "js" } } },
       versioned: { "/tools.js": { version: "cccccccccccc", data: "tools", type: "js" } },
     }, dir);
     assert.deepEqual(design, { home: "<p>" });
     assert.deepEqual(staticAssets, {
       "/tools.js": { version: "cccccccccccc", file: "/static/cccccccccccc/tools.js", type: "js" },
-      "/in-chat/page.js": { version: "bbbbbbbbbbbb", file: "/static/bbbbbbbbbbbb/in-chat/page.js", type: "js" },
+      "/pages.js": { version: "bbbbbbbbbbbb", file: "/static/bbbbbbbbbbbb/pages.js", type: "js" },
     });
     assert.deepEqual(readdirSync(dir).sort(), ["chunk-new11111.js", "favicon.svg", "kokoro-local-0123456789ab.js", "static"]);
-    assert.equal(readFileSync(path.join(dir, "static/bbbbbbbbbbbb/in-chat/page.js"), "utf8"), "page");
+    assert.equal(readFileSync(path.join(dir, "static/bbbbbbbbbbbb/pages.js"), "utf8"), "page");
     assert.equal(existsSync(path.join(dir, "static/aaaaaaaaaaaa")), false);
     assert.throws(() => writeStaticFiles({ chunks: { "/../escape.js": "x" }, design: {}, versioned: {} }, dir), /Unexpected chunk/);
     assert.throws(() => writeStaticFiles({ chunks: {}, design: {}, versioned: { "/tools.js": { version: "../x", data: "", type: "js" } } }, dir), /Unexpected version/);

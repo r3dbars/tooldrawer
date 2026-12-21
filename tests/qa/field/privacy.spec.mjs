@@ -1,17 +1,16 @@
 import { test, expect } from "../fixture.mjs";
 
-test("@privacy Redact and Voice keep typed content out of requests, URLs and web storage", async ({ page, context }) => {
-  // Alphanumeric markers survive URL and form encoding.
-  const redact = "violetquartz7391";
+test("@privacy Voice keeps typed content out of requests, URLs and web storage", async ({ page, context }) => {
+  // An alphanumeric marker survives URL and form encoding.
   const voice = "coppermeadow8264";
   const leaks = new Set();
   function inspect(channel, value) {
     const text = value.toLowerCase();
-    if (text.includes(redact) || text.includes(voice)) leaks.add(channel);
+    if (text.includes(voice)) leaks.add(channel);
   }
 
   await page.addInitScript(() => localStorage.setItem("tooldrawer:voice-model", "small"));
-  await page.goto("/redact");
+  await page.goto("/cutout");
   context.on("request", request => {
     inspect("request URL", request.url());
     inspect("request headers", JSON.stringify(request.headers()));
@@ -36,12 +35,6 @@ test("@privacy Redact and Voice keep typed content out of requests, URLs and web
     await checkPrivacy();
   }
 
-  const studio = page.locator("main:visible .studio");
-  await studio.getByLabel("Or paste text to redact…").pressSequentially(redact + "@example.invalid");
-  await studio.getByRole("button", { name: "Review text" }).click();
-  await expect(studio.getByLabel("Review redacted text")).toHaveValue("[redacted]");
-  await checkPrivacy();
-
   await switchTo("voice");
   await page.locator("#v-editBtn").click();
   const editor = page.locator("#v-editor");
@@ -56,42 +49,27 @@ test("@privacy Redact and Voice keep typed content out of requests, URLs and web
   await checkPrivacy();
 
   await page.goBack();
-  await expect(page).toHaveURL("/redact");
+  await expect(page).toHaveURL("/cutout");
   await checkPrivacy();
   await page.reload();
-  await expect(studio.getByLabel("Or paste text to redact…")).toHaveValue("");
   await checkPrivacy();
 });
 
-test("@privacy abandoned audio is removed on revisit and by Clear cache", async ({ page }) => {
+test("@privacy a recording parked by an earlier homepage is removed on the next visit", async ({ page }) => {
   await page.goto("/voice");
-  const stash = age => page.evaluate(age => new Promise((resolve, reject) => {
+  const names = () => page.evaluate(async () => (await indexedDB.databases()).map(db => db.name));
+  await page.evaluate(() => new Promise((resolve, reject) => {
     const req = indexedDB.open("tooldrawer-handoff", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("files");
     req.onerror = () => reject(req.error);
     req.onsuccess = () => {
       const db = req.result;
       const tx = db.transaction("files", "readwrite");
-      tx.objectStore("files").put({ savedAt: Date.now() - age, token: "other", file: new Blob(["synthetic"]) }, "audio");
+      tx.objectStore("files").put({ savedAt: Date.now(), token: "other", file: new Blob(["synthetic"]) }, "audio");
       tx.oncomplete = () => { db.close(); resolve(); };
     };
-  }), age);
-  const count = () => page.evaluate(() => new Promise(resolve => {
-    const req = indexedDB.open("tooldrawer-handoff", 1);
-    req.onsuccess = () => {
-      const db = req.result;
-      const read = db.transaction("files").objectStore("files").count();
-      read.onsuccess = () => { db.close(); resolve(read.result); };
-    };
   }));
-  await stash(125000);
-  await page.goto("/");
-  await expect.poll(count).toBe(0);
-  await stash(0);
-  await page.goto("/voice");
-  await page.locator("#standaloneBar summary").click();
-  await expect(page.locator("#clearCacheBtn")).toBeVisible();
-  expect(await count()).toBe(1);
-  await page.locator("#clearCacheBtn").click();
-  await expect.poll(count).toBe(0);
+  expect(await names()).toContain("tooldrawer-handoff");
+  await page.goto("/transcribe");
+  await expect.poll(names).not.toContain("tooldrawer-handoff");
 });

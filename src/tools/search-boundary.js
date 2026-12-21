@@ -2,10 +2,6 @@
 // Search answers these honestly instead of listing tools that only share a
 // word ("pdf") with the request. `instead` names tools that can do a related,
 // useful part of the job, and the message says so in plain words.
-//
-// Plain module with no imports: scripts/site-assets.mjs inlines it ahead of
-// src/ui/atelier/rank.client.js for the /tools page, so its top-level names
-// must not clash with rank.client.js or that page's script.
 
 const boundaryImage = "heic|heif|png|jpe?g|webp|bmp|tiff?|svg|avif|ico|gif";
 const boundaryMedia = "mp3|m4a|wav|ogg|opus|flac|aac|wma|aiff?|mp4|m4v|mov|avi|mkv|webm|wmv|flv|3gp";

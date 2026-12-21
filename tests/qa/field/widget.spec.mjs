@@ -4,7 +4,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
 
   const openAI = (method, params) => rpc(request, method, params, { "User-Agent": "OpenAI-local-QA" });
   const text = "The paper kite flew above the orchard.";
-  const result = await openAI("tools/call", { name: "redact", arguments: { text } });
+  const result = await openAI("tools/call", { name: "read_aloud", arguments: { text } });
   const { contents } = await openAI("resources/read", { uri: result._meta.ui.resourceUri });
   expect(contents[0]._meta["openai/widgetDomain"]).toBe("https://tooldrawer.app");
 
@@ -26,8 +26,8 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
           new frame.contentWindow.CustomEvent("openai:set_globals", { detail: { globals } }));
         send({ safeArea: { insets: { left: 14 } } });
         send({ safeArea: { insets: { top: 24 } } });
-        send({ toolOutput: { tab: "audiobook", text: "An older invocation." } });
-        send({ toolInput: { tool_id: "redact", text } });
+        send({ toolOutput: { tab: "voice", text: "An older invocation." } });
+        send({ toolInput: { tool_id: "voice", text } });
       }
     });
     frame.srcdoc = html;
@@ -37,34 +37,35 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
   const panel = app.getByRole("main");
   const methods = () => page.evaluate(() => window.methods);
   await expect.poll(methods).toContain("ui/initialize");
-  await expect(panel).toHaveAttribute("data-panel", "redact");
+  await expect(panel).toHaveAttribute("data-panel", "voice");
   await expect(app.locator("body")).toHaveCSS("padding-left", "14px");
   await expect(app.locator("body")).toHaveCSS("padding-top", "24px");
-  const editor = panel.getByRole("textbox");
-  await expect(editor).toHaveValue(text);
+  const reader = panel.locator("#v-reader");
+  await expect(reader).toHaveText(text);
 
   const notify = globals => panel.evaluate((main, globals) => {
     window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals } }));
   }, globals);
-  await editor.fill("A local edit.");
+  await reader.click();
+  await panel.locator("#v-editor").fill("A local edit.");
+  await panel.locator("#v-editor").press("Escape");
+  await expect(reader).toHaveText("A local edit.");
   await notify({ toolOutput: result, theme: "dark", safeArea: { insets: { top: 32, bottom: 20 } } });
   await expect(app.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(app.locator("body")).toHaveCSS("padding-top", "32px");
-  await expect(editor).toHaveValue("A local edit.");
+  await expect(reader).toHaveText("A local edit.");
 
   const voice = { text: "A second kite joined it.", voice: "af_nova" };
   await notify({ toolInput: voice, toolOutput: result.structuredContent });
   await expect(panel).toHaveAttribute("data-panel", "voice");
-  await expect(panel.locator("#v-reader")).toHaveText(voice.text);
+  await expect(reader).toHaveText(voice.text);
   await expect(panel.locator("#v-voiceMeta")).toContainText("Nova");
-  await app.locator("#v-reader").click();
+  await reader.click();
   await panel.getByRole("button", { name: "Copy text" }).click();
   await expect.poll(() => panel.evaluate(() => window.copied)).toBe(voice.text);
 
-  const chapter = "Chapter one. A kite crossed the river.";
-  await notify({ toolOutput: await openAI("tools/call", { name: "audiobook", arguments: { text: chapter } }) });
-  await expect(panel).toHaveAttribute("data-panel", "audiobook");
-  await expect(panel.getByRole("textbox")).toHaveValue(chapter);
+  await notify({ toolOutput: await openAI("tools/call", { name: "cutout", arguments: {} }) });
+  await expect(panel).toHaveAttribute("data-panel", "cutout");
   await expect(app.locator("#standaloneBar")).toBeHidden();
   expect((await methods()).filter(method => [
     "ui/notifications/initialized", "ui/update-model-context", "ui/message",

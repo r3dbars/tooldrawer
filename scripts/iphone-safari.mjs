@@ -1,5 +1,5 @@
-// One WebDriver session on a physical iPhone's Safari through safaridriver. Shared by
-// scripts/qa-iphone.mjs and scripts/qa-iphone-six.mjs. Nothing here prints or returns the
+// One WebDriver session on a physical iPhone's Safari through safaridriver. Used by
+// scripts/qa-iphone-six.mjs. Nothing here prints or returns the
 // device name or identifier: callers pass QA_IPHONE_UDID through and keep it out of receipts.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

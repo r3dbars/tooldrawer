@@ -41,7 +41,7 @@ function assertNoPrivate(text) {
 test("serverRoute maps paths to a bounded category and never echoes the path", () => {
   const cases = {
     "/": "home", "/api/events": "events", "/api/panel-events": "panel_events", "/api/youtube/abc": "youtube",
-    "/mcp": "mcp", "/mcp/claude": "mcp", "/live-api/panel": "live_panel", "/compare-apps": "compare",
+    "/mcp": "mcp", "/mcp/claude": "mcp",
     "/health": "health", "/examples/podcast.mp3": "sample", "/robots.txt": "discovery", "/llms.txt": "discovery",
     "/.well-known/agent-skills/x/SKILL.md": "discovery", "/voice.md": "discovery", "/privacy": "page",
     "/voice": "tool_page", "/claude/voice": "directory", "/fonts/inter.woff2": "asset",

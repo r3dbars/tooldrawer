@@ -35,7 +35,7 @@ function mockFetch(t) {
 
 test("control labels are well formed and every area loads", () => {
   assert.deepEqual(INVALID_CONTROLS, []);
-  assert.ok(CONTROL_AREAS.length >= 20);
+  assert.ok(CONTROL_AREAS.length >= 12);
   for (const id of CONTROLS) {
     assert.match(id, /^[a-z][a-z0-9_]*\.[a-z0-9_.]{1,60}$/);
     assert.ok(id.length <= 63);

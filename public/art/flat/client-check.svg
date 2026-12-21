@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Wrong Client Check">
-  <circle cx="23" cy="20" r="9" fill="#5915BD"/>
-  <path d="M9 45q0-15 14-15t14 15Z" fill="#5915BD"/>
-  <circle cx="46" cy="46" r="16" fill="#FF591F"/>
-  <path d="M38 46l5 5 10-11" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

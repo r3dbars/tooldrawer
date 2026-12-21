@@ -20,18 +20,6 @@ async function expectDirectory(page, query, leaks) {
   expect(leaks).toEqual([]);
 }
 
-test("@site home search carries its filter to the directory", async ({ page }) => {
-  const query = "remove background";
-  const leaks = watchRequests(page, query);
-  await page.goto("/?demo=1");
-  await page.getByRole("button", { name: "Search tools" }).click();
-  const find = page.locator("dialog#find");
-  await find.getByRole("searchbox", { name: "Search tools" }).fill(query);
-  await find.locator("a.browse").click();
-  await expectDirectory(page, query, leaks);
-  await expect(page.locator(".tool:visible").first()).toHaveAttribute("data-tool", "cutout");
-});
-
 test("@site /voice drawer carries an empty filter, then Show all tools restores six tools", async ({ page }) => {
   const query = "zqxj kettle";
   const leaks = watchRequests(page, query);

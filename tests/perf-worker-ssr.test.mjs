@@ -5,7 +5,6 @@ import { registerHooks } from "node:module";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { iconLinks, shareImage } from "../src/brand.js";
 import { guides, escapeHtml, pageData, renderGuide } from "../src/guides.js";
-import { hero, navigation, shortcuts, welcome } from "../src/worker/showcase.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -32,14 +31,14 @@ if (!hasGenerated) {
       if (url !== generatedUrl.href) return next(url, context);
       return {
         format: "module",
-        source: `export const STORY_HTML = "<section id=\\"story\\"></section>";\nexport const HOME_VERSION = "stub";\nexport const STANDALONE_HTML = "";\n`,
+        source: `export const STANDALONE_HTML = "";\n`,
         shortCircuit: true,
       };
     },
   });
 }
 
-const { renderLandingPage } = await import("../src/worker/landing.js");
+const { landingHead } = await import("../src/worker/landing.js");
 const STANDALONE_HTML = hasGenerated ? (await import("../src/worker/html.generated.js")).STANDALONE_HTML : "";
 
 const LIVE_TOOLS = TOOLS_CATALOG.filter((t) => t.status === "live");
@@ -58,37 +57,13 @@ const SYNTH_STANDALONE = `<!doctype html>
 </body>
 </html>`;
 
-test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup, and bounded cache", () => {
-  const canonical = renderLandingPage("https://tooldrawer.app");
-  assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
-  assert.equal(renderLandingPage("https://TOOLDRAWER.APP:443/some/path?x=1"), canonical);
-  assert.equal(renderLandingPage(""), canonical);
-  assert.equal(renderLandingPage(undefined), canonical);
-  assert.equal(renderLandingPage(null), canonical);
-  assert.equal(renderLandingPage("not-a-url"), canonical);
-  assert.equal(renderLandingPage("ftp://example.com"), canonical);
-  assert.equal(renderLandingPage("javascript:alert(1)"), canonical);
-  assert.equal(renderLandingPage("https://a.0x1"), canonical);
-  assert.equal(renderLandingPage("https://example.com:99999"), canonical);
-  assert.ok(renderLandingPage("https://xn--bcher-kva.example").includes('<link rel="canonical" href="https://xn--bcher-kva.example/">'));
-
-  assert.ok(canonical.includes(navigation));
-  assert.ok(canonical.includes(hero));
-  assert.ok(canonical.includes(welcome));
-  assert.ok(canonical.includes(shortcuts));
-  assert.ok(canonical.includes('<link rel="canonical" href="https://tooldrawer.app/">'));
-  assert.ok(canonical.includes(`<meta property="og:image" content="https://tooldrawer.app${shareImage}">`));
-
-  // Exercise cache beyond the 16-origin cap and verify multi-origin fidelity.
-  for (let i = 0; i < 24; i++) {
-    const origin = `https://origin-${i}.example.test`;
-    const html = renderLandingPage(origin);
+test("landingHead carries the origin into its links and JSON-LD and escapes it", () => {
+  for (const origin of ["https://tooldrawer.app", "http://localhost:8787", "https://xn--bcher-kva.example"]) {
+    const html = landingHead(origin) + "</script>";
     assert.ok(html.includes(`<link rel="canonical" href="${origin}/">`));
     assert.ok(html.includes(`<meta property="og:url" content="${origin}/">`));
     assert.ok(html.includes(`<meta property="og:image" content="${origin}${shareImage}">`));
-    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
-    assert.ok(ldMatch);
-    const ld = JSON.parse(ldMatch[1]);
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
     assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
     assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
@@ -96,11 +71,8 @@ test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup
       [origin + "/upscale", "Image Upscaler"],
     ]);
   }
-  assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
-
-  const local = renderLandingPage("http://localhost:8787/foo");
-  assert.ok(local.includes('<link rel="canonical" href="http://localhost:8787/">'));
-  assert.equal(renderLandingPage("http://localhost:8787"), local);
+  const hostile = landingHead('https://a"><script>x');
+  assert.ok(!hostile.includes('"><script>x'));
 });
 
 test("info page renderers preserve escaping, active nav, and bounded origin caching", () => {

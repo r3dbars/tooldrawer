@@ -122,21 +122,6 @@ const DEEP = {
       return save(frame.locator("#tx-txtBtn"));
     },
   },
-  youtube: {
-    // The panel takes pasted captions for a video link. The chat passes the link with the call;
-    // on the website it is typed. The link is fictional and never looked up.
-    args: c => ({ youtube_url: c.input.url }),
-    async run({ frame, save, surface, c, page }) {
-      await page.route(/\/api\/youtube\//, route => route.abort());
-      if (surface === "web") await frame.locator("#yt-url").fill(c.input.url);
-      await expect(frame.locator("#yt-url")).toHaveValue(new RegExp(c.input.url.split("/").pop()));
-      await frame.locator("#yt-import summary").click();
-      await frame.locator("#yt-paste").fill(c.input.text);
-      await frame.locator("#yt-use").click();
-      await expect(frame.locator(".yt-list")).not.toBeEmpty();
-      return save(frame.locator("#tx-txtBtn"));
-    },
-  },
   "clean-audio": {
     async run({ root, save, input }) {
       await root.locator("input[type=file]").setInputFiles(input);

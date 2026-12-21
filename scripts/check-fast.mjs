@@ -42,7 +42,6 @@ export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/buil
 export const GENERATED = {
   "src/worker/html.generated.js": ["scripts/build-html.mjs"],
   "dist/guides.js": ["src/guides.js"],
-  "dist/home.js": ["src/ui/home.js"],
 };
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];

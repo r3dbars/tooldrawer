@@ -64,24 +64,3 @@ test("@site directory lists just the six homepage tools with flat artwork and se
   await expect(search).toBeFocused();
   await expect(cards).toHaveCount(live.length);
 });
-
-test("@site @examples the podcast has its own audio, and Close-up keeps the comparison aligned", async ({ page }) => {
-  await page.goto("/?classic=1#show-transcribe");
-  const play = page.getByRole("button", { name: "Play transcript recording" });
-  await expect(play).toHaveAttribute("data-clip", "/examples/podcast.mp3");
-  await play.click();
-  await expect(page.locator("#preview-transcribe .clip-panel")).toHaveAttribute("data-next", "");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const compare = page.locator("#preview-upscale");
-  const slider = compare.getByRole("slider");
-  await slider.press("Home");
-  await slider.press("ArrowRight");
-  await compare.getByRole("button", { name: "Close-up" }).click();
-  await expect(slider).toHaveValue("1");
-  const [output, source] = await compare.locator("img").evaluateAll(nodes => nodes.map(n => [n.naturalWidth, n.getBoundingClientRect().toJSON()]));
-  expect(output[0]).toBe(source[0] * 3);
-  expect(output[1]).toEqual(source[1]);
-  expect(output[1].width).toBeCloseTo((await compare.boundingBox()).width * 2, 0);
-  await compare.getByRole("button", { name: "Full photo" }).click();
-  await expect(compare.locator(".comparison")).not.toHaveAttribute("data-zoom", "");
-});

@@ -1115,9 +1115,6 @@ export function createTranscribeTool({
       engine.clear();
       sourceStatus();
     },
-    handoffFailed() {
-      if (!busy && !recorder) showError("Could not open the dropped audio. Choose the file again here.");
-    },
     transcribeFile(file, via) {
       return handleFile(file, via);
     },

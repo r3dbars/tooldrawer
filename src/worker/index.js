@@ -3,10 +3,9 @@ import { issueTicket } from "./panel-ticket.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { DEV_FAULT } from "./dev-fault.js";
 import { sample } from "./sample.js";
-import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
-import * as build from "./html.generated.js";
+import { homepage, stylePage } from "./site.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL, withAliases } from "./mcp-analytics.js";
-import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, observeUpstream, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
+import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { directoryIds, hostedMcpOmits } from "../edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
@@ -22,7 +21,6 @@ import {
 } from "./pages.js";
 import { websiteCatalog } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
-import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, relatedResults } from "./find-tool-search.js";
 import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
@@ -142,7 +140,8 @@ function callFirst(text) {
 }
 
 // Panels that accept text from chat through open_tool. Text to Speech (voice)
-// takes text too and is handled on its own.
+// takes text too and is handled on its own. None today: `npm run new-tool`
+// adds a text tool's id here.
 const TEXT_CAPABLE_TOOL_IDS = new Set();
 const OPEN_TOOL_TEXT_DESCRIPTION =
   "Optional text already in chat for Text to Speech. Omit for private scripts so the user can paste them in the local panel.";
@@ -414,7 +413,7 @@ const healthCache = new Map();
 const robotsCache = new Map();
 const sitemapCache = new Map();
 const toolsJsonCache = new Map();
-const landingHtmlCache = new Map();
+const homeHtmlCache = new Map();
 const staticPageCache = new Map();
 const toolHtmlCache = new Map();
 const mdInitCache = new Map();
@@ -698,10 +697,7 @@ function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
   if (TEXT_CAPABLE_TOOL_IDS.has(tool.id) && typeof args.text === "string" && args.text) {
     payload.text = args.text;
     if (args.text.trim()) {
-      const next =
-        "In the panel, review the prefilled text and select " +
-        (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.");
-      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
+      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. In the panel, review the prefilled text and select Continue. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
       return payload;
     }
   }
@@ -1010,7 +1006,6 @@ const CORS_HEADERS = new Headers(CORS_HEADER_OBJ);
 const CORS_202_INIT = Object.freeze({ status: 202, headers: CORS_HEADERS });
 const CORS_204_INIT = Object.freeze({ status: 204, headers: CORS_HEADERS });
 const CORS_404_INIT = Object.freeze({ status: 404, headers: CORS_HEADERS });
-const METHOD_NOT_ALLOWED_GET_INIT = Object.freeze({ status: 405, headers: new Headers({ allow: "GET" }) });
 const METHOD_NOT_ALLOWED_MCP_INIT = Object.freeze({
   status: 405,
   headers: new Headers({ allow: "POST, OPTIONS", ...CORS_HEADER_OBJ }),
@@ -1415,14 +1410,6 @@ const DISCOVERY_JSON_INIT = Object.freeze({
   }),
 });
 
-const HTML_NO_STORE_INIT = Object.freeze({
-  status: 200,
-  headers: new Headers({
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    ...SITE_HTML_SECURITY_HEADERS,
-  }),
-});
 const HTML_CACHE_300_INIT = Object.freeze({
   status: 200,
   headers: new Headers({
@@ -1612,13 +1599,8 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getLandingHtmlBytes(site, tour, atelier, demo) {
-  const key = (tour ? "tour:" : atelier ? "atelier:" : demo ? "demo:" : "site:") + site;
-  const year = new Date(Date.now()).getUTCFullYear();
-  const cached = landingHtmlCache.get(key);
-  if (cached?.year === year) return cached.bytes;
-  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier, demo);
-  return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
+function getHomeHtmlBytes(site) {
+  return homeHtmlCache.get(site) ?? boundedSet(homeHtmlCache, site, UTF8_ENCODER.encode(homepage(site)));
 }
 
 function getStaticPageHtmlBytes(site, pathname, renderFn) {
@@ -1834,7 +1816,6 @@ async function route(request, env, ctx) {
         /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
       return timeUpstream(env, "sample", "assets", () => sample(request, env));
 
-    if (pathname === "/live-api/panel") return livePanel(request, url, worker);
     if (pathname === "/api/local-events") return localEvents(request, env, ctx);
     if (pathname === "/api/panel-events") return collect(request, env, ctx, true);
     if (pathname === "/api/events") return collect(request, env, ctx);
@@ -1965,16 +1946,13 @@ async function route(request, env, ctx) {
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
           {
-            const tour = url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1";
-            const atelier = url.searchParams.get("atelier") === "1";
-            const demo = url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble";
-            const init = siteInit(site, HOME_HTML_INIT);
-            const bytes = getLandingHtmlBytes(site, tour, atelier, demo);
-            return cachedPage(request, isHead, bytes, await bytesEtag(bytes), tour || atelier || demo ? unlisted(init) : init);
+            const bytes = getHomeHtmlBytes(site);
+            return cachedPage(request, isHead, bytes, await bytesEtag(bytes), siteInit(site, HOME_HTML_INIT));
           }
 
+        // The retired chat comparison. Its links came for the setup steps.
         case "/compare-apps":
-          return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
+          return Response.redirect(url.origin + "/install", 308);
 
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
@@ -2103,9 +2081,7 @@ async function route(request, env, ctx) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }
-        const page = url.searchParams.get("comparison") === "1"
-          ? UTF8_ENCODER.encode(withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site)))
-          : getToolHtmlBytes(site, pathname);
+        const page = getToolHtmlBytes(site, pathname);
         return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 

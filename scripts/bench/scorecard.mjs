@@ -52,7 +52,6 @@ const TOOL_TASKS = {
   "fill-forms": ["Fields right", s => pct(s.fieldMatch) + " (reuse " + pct(s.reuseRecall) + ", untouched " + pct(s.untouched) + ")"],
   charts: ["Box F1", s => pct(s.f1) + " (P " + pct(s.precision) + " R " + pct(s.recall) + ", IoU " + s.meanIoU.toFixed(2) + ")"],
   redact: ["Spans hidden", s => s.hidden + "/" + s.spans + " (precision " + pct(s.wordPrecision) + ", legible " + s.legible + ")"],
-  youtube: ["Cues matched", s => pct(s.matchRate) + " (WER " + pct(s.wer) + ")"],
   ...AUDIO_SCORECARD,
 };
 const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);

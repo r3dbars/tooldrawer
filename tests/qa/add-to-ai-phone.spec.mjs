@@ -1,5 +1,5 @@
 import { test, expect } from "./fixture.mjs";
-import { AGENT_COMMANDS, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../../src/connectors.js";
+import { AGENT_COMMANDS, FILE_PRIVACY, SETUP } from "../../src/connectors.js";
 
 // A first-time visitor on a phone: plain next steps for each app, reachable keys and a Close that never scrolls away.
 test.use({ reducedMotion: "reduce" });
@@ -70,49 +70,5 @@ for (const [width, height] of [[320, 568], [390, 844]]) {
     await page.keyboard.press("Escape");
     await expect(modal).toBeHidden();
     await expect(add).toBeFocused();
-  });
-
-  test(`@mobile @connect home setup shows each app's steps and the privacy rule at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.goto("/#add-chatgpt");
-    const guide = page.locator("td-add-to-ai");
-    await expect(guide.getByRole("link", { name: "Add to ChatGPT", exact: true })).toBeInViewport();
-    const steps = guide.locator(".next li");
-    await expect(steps).toHaveText([...SETUP.chatgpt.steps, ...SETUP.claude.steps]);
-    await expect(guide.locator(".private")).toContainText(FILE_PRIVACY);
-    const copy = guide.getByRole("button", { name: "Copy URL" });
-    await atLeast44(copy);
-    await copy.click();
-    await expect(copy).toHaveText("Copied");
-    expect(await page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
-    // Opening ChatGPT copies the URL and says where to paste it.
-    const [popup] = await Promise.all([page.waitForEvent("popup"), guide.getByRole("link", { name: "Add to ChatGPT", exact: true }).click()]);
-    await popup.close();
-    await expect(guide.getByRole("status")).toHaveText(/URL copied\. In ChatGPT, choose \+ → Add custom MCP server/);
-    await guide.locator(".terminal summary").click();
-    await atLeast44(guide.locator(".commands button"));
-    await guide.getByRole("button", { name: "Copy Other agents command" }).click();
-    expect(await page.evaluate(() => window.copied)).toBe("npx -y tooldrawer mcp");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  });
-
-  test(`@mobile @connect /install sends chat users to their steps at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.goto("/install");
-    await page.getByRole("link", { name: "Add ToolDrawer to your chat app" }).click();
-    const section = page.locator("#chat-apps");
-    await expect(section.getByRole("heading", { level: 2 })).toBeInViewport();
-    await expect(section.getByRole("heading", { level: 3 })).toHaveText(["Claude on desktop, web and iPhone", "ChatGPT on the web and iPhone"]);
-    await expect(section).toContainText(FILE_PRIVACY);
-    // The key's own label changes to Copied, so find it by its place rather than its name.
-    const copy = section.locator("button.copy");
-    await atLeast44(copy);
-    await copy.click();
-    await expect(copy).toHaveText("Copied");
-    expect(await page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
-    const link = section.getByRole("link", { name: "open the connector form" });
-    const target = new URL(await link.getAttribute("href"));
-    expect(target.searchParams.get("connectorUrl")).toBe(HOSTED_MCP_URL);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
