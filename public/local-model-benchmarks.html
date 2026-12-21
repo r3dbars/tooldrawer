@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local AI model benchmarks for speech and images | ToolDrawer</title>
+<meta name="description" content="Compare CPU inference time and quality for speech, transcription, noise reduction and image cutouts in desktop Chrome. Includes synthetic cases and a repeatable test.">
+<link rel="canonical" href="https://tooldrawer.app/local-model-benchmarks.html">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#21211f;font:17px/1.6 system-ui,sans-serif}main{max-width:780px;margin:auto;padding:32px 5% 64px}a{color:inherit;text-decoration-color:#996922;text-underline-offset:4px}
+header{display:flex;justify-content:space-between;font-size:14px;border-bottom:1px solid #ccc6b8;padding-bottom:16px}h1{font:normal clamp(38px,6vw,62px)/1.05 Georgia,serif;letter-spacing:-.035em;margin:48px 0 20px}
+h2{margin:44px 0 8px;font-size:22px;line-height:1.3}p{margin:12px 0}table{width:100%;border-collapse:collapse;font-size:clamp(13px,2.6vw,16px);font-variant-numeric:tabular-nums}
+td,th{padding:10px 0;border-bottom:1px solid #dbd6c9;text-align:right}th:first-child,td:first-child{text-align:left}th{font-weight:600}small{color:#635f55}code{overflow-wrap:anywhere}pre{padding:16px;background:#efebe1;white-space:pre-wrap;font-size:14px}
+</style>
+</head>
+<body><main>
+<header><a href="/">ToolDrawer</a><time datetime="2026-12-21">21 December 2026</time></header>
+<h1>How well do local AI models handle speech and photos?</h1>
+<p>On our test Mac, Moonshine transcribed clean speech in a fraction of the time Whisper took. Add loud noise and Whisper missed fewer words. Both struggled when multiple people spoke at once.</p>
+<p><small>Apple M5 Max · macOS 27 · Chrome 159 · Single CPU thread · Synthetic inputs</small></p>
+<h2>Transcribe English speech</h2>
+<p>Both models transcribed the clean and moderately noisy samples without a word error. Here’s what happened when the noise was as loud as the speech.</p>
+<table><thead><tr><th>Model</th><th>Repeat time</th><th>Word error rate</th></tr></thead>
+<tbody><tr><td>Moonshine</td><td>172 ms</td><td>50.0%</td></tr><tr><td>Whisper</td><td>1,125 ms</td><td>41.7%</td></tr></tbody></table>
+<p><a href="/transcribe">Try Speech to Text</a> and replay names and numbers against the recording.</p>
+<h2>Turn a script into speech</h2>
+<p>We transcribed each voice with Moonshine and compared the result with the original script. A mistake can come from either model. This test cannot tell you which voice sounds most natural.</p>
+<table><thead><tr><th>Model</th><th>Repeat time</th><th>Errors per 265 words</th></tr></thead>
+<tbody><tr><td>Kokoro</td><td>3,502 ms</td><td>11</td></tr><tr><td>Kitten</td><td>1,333 ms</td><td>108</td></tr><tr><td>Kitten 0.8</td><td>1,581 ms</td><td>30</td></tr></tbody></table>
+<p><a href="/voice">Listen to Kokoro</a> with your own script.</p>
+<h2>Remove noise from speech</h2>
+<p>We added noise to a clean reference and measured how much the signal improved after aligning the output with the original. Higher gains are better on this measure.</p>
+<table><thead><tr><th>Model</th><th>Repeat</th><th>10 dB input</th><th>0 dB input</th></tr></thead>
+<tbody><tr><td>RNNoise</td><td>213 ms</td><td>4.8 dB</td><td>11.4 dB</td></tr><tr><td>Jitsi</td><td>41 ms</td><td>5.1 dB</td><td>9.6 dB</td></tr></tbody></table>
+<p><a href="/clean-audio">Compare original and cleaned speech</a> and listen for missing consonants.</p>
+<h2>Remove a photo background</h2>
+<p>On a synthetic object, we measured how closely each cutout overlapped the known shape. A score of 1 means perfect overlap. This simple case says little about hair or glass.</p>
+<table><thead><tr><th>Model</th><th>Repeat time</th><th>Overlap</th></tr></thead>
+<tbody><tr><td>OR-MBG</td><td>7,531 ms</td><td>0.999</td></tr><tr><td>MODNet</td><td>881 ms</td><td>0.101</td></tr></tbody></table>
+<p><a href="/cutout">Try a cutout</a> on a more difficult object.</p>
+<h2>Enlarge a small image</h2>
+<p>ESPCN took 342 ms on the repeat test. Compared with the baseline resize, the enlarged image gained 1.16 dB on text and 1.18 dB on shapes in peak signal-to-noise ratio. These synthetic tests measure pixel fidelity. They cannot verify that a letter is correct.</p>
+<p><a href="/upscale">Try Image Upscaler</a> and compare lettering at full size.</p>
+<h2>Repeat the test</h2>
+<p>These are small screening tests on a shared computer. Each time is the median of three warm trials for that task. Compare within a table. The browser emulated a phone-sized screen with GPU access disabled. Physical phone speed, battery use and application download sizes remain unmeasured here.</p>
+<p>From the <a href="https://github.com/r3dbars/tooldrawer">source repository</a> with Node 24 and Chrome installed, run the following commands. Model files download on first use.</p>
+<pre><code>npm ci
+npm run bench:models -- --run all
+node scripts/bench/scorecard.mjs</code></pre>
+<p>For a useful comparison, include your CPU, browser, fixture hashes and repeat times. <a href="https://github.com/r3dbars/tooldrawer/blob/main/docs/model-benchmarks.md">Read the test methodology</a>.</p>
+</main></body></html>

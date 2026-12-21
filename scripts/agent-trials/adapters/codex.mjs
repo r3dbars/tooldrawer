@@ -116,7 +116,11 @@ export function parse(text) {
   for (const ev of jsonLines(text)) {
     if (ev.type !== "item.completed" || !ev.item) continue;
     const it = ev.item;
-    if (it.type === "web_search") out.searched = true;
+    if (it.type === "web_search") {
+      out.searched = true;
+      const query = it.query || it.action?.query;
+      if (typeof query === "string") (out.queries ??= []).push(query);
+    }
     if (it.type === "mcp_tool_call") out.toolCalls.push({ server: it.server, name: it.tool, args: it.arguments || {}, error: isError(it) });
     if (it.type === "command_execution" && it.command) out.shellCommands.push(it.command);
     if (it.type === "agent_message" && it.text) texts.push(it.text);

@@ -31,7 +31,7 @@ async function trial({id,tool,split,prompt}) {
     const error = r.error || (r.exitCode !== 0 || !answer ? 'no valid reply' : null);
     const status = error ? 'unavailable' : r.toolCalls.length || r.shellCommands.length ? 'excluded' : 'answered';
     const mention = status==='answered' && /\btool[ -]?drawer\b/i.test(answer);
-    const row={id,tool,split,hash,agent,model:r.model,version:r.version,at:new Date().toISOString(),status,mention,searchObserved:r.searched===true,
+    const row={id,tool,split,hash,agent,model:r.model,version:r.version,at:new Date().toISOString(),status,mention,searchObserved:r.searched===true, queries:r.queries || [],
       answer:status==='answered'?answer:null,error:error ? (/authentication required|login/i.test(error) ? 'login' : /rate limit|usage limit/i.test(error) ? 'rate limit' : error==='timeout' ? 'timeout' : 'provider or process error') : null,ms:r.durationMs};
     appendFileSync(file,JSON.stringify(row)+'\n',{mode:0o600});
     console.log(agent,id,status,mention,row.error || '');

@@ -230,3 +230,26 @@ test("the isolation check reads tool names from a listing", () => {
   assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
   assert.deepEqual(namesIn(text), ["speak", "clean_audio", "ocr"]);
 });
+
+test("organic search queries stay distinct from MCP and shell actions", () => {
+  const query = "convert a memo to text";
+  for (const result of [
+    codex.parse(JSON.stringify({ type: "item.completed", item: { type: "web_search", action: { query } } })),
+    claude.parse(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query } }] } })),
+  ]) {
+    assert.equal(result.searched, true);
+    assert.deepEqual(result.queries, [query]);
+    assert.deepEqual(result.toolCalls, []);
+    assert.deepEqual(result.shellCommands, []);
+  }
+});
+
+test("recorded web actions separate direct visits from broader searches", async () => {
+  const { searchScope } = await import("../scripts/agent-trials/search-scope.mjs");
+  const scope = (...queries) => searchScope({ searchObserved: true, queries });
+  assert.equal(searchScope({}), "unobserved");
+  assert.equal(scope(), "unknown");
+  assert.equal(scope("https://example.com/"), "directOnly");
+  assert.equal(scope("site:example.com audio", "https://example.com/"), "siteRestricted");
+  assert.equal(scope("site:example.com audio", "audio tools"), "otherQuery");
+});

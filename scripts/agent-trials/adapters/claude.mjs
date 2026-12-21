@@ -58,6 +58,10 @@ export function parse(text) {
       for (const c of ev.message?.content || []) {
         if (c.type === "text") texts.push(c.text);
         if (c.type !== "tool_use") continue;
+        if (c.name === "WebSearch") {
+          out.searched = true;
+          if (typeof c.input?.query === "string") (out.queries ??= []).push(c.input.query);
+        }
         const m = /^mcp__(.+?)__(.+)$/.exec(c.name || "");
         if (m) { const call = { server: m[1], name: m[2], args: c.input || {}, error: false }; out.toolCalls.push(call); byId.set(c.id, call); }
         else if (c.name === "Bash" && c.input?.command) out.shellCommands.push(c.input.command);

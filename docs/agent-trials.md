@@ -165,3 +165,14 @@ Under dist/organic/<run>, the private JSONL files preserve attempts, model and C
 The primary measure is valid recommendations divided by answered requests for each full run. Report coverage out of 100 alongside it. Refusals are answers. A run with pending reviews has no recommendation score. An unavailable agent has no score. A partial run cannot replace a complete baseline. Also track first choice, cited domains, the five individual jobs and the reserved split. Separately run the installed suite including unrelated tasks and output checks. A directory listing, a mention, a usable install and a verified export are different facts.
 
 The report also saves sources.json with counts of distinct replies linking each hostname per job. A citation can be documentation or an alternative. Run `node scripts/agent-trials/organic-routing.mjs` to check how the local catalog ranks the same requests once someone has already found ToolDrawer. Keep that score separate. Some requests need an additional step, such as entering a smaller export width for an exact 2× enlargement. Credit an agent only if the recommended workflow handles that step.
+
+### What the agent searched
+
+For organic trials, the private report stores search strings exposed by the Codex and Claude adapters alongside synthetic replies under ignored `dist/organic`. Never send those strings to product analytics. Run `npm run agents:report-organic -- RUN` to classify the recorded actions per answered request.
+
+- **directOnly** means every recorded action was an HTTP or HTTPS URL.
+- **siteRestricted** means at least one query included a site filter and the other actions were filtered queries or direct visits.
+- **otherQuery** means at least one search lacked a site filter. It may still name a specific product.
+- **unknownQuery** means the adapter observed a search without recording any query strings.
+
+These four counts add up to observed searches. Missing search events can reflect a client limitation. Inspect replies and cited domains separately before drawing conclusions about recommendations.
