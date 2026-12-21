@@ -100,7 +100,7 @@ The phone and tablet profiles in this suite run in Chrome. For a Safari check on
 
 Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
 
-- **Search** checks that `/tools` and the tool switcher show the expected tool, hide an unrelated tool and keep the search phrase out of network requests. Run `npm run qa -- swarm/suggestions` to measure how often the expected tool appears anywhere in the results for the 250 synthetic requests in `tests/fixtures/search-phrases.json`, on `/tools` and in the tool switcher. When no tool matches every word of a longer request, they show up to three suggested tools. This is a regression set used during tuning. It measures visibility, not first place or task completion.
+- **Search** opens the tool switcher, checks that every search keeps all five tools listed, and counts how often the expected tool comes first for the 100 requests in `tests/fixtures/search-phrases.json` that name a current tool. Run `npm run qa -- swarm/suggestions`. This is a regression set used during tuning. It measures order, not task completion.
 - **Text to Speech** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
 - **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
 - **Cutout** fully reveals the original photo, then compares the white and dark PNGs pixel by pixel with the transparent cutout on each background.

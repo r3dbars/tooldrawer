@@ -5,7 +5,7 @@
 //
 //   node tests/search-surfaces.mjs                     score tests/fixtures/fresh-queries.json
 //   node tests/search-surfaces.mjs --verbose=hosted    also list the misses (tune split only)
-//   node tests/search-surfaces.mjs --set sealed        another tests/fixtures/<set>-queries.json
+//   node tests/search-surfaces.mjs --set sealed        tests/fixtures/sealed-queries.json
 //
 // A set is { queries: [{ id, query, expect, kind, split }] }. `expect` is the
 // hosted call name, or null when none of the tools can do the job.
@@ -81,8 +81,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const [name, offered] of Object.entries(SURFACES)) {
       const misses = [];
       console.log(`  ${name.padEnd(17)} ${formatScore(scoreSurface(offered, rows, (row, got) => misses.push([row, got])))}`);
-      // Misses in the holdout split stay unseen: tuning on them would spend it.
-      if (values.verbose === name) for (const [row, got] of misses) if (row.split !== "holdout") {
+      // Misses in a holdout or sealed split stay unseen: tuning on them would spend it.
+      if (values.verbose === name) for (const [row, got] of misses) if (row.split === "tune") {
         console.log(`    ${row.id} ${JSON.stringify(row.query)} want ${row.expect ?? "none"}, got [${got.join(", ")}]`);
       }
     }
