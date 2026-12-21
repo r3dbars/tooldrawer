@@ -1398,12 +1398,17 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
 
       const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
       const schema = toolMap.get(name)?.inputSchema;
-      if (!schema) return jsonRpcError(id, -32602, "Unknown tool.");
+      if (!schema) return jsonRpcError(id, -32602, "Unknown tool. Call tools/list for the tool names.");
       const required = schema.required;
       if (required) {
         for (let i = 0; i < required.length; i++) {
           const key = required[i];
-          if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+          if (!Object.hasOwn(args, key)) {
+            // Without a script, the empty voice panel is the way forward.
+            if (name === "read_aloud" && toolMap.has("open_tool"))
+              return jsonRpcError(id, -32602, "read_aloud requires text. Pass the words to speak, or call open_tool with tool_id voice to open an empty Text to Speech panel.");
+            return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+          }
         }
       }
       const props = schema.properties;
