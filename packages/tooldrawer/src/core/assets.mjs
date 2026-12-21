@@ -6,12 +6,15 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
+import originModels from "./origin-models.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
-import { inputError, networkError } from "./errors.mjs";
+import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, sha256 } from "./io.mjs";
 
+// Some browser models are pinned upstream and have no ToolDrawer mirror.
+const modelFor = key => originModels[key] ?? manifest[key];
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
@@ -75,6 +78,35 @@ function isGzipBuffer(buf) {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 }
 
+const MAX_REDIRECTS = 5;
+
+// Follow redirects only to the host that was asked for or the model mirror, over
+// HTTPS. A Hugging Face download (originModels) may also move to its file CDN,
+// a subdomain of hf.co. The bytes are SHA-256 checked anyway; this keeps
+// downloads from being bounced to an unrelated server.
+export async function fetchWithAllowedRedirects(url, init = {}, fetchFn = fetch) {
+  const allowedHosts = new Set([new URL(MODEL_ORIGIN).host, new URL(url).host]);
+  const fromHuggingFace = new URL(url).host === "huggingface.co";
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const response = await fetchFn(current, { ...init, redirect: "manual" });
+    const location = response.status >= 300 && response.status < 400 ? response.headers?.get?.("location") : null;
+    if (!location) return response;
+    const next = new URL(location, current);
+    const allowed = allowedHosts.has(next.host) || (fromHuggingFace && next.hostname.endsWith(".hf.co"));
+    if (next.protocol !== "https:" || !allowed) {
+      throw networkError(
+        `Download redirected to an unexpected host (${next.host}).`,
+        "Retry later. If it keeps happening, report it to ToolDrawer.",
+        { url, redirect: next.origin },
+      );
+    }
+    await response.body?.cancel?.().catch?.(() => {});
+    current = next.href;
+  }
+  throw networkError("Download redirected too many times.", "Retry later.", { url });
+}
+
 function downloadBuffer(...args) { return download(downloadBufferImpl, args); }
 async function downloadBufferImpl(
   url,
@@ -100,12 +132,13 @@ async function downloadBufferImpl(
     resetTimer();
     let response;
     try {
-      response = await fetch(url, {
+      response = await fetchWithAllowedRedirects(url, {
         signal: controller.signal,
         headers,
       });
     } catch (err) {
       if (signal?.aborted) throw signal.reason ?? err;
+      if (err instanceof ToolError) throw err;
       if (timedOut) {
         throw coded(networkError(
           `Timed out while downloading ${modelKey}/${fileName}.`,
@@ -223,7 +256,7 @@ async function lookupCached(file, preferCompact, searchDirs) {
 // Read-only check for `tooldrawer doctor`: is a verified copy of this file in
 // the cache or a fallback cache? Never downloads, copies or writes.
 export async function findCachedAsset(modelKey, fileName, { preferCompact = false } = {}) {
-  const file = manifest[modelKey]?.files?.[fileName];
+  const file = modelFor(modelKey)?.files?.[fileName];
   if (!file) {
     throw inputError(
       `Unknown model asset: ${modelKey}/${fileName}`,
@@ -251,14 +284,14 @@ export async function findCachedTesseract() {
   return null;
 }
 
-export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
+export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
   fileName,
-  { preferCompact = false, offline = false, onProgress, signal } = {},
+  { preferCompact = false, offline = false, onProgress, signal, allowFallbackCache = true } = {},
 ) {
   signal?.throwIfAborted();
-  const file = manifest[modelKey]?.files?.[fileName];
+  const file = modelFor(modelKey)?.files?.[fileName];
   if (!file) {
     throw inputError(
       `Unknown model asset: ${modelKey}/${fileName}`,
@@ -268,7 +301,8 @@ async function fetchAssetImpl(
   }
 
   const cacheDir = getCacheDir();
-  const searchDirs = getSearchDirs();
+  // Fault probes must exercise the configured cache even when browser QA has a verified copy.
+  const searchDirs = allowFallbackCache ? getSearchDirs() : [cacheDir];
 
   const lookup = () => lookupCached(file, preferCompact, searchDirs);
   const cached = await lookup();
@@ -349,8 +383,11 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
     }
   }
 
-  const baseUrl = `${MODEL_ORIGIN}/v1/${file.sha256}.bin`;
-  const candidates = file.gzip
+  const origin = originModels[modelKey];
+  const baseUrl = origin
+    ? `https://huggingface.co/${origin.repo}/resolve/${origin.revision}/${fileName}`
+    : `${MODEL_ORIGIN}/v1/${file.sha256}.bin`;
+  const candidates = file.gzip && !origin
     ? [
         { url: `${baseUrl}.gz`, gzip: true },
         { url: baseUrl, gzip: false },
@@ -427,7 +464,9 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
   throw failure;
 }
 
-export function ensureTesseractLangDir(...args) { return assetLookup(ensureTesseractLangDirImpl, args); }
+export function ensureTesseractLangDir(...args) {
+  return assetLookup(ensureTesseractLangDirImpl, args, { key: "tesseract", file: "eng.traineddata.gz" });
+}
 async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal } = {}) {
   signal?.throwIfAborted();
   const tesseract = manifest.tesseract;
@@ -565,7 +604,7 @@ async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePa
 // Inventory and remove only the precise model names in this release.
 async function modelFiles(cacheDir) {
   const names = new Set();
-  for (const model of Object.values(manifest)) {
+  for (const model of [...Object.values(manifest), ...Object.values(originModels)]) {
     for (const file of Object.values(model.files)) {
       names.add(file.sha256 + ".bin");
       if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");

@@ -140,3 +140,40 @@ test("--check fails on a broken copy", async t => {
   for (const want of [/revision/, /expected 78/, /exactly bytes, parts, sha256, decoded/, /sha256 must be/, /gzip must be/]) assert.match(report, want);
   assert.deepEqual(checkManifest({ m: { revision: COMMIT, files: { f: { bytes: 1, parts: ["not base64"], sha256: "0".repeat(64) } } } }), ["m f: parts[0] is not a base64 SHA-256"]);
 });
+
+test("--npm pins a runtime module by exact version and prints a script type for its mirror copy", async t => {
+  const { dir, manifest, out } = await sandbox(t);
+  const from = path.join(dir, "pkg");
+  await mkdir(path.join(from, "dist"), { recursive: true });
+  const data = Buffer.from("export const answer = 42;\n" + "// padding\n".repeat(10000));
+  await writeFile(path.join(from, "dist/runtime.js"), data);
+  for (const pin of ["@example/runtime-wasm@latest", "@example/runtime-wasm@^1.0.0", "@example/runtime-wasm"]) {
+    const io = quiet();
+    assert.equal(await main(["--npm", pin, "--files", "dist/runtime.js", "--key", "runtime", "--from", from, "--manifest", manifest, "--out", out], io), 2);
+    assert.match(io.out.join("\n"), /exact version/);
+  }
+  const io = quiet();
+  const args = ["--npm", "@example/runtime-wasm@1.2.3", "--files", "dist/runtime.js", "--key", "runtime", "--from", from, "--manifest", manifest, "--out", out];
+  assert.equal(await main(args, io), 0, io.out.join("\n"));
+  const entry = JSON.parse(await readFile(manifest, "utf8")).runtime;
+  const want = reference(data);
+  assert.deepEqual(entry, { npm: "@example/runtime-wasm@1.2.3", files: { "dist/runtime.js": { ...want, gzip: entry.files["dist/runtime.js"].gzip } } });
+  assert.ok(entry.files["dist/runtime.js"].gzip < data.length);
+  const report = io.out.join("\n");
+  assert.match(report, new RegExp(`v1/${want.sha256}\\.bin\\.gz[\\s\\S]*--content-type text/javascript --content-encoding gzip`));
+  assert.match(report, /NOT RUN/);
+  assert.equal(await main(["--check", "--manifest", manifest], quiet()), 0);
+  // The written entry is one installDelivery serves from its jsDelivr URL.
+  const scope = { fetch: async url => new Response(url === "https://models.tooldrawer.app/v1/" + want.sha256 + ".bin.gz" ? data : null, { status: 200 }) };
+  installDelivery({ runtime: entry }, scope);
+  const served = await scope.fetch("https://cdn.jsdelivr.net/npm/@example/runtime-wasm@1.2.3/dist/runtime.js");
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), data);
+});
+
+test("--check needs exactly one pin and an exact npm version", () => {
+  const file = { bytes: 1, parts: [createHash("sha256").update("a").digest("base64")], sha256: "0".repeat(64) };
+  assert.deepEqual(checkManifest({ m: { npm: "pkg@1.0.0", files: { f: file } } }), []);
+  assert.deepEqual(checkManifest({ m: { npm: "pkg@next", files: { f: file } } }), ["m: npm must be package@exact.version"]);
+  assert.deepEqual(checkManifest({ m: { npm: "pkg@1.0.0", revision: COMMIT, files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
+  assert.deepEqual(checkManifest({ m: { files: { f: file } } }), ["m: needs exactly one pin: revision, base or npm"]);
+});

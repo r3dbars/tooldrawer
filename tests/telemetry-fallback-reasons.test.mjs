@@ -204,6 +204,48 @@ test("an image worker's host switch reaches its ready mark", async () => {
   assert.deepEqual(fallbackFields("a sentence"), { mirror_fallback: true, fallback_reason: "other" });
 });
 
+// Which file ran: the labels of each load, with Erase's compact note, a new
+// What Changed? load timer, and a Grab fallback switching to MagicTouch.
+test("image, text and visual loads carry the labels of the file that ran", async () => {
+  class MockWorker {
+    constructor() { this.sent = []; }
+    postMessage(message) { this.sent.push(message); }
+    terminate() {}
+  }
+  // A finished job keeps its worker, and the next job of that type claims it.
+  const kept = {};
+  for (const [type, tool, compact, variant] of [["erase", "erase", true, "compact"], ["erase", "erase", false, "fp32"], ["compare", "compare", undefined, "q8"]]) {
+    const worker = kept[type] ??= new MockWorker();
+    if (worker.sent.length === 0) prepare(type, () => worker, { prepare: true });
+    await tick();
+    const n = diagnosticLog().length;
+    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: tool } };
+    const job = infer(ctx, type, type === "compare" ? ["a", "b"] : new Uint8Array(4));
+    await tick();
+    worker.onmessage({ data: { status: "Loading the local model…" } });
+    worker.onmessage({ data: { loaded: true, cache: false, ...(compact !== undefined && { compact }) } });
+    worker.onmessage({ data: { result: "done" } });
+    assert.equal(await job, "done");
+    const ready = diagnosticLog().slice(n).find(e => e.event === "model_load" && e.action === "ready").fields;
+    assert.equal(ready.model_variant, variant, `${type} ${compact}`);
+    assert.match(ready.model_rev, type === "erase" ? /^migan-406830d$/ : /^all-minilm-l6-v2-751bff3$/);
+    assert.equal(ready.runtime, "ort-1-23-2");
+    assert.ok(diagnosticLog().slice(n).some(e => e.event === "model_load" && e.action === "first_infer"), "the job's first result is timed");
+  }
+  const worker = new EventTarget();
+  watchLoad(worker, "grab");
+  const n = diagnosticLog().length;
+  const message = data => worker.dispatchEvent(new MessageEvent("message", { data }));
+  for (const load of ["start", "cache_miss", "fetch_start", "fetch_done", "verify_done"]) message({ load });
+  message({ load: "fallback", cause: { name: "Error", message: "session" } });
+  for (const load of ["session_created", "ready"]) message({ load });
+  const marks = diagnosticLog().slice(n).filter(e => e.event === "model_load").map(e => e.fields);
+  assert.deepEqual(marks.map(f => [f.model_rev, f.model_variant, f.runtime])[0], ["edgetam-onnx-9c77c7b", "mixed", "ort-1-23-2"]);
+  assert.deepEqual(marks.map(f => [f.model_rev, f.model_variant, f.runtime]).at(-1),
+    ["mediapipe-interactivesegmenter-m-61de3ef", "q8", "mediapipe-vision-1-4-0"]);
+  assert.equal(new Set(marks.map(f => f.load)).size, 1, "one load ID across the fallback");
+});
+
 test("delivery workers post the reason with their loaded note", () => {
   for (const file of ["inference.js", "compact-worker.js", "workflow-models.js"]) {
     const source = readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8");
@@ -225,6 +267,11 @@ test("the local package's codes come from the same vocabulary", () => {
   assert.equal(errorCode(Object.assign(new Error("Bad"), { code: "invalid_input" })), "invalid_input");
   assert.equal(errorCode(Object.assign(new Error("x"), { name: "AbortError" })), "cancelled");
   assert.equal(errorCode(new Error("plain")), "unknown");
+  // A cache folder that is a file (or a file where a folder belongs) used to read as unknown.
+  for (const code of ["ENOTDIR", "EISDIR", "EEXIST"]) {
+    assert.equal(nodeErrorCode(Object.assign(new Error("x"), { code })), "cache_unavailable", code);
+    assert.equal(errorCode(Object.assign(new Error("x"), { code })), "cache_unavailable", code);
+  }
 });
 
 test("the local run collector accepts a fixed err_code only on failures, and a known fallback reason", () => {

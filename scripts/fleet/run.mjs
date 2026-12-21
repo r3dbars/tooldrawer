@@ -14,8 +14,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { plan, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
+import { ARCHIVE_PATHS, plan, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
+import { fromFleetSummary } from "../loop/collect.mjs";
+import { writeGateScores } from "../loop/gate-scores.mjs";
 
 const args = process.argv.slice(2);
 const { targets, ...options } = plan(args.filter(arg => arg !== "--dry-run"));
@@ -30,24 +32,7 @@ const base = "dist/fleet/" + id;
 mkdirSync(base, { recursive: true, mode: 0o700 });
 const archive = base + "/inputs.tar.gz";
 const files = new Set(
-  git(
-    "ls-files",
-    "-z",
-    "--",
-    "src",
-    "public",
-    "scripts/bench/mcp-perf-serve.mjs",
-    "scripts/build-html.mjs",
-    "scripts/compact-chat.mjs",
-    "scripts/site-assets.mjs",
-    "scripts/voice-wav.mjs",
-    "tests/qa",
-    "tests/fixtures",
-    "package.json",
-    "package-lock.json",
-    "server.json",
-    "wrangler.toml",
-  )
+  git("ls-files", "-z", "--", ...ARCHIVE_PATHS)
     .split("\0")
     .filter(Boolean),
 );
@@ -185,3 +170,10 @@ const results = await Promise.all(
 );
 writeFileSync(base + "/summary.json", json({ job, archiveSha256: sha, results }));
 if (results.some((r) => r.status !== "passed")) process.exitCode = 1;
+// Score records (docs/agent-loop.md): one set per host, blocked hosts included.
+try {
+  writeGateScores("fleet", fromFleetSummary({ job, results }), { log: console.log });
+} catch (error) {
+  console.error("Fleet scores not written: " + error.message);
+  process.exitCode = 1;
+}

@@ -11,9 +11,8 @@ test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
 });
 
-const TITLE = "Free AI tools for audio, images and documents.";
-const LEDE = "Every tool runs in your browser, so your files stay on your device. No account needed. " +
-  "Use them right here, or add them to ChatGPT or Claude.";
+const TITLE = "Free AI tools for audio and images.";
+const LEDE = "Your files stay on your device. No account needed.";
 // The story's own record of what happened when (public/in-chat/page.js, window.tdStory).
 const story = page => page.evaluate(() => window.tdStory.state());
 const events = page => page.evaluate(() => window.tdStory.log.events);
@@ -94,21 +93,21 @@ async function motionPage(page, width = 1440, height = 900) {
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await page.waitForFunction(() => window.tdStory);
   return story(page);
 }
 
 test("@site @desktop In Chat places the chat window and an editable speech example beside the introduction", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveAccessibleName(TITLE);
   await expect(page.locator(".lede-copy")).toHaveText(LEDE);
   await expect(page.locator(".lede")).not.toContainText("No ToolDrawer account needed");
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", TITLE + " " + LEDE);
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "Browse all tools" })).toHaveAttribute("href", "/tools");
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to ChatGPT or Claude" })).toHaveAttribute("href", "#add");
+  await expect(page.locator(".lede a[href='/tools']")).toHaveCount(0);
+  await expect(page.locator('a[href="#add"]')).toHaveCount(1);
   // A tool to start right away, on the first screen.
   const start = page.getByRole("navigation", { name: "Start with one" });
   await expect(start.getByRole("link")).toHaveCount(6);
@@ -140,7 +139,7 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
 
 test("@site @desktop Save in a panel downloads the real file after the panel's own consent", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#m-voice");
+  await page.goto("/?demo=1#m-voice");
   await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const panel = moment(page, "voice").frameLocator("iframe");
   await panel.locator("#v-wavBtn").click();
@@ -160,7 +159,7 @@ test("@site @desktop Save in a panel downloads the real file after the panel's o
 
 test("@site @desktop dropping a file on the composer opens its contents in the chat", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#m-voice");
+  await page.goto("/?demo=1#m-voice");
   await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const script = "The first train leaves at sunrise.";
   await page.locator("#composer").evaluate((el, text) => {
@@ -182,7 +181,7 @@ test("@site @desktop dropping a file on the composer opens its contents in the c
 
 test("@site @mobile reduced motion keeps chat examples and setup usable on a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const chat = page.locator("#chat");
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveAccessibleName(TITLE);
@@ -212,7 +211,7 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
 test("@site @desktop with reduced motion each beat appears whole at its own place in the scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await skipOpening(page);
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const s = await story(page);
   const prompt = "What did they say?";
   // Inside the typing beat the question is either not there yet or all there; never part of it.
@@ -274,8 +273,10 @@ test("@site @motion nothing plays before the first scroll, and a notch starts th
 });
 
 test("@site @motion with no scroll nothing starts by itself", async ({ page }) => {
+  // A fake clock runs seven seconds of the page's timers and frames at once.
+  await page.clock.install();
   await motionPage(page);
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
   expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
   await expect(page.locator("#thread .moment.on")).toHaveCount(0);
   await expect(page.locator(".cue")).toBeVisible();
@@ -300,12 +301,21 @@ async function downAndBack(page, s, points, { ahead = 0.6, limit = () => Infinit
     expect(down.view, where).toBeGreaterThan(-1000);
   }
 }
+// Until two looks at the frame 300 ms apart are the same.
+async function steady(page) {
+  let last;
+  await expect.poll(async () => {
+    const now = JSON.stringify(await frameNow(page)), same = now === last;
+    last = now;
+    return same;
+  }, { message: "frame still moving", timeout: 20_000, intervals: [300] }).toBe(true);
+}
 // One slow pass to the end, waiting at each panel until it has its file and has settled.
 async function passToEnd(page, s) {
   for (let k = 0; k < 6; k++) {
     await scrub(page, at(s, k, 0.97), 1500);
     if (s.moments[k].beats.give != null) await expect.poll(async () => (await story(page)).moments[k].gave, { timeout: 20_000 }).toBe(true);
-    await page.waitForTimeout(1500);
+    await steady(page);
   }
 }
 const askCycle = (k, name, d) => k === 5 && /^\.composer\.(text|ready)/.test(d);
@@ -457,7 +467,7 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
-  await page.goto("/");
+  await page.goto("/?demo=1");
   // Before the story starts nothing is lit.
   let rail = await railNow(page);
   expect(rail.P).toBe(-1);
@@ -470,9 +480,15 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
   for (const [k, f] of [[0, 0.5], [1, 0.3], [2, 0.8], [3, 0.15], [4, 0.6], [5, 0.5], [3, 0.7], [1, 0.9], [0, 0.2]]) {
     const at = moments[k].c + moments[k].len * f;
     await scrollToY(page, at);
-    // Once the current stop's details have opened, which moves the pips below it.
-    await page.waitForTimeout(700);
-    rail = await railNow(page);
+    // Once the current stop's details have opened, which moves the pips below it,
+    // and the pips have stopped moving.
+    let pips;
+    await expect.poll(async () => {
+      const before = pips;
+      rail = await railNow(page);
+      pips = JSON.stringify(rail.pips);
+      return pips === before && rail.P === k && rail.current[k] === "step" && Math.abs(rail.end - fillEnd(rail)) <= 3;
+    }, { message: `chapter ${k} at ${f}`, intervals: [150] }).toBe(true);
     const where = `chapter ${k} at ${f}`;
     expect(rail.P, where).toBe(k);
     expect(rail.frac, where).toBeCloseTo(f, 2);
@@ -492,7 +508,7 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
 
 test("@site @desktop the story fits in twelve screens and links land where the panel is ready", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const { story: length, vh, moments } = await story(page);
   expect(length).toBeLessThanOrEqual(12 * vh);
   // Each chapter follows the last, its beats in order from 0 to 1.
@@ -507,14 +523,14 @@ test("@site @desktop the story fits in twelve screens and links land where the p
   }
   expect(Math.abs(length - c)).toBeLessThanOrEqual(1);
   // A link to a moment lands where its panel is in and has its file, with its dot lit.
-  await page.goto("/#m-cutout");
+  await page.goto("/?demo=1#m-cutout");
   await expect.poll(async () => (await story(page)).rail.P).toBe(3);
   const s = await story(page);
   expect(Math.abs(s.pos - at(s, 3, s.moments[3].beats.land))).toBeLessThanOrEqual(1);
   await expect(page.locator('#rail .stop[data-k="3"] .st')).toHaveAttribute("aria-current", "step");
   await expect(page.locator("#rail .stop.past")).toHaveCount(3);
   await expect(moment(page, "cutout").locator(".frame.live")).toBeVisible();
-  for (const k of [1, 2]) expect(s.moments[k].state, s.moments[k].tool).toBe("done");
+  await expect.poll(async () => (await story(page)).moments.slice(1, 3).map(m => m.state)).toEqual(["done", "done"]);
   await expect.poll(async () => (await events(page)).some(e => e.type === "give" && e.k === 3), { timeout: 20_000 }).toBe(true);
 });
 
@@ -535,10 +551,8 @@ test("@site @mobile @motion on a phone the chat starts where the window pins, an
   // The whole question is in the composer before the page has scrolled one screen, not counting
   // the featured tools in the hero (a visitor who wants a tool now starts there instead).
   const typed = beat(s, 0, "type", 1);
-  const featured = await page.evaluate(() => {
-    const label = document.querySelector(".start-h"), tools = document.querySelector(".lede .tool-shortcuts");
-    return tools.getBoundingClientRect().bottom - label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).marginTop);
-  });
+  const featured = await page.locator(".lede .tool-shortcuts").evaluate(tools =>
+    tools.getBoundingClientRect().height + parseFloat(getComputedStyle(tools).marginBottom));
   expect(featured).toBeLessThan(200);
   expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos)) - featured).toBeLessThan(844);
   await scrub(page, typed + 2, 600);
@@ -573,7 +587,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(now.on, where).toEqual(now.on.map((_, i) => i === k));
     expect(now.past, where).toEqual(now.past.map((_, i) => i < k));
     expect(now.current[k], where).toBe("step");
-    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Audio Enhancer", "Background Remover", "Image Upscaler", "All tools"][k]);
+    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Clean Up Audio", "Background Remover", "Image Upscaler", "All tools"][k]);
     // The pips sit above the chat's view, never over the composer or a panel.
     const [row, view, composer] = await Promise.all(["#pips", "#view", "#composer"].map(sel => page.locator(sel).boundingBox()));
     expect(row.y + row.height, where).toBeLessThanOrEqual(view.y + 1);
@@ -581,7 +595,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(composer.y, where).toBeGreaterThan(row.y + row.height);
   }
   // A tap on a pip lands where a rail click lands: the moment's panel, ready.
-  const box = await pips.getByRole("link", { name: "Audio Enhancer" }).boundingBox();
+  const box = await pips.getByRole("link", { name: "Clean Up Audio" }).boundingBox();
   // As wide as the row allows beside the longest name (42px at 390), and a thumb tall with its pad.
   expect(box.width).toBeGreaterThanOrEqual(41);
   expect(box.height).toBeGreaterThanOrEqual(34);
@@ -595,7 +609,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     return (Math.max(dot, win) + 0.05) / (Math.min(dot, win) + 0.05);
   });
   expect(contrast).toBeGreaterThanOrEqual(3);
-  await pips.getByRole("link", { name: "Audio Enhancer" }).tap();
+  await pips.getByRole("link", { name: "Clean Up Audio" }).tap();
   await expect.poll(async () => (await story(page)).settled).toBe(true);
   const after = await story(page);
   expect(Math.abs(after.pos - at(after, 2, after.moments[2].beats.land))).toBeLessThanOrEqual(2);
@@ -654,13 +668,13 @@ test("@site @mobile @motion a slow touch drag types one character at a time, and
 test("@site the drawer lists the real catalog and opens any tool as its real panel", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await countFrames(page);
-  await page.goto("/#drawer");
+  await page.goto("/?demo=1#drawer");
   const drawer = moment(page, "drawer").locator(".td-drawer");
   await expect(drawer).toBeVisible();
-  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("What else is in the drawer?");
+  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("Which tools can I use?");
   // The same catalog the site search uses, in the same order.
   const catalog = await page.evaluate(async () => (await import(document.getElementById("find").dataset.src)).tools.map(t => t.id));
-  expect(catalog.length).toBeGreaterThan(40);
+  expect(catalog).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   await expect(drawer.locator(".tdd-item")).toHaveCount(catalog.length);
   expect(await drawer.locator(".tdd-item").evaluateAll(items => items.map(b => b.dataset.id))).toEqual(catalog);
   await expect(drawer.locator(".tdd-count")).toHaveText(catalog.length + " tools");
@@ -669,35 +683,35 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   const field = drawer.getByRole("searchbox", { name: "Search tools" });
   // A longer request that no tool matches word for word still suggests the right one.
   await field.fill("remove hiss from my voice memo");
-  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Audio Enhancer");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Clean Up Audio");
   await expect(drawer.locator(".tdd-count")).toHaveText(/suggestion/);
-  await field.fill("redact");
-  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Redact");
+  await field.fill("youtube");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("YouTube Transcript");
   await expect(drawer.locator(".tdd-count")).toHaveText(/match/);
   await drawer.locator(".tdd-item.is-top").click();
-  const redact = page.locator('#thread .moment.opened[data-tool="redact"]');
-  await expect(redact.locator(".bubble")).toHaveText("Open Redact");
-  await expect(redact.locator(".call .tn")).toHaveText("Redact");
-  await expect(panelOf(page, "redact")).toBeVisible({ timeout: 20_000 });
+  const youtube = page.locator('#thread .moment.opened[data-tool="youtube"]');
+  await expect(youtube.locator(".bubble")).toHaveText("Open YouTube Transcript");
+  await expect(youtube.locator(".call .tn")).toHaveText("YouTube Transcript");
+  await expect(panelOf(page, "youtube")).toBeVisible({ timeout: 20_000 });
 
   // Back up the thread with the rail, then a suggestion chip and its top match.
   await page.locator("#rail").getByRole("link", { name: "All tools", exact: true }).click();
   await expect(drawer).toBeInViewport();
-  await drawer.getByRole("button", { name: "PDF", exact: true }).click();
-  await expect(field).toHaveValue("pdf");
+  await drawer.getByRole("button", { name: "Photos", exact: true }).click();
+  await expect(field).toHaveValue("photo");
   const top = drawer.locator(".tdd-item.is-top");
   const id = await top.getAttribute("data-id");
-  expect(id).not.toBe("redact");
+  expect(id).not.toBe("youtube");
   await top.click();
   await expect(panelOf(page, id)).toBeVisible({ timeout: 20_000 });
 
   // Free text in the composer opens the best match.
-  await page.locator("#cIn").fill("bleep the swearing in my podcast");
+  await page.locator("#cIn").fill("remove noise from my audio");
   await page.locator("#cIn").press("Enter");
-  const bleep = page.locator('#thread .moment.opened[data-tool="bleep"]');
-  await expect(bleep.locator(".bubble")).toHaveText("bleep the swearing in my podcast");
-  await expect(panelOf(page, "bleep")).toBeVisible({ timeout: 20_000 });
-  await expect(bleep.locator(".frame")).toBeInViewport();
+  const clean = page.locator('#thread .moment.opened[data-tool="clean-audio"]');
+  await expect(clean.locator(".bubble")).toHaveText("remove noise from my audio");
+  await expect(panelOf(page, "clean-audio")).toBeVisible({ timeout: 20_000 });
+  await expect(clean.locator(".frame")).toBeInViewport();
 
   // Text that names no tool, or only says hello, opens nothing.
   for (const text of ["asdfgh qwerty", "hi there", "what can you do?"]) {
@@ -718,12 +732,12 @@ test("@site @motion the composer cycles real asks and Send opens the one shown",
   const source = await readFile("public/in-chat/drawer.js", "utf8");
   const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)[1];
   const asks = new Map([...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => [text, tool]));
-  expect(asks.size).toBeGreaterThanOrEqual(8);
-  await page.goto("/#drawer");
+  expect(asks.size).toBe(6);
+  await page.goto("/?demo=1#drawer");
   await expect(page.locator("#composer")).toHaveClass(/\bopen\b/, { timeout: 20_000 });
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
   // The drawer types a search by itself while it is in view.
-  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|pd|pdf)$/);
+  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|y|yo|you|yout|youtu|youtub|youtube)$/);
   const send = page.locator("#cSend");
   await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to /, { timeout: 10_000 });
   const text = (await send.getAttribute("aria-label")).slice("Send: ".length);
@@ -739,7 +753,7 @@ test("@site @mobile a tap in the end composer and typing gives just what was typ
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
-  await page.goto("/#drawer");
+  await page.goto("/?demo=1#drawer");
   const send = page.locator("#cSend"), field = page.locator("#cIn");
   await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to .{6,}/, { timeout: 20_000 });
   const tap = async () => {
@@ -770,7 +784,7 @@ test("@site @mobile the composer's sample asks hold still while the visitor type
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
-  await page.goto("/#drawer");
+  await page.goto("/?demo=1#drawer");
   await expect(page.locator("#cSend")).toHaveAttribute("aria-label", /^Send: /, { timeout: 20_000 });
   const search = moment(page, "drawer").locator(".tdd-field input");
   await search.evaluate(el => el.focus({ preventScroll: true }));
@@ -790,10 +804,10 @@ for (const [w, h] of [[320, 460], [375, 548]]) {
     await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
     await page.setViewportSize({ width: w, height: h });
     await skipOpening(page);
-    await page.goto("/");
+    await page.goto("/?demo=1");
     await page.waitForFunction(() => window.tdStory && window.tdStory.state().story > 0);
-    // The hero's buttons are on the first screen.
-    expect((await page.locator(".lede .cta").boundingBox()).y + 44).toBeLessThanOrEqual(h);
+    // All six tools fit before setup, even on a short screen.
+    await expect(page.locator(".tool-shortcuts a").last()).toBeInViewport({ ratio: 1 });
     // A short screen keeps the title bar, so the moments can still be reached with a tap.
     await expect(page.locator(".winbar")).toHaveCSS("display", "flex");
     for (const k of [0, 5]) {
@@ -833,7 +847,7 @@ for (const [w, h] of [[320, 460], [375, 548]]) {
 test("@site @mobile when Background Remover's panel cannot load, its moment shows the result it makes", async ({ page }) => {
   await page.route("**/live-api/panel?tool=cutout", route => route.abort());
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#m-cutout");
+  await page.goto("/?demo=1#m-cutout");
   const cutout = moment(page, "cutout");
   await expect(cutout.locator(".frame")).toHaveClass(/\bfailed\b/, { timeout: 20_000 });
   const preview = cutout.locator(".fallback img");
@@ -846,12 +860,11 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
-  await page.goto("/");
-  // After the hero's buttons, Tab goes through its featured tools, then onto the rail.
-  await page.locator(".lede .search-btn").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator(".lede .tool-shortcuts a").first()).toBeFocused();
+  await page.goto("/?demo=1");
+  // The shortcuts precede search, then the rail.
   await page.locator(".lede .tool-shortcuts a").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .search-btn")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator('#rail .stop[data-k="0"] a.st')).toBeFocused();
   await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
@@ -890,7 +903,7 @@ async function settledDrawerList(page) {
 test("@site @desktop @motion the drawer stays in place when the preceding panel grows", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#drawer");
+  await page.goto("/?demo=1#drawer");
   const { list } = await settledDrawerList(page);
   // Simulate a late height report from Image Upscaler. Check the first frame as well as
   // the following frames so a jump that glides back into place still fails.
@@ -915,7 +928,7 @@ test("@site @desktop @motion the drawer stays in place when the preceding panel 
 
 test("@site @desktop the drawer's list lets a passing wheel scroll the page, and scrolls itself once the visitor uses it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#drawer");
+  await page.goto("/?demo=1#drawer");
   const { list, box } = await settledDrawerList(page);
   // The pointer rests where the list is and the page loads again under it, as when the story
   // scrolls the list under a still pointer: the wheel over the list moves the page, not the list.
@@ -1026,12 +1039,12 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   // live again when they come back to it.
   await scrub(page, at(s, 5, 0.8), 4000);
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
-  await page.evaluate(() => window.tdStory.openTool({ id: "redact", name: "Redact" }));
-  const opened = page.locator('#thread .moment.opened[data-tool="redact"]');
+  await page.evaluate(() => window.tdStory.openTool({ id: "youtube", name: "YouTube Transcript" }));
+  const opened = page.locator('#thread .moment.opened[data-tool="youtube"]');
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
-  const room = (await story(page)).moments.find(m => m.tool === "redact");
+  const room = (await story(page)).moments.find(m => m.tool === "youtube");
   await scrub(page, at(s, 2, 0.6), 3000);
-  await page.waitForTimeout(800);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "youtube"), { timeout: 20_000 }).toBe(true);
   await scrub(page, room.c + room.len * 0.3, 3000);
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   await expect(opened.locator("iframe")).toHaveCount(1);
@@ -1056,7 +1069,7 @@ test("@site the homepage panel endpoint opens any real tool and refuses everythi
 });
 
 test("@site @connect setup shows both dot logos and responds to pointer and keyboard", async ({ page }) => {
-  await page.goto("/#add");
+  await page.goto("/?demo=1#add");
   const guide = page.locator("td-add-to-ai");
   const scene = () => guide.evaluate(el => el.hero.labels.map(label => label.text));
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
@@ -1078,12 +1091,12 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
 
 test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding agents, in that order", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#add");
+  await page.goto("/?demo=1#add");
   const guide = page.locator("td-add-to-ai");
   await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
   // Everything a visitor can reach before opening Coding agents, in page order.
   const controls = guide.locator("a, button, summary").filter({ visible: true });
-  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents"]);
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents, personal agents and CLI"]);
   await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
   // Each app's next steps and the privacy rule are on screen before anyone leaves for a settings page.
   await expect(guide.getByRole("heading", { level: 3 })).toHaveText(["ChatGPT", "Claude"]);
@@ -1091,8 +1104,8 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding a
   await expect(guide.locator(".private")).toHaveText("Keep files private. " + FILE_PRIVACY);
   // Coding agents holds the local commands and the full install guide.
   await guide.locator(".terminal summary").click();
-  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "All agents and editors", "Add to LM Studio"]);
-  await expect(guide.getByRole("link", { name: "All agents and editors" })).toHaveAttribute("href", "/install");
+  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "Terminal, OpenClaw and more editors", "Add to LM Studio"]);
+  await expect(guide.getByRole("link", { name: "Terminal, OpenClaw and more editors" })).toHaveAttribute("href", "/install");
   // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -1113,7 +1126,7 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding a
 test("@site @motion desktop hover paints each chat app's logo on the setup canvas", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/#add");
+  await page.goto("/?demo=1#add");
   const guide = page.locator("td-add-to-ai");
   const canvas = guide.locator("canvas");
   // Sample the logo area, excluding the ToolDrawer mark; the gold connector is neither colour.
@@ -1138,12 +1151,14 @@ test("@site @motion desktop hover paints each chat app's logo on the setup canva
 for (const width of [390, 1440]) {
   test(`@site setup and FAQ lead directly to the footer at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto("/#add");
+    await page.goto("/?demo=1#add");
     const faq = page.locator("#faq");
     await faq.locator("summary").last().click();
     await expect(faq.locator("details").last().locator("p")).toBeVisible();
     await page.locator("footer.foot").scrollIntoViewIfNeeded();
-    await expect(page.locator("main blockquote, .founder")).toHaveCount(0);
+    await expect(faq.getByRole("heading", { name: "Why I built ToolDrawer" })).toBeVisible();
+    await expect(faq.locator(".founder").first()).toContainText("speech model");
+    await expect(page.locator("main blockquote, .founder:not(#faq .founder)")).toHaveCount(0);
     const gap = await page.evaluate(() => document.querySelector("footer.foot").getBoundingClientRect().top -
       document.querySelector("#faq .qa").getBoundingClientRect().bottom);
     expect(gap).toBeGreaterThanOrEqual(0);
@@ -1153,7 +1168,7 @@ for (const width of [390, 1440]) {
 
 test("@site @motion footer draws the wordmark and responds to a tap and keyboard", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/#footer");
+  await page.goto("/?demo=1#footer");
   const footer = page.locator("#peg");
   await expect(footer).toBeInViewport();
   const gold = () => footer.locator("canvas").evaluate(canvas => {
@@ -1176,7 +1191,7 @@ test("@site @motion footer draws the wordmark and responds to a tap and keyboard
 
 test("@site @connect direct setup links and terminal commands use the hosted connector", async ({ page, context }) => {
   await context.route(CHATGPT_PLUGINS_URL, route => route.fulfill({ body: "Mock ChatGPT" }));
-  await page.goto("/#add-claude");
+  await page.goto("/?demo=1#add-claude");
   const guide = page.locator("td-add-to-ai");
   const link = name => guide.getByRole("link", { name: "Add to " + name, exact: true });
   await expect(link("Claude")).toBeInViewport();
@@ -1209,7 +1224,7 @@ test("@site @connect direct setup links and terminal commands use the hosted con
 });
 
 test("@site @connect the last panel leads directly into setup and denied clipboard selects the URL", async ({ page }) => {
-  await page.goto("/#add-code");
+  await page.goto("/?demo=1#add-code");
   const guide = page.locator("td-add-to-ai");
   await expect(guide.locator("#codex")).toBeVisible();
   await page.evaluate(() => {
@@ -1227,10 +1242,23 @@ test("@site @connect the last panel leads directly into setup and denied clipboa
   expect(gap).toBeLessThan(230);
 });
 
+test("@site @mobile a first visit shows the sample before the six tools", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("h1")).toHaveText("Free AI tools that run on your device.");
+  await expect(page.locator("#chat-story, iframe, svg.td-opening")).toHaveCount(0);
+  const tools = page.locator(".tool-shortcuts a");
+  await expect(tools).toHaveCount(6);
+  await expect(page.getByRole("button", { name: "Play voiceover sample" })).toBeInViewport({ ratio: 1 });
+  await tools.first().click();
+  await expect(page).toHaveURL(/\/voice$/);
+});
+
 for (const variant of ["default", "drift", "cascade"]) {
   test(`@site @motion Tumble ${variant} lands on the header and supports replay and skip`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.goto(variant === "default" ? "/" : "/?opening=" + variant, { waitUntil: "domcontentloaded" });
+    await page.goto("/?opening=" + variant, { waitUntil: "domcontentloaded" });
     const opening = page.locator("body > svg.td-opening");
     const brand = page.locator("button.brand");
     await expect(opening).toBeVisible();
@@ -1278,9 +1306,9 @@ test("@site @mobile the story hands each sample to the panel's own file input", 
     const file = e.target?.matches?.("input[type=file]") && e.target.files?.[0];
     if (file) (window.top.handed ||= []).push(file);
   }, true));
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await expect(page.locator("#thread .moment")).toHaveCount(6);
-  await page.goto("/#m-upscale");
+  await page.goto("/?demo=1#m-upscale");
   for (const tool of ["voice", "transcribe", "clean-audio", "cutout", "upscale"]) {
     await expect(moment(page, tool)).toHaveClass(/\bon\b/);
   }
@@ -1314,7 +1342,7 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Search tools" }).click();
   const results = page.locator("#results a");
-  await expect(results).toHaveCount(44);
+  await expect(results).toHaveCount(6);
   expect(await results.evaluateAll(links => links.every(link => {
     const id = "tool-" + link.pathname.slice(1);
     const symbol = document.getElementById(id);
@@ -1325,7 +1353,7 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
 
 test("@site @mobile one tap on Play starts speech directly from the chat editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#m-voice");
+  await page.goto("/?demo=1#m-voice");
   const frame = moment(page, "voice").locator("iframe");
   await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const voice = frame.contentFrame();
@@ -1347,9 +1375,9 @@ test("@site @mobile one tap on Play starts speech directly from the chat editor"
 
 test("@site @motion idle panel lights stop repainting after the opening", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
-  await page.goto("/#m-clean-audio");
+  await page.goto("/?demo=1#m-clean-audio");
   const panel = panelOf(page, "clean-audio");
   await expect(panel).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => panel.evaluate(el => el.ownerDocument.getAnimations()

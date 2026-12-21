@@ -1,0 +1,254 @@
+// Renders every agent discovery file from the Worker and checks it against the
+// hosted catalog (src/worker/catalog.js), the local package catalog
+// (packages/tooldrawer/src/catalog.mjs), the CLI's own argument parser,
+// src/connectors.js and server.json:
+//   /llms.txt, /llms-full.txt, /tools.json, /mcp/server-card,
+//   /.well-known/ai-catalog.json and the agent skill with its index digest.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { hostedMcpOmits } from "../src/edition.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } from "../src/connectors.js";
+import { clientSetup } from "../src/client-setup.js";
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { MERGED_INTO, listedCall } from "../src/tools/call-modes.js";
+
+const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const PUBLIC_DIR = path.join(ROOT, "public");
+const ORIGIN = new URL(HOSTED_MCP_URL).origin;
+const generated = existsSync(path.join(ROOT, "src/worker/html.generated.js"));
+const readJson = (file) => JSON.parse(readFileSync(path.join(ROOT, file), "utf8"));
+const server = readJson("server.json");
+const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
+// Live on the website and in the CLI, but on neither hosted endpoint (src/edition.js).
+const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
+
+// Tool counts each surface promises. Changing the tool list is a product decision:
+// update these together with docs/mcp-tools.md.
+const COUNTS = { "/mcp": 40, "/mcp/claude": 16, local: 10 };
+// How a discovery file names a tool's hosted call: `cutout` with `{"mode":"object"}` for
+// a tool absorbed into another call (src/tools/call-modes.js), else just the call.
+function namesCall(text, tool) {
+  const { name, args } = listedCall(tool);
+  return args.mode ? text.includes("`" + name + "` with `" + JSON.stringify(args) + "`") : text.includes("`" + name + "`");
+}
+
+const env = {
+  ASSETS: {
+    async fetch(input) {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const full = path.resolve(PUBLIC_DIR, decodeURIComponent(url.pathname).replace(/^\/+/, ""));
+      if (!full.startsWith(PUBLIC_DIR + path.sep) || !existsSync(full)) return new Response("Not Found", { status: 404 });
+      return new Response(readFileSync(full), { status: 200 });
+    },
+  },
+};
+const ctx = { waitUntil() {}, passThroughOnException() {} };
+let worker;
+async function get(pathname) {
+  worker ??= (await import("../src/worker/index.js")).default;
+  const res = await worker.fetch(new Request(ORIGIN + pathname), env, ctx);
+  assert.equal(res.status, 200, pathname);
+  return res;
+}
+async function mcpTools(endpoint) {
+  worker ??= (await import("../src/worker/index.js")).default;
+  const res = await worker.fetch(new Request(ORIGIN + endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  }), env, ctx);
+  assert.equal(res.status, 200, endpoint);
+  return (await res.json()).result.tools.map((tool) => tool.name);
+}
+
+// Every `npx -y tooldrawer …` or `tooldrawer …` command line in a text, as argv.
+function cliCommands(text) {
+  const found = [];
+  for (const [, line] of text.matchAll(/(?:^|`|\n)\s*(?:npx -y )?tooldrawer ((?:[^`\n])+)/g)) {
+    const argv = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+    if (!argv.length || argv[0].startsWith("<") || argv[0] === "on" || argv[0] === "is") continue;
+    found.push(argv);
+  }
+  return found;
+}
+// The CLI itself decides: strict flag parsing runs before --help, so an
+// unknown command or flag exits 2 and a valid line exits 0 without running a tool.
+async function cliAccepts(argv) {
+  const sink = { text: "", write(chunk) { this.text += chunk; return true; } };
+  const err = { text: "", write(chunk) { this.text += chunk; return true; } };
+  const code = await runCli([...argv, "--help"], { stdout: sink, stderr: err });
+  return { code, message: (err.text + sink.text).trim().split("\n")[0].slice(0, 300) };
+}
+async function assertCliCommands(source, text, { min = 1 } = {}) {
+  const commands = cliCommands(text);
+  assert.ok(commands.length >= min, `${source}: expected at least ${min} tooldrawer commands, found ${commands.length}`);
+  for (const argv of commands) {
+    const { code, message } = await cliAccepts(argv);
+    assert.equal(code, 0, `${source}: \`tooldrawer ${argv.join(" ")}\` is not a valid CLI command (${message})`);
+  }
+  return commands;
+}
+
+test("MCP surfaces list the promised number of tools", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const full = await mcpTools("/mcp");
+  const focused = await mcpTools("/mcp/claude");
+  assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
+  assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
+  for (const tool of HOSTED) if (tool.mcpToolName) assert.ok(full.includes(listedCall(tool).name), `/mcp lists the call for ${tool.id}`);
+  // Absorbed calls stay callable as aliases but are not listed.
+  for (const id of Object.keys(MERGED_INTO)) {
+    const name = LIVE.find((tool) => tool.id === id).mcpToolName;
+    assert.ok(!full.includes(name) && !focused.includes(name), `${name} is not listed`);
+  }
+  for (const id of hostedMcpOmits) assert.ok(!full.includes(TOOLS_CATALOG.find((t) => t.id === id).mcpToolName), `/mcp omits ${id}`);
+  for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
+  assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
+});
+
+test("llms.txt names every live tool, its call and the install commands", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const text = await (await get("/llms.txt")).text();
+  assert.ok(text.includes(`MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}`));
+  for (const tool of LIVE) {
+    assert.ok(text.includes(`${ORIGIN}${tool.path}.md`), `llms.txt links ${tool.path}.md`);
+    if (tool.mcpToolName && HOSTED.includes(tool)) assert.ok(namesCall(text, tool), `llms.txt names the call for ${tool.id}`);
+  }
+  if (hostedMcpOmits.length) assert.ok(text.includes("Browser or CLI only"), "llms.txt marks browser or CLI only tools");
+  assert.ok(text.includes(LOCAL_MCP_COMMAND), "llms.txt gives the local MCP command");
+  await assertCliCommands("/llms.txt", text, { min: Object.keys(LOCAL_CLI_EXAMPLES).length });
+});
+
+test("llms-full.txt has a section for every live tool and valid local commands", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const text = await (await get("/llms-full.txt")).text();
+  for (const tool of LIVE) {
+    assert.match(text, new RegExp(`^## ${tool.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\|`, "m"), `llms-full.txt section for ${tool.id}`);
+    if (tool.mcpToolName) assert.ok(namesCall(text, tool), `llms-full.txt names the call for ${tool.id}`);
+  }
+  await assertCliCommands("/llms-full.txt", text);
+});
+
+test("tools.json describes every live tool and every localCli runs in the CLI", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const json = await (await get("/tools.json")).json();
+  assert.equal(json.mcpUrl, HOSTED_MCP_URL);
+  assert.deepEqual(json.localCli, { package: LOCAL_PACKAGE, mcpCommand: LOCAL_MCP_COMMAND });
+  assert.deepEqual(json.tools.map((tool) => tool.id).sort(), LIVE.map((tool) => tool.id).sort());
+  for (const entry of json.tools) {
+    const tool = LIVE.find((item) => item.id === entry.id);
+    const hosted = HOSTED.includes(tool);
+    const call = hosted ? listedCall(tool) : null;
+    assert.equal(entry.mcpToolName ?? null, call?.name ?? null, entry.id);
+    assert.deepEqual(entry.mcpArgs ?? {}, call?.args ?? {}, entry.id);
+    if (entry.mcpArgs) assert.ok(entry.inputSchema.properties.mode.enum.includes(entry.mcpArgs.mode), `${entry.id} mode is in its call's schema`);
+    assert.equal(entry.hostedMcp, hosted ? undefined : false, `${entry.id} hostedMcp`);
+    assert.equal(entry.webUrl, ORIGIN + tool.path, entry.id);
+    assert.equal(entry.localCli, LOCAL_CLI_EXAMPLES[entry.id], `${entry.id} localCli comes from LOCAL_CLI_EXAMPLES`);
+  }
+  const withCli = json.tools.filter((tool) => tool.localCli);
+  assert.equal(withCli.length, Object.keys(LOCAL_CLI_EXAMPLES).length, "every LOCAL_CLI_EXAMPLES entry is a live tool");
+  for (const entry of withCli) await assertCliCommands(`tools.json ${entry.id}.localCli`, entry.localCli);
+});
+
+test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {
+  for (const [id, command] of Object.entries(LOCAL_CLI_EXAMPLES)) {
+    assert.match(command, /^npx -y tooldrawer \S/, id);
+    await assertCliCommands(`LOCAL_CLI_EXAMPLES.${id}`, command);
+  }
+});
+
+test("server card and AI catalog match server.json", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const card = await (await get("/mcp/server-card")).json();
+  assert.equal(card.name, server.name);
+  assert.equal(card.version, server.version);
+  assert.equal(card.version, readJson("packages/tooldrawer/package.json").version);
+  assert.deepEqual(card.remotes, [{ type: "streamable-http", url: HOSTED_MCP_URL }]);
+  assert.deepEqual(card.packages, server.packages);
+  assert.equal(card.packages[0].identifier, LOCAL_PACKAGE);
+  const catalog = await (await get("/.well-known/ai-catalog.json")).json();
+  assert.equal(catalog.entries.length, 1);
+  assert.equal(catalog.entries[0].url, `${HOSTED_MCP_URL}/server-card`);
+  assert.equal(catalog.entries[0].type, "application/mcp-server-card+json");
+});
+
+test("agent skill: digest, description, every tool and call, valid commands", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const index = await (await get("/.well-known/agent-skills/index.json")).json();
+  assert.equal(index.skills.length, 1);
+  const [entry] = index.skills;
+  const skill = await (await get(entry.url)).text();
+  assert.equal(entry.digest, "sha256:" + createHash("sha256").update(skill).digest("hex"), "index.json digest matches SKILL.md");
+  const front = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(skill);
+  assert.ok(front, "SKILL.md starts with name and description front matter");
+  assert.equal(front[1], entry.name);
+  assert.equal(front[2], entry.description, "index.json description matches SKILL.md");
+  assert.ok(front[2].length <= 1024, "description fits the 1,024-character limit");
+
+  // When to reach for it, and when not to.
+  assert.match(skill, /^## When to reach for ToolDrawer$/m);
+  assert.match(skill, /Do \*\*not\*\* reach for it/);
+  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup", "OCR", "Redaction"]) {
+    assert.match(skill, new RegExp(`\\*\\*${job}:\\*\\*`), `skill names the ${job} job`);
+  }
+
+  // Every hosted tool and call.
+  for (const tool of HOSTED) {
+    assert.ok(skill.includes("`" + tool.id + "`"), `skill table has ${tool.id}`);
+    if (tool.mcpToolName) assert.ok(namesCall(skill, tool), `skill names the call for ${tool.id}`);
+  }
+  // Every local command, each accepted by the CLI.
+  const commands = await assertCliCommands("SKILL.md", skill, { min: LOCAL_TOOLS.length });
+  for (const tool of LOCAL_TOOLS) {
+    assert.ok(commands.some((argv) => argv[0] === tool.cliName), `skill runs \`tooldrawer ${tool.cliName}\``);
+  }
+  // Install commands come from src/client-setup.js.
+  assert.ok(skill.includes("`" + LOCAL_MCP_COMMAND + "`"), "skill gives the local MCP command");
+  for (const id of ["claude-code", "codex"]) {
+    assert.ok(skill.includes(clientSetup(id).local.command), `skill uses the ${id} command from src/client-setup.js`);
+  }
+  for (const [, command] of skill.matchAll(/`((?:claude|codex|gemini) mcp add [^`]+)`/g)) {
+    const known = ["claude-code", "codex", "gemini"].flatMap((id) => [clientSetup(id).local.command, clientSetup(id).remote.command]);
+    assert.ok(known.includes(command), `skill command matches src/client-setup.js: ${command}`);
+  }
+  assert.doesNotMatch(skill, /tooldrawer@\d/, "skill follows the latest release");
+});
+
+test("the five local recipes match stdio schemas and link the output checks from each guide", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const json = await (await get("/tools.json")).json();
+  const index = await (await get("/llms.txt")).text();
+  const full = await (await get("/llms-full.txt")).text();
+  assert.ok(index.includes(`[Local stdio calls and output checks](${ORIGIN}/tools.json)`));
+  const expected = { voice: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale" };
+  const recipes = json.tools.filter(entry => entry.localRecipe);
+  assert.deepEqual(Object.fromEntries(recipes.map(entry => [entry.id, entry.localRecipe.call.name])), expected);
+  for (const { id, guideUrl, localRecipe, cliCommand } of recipes) {
+    const { call, check } = localRecipe;
+    const tool = LOCAL_TOOLS.find(t => t.mcpName === call.name);
+    const [argv] = cliCommands(cliCommand);
+    assert.equal(argv[0], tool.cliName);
+    const schema = tool.jsonSchema.input;
+    const args = call.arguments;
+    assert.ok(args.outputPath && args.outputPath !== args.inputPath);
+    assert.ok(argv.includes("-o") && argv[argv.indexOf("-o") + 1] === args.outputPath, id + " saves the same file via CLI and stdio");
+    if (id === "transcribe") {
+      assert.equal(args.format, "text");
+      assert.match(args.outputPath, /\.txt$/);
+      assert.ok(argv.includes("--format") && argv[argv.indexOf("--format") + 1] === args.format);
+    }
+    assert.ok(id === "voice" ? args.text : args.inputPath);
+    assert.equal(args.overwrite, undefined);
+    for (const key of schema.required ?? []) assert.ok(key in args, id + " requires " + key);
+    for (const [key, value] of Object.entries(args)) {
+      const field = schema.properties[key];
+      assert.equal(typeof value, field?.type, id + "." + key);
+      if (field.enum) assert.ok(field.enum.includes(value));
+    }
+    const guide = await (await get(new URL(guideUrl).pathname)).text();
+    for (const text of [guide, full]) {
+      assert.ok(text.includes(JSON.stringify(call)), id);
+      assert.ok(text.includes(check), id);
+      assert.ok(text.includes(cliCommand), id);
+    }
+  }
+});

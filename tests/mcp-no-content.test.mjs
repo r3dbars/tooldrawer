@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mcpAnalytics } from "../src/worker/mcp-analytics.js";
+import { MCP_ERROR_MESSAGES, mcpAnalytics, mcpErrorMessage } from "../src/worker/mcp-analytics.js";
 import { tagReply } from "../src/worker/observability.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
@@ -309,7 +309,7 @@ test("protocol envelope fields, request metadata and signed session headers neve
     ],
   ]);
   assert.equal(unknownClientRun.events.length, 1);
-  assert.equal(unknownClientRun.events[0].properties.$mcp_client_name, "unknown");
+  assert.equal(unknownClientRun.events[0].properties.$mcp_client_name, "unlisted", "a name off the allowlist is kept apart from no name, never sent raw");
   assert.equal(unknownClientRun.events[0].properties.$mcp_client_version, undefined);
   assertNoCanaries(unknownClientRun.raw, canaries);
 
@@ -334,4 +334,35 @@ test("protocol envelope fields, request metadata and signed session headers neve
   assert.equal(followRun.events[0].event, "$mcp_resource_read");
   assert.equal(followRun.events[0].properties.$mcp_resource_name, "tool_panel");
   assertNoCanaries(followRun.raw, canaries);
+});
+
+test("$mcp_error_message is always a fixed label or a JSON-RPC code", async () => {
+  const canary = "canary_errmsg_5e1b";
+  const call = (id, name, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+  const entries = [
+    [call(1, live.mcpToolName, { text: canary }), err(`{"error":"${canary}"}`)],
+    [call(2, live.mcpToolName, { text: canary }), tagReply(new Response("{}"), null, -32601)],
+    [call(3, live.mcpToolName, { text: canary }), tagReply(new Response("{}"), null, -32001)],
+    [call(4, live.mcpToolName, { text: canary }), tagReply(new Response("{}"), null, -1)],
+    [call(6, live.mcpToolName, { text: canary }), new Response("oops", { status: 500 })],
+    [call(7, "open_tool", {}), rejected()],
+    [call(8, "open_tool", { tool_id: null }), rejected()],
+    [call(9, live.mcpToolName, { [canary]: 1 }), tagReply(new Response("{}"), null, -32602, canary)],
+    [call(10, `fake_${canary}`, { text: canary }), rejected()],
+  ];
+  const { raw, events } = await runOffline(entries, { batch: true });
+  assert.equal(events.length, entries.length);
+  const messages = events.map((e) => e.properties.$mcp_error_message);
+  for (const m of messages) {
+    assert.ok(MCP_ERROR_MESSAGES.includes(m) || /^-32\d{3}$/.test(m), `unexpected $mcp_error_message ${m}`);
+  }
+  assert.deepEqual(messages, [
+    "error", "-32601", "-32001", "other", "exception",
+    "missing", "null_value", "unsupported_key", "unknown_tool",
+  ]);
+  assertNoCanaries(raw, [canary]);
+  assert.equal(mcpErrorMessage("-32700"), "-32700");
+  assert.equal(mcpErrorMessage("-39999"), "other");
+  assert.equal(mcpErrorMessage(`-${canary}`), "other");
+  assert.equal(mcpErrorMessage({}), "other");
 });

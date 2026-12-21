@@ -1,8 +1,8 @@
 {
   "name": "tooldrawer",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
-  "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: TTS, transcription, background removal, audio cleanup, OCR/redaction, image conversion and inspection, and YouTube captions.",
+  "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: TTS, transcription, background removal, image upscaling, audio cleanup, OCR/redaction, image conversion and inspection, and YouTube captions.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://tooldrawer.app",
@@ -23,6 +23,7 @@
     "moonshine",
     "background-removal",
     "cutout",
+    "upscale",
     "rnnoise",
     "ocr",
     "redact",
@@ -56,7 +57,7 @@
     "cmu-pronouncing-dictionary": "3.0.0",
     "onnxruntime-node": "1.24.3",
     "pdf-lib": "1.17.1",
-    "sharp": "^0.35.6",
+    "sharp": "0.35.6",
     "tesseract.js": "6.0.1",
     "zod": "4.6.7"
   }

@@ -1,0 +1,12 @@
+[
+  "turn these 6 error screenshots into a step by step bug report text, mask my account email and user id",
+  "screenshots to repro steps with account PII scrubbed",
+  "I have ./bugs/checkout_fail_1.png through _4.png showing the payment page crashing; need a repro-steps writeup for the vendor helpdesk with account numbers hidden",
+  "Use ./bugs/login/01.png through 05.png to draft a ticket for engineering about the redirect loop. Keep my email out of the writeup.",
+  "screenshots to bug ticket writeup with repro steps, auto mask account details, private on device",
+  "Turn these error screen grabs into a copy-pasteable issue description with the sequence of actions that triggered it.",
+  "write up an issue report from screen caps of the app freezing at login, redact username, text only for jira",
+  "private bug writeup from UI captures, anonymize customer identifiers, no upload",
+  "convert screenshot sequence of broken sync settings into a support request, steps to reproduce, strip personal acct info",
+  "Need a help desk incident report based on these checkout screenshots, including how to reproduce the failure and omitting billing account details."
+]

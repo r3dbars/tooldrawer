@@ -1,0 +1,239 @@
+// The release score gate, baseline seeding and score history on merges into dev, with injected
+// git and score runners: no repository, network or browser.
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { score, appendScores } from "../scripts/loop/contracts.mjs";
+import { scoreGate, gateRecords, requiredChecks, parseReason } from "../scripts/loop/release-scores.mjs";
+import { parseReleaseArgs, requireScores } from "../scripts/release.mjs";
+import { benchTasks } from "../scripts/loop/seed-scores.mjs";
+import { saveMerged, installHook, HOOK, loadScores, main as historyMain } from "../scripts/loop/history.mjs";
+import { devMerge } from "../scripts/loop/dev-merge.mjs";
+import { stepRunner, writeGateScores } from "../scripts/loop/gate-scores.mjs";
+
+const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
+const tmp = () => mkdtempSync(join(tmpdir(), "release-scores-"));
+const METRICS = { voice: { tasks: ["voice"] }, clip: { same: "voice" }, extract: { tasks: ["ocr"] } };
+
+const rec = (commit, check, metric, value, extra = {}) => score({ check, metric, value, unit: extra.unit ?? "ratio", better: extra.better ?? "higher",
+  tool: extra.tool ?? null, threshold: extra.threshold, git: { commit, dirty: !!extra.dirty }, at: "2026-12-18T10:00:00.000Z" });
+// The run totals and one per-tool record of `npm run parity` (scripts/parity/compare.mjs).
+const parityRecs = (commit, mismatched = 0) => [
+  rec(commit, "parity", "pairs_matched", 120 - mismatched, { unit: "count", threshold: { op: ">=", value: 120 } }),
+  rec(commit, "parity", "pairs_mismatched", mismatched, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }),
+  rec(commit, "parity", "pairs_failed", 0, { unit: "count", better: "lower", threshold: { op: "<=", value: 0 } }),
+  rec(commit, "parity.redact", "web:directory.match", 1, { unit: "bool", tool: "redact", threshold: { op: "==", value: 1 } }),
+];
+// A full set of required records at one commit, with some values overridden.
+const full = (commit, v = {}) => [
+  rec(commit, "check", "passed", v.passed ?? 15, { unit: "count", threshold: { op: ">=", value: 15 } }),
+  rec(commit, "discovery", "top1_rate", v.top1 ?? 0.98, { threshold: { op: ">=", value: 0.9 } }),
+  rec(commit, "discovery", "holdout_top1_rate", 0.95),
+  rec(commit, "local-package", "checks_passed", 40, { unit: "count" }),
+  ...(v.parity === false ? [] : parityRecs(commit, v.mismatched)),
+  rec(commit, "bench.voice", "roundtrip_wer", v.wer ?? 0.02, { better: "lower", tool: "voice" }),
+  rec(commit, "bench.ocr", "cer", 0.01, { better: "lower", tool: "extract" }),
+  rec(commit, "bench.ocr", "completed", 1, { unit: "bool", tool: "extract" }),
+];
+const fakeGit = (tags = { "live-20261218-bbbbbbb": BASE }) => (...args) => {
+  if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD;
+  if (args[0] === "tag") return Object.keys(tags).join("\n");
+  if (args[0] === "rev-list" && args[1] === "-n") return tags[args[3]];
+  if (args[0] === "merge-base") return BASE;
+  throw Error("unexpected git " + args.join(" "));
+};
+const gate = (byCommit, opts = {}) => scoreGate({ head: HEAD, git: fakeGit(), load: c => byCommit[c] ?? [], metrics: METRICS, ...opts });
+
+test("required checks: check, discovery, local-package and bench quality for each tool with its own metric", () => {
+  assert.deepEqual(requiredChecks(METRICS).map(c => c.id), ["check", "discovery", "discovery-holdout", "local-package", "parity", "bench.voice", "bench.ocr"]);
+  assert.ok(requiredChecks().length > 4, "built from TOOL_METRICS");
+  assert.deepEqual(benchTasks(requiredChecks(METRICS)), ["voice", "ocr"]);
+});
+
+test("release refuses when the last release has no stored scores: a missing baseline is never a pass", () => {
+  const r = gate({ [HEAD]: full(HEAD) });
+  console.log(r.lines.join("\n"));
+  assert.equal(r.ok, false);
+  assert.equal(r.refused, "no-baseline");
+  assert.match(r.lines.join("\n"), /live-20261218-bbbbbbb has no stored scores.*never a pass/s);
+  assert.equal(gate({ [HEAD]: full(HEAD) }, { allow: "owner accepts" }).ok, false, "the override does not cover a missing baseline");
+  // Dirty records do not count as a baseline.
+  assert.equal(gate({ [BASE]: full(BASE).map(r => ({ ...r, dirty: true })), [HEAD]: full(HEAD) }).refused, "no-baseline");
+});
+
+test("release refuses when the candidate lacks a required check entirely", () => {
+  const head = full(HEAD).filter(r => r.check !== "bench.ocr" && r.check !== "local-package");
+  // completed alone is not a quality score.
+  head.push(rec(HEAD, "bench.ocr", "completed", 1, { unit: "bool", tool: "extract" }));
+  const r = gate({ [BASE]: full(BASE), [HEAD]: head });
+  console.log(r.lines.join("\n"));
+  assert.equal(r.refused, "missing-required");
+  assert.deepEqual(r.missingRequired.map(c => c.id), ["local-package", "bench.ocr"]);
+  assert.match(r.lines.join("\n"), /local-package, bench\.ocr\.\n.*\n  npm run score:candidate$/m, "names the one command that fills them in");
+});
+
+test("release refuses a regression or a missing key and names them; --allow-regression lets it through and is recorded", () => {
+  const head = full(HEAD, { wer: 0.08, top1: 0.97 }).concat(rec(HEAD, "bench.voice.candidate", "roundtrip_wer", 0.5, { better: "lower" }));
+  const base = full(BASE).concat(rec(BASE, "bench.voice", "wer.clean", 0.01, { better: "lower", tool: "voice" }));
+  const r = gate({ [BASE]: base, [HEAD]: head });
+  console.log(r.lines.join("\n"));
+  assert.equal(r.ok, false);
+  assert.equal(r.refused, "regressed");
+  assert.deepEqual(r.failing.map(x => x.status + " " + x.key).sort(),
+    ["missing bench.voice|voice|wer.clean|darwin", "regressed bench.voice|voice|roundtrip_wer|darwin", "regressed discovery|-|top1_rate|darwin"]
+      .map(s => s.replace("darwin", process.platform)).sort());
+  assert.ok(!r.rows.some(x => x.check === "bench.voice.candidate"), "candidate adapters do not gate a release");
+  const recs = gateRecords(r, { git: { commit: HEAD, dirty: false } });
+  assert.equal(recs.find(x => x.metric === "score_gate").verdict, "fail");
+  assert.equal(recs.find(x => x.metric === "regressed").value, 2);
+
+  const allowed = gate({ [BASE]: base, [HEAD]: head }, { allow: "voice model swap approved" });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.failing.length, 3, "the override still prints the keys");
+  const a = gateRecords(allowed, { git: { commit: HEAD, dirty: false } });
+  assert.equal(a.find(x => x.metric === "allow_regression").value, 1);
+  assert.ok(!JSON.stringify(a).includes("voice model swap"), "the reason stays out of score records");
+});
+
+test("parity is required of the candidate; a last release from before parity shows it as new, not missing", () => {
+  // The candidate has no parity run: refused, with the command that makes one.
+  const none = gate({ [BASE]: full(BASE, { parity: false }), [HEAD]: full(HEAD, { parity: false }) });
+  assert.equal(none.refused, "missing-required");
+  assert.deepEqual(none.missingRequired.map(c => c.id), ["parity"]);
+  assert.match(none.lines.join("\n"), /npm run score:candidate/);
+  // The first gated release after parity: the baseline has none of its records. Not a refusal.
+  const first = gate({ [BASE]: full(BASE, { parity: false }), [HEAD]: full(HEAD) });
+  console.log(first.lines.join("\n"));
+  assert.equal(first.ok, true, "a baseline without parity records does not hold the release");
+  const rows = first.rows.filter(x => x.check === "parity");
+  assert.deepEqual(rows.map(x => x.metric + " " + x.status).sort(), ["pairs_failed new", "pairs_matched new", "pairs_mismatched new"]);
+  assert.ok(!first.rows.some(x => x.check === "parity.redact"), "per-tool records stay in history, the totals gate");
+  // A mismatch in the candidate's first parity run still fails, though the baseline has none.
+  const bad = gate({ [BASE]: full(BASE, { parity: false }), [HEAD]: full(HEAD, { mismatched: 2 }) });
+  assert.equal(bad.refused, "regressed");
+  assert.deepEqual(bad.failing.map(x => x.metric).sort(), ["pairs_matched", "pairs_mismatched"]);
+  // Once both have parity, a new mismatch regresses.
+  const later = gate({ [BASE]: full(BASE), [HEAD]: full(HEAD, { mismatched: 1 }) });
+  assert.equal(later.refused, "regressed");
+  assert.ok(later.failing.some(x => x.metric === "pairs_mismatched" && x.status === "regressed"));
+});
+
+test("release passes when nothing gated got worse", () => {
+  const r = gate({ [BASE]: full(BASE), [HEAD]: full(HEAD, { wer: 0 }) });
+  assert.equal(r.ok, true);
+  assert.equal(r.failing.length, 0);
+  assert.equal(r.rows.find(x => x.metric === "roundtrip_wer").status, "improved");
+});
+
+test("release arguments and requireScores", () => {
+  assert.deepEqual(parseReleaseArgs([], HEAD), { publish: false, allow: null });
+  assert.deepEqual(parseReleaseArgs(["--publish", HEAD, "--allow-regression", "known slower cold start"], HEAD), { publish: true, allow: "known slower cold start" });
+  assert.throws(() => parseReleaseArgs(["--publish", OTHER], HEAD), /check the current commit first/);
+  assert.throws(() => parseReleaseArgs(["--allow-regression"], HEAD), /needs a reason/);
+  assert.throws(() => parseReason("two\nlines"), /one line/);
+
+  const writes = [], saved = [];
+  const write = (id, records, opts) => writes.push({ id, records, save: opts.save });
+  const ok = requireScores(HEAD, { gate: () => gate({ [BASE]: full(BASE), [HEAD]: full(HEAD) }), write, save: c => saved.push(c), log: () => {} });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(saved, [HEAD], "the candidate's scores are saved before the comparison");
+  assert.equal(writes[0].id, "release");
+  assert.equal(writes[0].save, true);
+  assert.throws(() => requireScores(HEAD, { gate: () => gate({ [HEAD]: full(HEAD) }), write, save: () => {}, log: () => {} }),
+    /Release refused by the score gate \(no-baseline\)/);
+});
+
+test("merges into dev: measured scores are saved; else a stored commit with the same tree lends its clean records", () => {
+  const root = tmp(), dist = join(root, "dist"), store = join(root, "store");
+  const trees = commits => new Map(commits.map(c => [c, c === OTHER ? "tree-2" : "tree-1"]));
+  appendScores([rec(BASE, "check", "passed", 15, { unit: "count" }), rec(BASE, "check", "failed", 1, { unit: "count", dirty: true })], { dir: dist });
+  const merged = saveMerged(HEAD, { trees, dist, store });
+  assert.equal(merged.ok, true);
+  assert.equal(merged.source, "same-tree");
+  assert.deepEqual(merged.from, [BASE]);
+  const copied = loadScores(HEAD, { dist, store });
+  assert.equal(copied.length, 1, "only clean records describe the tree");
+  assert.equal(copied[0].commit, HEAD);
+  assert.equal(saveMerged(HEAD, { trees, dist, store }).source, "measured", "the second time it has its own");
+  assert.equal(saveMerged(OTHER, { trees, dist, store }).ok, false, "a different tree never borrows scores");
+
+  const out = [];
+  const code = historyMain(["save-merge", OTHER], { git: () => OTHER, env: { TOOLDRAWER_LOOP_HOME: root }, out: m => out.push(m), err: m => out.push(m), trees });
+  assert.equal(code, 1);
+  assert.match(out.join("\n"), /Run npm run check at it/);
+});
+
+test("dev:merge merges on dev only, then saves the merged commit's scores", () => {
+  const log = [];
+  const git = state => (...args) => {
+    if (args[0] === "branch") return state.branch;
+    if (args[0] === "status") return state.dirty ? " M x" : "";
+    if (args[0] === "rev-parse") return HEAD;
+    throw Error("unexpected");
+  };
+  const merges = [];
+  const r = devMerge("goal6/example", { git: git({ branch: "dev" }), merge: b => merges.push(b), save: c => ({ ok: true, source: "same-tree", from: [BASE], added: 3, commit: c }), log: m => log.push(m) });
+  assert.equal(r.ok, true);
+  assert.deepEqual(merges, ["goal6/example"]);
+  assert.match(log[0], /Saved its scores \(same tree as bbbbbbb\): 3 new/);
+  assert.throws(() => devMerge("x", { git: git({ branch: "main" }), merge: () => {}, save: () => {} }), /from a checkout of dev/);
+  assert.throws(() => devMerge("x", { git: git({ branch: "dev", dirty: true }), merge: () => {}, save: () => {} }), /Commit or set aside/);
+  const none = devMerge("x", { git: git({ branch: "dev" }), merge: () => {}, save: () => ({ ok: false }), log: m => log.push(m) });
+  assert.equal(none.ok, false);
+  assert.match(log.at(-1), /Run npm run check/);
+});
+
+test("post-merge hook: installs once, never replaces another hook", () => {
+  const root = tmp(), file = join(root, "hooks", "post-merge");
+  const git = () => file;
+  assert.equal(installHook({ git }), file);
+  assert.equal(readFileSync(file, "utf8"), HOOK);
+  assert.ok(statSync(file).mode & 0o100);
+  assert.match(HOOK, /save-merge HEAD --quiet \|\| true/);
+  assert.equal(installHook({ git }), file, "installing again is fine");
+  writeFileSync(file, "#!/bin/sh\necho mine\n");
+  assert.throws(() => installHook({ git }), /already holds another hook/);
+  assert.ok(existsSync(file));
+});
+
+test("release judges one record a side against the stored noise, as score compare does", () => {
+  // A timing on a required check: 1000 ms at the release, 1300 ms now, one record each.
+  const t = (commit, v) => rec(commit, "bench.ocr", "repeat_ms", v, { unit: "ms", better: "lower", tool: "extract" });
+  const byCommit = { [BASE]: [...full(BASE), t(BASE, 1000)], [HEAD]: [...full(HEAD), t(HEAD, 1300)] };
+  const zero = [{ gate: "default", why: "none" }];
+  const key = "bench.ocr|extract|repeat_ms|" + full(HEAD)[0].env.os;
+  const noise = { v: 1, min_repeats: 5, entries: { [key]: { check: "bench.ocr", tool: "extract", metric: "repeat_ms", unit: "ms", n: 5, sigma: 80, rel_sigma: 0.08 } } };
+  // 3 * sqrt(2) * 80 = 339 ms of measured noise covers +300 ms; with no table it is a regression.
+  assert.equal(gate(byCommit, { budgets: zero, noise }).ok, true);
+  const without = gate(byCommit, { budgets: zero, noise: null });
+  assert.equal(without.ok, false);
+  assert.deepEqual(without.failing.map(r => r.metric), ["repeat_ms"]);
+});
+test("release gate subprocess refuses missing parity even with an override and allows an accepted regression", () => {
+  // Invoke only the score decision. All git, score reads and writes stay in memory.
+  const script = `
+    import { readFileSync } from "node:fs";
+    import { requireScores } from "./scripts/release.mjs";
+    import { scoreGate } from "./scripts/loop/release-scores.mjs";
+    const { BASE, HEAD, metrics, records, allow } = JSON.parse(readFileSync(0, "utf8"));
+    const git = (${fakeGit.toString()})();
+    try {
+      requireScores(HEAD, { allow, save() {}, write() {},
+        gate: opts => scoreGate({ ...opts, git, metrics, load: c => records[c] }) });
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+  `;
+  function run(head, allow, status, pattern) {
+    const input = JSON.stringify({ BASE, HEAD, metrics: METRICS, records: { [BASE]: full(BASE), [HEAD]: head }, allow });
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: new URL("../", import.meta.url), input, encoding: "utf8" });
+    assert.equal(child.status, status, child.stderr);
+    assert.match(child.stdout + child.stderr, pattern);
+  }
+  run(full(HEAD, { parity: false }), "synthetic exception", 1, /missing-required/);
+  run(full(HEAD, { mismatched: 1 }), null, 1, /regressed +parity.*pairs_mismatched/);
+  run(full(HEAD, { mismatched: 1 }), "synthetic exception", 0, /Allowed by --allow-regression/);
+});

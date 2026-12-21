@@ -21,7 +21,18 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     return out;
   };
   const validated = new Set();
-  async function checkVoice(id) {
+  // A recovered storage failure (fallback note), once per code.
+  const storageNoted = new Set();
+  const storageNote = (note, error, code) => {
+    try {
+      if (error?.name === "QuotaExceededError") code = "quota_exceeded";
+      if (storageNoted.has(code)) return;
+      storageNoted.add(code);
+      note({ type: "td", kind: "error", stage: "model_cache", fields: { fallback: true },
+        err: { name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error", code, msg: "" } });
+    } catch {}
+  };
+  async function checkVoice(id, note) {
     if (validated.has(id)) return;
     // Older kokoro-js releases may have cached an HTTP error as valid PCM.
     const path = "voices/" + id + ".bin";
@@ -36,21 +47,27 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         if (btoa(String.fromCharCode(...hash)) !== expected.parts[0]) await cache.delete(url);
       }
-    } catch { /* Cache Storage can be unavailable in embedded tools. */ }
+    } catch (error) {
+      if (note) storageNote(note, error, "cache_unavailable");
+    }
     validated.add(id);
   }
   // After a first download, the library waits for its cache write before it
   // starts the session. The write ignores errors, so let the session start
-  // alongside it in a worker. Ready still follows the write.
-  function storeAlongside(gpu) {
-    if (typeof WorkerGlobalScope === "undefined" || !(self instanceof WorkerGlobalScope)) return null;
+  // alongside it in a worker. Ready still follows the write. Note a failed
+  // weights write, which the library hides.
+  function storeAlongside(gpu, voice, note) {
+    if (typeof WorkerGlobalScope === "undefined" || !(self instanceof WorkerGlobalScope) || typeof Cache === "undefined") return null;
     const modelUrl = kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx");
     const proto = Cache.prototype, put = proto.put;
     let written;
     proto.put = function (request, response) {
       const pending = put.call(this, request, response);
-      if ((request.url ?? request) !== modelUrl) return pending;
-      written = pending.catch(() => {});
+      const url = String(request?.url ?? request);
+      if (!/\.onnx(_data)?$/.test(url)) return pending;
+      const noted = pending.catch(error => storageNote(note, error, "cache_unavailable"));
+      if (!voice || url !== modelUrl) return pending;
+      written = noted;
       return Promise.resolve();
     };
     return () => {
@@ -58,6 +75,28 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       return written;
     };
   }
+  // The library ignores a lost WebGPU device: fail the load or job at once.
+  let deviceLost, loseDevice;
+  const lostDevice = () => deviceLost ??= new Promise((_, reject) => { loseDevice = reject; });
+  function watchDevice(gpu) {
+    if (!gpu || typeof GPUAdapter === "undefined") return null;
+    const proto = GPUAdapter.prototype, request = proto.requestDevice;
+    proto.requestDevice = async function (...args) {
+      const device = await request.apply(this, args);
+      device?.lost?.then(() => {
+        lostDevice();
+        loseDevice(Object.assign(new Error("WebGPU device lost"), { code: "webgpu_device_lost", stage: model ? "model_infer" : "model_session" }));
+      }, () => {});
+      return device;
+    };
+    return () => { proto.requestDevice = request; };
+  }
+  const guarded = (gpu, promise) => {
+    if (!gpu) return promise;
+    const lost = lostDevice();
+    lost.catch(() => {});
+    return Promise.race([promise, lost]);
+  };
   // Telemetry notes use the {type:"td"} message shape that engine.js forwards
   // to modelTimer. Fixed stage names and counts only, never file names or URLs.
   // `stage` also tags a thrown error with where it happened.
@@ -93,7 +132,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     }
     const importStart = now();
     // A failed load terminates this worker, so only the success path settles.
-    const settle = voice ? storeAlongside(gpu) : null;
+    const settle = storeAlongside(gpu, voice, note);
+    const unwatch = watchDevice(gpu);
     let lib;
     try {
       lib = await import(url);
@@ -172,9 +212,9 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     const initStart = now();
     asset = "weights";
     try {
-      model = voice
-        ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
-        : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+      model = await guarded(gpu, voice
+        ? lib.KokoroTTS.from_pretrained(org + kokoroId, options)
+        : lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options));
     } catch (error) {
       // Download failures leave the library usable, and an offline retry can
       // still load it from the HTTP cache. Only a session failure needs a copy.
@@ -182,6 +222,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       throw error;
     } finally {
       if (startTransfer) startTransfer.progress = null;
+      unwatch?.();
     }
     fetchDone();
     mark(note, "session_created");
@@ -193,6 +234,18 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   }
 
   async function run({ kind, gpu, input }, progress, current, note) {
+    if (kind === "voice" && input?.phonon) {
+      if (!model) {
+        const began = now();
+        // Compact delivery remains disabled pending mirror approval and device QA.
+        model = await compact(true, note).phonon(progress);
+        progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began), compact: model.compact });
+      }
+      if (input.prepare || !current()) return {};
+      const pcm = await model(input.text, input.voice, current);
+      if (!pcm) return {};
+      return pack(pcm, model.sampleRate || 24000);
+    }
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
@@ -218,9 +271,9 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       const output = await model(input);
       return { text: output.text || "" };
     }
-    await checkVoice(input.voice);
+    await checkVoice(input.voice, note);
     if (!current()) return;
-    const result = await model.generate(input.text, { voice: input.voice });
+    const result = await guarded(gpu, model.generate(input.text, { voice: input.voice }));
     return pack(result.audio, result.sampling_rate);
   }
   return async (request, progress, current = () => true, note = () => {}) => {
@@ -260,19 +313,28 @@ function serve(run) {
   self.postMessage({ started: true });
 }
 
+// For tests, which run its source with a stand-in library.
+export { createRuntime };
+
 let defaultBlob;
 const compactBlobs = new WeakMap();
+
+// The module worker program for Kokoro and Moonshine. The quality benchmark
+// runs this same program (scripts/bench/run.mjs, tests/tool-quality-legacy.test.mjs).
+export function engineScript(compact) {
+  // Pass the compact decoder, or the reason this page keeps the original
+  // files. Name each serialized function directly so the chat build leaves
+  // its source intact (see scripts/compact-chat.mjs).
+  return `const files = ${JSON.stringify(modelFiles)};
+    const stats = {};
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
+}
 
 export function makeWorker(compact) {
   let blob = compact ? compactBlobs.get(compact) : defaultBlob;
   if (!blob) {
-    // Pass the compact decoder, or the reason this page keeps the original
-    // files. Name each serialized function directly so the chat build leaves
-    // its source intact (see scripts/compact-chat.mjs).
-    blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
-    const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
+    blob = new Blob([engineScript(compact)], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
   const url = URL.createObjectURL(blob);
@@ -285,11 +347,12 @@ export function makeWorker(compact) {
 
 // Sandboxed hosts can block blob workers. Install the same verified download
 // path once per document, even when a cancelled job recreates the runtime.
+// Without Web Crypto delivery refuses model files (not_supported) instead of
+// letting the library fetch unpinned, unverified weights.
 let directTransfer;
 const directStats = {};
 
 export function directRuntime(compact) {
-  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8,
-    decodeKokoroCompact);
+  directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8, decodeKokoroCompact);
   return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats);
 }

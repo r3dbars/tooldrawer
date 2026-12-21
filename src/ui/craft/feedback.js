@@ -1,6 +1,7 @@
 import { getAudioContext, setupSound } from "../sfx.js";
 import { playTone } from "./tones.js";
 import { needsQuiet } from "./quiet.js";
+import { soundButton } from "../components/header.js";
 
 // The tool shell already owns its speaker, player keys and drawer clicks.
 const handled = [
@@ -29,13 +30,7 @@ const handled = [
 
 export function installFeedback(mount) {
   if (mount) {
-    const speaker = document.createElement("button");
-    speaker.id = "sound";
-    speaker.type = "button";
-    speaker.className = "td-sound";
-    speaker.setAttribute("aria-label", "Sound effects");
-    speaker.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="M16 9q3 3 0 6M19 6q6 6 0 12"/><path d="m16 10 5 5m-5 0 5-5"/></svg>`;
-    mount.append(speaker);
+    mount.insertAdjacentHTML("beforeend", soundButton({ className: "td-sound" }));
     setupSound({ defaultOn: true, volume: 0.6 });
   }
   let last = -Infinity;

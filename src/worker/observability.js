@@ -2,16 +2,17 @@ import { verifyTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
+import { modeToolId } from "../tools/call-modes.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
   FALLBACK_REASONS,
-  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
+  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS, ERROR_SITES,
 } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
-import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS } from "../telemetry/vocab.js";
+import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS, CALL_LINKS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
+import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
@@ -24,18 +25,55 @@ const toolIdByMcpName = new Map();
 for (const t of live) {
   if (!toolIdByMcpName.has(t.mcpToolName)) toolIdByMcpName.set(t.mcpToolName, t.id);
 }
-const methods = new Set([
+// The `method` label on MCP requests at the edge: every method a client may send
+// a server in the MCP spec (2025-11-25), whether or not this server answers it,
+// so a rise in "Method not found" names what clients asked for. `parse_error`
+// is a body that did not parse. Any other method string is `unsupported`; a
+// message with no method (a reply or a malformed request) is `other`. Labels
+// are lower case (`logging/setlevel`).
+export const MCP_METHODS = Object.freeze([
   "initialize",
+  "ping",
   "tools/list",
   "tools/call",
   "resources/list",
   "resources/read",
   "resources/templates/list",
-  "ping",
+  "resources/subscribe",
+  "resources/unsubscribe",
+  "prompts/list",
+  "prompts/get",
+  "completion/complete",
+  "logging/setLevel",
+  "tasks/get",
+  "tasks/result",
+  "tasks/list",
+  "tasks/cancel",
   "notifications/initialized",
+  "notifications/cancelled",
+  "notifications/progress",
+  "notifications/roots/list_changed",
+  "notifications/tasks/status",
   "parse_error",
 ]);
+const methods = new Map(MCP_METHODS.map((m) => [m, m.toLowerCase()]));
+export const methodLabel = (raw) => methods.get(raw) ?? (typeof raw === "string" ? "unsupported" : "other");
 const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
+
+// `$mcp_client_name` on native MCP events (src/worker/mcp-analytics.js). A
+// reported name is matched against a fixed allowlist in the Worker and never
+// sent raw: `unlisted` means the client sent a name that is not on the list.
+// Without a reported name, `claude` or `openai` can come from a user agent hint,
+// and `node`, `python` or `curl` from the HTTP client family. `unknown` is the rest.
+export const MCP_CLIENT_NAMES = Object.freeze([
+  "claude", "claude-code", "claude-desktop", "openai", "chatgpt", "codex", "cursor", "github-copilot", "vscode",
+  "windsurf", "gemini", "zed", "cline", "goose", "lm-studio", "inspector", "sdk-default", "grok", "t3",
+  "unlisted", "node", "python", "curl", "unknown",
+]);
+// `client_evidence`: where `$mcp_client_name` came from. `reported` is the
+// client's own initialize name (listed or `unlisted`), `hint` a user agent that
+// names a chat host, `inferred` only the HTTP client family. Never proof.
+export const MCP_CLIENT_EVIDENCE = Object.freeze(["reported", "hint", "inferred", "unknown"]);
 export function clientFamily(name) {
   if (typeof name !== "string") return "other";
   const n = name.toLowerCase();
@@ -156,8 +194,7 @@ export function tagReply(response, result, code, reason) {
 }
 
 export function rpcSummary(msg, response) {
-  const rawMethod = msg?.method;
-  const method = methods.has(rawMethod) ? rawMethod : "other";
+  const method = methodLabel(msg?.method);
   const tag = results.get(response);
   const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
   const count = tag ? tag.count : 0;
@@ -195,7 +232,7 @@ export function rpcSummary(msg, response) {
     if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
   } else {
     mode = "direct";
-    id = toolIdByMcpName.get(name);
+    id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
   }
 
   let shape = "none";
@@ -225,8 +262,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
   const usage = env.MCP_USAGE;
   if (!usage) return;
   try {
-    const rawMethod = msg?.method;
-    const method = methods.has(rawMethod) ? rawMethod : "other";
+    const method = methodLabel(msg?.method);
     const tag = results.get(response);
     const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
     const count = tag ? tag.count : 0;
@@ -249,7 +285,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
       } else {
         mode = "direct";
-        id = toolIdByMcpName.get(name);
+        id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
       }
       if (id !== undefined && ids.has(id)) tool = id;
       if (!rejected && mode !== "search" && mode !== "browse") {
@@ -433,6 +469,8 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "split_song_results",
+    "depth_pop_results",
     "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
     "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
     "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
@@ -448,6 +486,9 @@ const options = {
   experiment: ["voice_startup"],
   variant: ["control", "treatment"],
   return_band: ["first", "same_day", "week", "month", "later", "unknown"],
+  // How a website visit arrived, on page_viewed only (see entryMisplaced).
+  ref_cat: REF_CATS,
+  via: VIA_LABELS,
   layout: ["receipts", "table"],
   target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
@@ -461,8 +502,8 @@ const options = {
   surface: ["web", "panel"],
   edition: ["full", "focused"],
   client: clients,
-  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
-  requested: ["auto", "fast", "small", "quick", "recording"],
+  model: ["device", "auto", "fast", "small", "quick", "phonon", "recording", "cached", "moonshine", "other"],
+  requested: ["auto", "fast", "small", "quick", "phonon", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
   player: ["device", "media", "stream", "web_audio"],
   backend: BACKENDS,
@@ -471,6 +512,8 @@ const options = {
   format: ["audio", "video", "image", "text", "application", "other"],
   err_name: ERROR_NAMES,
   err_code: ERROR_CODES,
+  // Which catch site in our own code reported an error (fixed ids).
+  err_site: ERROR_SITES,
   model_id: MODEL_IDS,
   mode: PANEL_MODES,
   host_app: HOST_APPS,
@@ -487,6 +530,8 @@ const options = {
   model_variant: MODEL_VARIANTS,
   runtime: RUNTIMES,
   elapsed_band: ELAPSED_BANDS,
+  // Why a card's run_started does or does not carry the server's call ID.
+  call_link: CALL_LINKS,
   // td_capability bands and reasons.
   cpu_reason: CPU_REASONS,
   gpu_buf: GPU_LIMIT_BANDS,
@@ -704,6 +749,28 @@ const posthogSuffixKeys = new Set([
 
 export const eventSchema = {actions, options, binary, numeric};
 
+// Every field the collector accepts, with the kind of value its rule allows:
+// `enum` (a fixed list in eventSchema.options), `number` (a bounded integer),
+// `flag` (a boolean), `id` (a random UUID or the 12-hex app build), `scrubbed`
+// (err_msg, only as scrubMessage leaves it) or `envelope` (event, action, tool,
+// surface, edition, visit and id, checked first from fixed lists or as UUIDs).
+// A rule of any other kind reads `unclassified`, and the privacy canary
+// (tests/telemetry-privacy-canary.test.mjs) refuses it until it is classified.
+export function schemaFields() {
+  const out = {};
+  for (const [key, rule] of fieldRules) {
+    out[key] = rule instanceof Set ? "enum"
+      : typeof rule !== "number" ? "unclassified"
+      : rule > 0 ? "number"
+      : rule === RULE_BINARY ? "flag"
+      : rule === RULE_UUID || rule === RULE_CALL_ID || rule === RULE_APP_BUILD ? "id"
+      : rule === RULE_ERR_MSG ? "scrubbed"
+      : rule === RULE_SKIP ? "envelope"
+      : "unclassified";
+  }
+  return out;
+}
+
 // err_msg is accepted only on a detailed `error` event and only when it is
 // exactly what scrubMessage would produce. The collector drops a field that
 // fails this instead of discarding the whole event.
@@ -715,11 +782,19 @@ function errMsgAllowed(e, value) {
 // outside the basic list, and validEvent rejects a basic event of any other
 // type. A basic call_id survives only as a UUID on a card's run start or
 // finish; anywhere else it is stripped like any other non-basic field.
+// call_link (why a run has, or lacks, that ID) survives only on a card's
+// run_started, basic or detailed.
+// How a visit arrived (ref_cat, via) belongs only on a website page_viewed.
+const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes(e.event)) &&
+  BASIC_ENTRY.some(k => Object.hasOwn(e, k));
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
   if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  // Why a run has no call ID belongs only on a card's run start, at any level.
+  if (Object.hasOwn(e, "call_link") && (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event))) delete e.call_link;
   if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
+    if (entryMisplaced(e)) for (const key of BASIC_ENTRY) delete e[key];
     if (Object.hasOwn(e, "call_id") &&
         (e.surface !== "panel" || !BASIC_LINK_EVENTS.includes(e.event) || !isUuidV4(e.call_id)))
       delete e.call_id;
@@ -744,6 +819,7 @@ export function validEvent(e) {
     // Defaults stay narrow even if stripUnsafeFields was skipped.
     (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
     (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
+    entryMisplaced(e) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
@@ -917,7 +993,10 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
   );
 }
 
-const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status", "qa_run"];
+// os_major and major (browser major version) slice an issue by system and browser release; a
+// chat app's webview on iPhone names no browser version (major 0), so there os_major does.
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "err_site", "backend", "model_id", "host_app", "platform", "browser",
+  "device_class", "os_major", "major", "app_build", "status", "qa_run"];
 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.
@@ -989,6 +1068,7 @@ function statusClass(status) {
 }
 
 async function sendTelemetry(service, url, body, send) {
+  const start = Date.now();
   try {
     const r = await send(url, {
       method: "POST",
@@ -998,8 +1078,10 @@ async function sendTelemetry(service, url, body, send) {
       redirect: "manual",
       signal: AbortSignal.timeout(3500),
     });
+    noteUpstream("background", service, upstreamOutcome(r.status), Date.now() - start);
     if (!r.ok) deliveryFailed(service, statusClass(r.status), r.status);
   } catch (err) {
+    noteUpstream("background", service, upstreamOutcome(0, err), Date.now() - start);
     deliveryFailed(service, err?.name === "TimeoutError" ? "timeout" : "transport");
   }
 }
@@ -1442,6 +1524,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
   const dsn = parseSentryDsn(env.SENTRY_DSN);
   if (!dsn) return;
   const isAudit = env.PROBE === "audit";
+  const qa_run = auditRun(env);
   const event_id = stripHyphens(crypto.randomUUID());
   const item = {
     event_id,
@@ -1453,7 +1536,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
     release: env.RELEASE_SHA || "local",
     message,
     fingerprint,
-    tags: { runtime: "worker", ...tags },
+    tags: { runtime: "worker", ...tags, ...(qa_run && { qa_run }) },
     extra,
   };
   return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
@@ -1477,32 +1560,38 @@ function keep(ctx, job) {
 // get at most one per route, name, code and status per minute per isolate,
 // carrying how many repeats were folded in, and at most 20 a minute per
 // isolate. MCP calls are already recorded per call in Analytics Engine and
-// PostHog, so an MCP failure goes to Sentry only.
-export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown") {
+// PostHog, so an MCP failure goes to Sentry only. Pass recorded = false for an
+// MCP failure outside that per-call record (before or around the call), so it
+// is counted here too.
+// `upstreamMs`, when given, is how long the route waited on its upstream before failing
+// (YouTube lookups): AE double1, td_server_error `upstream_ms` and Sentry extra.
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true, upstreamMs) {
   if (!env || env.PROBE === "smoke") return;
   try {
+    const waited = upstreamMs === undefined ? undefined : clampMs(upstreamMs);
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
     const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
     const err_name = returned ? "none" : errorName(err);
     const err_code = returned ? classifyError({ status: s }) : classifyError(err);
     const usage = env.MCP_USAGE;
-    if (r !== "mcp" && env.MCP_METRICS === "on" && usage) {
+    const counted = r !== "mcp" || !recorded;
+    if (counted && env.MCP_METRICS === "on" && usage) {
       const rel = env.RELEASE_SHA || "local";
       usage.writeDataPoint({
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
           env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
-        doubles: [0, 0, s],
+        doubles: [waited ?? 0, 0, s],
       });
     }
     const now = Date.now();
     const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
-    if (r !== "mcp" && serverPostHogOn(env)) {
+    if (counted && serverPostHogOn(env)) {
       const repeats = throttle(serverPostHogThrottle, key, now);
       if (repeats >= 0) {
         keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-          route: r, err_name, err_code, status: s, repeats,
+          route: r, err_name, err_code, status: s, repeats, ...(waited !== undefined && { upstream_ms: waited }),
         })));
       }
     }
@@ -1513,7 +1602,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
           "td_server_error " + r + " " + err_name + " " + s, "error",
           [r, err_name, String(s)],
           { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
-          { repeats }));
+          { repeats, ...(waited !== undefined && { upstream_ms: waited }) }));
       }
     }
   } catch {
@@ -1567,6 +1656,11 @@ export function pipelineCountsPending() {
   return deliveryFailures.size > 0 || rejectCounts.size > 0;
 }
 
+// True when summed upstream waits are waiting to be written (flushUpstreamWaits).
+export function upstreamWaitsPending() {
+  return upstreamWaits.size > 0;
+}
+
 // Flush the per-isolate pipeline summaries from any request, not only from
 // collector traffic, so a quiet collector still reports. Never throws.
 export function flushPipelineCounts(env, ctx) {
@@ -1580,6 +1674,126 @@ export function flushPipelineCounts(env, ctx) {
     flushDeliveryFailures(env, ctx);
   } catch {
     /* Never block a request. */
+  }
+}
+
+// Write the per-isolate upstream sums from any request. Never throws.
+export function flushUpstreamTiming(env) {
+  if (!env) return;
+  try {
+    flushUpstreamWaits(env);
+  } catch {
+    /* Never block a request. */
+  }
+}
+
+// ---- Upstream waits ----
+// Workers advance Date.now() only across I/O (docs/telemetry.md#worker-clock), so the clock read
+// on each side of an awaited upstream call is the real time spent waiting on it. Two shapes, both
+// in Analytics Engine with index1 "server" and blob1 "upstream":
+// - "request" rows (blob10): one per request on a low-volume route that waits on an upstream
+//   (YouTube lookups, sample clips, assets the Worker fetches). double1 is the wait in ms, double2
+//   the upstream calls, double3 the reply status, double4 the longest single call.
+// - "minute" rows: per-isolate sums for high-volume waits (PostHog and Sentry delivery after the
+//   reply, the collector's rate limiter), written at most once a minute. double1 is the summed
+//   wait, double2 the calls, double4 the longest. Mean = sum(double1) / sum(double2).
+// Labels only: route category, upstream, outcome class, release. Never a URL, path or body.
+export const UPSTREAMS = ["assets", "youtube", "caption_origin", "posthog", "sentry", "ratelimit"];
+export const UPSTREAM_OUTCOMES = ["2xx", "3xx", "4xx", "5xx", "timeout", "transport"];
+// Route categories for upstream rows: the server routes plus work after the reply.
+export const UPSTREAM_ROUTES = [...SERVER_ROUTES, "background"];
+const UPSTREAM_SET = new Set(UPSTREAMS);
+const UPSTREAM_OUTCOME_SET = new Set(UPSTREAM_OUTCOMES);
+const UPSTREAM_ROUTE_SET = new Set(UPSTREAM_ROUTES);
+const UPSTREAM_MAX_MS = 600000;
+const upstreamWaits = new Map();
+let upstreamWindowStart = 0;
+
+function clampMs(ms) {
+  return Number.isFinite(ms) ? Math.min(Math.max(Math.round(ms), 0), UPSTREAM_MAX_MS) : 0;
+}
+
+// The outcome class of an upstream reply status, or of the error a call threw.
+export function upstreamOutcome(status, err) {
+  if (err !== undefined) return err?.name === "TimeoutError" ? "timeout" : "transport";
+  return status >= 500 ? "5xx" : status >= 400 ? "4xx" : status >= 300 ? "3xx" : status >= 200 ? "2xx" : "transport";
+}
+
+function upstreamBlobs(env, route, upstream, outcome, shape) {
+  const rel = env.RELEASE_SHA || "local";
+  return ["upstream", UPSTREAM_ROUTE_SET.has(route) ? route : "other", upstream, outcome, "none", "none", "none", "none",
+    env.PROBE === "audit" ? "audit-" + rel : rel, shape, ...(auditRun(env) ? [auditRun(env)] : [])];
+}
+
+// One request's upstream wait: `ms` across `waits` calls, the longest `max`, the reply `status`.
+export function observeUpstream(env, route, upstream, { ms, waits = 1, max = ms, status = 0, outcome } = {}) {
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke" || !UPSTREAM_SET.has(upstream)) return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
+  try {
+    const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
+    const o = UPSTREAM_OUTCOME_SET.has(outcome) ? outcome : upstreamOutcome(s);
+    usage.writeDataPoint({
+      indexes: ["server"],
+      blobs: upstreamBlobs(env, route, upstream, o, "request"),
+      doubles: [clampMs(ms), Math.min(Math.max(Math.round(waits) || 0, 0), 1000), s, clampMs(max)],
+    });
+  } catch {
+    /* Measurements never change the reply. */
+  }
+}
+
+// Time one awaited call that returns a Response (or throws) and record it as a request row.
+export async function timeUpstream(env, route, upstream, call) {
+  const start = Date.now();
+  let res;
+  try {
+    res = await call();
+  } catch (err) {
+    observeUpstream(env, route, upstream, { ms: Date.now() - start, outcome: upstreamOutcome(0, err) });
+    throw err;
+  }
+  observeUpstream(env, route, upstream, { ms: Date.now() - start, status: res?.status });
+  return res;
+}
+
+// A high-volume wait, summed per isolate and written at most once a minute.
+export function noteUpstream(route, upstream, outcome, ms) {
+  try {
+    if (!UPSTREAM_SET.has(upstream) || !UPSTREAM_ROUTE_SET.has(route) || !UPSTREAM_OUTCOME_SET.has(outcome)) return;
+    if (!upstreamWaits.size) upstreamWindowStart = Date.now();
+    const key = route + "|" + upstream + "|" + outcome;
+    const w = upstreamWaits.get(key) || { ms: 0, n: 0, max: 0 };
+    const t = clampMs(ms);
+    if (w.n < 1000000) { w.ms += t; w.n++; }
+    if (t > w.max) w.max = t;
+    upstreamWaits.set(key, w);
+  } catch {
+    /* Counting never changes delivery. */
+  }
+}
+
+// A snapshot of the summed waits not yet written, for tests and debugging.
+export function upstreamWaitStats() {
+  return Object.fromEntries([...upstreamWaits].map(([k, w]) => [k, { ...w }]));
+}
+
+// Write the summed waits once at least a minute has passed since the first. Probe requests never
+// flush. Without MCP_METRICS the sums are dropped. Per isolate: an evicted isolate loses its last minute.
+function flushUpstreamWaits(env) {
+  if (!upstreamWaits.size || env.PROBE) return;
+  if (Date.now() - upstreamWindowStart < SERVER_EVENT_WINDOW_MS) return;
+  const usage = env.MCP_METRICS === "on" ? env.MCP_USAGE : undefined;
+  const rows = [...upstreamWaits];
+  upstreamWaits.clear();
+  if (!usage) return;
+  for (const [key, w] of rows) {
+    const [route, upstream, outcome] = key.split("|");
+    try {
+      usage.writeDataPoint({ indexes: ["server"], blobs: upstreamBlobs(env, route, upstream, outcome, "minute"), doubles: [w.ms, w.n, 0, w.max] });
+    } catch {
+      /* Measurements never change the reply. */
+    }
   }
 }
 
@@ -1675,8 +1889,12 @@ export async function collect(request, env, ctx, card = false) {
   // the address cap, EVENT_LIMIT keys on the address alone, as before.
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
-  if (env.EVENT_LIMIT && !(await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip })).success)
-    return reject(env, ctx, card, "rate", 429, headers);
+  if (env.EVENT_LIMIT) {
+    const waitStart = Date.now();
+    const { success } = await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip });
+    noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
+    if (!success) return reject(env, ctx, card, "rate", 429, headers);
+  }
   if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
   try {
@@ -1722,7 +1940,10 @@ export async function collect(request, env, ctx, card = false) {
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     if (perVisit) {
       const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
-      if (!(await env.EVENT_LIMIT.limit({ key: ip + "|" + visit })).success) return reject(env, ctx, card, "rate", 429, headers);
+      const waitStart = Date.now();
+      const { success } = await env.EVENT_LIMIT.limit({ key: ip + "|" + visit });
+      noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
+      if (!success) return reject(env, ctx, card, "rate", 429, headers);
     }
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the

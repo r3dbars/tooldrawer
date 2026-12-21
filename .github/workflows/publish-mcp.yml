@@ -6,28 +6,49 @@ permissions:
   id-token: write
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer'
+    if: github.ref == 'refs/heads/main' && github.repository == 'r3dbars/tooldrawer-dev'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
       - name: Match the public server and npm version
         run: |
-          set -eu
+          set -euo pipefail
           curl -fsS https://tooldrawer.app/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
           curl -fsS https://tooldrawer.app/mcp/server-card | jq -e --slurpfile expected server.json '
             .name == $expected[0].name and .version == $expected[0].version and
             .packages == $expected[0].packages and .remotes == $expected[0].remotes'
-          version=$(jq -r .version server.json)
+          version=$(jq -er .version server.json)
+          jq -e --arg v "$version" '
+            .name == "io.github.r3dbars/tooldrawer" and
+            any(.packages[]; .registryType == "npm" and .identifier == "tooldrawer" and .version == $v)
+          ' server.json
           test "$(npm view "tooldrawer@$version" mcpName)" = "io.github.r3dbars/tooldrawer"
       - name: Publish verified manifest
         run: |
-          set -eu
+          set -euo pipefail
           curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.36/mcp-publisher_linux_amd64.tar.gz -o publisher.tgz
           echo "3d76bc8282264915d92b5a6ca4b9936f30ab4198224934252e1ca7938b10cde4  publisher.tgz" | sha256sum --check
           tar xzf publisher.tgz mcp-publisher
           ./mcp-publisher validate
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish --skip-existing
+      - name: Verify the public registry entry
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 15 'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest' |
+              jq -e --slurpfile expected server.json '.server |
+                .name == $expected[0].name and .version == $expected[0].version and
+                .packages == $expected[0].packages and .remotes == $expected[0].remotes'; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Registry latest does not match the released manifest." >&2
+          exit 1

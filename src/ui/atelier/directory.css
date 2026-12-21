@@ -1,28 +1,15 @@
 /* Loaded after the inline /tools styles. */
 :root {
-  color-scheme: light dark;
-  --paper: #fff;
-  --ink: #29292c;
-  --muted: #6b6b72;
-  --line: #e5e5e8;
-  --wash: #f6f6f7;
-  --selected: #ededf0;
-  --field: var(--muted);
-  --dots: color-mix(in srgb, var(--ink) 16%, transparent);
+  color-scheme: dark;
+  --paper: #0b0b0c;
+  --ink: #f5f4f0;
+  --muted: #aaaab1;
+  --line: #323235;
+  --wash: #1c1c1e;
+  --selected: #2a2a2e;
+  --field: #82828a;
+  --dots: color-mix(in srgb, var(--ink) 12%, transparent);
   --gutter: 32px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #101011;
-    --ink: #eeeef0;
-    --muted: #aaaab1;
-    --line: #323235;
-    --wash: #1c1c1e;
-    --selected: #2a2a2e;
-    --field: #82828a;
-    --dots: color-mix(in srgb, var(--ink) 12%, transparent);
-  }
 }
 
 body {
@@ -65,12 +52,13 @@ footer {
   width: 124px;
 }
 .td-handle {
-  fill: var(--paper);
-  stroke: var(--paper);
+  fill: #f3c443;
+  stroke: #f3c443;
 }
 
 nav a:last-child {
-  min-height: 40px;
+  color: #f3c443;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 9px;
   background: var(--wash);
@@ -197,14 +185,9 @@ label:focus-within {
 }
 
 .tool img {
-  width: 36px;
-  filter: grayscale(1);
-  height: 36px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--wash);
-  object-fit: contain;
+  width: clamp(60px, 17vw, 80px);
+  height: auto;
+  flex: none;
 }
 
 .tool div {
@@ -229,9 +212,6 @@ label:focus-within {
 .tool:focus-visible svg {
   color: var(--ink);
   transform: translate(2px, -2px);
-}
-.tool:focus-visible img {
-  border-color: var(--field);
 }
 
 footer {
@@ -264,9 +244,6 @@ footer a {
   .tool:hover svg {
     transform: translate(2px, -2px);
   }
-  .tool:hover img {
-    border-color: var(--field);
-  }
   .tool:hover:active {
     background: var(--selected);
   }
@@ -280,9 +257,6 @@ footer a {
       background-color 0.15s ease,
       border-color 0.15s ease,
       color 0.15s ease;
-  }
-  .tool img {
-    transition: border-color 0.15s ease;
   }
   .tool svg {
     transition:
@@ -370,12 +344,4 @@ svg[data-signature] {
 }
 @media (pointer:coarse) {
   nav a, input[type=search], .filters button { min-height: 44px }
-}
-
-@media (prefers-color-scheme: dark) {
-  .tool img {
-    background: #e3e3e1;
-    border-color: #cdcdca;
-    filter: grayscale(1) invert(1);
-  }
 }

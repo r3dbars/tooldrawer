@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 188 128" font-family="system-ui,sans-serif" fill="#f4f4f4" font-size="12">
+  <rect x="44" y="3" width="142" height="29" rx="14" fill="#303034"/>
+  <text x="115" y="22" text-anchor="middle">Open Speech to Text</text>
+  <rect x="2" y="41" width="164" height="83" rx="13" fill="#19191c" stroke="#63636b"/>
+  <path d="M17 60v6m4-10v14m4-18v22m4-15v8m4-7v6" stroke="#f3c443" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="43" y="67" font-weight="600">Speech to Text</text>
+  <rect x="15" y="81" width="138" height="30" rx="8" fill="#f5f4f0"/>
+  <text x="84" y="101" font-weight="600" text-anchor="middle" fill="#161619">Choose file</text>
+</svg>

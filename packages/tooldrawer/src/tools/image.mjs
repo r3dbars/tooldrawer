@@ -1,10 +1,10 @@
 // Image conversion, resizing, metadata removal and inspection with sharp.
 // No model, no network. Input bytes are read once and never leave the machine.
 import { readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { extname } from "node:path";
 import sharp from "sharp";
 import { inputError, unsupportedError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 
 export const IMAGE_FORMATS = Object.freeze(["jpeg", "png", "webp", "avif", "tiff", "gif"]);
 export const IMAGE_FITS = Object.freeze(["inside", "cover", "contain", "fill"]);
@@ -18,7 +18,7 @@ const EXTENSIONS = { jpeg: "jpg", png: "png", webp: "webp", avif: "avif", tiff: 
 const ANIMATED_OUTPUTS = new Set(["gif", "webp"]);
 const LOSSY = new Set(["jpeg", "webp", "avif", "tiff"]);
 const DECODE_HINT = "Provide a JPEG, PNG, WebP, AVIF, TIFF, GIF or SVG image.";
-const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export), then convert that.";
+const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export) and use that file.";
 const HEIC_BRANDS = /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/;
 
 function normalizeFormat(raw, label) {
@@ -126,14 +126,21 @@ function describeMetadata(meta) {
   };
 }
 
+// A plain "unsupported" error for a HEIC photo sharp cannot decode, or null.
+export function heicError(err, absInput, head) {
+  const message = String(err?.message || err);
+  if ((head && HEIC_BRANDS.test(head.toString("latin1", 4, 12))) || /heif|heic|not been built in/i.test(message))
+    return unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
+  return null;
+}
+
 async function decodeMetadata(buffer, absInput) {
   try {
     return await sharp(buffer, { failOn: "error" }).metadata();
   } catch (err) {
     const message = String(err?.message || err);
-    if (HEIC_BRANDS.test(buffer.toString("latin1", 4, 12)) || /heif|heic|not been built in/i.test(message)) {
-      throw unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
-    }
+    const heic = heicError(err, absInput, buffer);
+    if (heic) throw heic;
     throw inputError(`Could not read image: ${message}`, DECODE_HINT, { path: absInput });
   }
 }
@@ -187,6 +194,7 @@ export async function convertImage({
   quality,
   background,
   keepMetadata = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -229,13 +237,10 @@ export async function convertImage({
     throw inputError(`quality applies to jpeg, webp, avif and tiff, not ${target}.`);
   }
 
-  const outPath = resolveOutputPath(absInput, outputPath, EXTENSIONS[target], "-converted");
-  if (resolve(outPath) === absInput) {
-    throw inputError(
-      "The output path is the input file.",
-      "Write to a new path so the original stays as it was until you have checked the copy.",
-    );
-  }
+  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, EXTENSIONS[target], "-converted"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
 
   const frames = meta.pages ?? 1;
   const animated = frames > 1 && ANIMATED_OUTPUTS.has(target);
@@ -284,7 +289,7 @@ export async function convertImage({
     throw new Error(`Metadata removal failed: ${leftover.join(", ")} remained. Nothing was written.`);
   }
 
-  await atomicWriteFile(outPath, output);
+  await writeOutputFile(outPath, output, { overwrite, inputPaths: [absInput] });
   emit(onProgress, "write", "Saved", 1);
   const outHeight = animated && outMeta.pageHeight ? outMeta.pageHeight : outMeta.height;
   return {

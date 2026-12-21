@@ -8,7 +8,7 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, plus the [tool quality tasks](model-benchmarks.md#tool-quality-metrics) (`caption`, `spreadsheet`, `missing-receipts`, `blur-faces`, `translate-subtitles` and the harder `transcribe-hard` and `cutout-hard` tiers), defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Throwaway trials go in `prototypes/` or `experiments/`. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
+**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, plus the [tool quality tasks](model-benchmarks.md#tool-quality-metrics) (`caption`, `spreadsheet`, `missing-receipts`, `blur-faces`, `translate-subtitles` and the harder `transcribe-hard` and `cutout-hard` tiers), defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Keep throwaway trials in a local folder outside Git. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
 
 **Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
 
@@ -76,6 +76,8 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 `src/tools/transport.js` is the media scrubber, not network code.
 
+**Single-file runtimes.** Load a self-contained module from jsDelivr with `verifiedImport(url, sha256)` from `src/tools/verified-import.js`, which runs it only if its bytes match the pinned hash. Compute the hash from the exact versioned URL. A module that loads relative files keeps a plain `import()`.
+
 **Files to touch.** For an image model with one ONNX or LiteRT file, add a branch to the visual worker. For a transformers.js pipeline, add a case to `workflowModels()` in workflow-models.js. Add a GPU path only after the CPU path works. Copy the adapter check from `supportsFastVoice`.
 
 **How to check it.** [tests/qa/visual.spec.mjs](../tests/qa/visual.spec.mjs) or [tests/qa/workflows.spec.mjs](../tests/qa/workflows.spec.mjs) on desktop and mobile widths. Then a physical phone per [docs/device-qa.md](device-qa.md). Time cold start and second run separately.
@@ -119,8 +121,8 @@ It writes the declaration, run route, a working placeholder run (reads the file,
 **Files to touch.**
 
 - Declare the tool. Use `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js) for a standalone drawer, or `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) for a multi-step workflow. Set `visual: true` and `size` for a visual model. [registry.js](../src/tools/registry.js) picks up both lists.
-- Route the run. Add a case to the switch in `mountDrawer` (studio.js), to `runWorkflow` in [workflows.js](../src/tools/workflows.js), or to `runVisual` in [visual.js](../src/tools/visual.js).
-- Add a sample. Built-in samples are in [src/tools/examples.js](../src/tools/examples.js) and in `samples()` in workflows.js. Sample files go in `public/examples/`.
+- Route the run. Add a case to the switch in `mountDrawer` (studio.js), an entry to `RUNNERS` in [workflows.js](../src/tools/workflows.js), or a case to `runVisual` in [visual.js](../src/tools/visual.js).
+- Add a sample. Built-in samples are in [src/tools/examples.js](../src/tools/examples.js) and in `SAMPLES` in workflows.js. Sample files go in `public/examples/`.
 - Add copy: the guide entry in `src/guides.js` or `src/workflow-guides.js`, and the example prompt in [src/examples.js](../src/examples.js).
 - Add art: source in `art/tools/<id>.svgfrag`, rendered by `node scripts/render-tool-icons.mjs <id>` into `public/art/`.
 
@@ -135,7 +137,7 @@ It writes the declaration, run route, a working placeholder run (reads the file,
 | Surface | How a tool appears | Manual edits |
 | --- | --- | --- |
 | Web route `/<id>` | Automatic from `path` in the declaration | Add the id to `websiteApps` in [src/website.js](../src/website.js) only to feature it on the home page |
-| MCP tool | Workflows: automatic from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
+| MCP tool | Workflows: a lead in `WORKFLOW_LEADS` (falls back to the tagline), then the inputs from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
 | Chat panel | One shared UI resource, built by [scripts/build-html.mjs](../scripts/build-html.mjs) from [src/ui/embedded.js](../src/ui/embedded.js) | Watch the embedded size budget |
 | Catalog and search | [src/worker/catalog.js](../src/worker/catalog.js) spreads `DRAWERS` in. [src/tools/intent.js](../src/tools/intent.js) routes plain-language requests | Optional `SEARCH_ALIASES`. An `intentFor` rule if search picks the wrong tool |
 | Directory build | `directoryIds` in [src/edition.js](../src/edition.js) | Add the id only if it belongs in the public directory listing |
@@ -151,7 +153,7 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 - [ ] Loads, errors and the first result are measured. No content leaves the device.
 
-**What exists.** `mountDrawer` already reports panel open, input given, first result and errors through [src/ui/metrics.js](../src/ui/metrics.js). `timeModel` in workflow-models.js and `watchLoad` in visual.js time model loads. The allowed values are fixed lists in [src/telemetry/vocab.js](../src/telemetry/vocab.js). The collector in [src/worker/observability.js](../src/worker/observability.js) enforces them. Read [docs/telemetry.md](telemetry.md), especially "Scrubbing and limits".
+**What exists.** `mountDrawer` already reports panel open, input given, first result and errors through [src/ui/metrics.js](../src/ui/metrics.js). `timeModel` in workflow-models.js and `watchLoad` in visual.js time model loads. The allowed values are fixed lists in [src/telemetry/vocab.js](../src/telemetry/vocab.js). The collector in [src/worker/observability.js](../src/worker/observability.js) enforces them. Read the [telemetry rules](telemetry.md#rules) and [scrubbing and limits](telemetry-reference.md#scrubbing-and-limits).
 
 **Files to touch.** `MODEL_IDS`, plus `MODEL_OF` in visual.js or `WORKFLOW_MODEL_IDS` in workflow-models.js. Use fixed `workflow.*` control IDs for new buttons.
 
@@ -173,7 +175,7 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 - [ ] Only on the owner's explicit request (see AGENTS.md).
 
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, then prints the exact publish command. The publish step pushes `main`, deploys, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site and tags `live-*`. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
+**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, refuses when the candidate's stored scores are worse than the last release's or a required check is missing ([release gate](agent-loop.md#release-gate)), then prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
 
 **Files to touch.** None. Upload new mirror objects before the release, or `--verify` fails.
 

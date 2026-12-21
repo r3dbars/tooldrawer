@@ -43,7 +43,8 @@ export function kittenRuntime(persist = false, report) {
     const began = now();
     marks?.("fetch_start");
     if (persist) {
-      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch {}
+      // A refused open is not remembered. The next load may try again.
+      try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch { cachePromise = null; }
       const hit = await cache?.match(url).catch(noop);
       if (hit) {
         const data = await hit.arrayBuffer();
@@ -75,13 +76,15 @@ export function kittenRuntime(persist = false, report) {
 
   function kittenAssets(nano08) {
     const [ver, tag, d1, d2] = nano08
-      ? ["0.8-int8/resolve/84781d74e29ee25217551556398b42f80593a813/", "8",
+      ? ["KittenML/kitten-tts-nano-0.8-int8/resolve/84781d74e29ee25217551556398b42f80593a813/", "8",
         "f7b0afcbee92870b32b8e0276d855b954dc25470c9f051b376ac7eee537c76fc",
         "8aa7cee235abb0739cb51e6559685f65a4dacd95568833d05699b1633f519b3f"]
-      : ["0.2/resolve/9c81564aa56c6fb79f83780e87099357b88d6617/", "2",
+      : ["KittenML/kitten-tts-nano-0.2/resolve/9c81564aa56c6fb79f83780e87099357b88d6617/", "2",
         "42fa8809db319cd7c4c83b3c501e2313bf90edf610235291cad605e4adcb242d",
         "77258f1fa40dc0801ce69acda1e9d7461c4bcec5af28e73c1880f0fb4e91882e"];
-    const root = "https://huggingface.co/KittenML/kitten-tts-nano-" + ver;
+    // The full repo and commit stay in one literal: scripts/model-labels.mjs
+    // reads the pin from it for the load's `model_rev`.
+    const root = "https://huggingface.co/" + ver;
     return [[root + "kitten_tts_nano_v0_" + tag + ".onnx", d1], [root + "voices.npz", d2]];
   }
 
@@ -90,7 +93,9 @@ export function kittenRuntime(persist = false, report) {
     const began = now();
     let open = true;
     // Stage totals ride on every later record, as in the page's modelTimer.
-    const totals = {}, keys = { fetch_done: "fetch_ms", verify_done: "verify_ms", session_created: "session_ms" };
+    // `nano` names the weight file, so the page can label the load
+    // (kokoro-js/forward.js).
+    const totals = { nano: nano08 ? "0.8" : "0.2" }, keys = { fetch_done: "fetch_ms", verify_done: "verify_ms", session_created: "session_ms" };
     const marks = (stage, ms, fields) => {
       if (!open) return;
       if (keys[stage]) totals[keys[stage]] = Math.round(ms);
@@ -198,7 +203,7 @@ export function kittenRuntime(persist = false, report) {
       }
       if (!inferred && chunks.length) {
         inferred = true;
-        note("model_load", "first_infer", now() - started, { first_infer_ms: now() - started });
+        note("model_load", "first_infer", now() - started, { first_infer_ms: now() - started, nano: nano08 ? "0.8" : "0.2" });
       }
       if (chunks.length === 1) return chunks[0];
       const pcm = new Float32Array(total);

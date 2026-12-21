@@ -2,68 +2,66 @@
 // stays listed in order and the commands remain selectable text.
 import { copyText, idFromHash, moveIndex } from "./logic.js";
 
-const STORE = "td-install-client";
 const status = document.getElementById("copy-status");
-const tablist = document.querySelector('[role="tablist"]');
-const tabs = tablist ? [...tablist.querySelectorAll('[role="tab"]')] : [];
-const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
-const ids = panels.map((panel) => panel.id);
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+const ids = tabs.map(tab => tab.getAttribute("aria-controls"));
+const agent = document.getElementById("agent");
+const agents = [...agent.options].map(option => option.value);
+const manual = document.getElementById("manual");
+const privacy = document.getElementById("privacy");
 
-function remembered() {
-  try {
-    return localStorage.getItem(STORE);
-  } catch {
-    return null;
-  }
-}
-
-function remember(id) {
-  try {
-    localStorage.setItem(STORE, id);
-  } catch {}
-}
-
-function select(index, { focus = false, save = false } = {}) {
+function select(id, focus = false) {
   tabs.forEach((tab, i) => {
-    const on = i === index;
+    const on = ids[i] === id;
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
-    panels[i].hidden = !on;
+    document.getElementById(ids[i]).hidden = !on;
+    if (on && focus) tab.focus();
   });
-  if (focus) tabs[index].focus();
-  if (save) {
-    remember(ids[index]);
-    history.replaceState(null, "", "#" + ids[index]);
-  }
+  for (const extra of manual.querySelectorAll(".agent-only")) extra.hidden = agent.value === "terminal";
+  privacy.hidden = id !== "chatgpt" && id !== "claude";
+  for (const name of agents) document.getElementById(name).hidden = name !== agent.value;
 }
 
-if (tabs.length && panels.every(Boolean)) {
-  panels.forEach((panel, i) => {
-    panel.setAttribute("role", "tabpanel");
-    panel.setAttribute("aria-labelledby", tabs[i].id);
-    panel.tabIndex = -1;
-  });
-  tablist.hidden = false;
-  document.body.classList.add("tabbed");
-
-  const start = idFromHash(location.hash, ids) || idFromHash(remembered(), ids) || ids[0];
-  select(ids.indexOf(start));
-
-  tabs.forEach((tab, i) => {
-    tab.addEventListener("click", () => select(i, { save: true }));
-    tab.addEventListener("keydown", (event) => {
-      const next = moveIndex(event.key, i, tabs.length);
-      if (next < 0) return;
-      event.preventDefault();
-      select(next, { focus: true, save: true });
-    });
-  });
-
-  addEventListener("hashchange", () => {
-    const id = idFromHash(location.hash, ids);
-    if (id) select(ids.indexOf(id));
-  });
+function openHash() {
+  const client = location.hash === "#cli" ? "terminal" : idFromHash(location.hash, agents);
+  if (client) agent.value = client;
+  manual.open = Boolean(client);
+  select(client ? "agents" : idFromHash(location.hash, ids) || "chatgpt");
 }
+
+function activate(index, focus) {
+  select(ids[index], focus);
+  history.replaceState(null, "", "#" + (ids[index] === "agents" && manual.open ? agent.value : ids[index]));
+}
+
+tabs.forEach((tab, i) => {
+  const panel = document.getElementById(ids[i]);
+  panel.setAttribute("role", "tabpanel");
+  panel.setAttribute("aria-labelledby", tab.id);
+  tab.addEventListener("click", () => activate(i, false));
+  tab.addEventListener("keydown", event => {
+    const next = moveIndex(event.key, i, tabs.length);
+    if (next < 0) return;
+    event.preventDefault();
+    activate(next, true);
+  });
+});
+
+manual.addEventListener("toggle", () => {
+  if (!document.getElementById("agents").hidden)
+    history.replaceState(null, "", "#" + (manual.open ? agent.value : "agents"));
+});
+
+agent.addEventListener("change", () => {
+  select("agents");
+  history.replaceState(null, "", "#" + agent.value);
+});
+openHash();
+addEventListener("hashchange", openHash);
+agent.closest("label").hidden = false;
+document.querySelector('[role="tablist"]').hidden = false;
+document.body.classList.add("tabbed");
 
 function announce(text) {
   if (!status) return;
@@ -118,3 +116,53 @@ for (const box of document.querySelectorAll(".code")) {
     }
   });
 }
+
+// Keep the instructions readable when scripts or clipboard access are unavailable.
+const chatSteps = document.getElementById("chat-steps");
+const promptDetails = document.getElementById("prompt-details");
+const chat = document.getElementById("open-chatgpt");
+const promptButton = document.getElementById("copy-prompt");
+chatSteps.open = promptDetails.open = false;
+promptButton.hidden = false;
+chat.textContent = "Copy URL & open ChatGPT";
+
+async function copySetup(pre) {
+  const text = copyText(pre.textContent);
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  // Private HTTP previews may lack the async clipboard API.
+  selectContents(pre);
+  if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+  getSelection().removeAllRanges();
+}
+
+chat.addEventListener("click", async event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = document.getElementById("mcp-url");
+  chatSteps.open = true;
+  // Keep native new-tab navigation in the original click gesture.
+  try {
+    await copySetup(url);
+    announce("ToolDrawer URL copied.");
+  } catch {
+    selectContents(url);
+    chat.textContent = "Open ChatGPT";
+    chatSteps.querySelector("summary").textContent = "Copy the URL below, then paste it in ChatGPT.";
+    announce("Copy was blocked. Copy the selected URL.");
+  }
+});
+
+promptButton.addEventListener("click", async () => {
+  const prompt = document.getElementById("setup-prompt");
+  const wasOpen = promptDetails.open;
+  try {
+    if (!navigator.clipboard) promptDetails.open = true;
+    await copySetup(prompt);
+    promptDetails.open = wasOpen;
+    promptButton.textContent = "Copied. Paste into your agent.";
+  } catch {
+    promptDetails.open = true;
+    selectContents(prompt);
+    promptButton.textContent = "Copy the selected prompt below";
+  }
+  announce(promptButton.textContent);
+});

@@ -96,12 +96,14 @@ for (const [code, sound] of Object.entries(phones)) {
   phonesUK[code + "2"] = "ˌ" + ukSound;
 }
 
-const NEEDS_PREPROCESS_RE = /[^\x00-\x7f]|[%&\d]/;
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NON_ASCII_RUN_RE = /[^\x00-\x7f]+/g;
 const MARK_RE = /\p{Mark}/gu;
 const CURLY_APOS_RE = /’/g;
-const SPECIAL_ASCII_RE = /[&%]|\d+(?:\.\d+)*/g;
+// Money first, then grouped thousands (1,250), then plain or dotted numbers.
+const SPECIAL_ASCII_RE =
+  /[&%]|\$(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?: (?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)(?![A-Za-z]))?|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)*/g;
+const COMMA_RE = /,/g;
 const SPECIAL_ASCII_TEST_RE = /[%&\d]/;
 const TRAILING_DIGIT_RE = /\d$/;
 const HAS_ENGLISH_RE = /[a-zA-Z\u0250-\u02af]/;
@@ -127,6 +129,10 @@ function normalizeNonAscii(run) {
 
 function number(n) {
   if (n < 20) return digits[n];
+  if (n >= 1000000000) {
+    const r = n % 1000000000;
+    return number(Math.floor(n / 1000000000)) + " billion" + (r ? " " + number(r) : "");
+  }
   if (n >= 1000000) {
     const r = n % 1000000;
     return number(Math.floor(n / 1000000)) + " million" + (r ? " " + number(r) : "");
@@ -143,28 +149,114 @@ function number(n) {
   return tens[Math.floor(n / 10)] + (r ? " " + digits[r] : "");
 }
 
-function expandDigits(s) {
-  if (s.length > 9 || s.charCodeAt(0) === 48) {
-    let out = digits[s.charCodeAt(0) - 48];
-    for (let i = 1; i < s.length; i++) out += " " + digits[s.charCodeAt(i) - 48];
-    return out;
-  }
+function spellDigits(s) {
+  let out = digits[s.charCodeAt(0) - 48];
+  for (let i = 1; i < s.length; i++) out += " " + digits[s.charCodeAt(i) - 48];
+  return out;
+}
+
+// Up to 9 digits read as a count; longer runs and leading zeros (phone
+// numbers, codes, 007) are read digit by digit. Grouped digits (1,250,000)
+// are always a count, up to 12 digits.
+function expandDigits(s, grouped) {
+  if (s.length > (grouped ? 12 : 9) || s.charCodeAt(0) === 48) return spellDigits(s);
   return number(+s);
+}
+
+// A bare 1100-1999 is almost always a year: "nineteen ninety nine".
+function expandInteger(s) {
+  if (s.length === 4 && s < "2000" && s >= "1100") {
+    const hi = number(+s.slice(0, 2));
+    const lo = +s.slice(2);
+    return hi + (lo === 0 ? " hundred" : lo < 10 ? " oh " + digits[lo] : " " + number(lo));
+  }
+  return expandDigits(s);
+}
+
+// One dot is a decimal: fractional digits are read one by one ("three point
+// one four"). Several dots are a version or address: each part is a count.
+function expandAmount(whole, frac) {
+  const grouped = whole.indexOf(",") !== -1;
+  const out = expandDigits(grouped ? whole.replace(COMMA_RE, "") : whole, grouped);
+  return frac === undefined ? out : out + " point " + spellDigits(frac);
+}
+
+function replaceMoney(match) {
+  let end = match.indexOf(" ");
+  const scale = end === -1 ? "" : " " + match.slice(end + 1).toLowerCase();
+  if (end === -1) end = match.length;
+  const dot = match.indexOf(".");
+  const whole = match.slice(1, dot === -1 ? end : dot);
+  const frac = dot === -1 ? undefined : match.slice(dot + 1, end);
+  if (scale) return " " + expandAmount(whole, frac) + scale + " dollars ";
+  if (frac !== undefined && frac.length !== 2) return " " + expandAmount(whole, frac) + " dollars ";
+  const amount = expandAmount(whole);
+  const cents = frac === undefined ? 0 : +frac;
+  const centWords = cents ? number(cents) + (cents === 1 ? " cent" : " cents") : "";
+  if (centWords && amount === "zero") return " " + centWords + " ";
+  const out = " " + amount + (amount === "one" ? " dollar" : " dollars");
+  return out + (centWords ? " and " + centWords : "") + " ";
 }
 
 function replaceSpecialAscii(match) {
   const first = match.charCodeAt(0);
   if (first === 38) return " and ";
   if (first === 37) return " percent ";
+  if (first === 36) return replaceMoney(match);
   let dot = match.indexOf(".");
-  if (dot === -1) return expandDigits(match);
-  let out = expandDigits(match.slice(0, dot));
+  if (dot === -1) return match.indexOf(",") === -1 ? expandInteger(match) : expandAmount(match);
   let start = dot + 1;
-  while ((dot = match.indexOf(".", start)) !== -1) {
-    out += " point " + expandDigits(match.slice(start, dot));
-    start = dot + 1;
-  }
+  let next = match.indexOf(".", start);
+  if (next === -1) return expandAmount(match.slice(0, dot), match.slice(start));
+  let out = expandDigits(match.slice(0, dot));
+  do {
+    out += " point " + expandDigits(match.slice(start, next));
+    start = next + 1;
+  } while ((next = match.indexOf(".", start)) !== -1);
   return out + " point " + expandDigits(match.slice(start));
+}
+
+// Say written forms the way a reader would before digits become words:
+// ordinals, decades, clock times, a.m. and p.m., Dr. before a name and degrees. Without
+// this, "3rd" became "threerd" and was spelled letter by letter, "Dr." was read
+// as "drive" and "Mr." ended a sentence. No lookbehind: older iOS WebKit rejects it.
+const SPOKEN_TEST_RE = /\d|°|\b(?:Dr|Mrs?|Ms)\./;
+const TIME_RE = /\b(\d{1,2}):([0-5]\d)\b(?!:\d)/g;
+const MERIDIEM_RE = /(\d)\s?([ap])\.?m\b(\.?)(\s*)(?=(.?))/gi;
+const ORDINAL_RE = /\b(\d{1,9})(st|nd|rd|th)\b/gi;
+const DIGIT_LETTER_RE = /(\d)([A-Za-z])/g;
+const LETTER_DIGIT_RE = /([A-Za-z])(\d)/g;
+const DEGREES_RE = /\s?°\s?([CF]\b)?/g;
+const TITLE_RE = /\b(Dr|Mrs?|Ms)\.(?=\s+[A-Z])/g;
+const DECADE_RE = /\b(1[1-9]\d0)s\b/g;
+const IRREGULAR_ORDINALS = { one: "first", two: "second", three: "third", five: "fifth", eight: "eighth", nine: "ninth", twelve: "twelfth" };
+// A verbatim phoneme span, for letters the dictionary reads as a word ("a").
+const IPA_START = "\u0002", IPA_END = "\u0003";
+
+function meridiem(_, digit, letter, dot, space, next) {
+  // Keep the full stop when "p.m." also ends the sentence.
+  const end = dot && (next === "" || (next >= "A" && next <= "Z"));
+  return digit + " " + IPA_START + spellLetters(letter.toLowerCase() + "m") + IPA_END + (end ? "." : "") + space;
+}
+
+function ordinal(_, digits, suffix) {
+  if (digits.charCodeAt(0) === 48) return digits + " " + suffix;
+  const words = number(+digits);
+  const at = words.lastIndexOf(" ") + 1;
+  const last = words.slice(at);
+  const nth = IRREGULAR_ORDINALS[last] || (last.endsWith("y") ? last.slice(0, -1) + "ieth" : last + "th");
+  return words.slice(0, at) + nth;
+}
+
+function spoken(s) {
+  if (s.includes("°")) s = s.replace(DEGREES_RE, (_, unit) => " degrees" + (unit ? (unit === "C" ? " Celsius" : " Fahrenheit") : ""));
+  s = s.replace(TITLE_RE, (_, title) => (title === "Dr" ? "Doctor" : title))
+    .replace(MERIDIEM_RE, meridiem)
+    .replace(TIME_RE, (_, h, m) => (+m === 0 ? h + " o'clock" : m[0] === "0" ? h + " oh " + m[1] : h + " " + m))
+    .replace(ORDINAL_RE, ordinal)
+    // "1990s" is "nineteen nineties".
+    .replace(DECADE_RE, (_, year) => expandInteger(year).replace(/y$/, "ie") + "s");
+  return s.replace(DIGIT_LETTER_RE, "$1 $2").replace(LETTER_DIGIT_RE, "$1 $2");
 }
 
 function fallbackPhone(phone, british) {
@@ -203,10 +295,9 @@ function resolveWord(key, dict, british, phoneTable, cache) {
 
 export function phonemes(text, dict, british = false) {
   let s = text;
-  if (NEEDS_PREPROCESS_RE.test(s)) {
-    if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
-    if (SPECIAL_ASCII_TEST_RE.test(s)) s = s.replace(SPECIAL_ASCII_RE, replaceSpecialAscii);
-  }
+  if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
+  if (SPOKEN_TEST_RE.test(s)) s = spoken(s);
+  if (SPECIAL_ASCII_TEST_RE.test(s)) s = s.replace(SPECIAL_ASCII_RE, replaceSpecialAscii);
 
   let cache = null;
   if (dict && typeof dict === "object") {
@@ -255,6 +346,11 @@ export function phonemes(text, dict, british = false) {
       out = out ? out + " " + ipa : ipa;
     } else if (c > 32 && c <= 63 && (c === 46 || c === 44 || c === 63 || c === 33 || c === 58 || c === 59)) {
       out += s[i++];
+    } else if (c === 2 && s.indexOf(IPA_END, i) !== -1) {
+      const end = s.indexOf(IPA_END, i);
+      const ipa = s.slice(i + 1, end);
+      out = out ? out + " " + ipa : ipa;
+      i = end + 1;
     } else {
       i++;
     }

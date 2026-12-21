@@ -65,12 +65,28 @@ test("scrubMessage removes links, emails, quoted text, paths, ids and long numbe
     ["Cannot read file C:\\Users\\Robin\\Desktop\\plan.txt", "Cannot read file <path>"],
     ["Cannot read file D:\\plan.txt", "Cannot read file <path>"],
     ["Open ~/notes.txt failed", "Open <path> failed"],
+    // A bare document or media filename, with or without accents; model and code files keep their names.
+    ["Failed to decode canary-7f3a.pdf", "Failed to decode <file>"],
+    ["Could not read résumé.docx (page 2)", "Could not read <file> (page 2)"],
+    ["Bad cue in clip.final.srt:12", "Bad cue in <file>:12"],
+    ["Fetch ort-wasm-simd.wasm failed", "Fetch ort-wasm-simd.wasm failed"],
+    ["Loaded model.onnx and tokenizer.json", "Loaded model.onnx and tokenizer.json"],
     ["Order 1234567 failed", "Order # failed"],
     ["Request 0123abcdef9876 failed", "Request <id> failed"],
     ["Token eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop expired", "Token <id> expired"],
     ["Café résumé 東京 failed", "Caf r sum failed"],
     ["line one\nline two\ttab", "line one line two tab"],
     ["back\\slash and @handle", "back slash and handle"],
+    ["Cannot open Jane Smith resume.pdf", "Cannot open Jane Smith <file>"],
+    ["Decode failed for IMG_0042.HEIC", "Decode failed for <file>"],
+    ["Load ort-wasm-simd.wasm failed", "Load ort-wasm-simd.wasm failed"],
+    ["Error at worker.js:12:5", "Error at worker.js:12:5"],
+    ["Sent to robin.vale@corp today", "Sent to <email> today"],
+    ["Fetch files.corp.internal:8443/share failed", "Fetch <url> failed"],
+    ["Fetch intranet.example/a/b failed", "Fetch <url> failed"],
+    ["Connect 10.0.0.12 refused", "Connect <url> refused"],
+    ["Connect 192.168.1.20:8080 refused", "Connect <url> refused"],
+    ["Fetch localhost:3000/api failed", "Fetch <url> failed"],
   ];
   for (const [input, want] of cases) assert.equal(scrubMessage(input), want, input);
   assert.equal(scrubMessage(""), undefined);
@@ -102,6 +118,7 @@ test("scrubMessage output is stable and always passes the collector check", () =
     "/Users/robin/a.txt", "C:\\Users\\Robin\\a", "0123456789abcdef", "12345678", "東京", "é", "\u201cq\u201d",
     "://", "@", "\\", "\"", "'", "~", "~/x", "a/b/c", "<url>", "<q>", "#", " ", "\n", "x".repeat(30), "deadbeef",
     "ERROR_CODE: 1", "WebAssembly.Memory()", "net::ERR_FAILED", "can't", "www.example.org", "blob:", "data:",
+    "robin_resume.pdf ", "robin@corp", "robin.example:8080/x", "10.0.0.12", "localhost:3000", "<file>", ".pdf",
   ];
   const r = rng(7);
   for (let i = 0; i < 3000; i++) {
@@ -113,7 +130,7 @@ test("scrubMessage output is stable and always passes the collector check", () =
     if (out === undefined) continue;
     assert.equal(scrubMessage(out), out, JSON.stringify(s));
     assert.ok(isScrubbedMessage(out), JSON.stringify(s) + " -> " + JSON.stringify(out));
-    assert.ok(!/robin|example|東京/i.test(out), JSON.stringify(s) + " -> " + out);
+    assert.ok(!/robin|example|東京|10\.0\.0|localhost/i.test(out), JSON.stringify(s) + " -> " + out);
   }
 });
 
@@ -145,6 +162,10 @@ test("classifyError maps real browser, runtime and model loader messages to fixe
     [new TypeError("Importing a module script failed."), "module_load_failed"],
     [new TypeError("error loading dynamically imported module"), "module_load_failed"],
     [new Error("Refused to connect because it violates the Content Security Policy"), "csp_blocked"],
+    // A policy that blocks WebAssembly compiles is a compile failure, not a blocked download.
+    [Object.assign(new Error("WebAssembly.instantiate(): Refused to compile or instantiate WebAssembly module because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive"), { name: "CompileError" }), "wasm_compile"],
+    [new Error("Refused to create a WebAssembly object because 'unsafe-eval' or 'wasm-unsafe-eval' is not an allowed source of script"), "wasm_compile"],
+    [new Error("call to WebAssembly.instantiate() blocked by CSP"), "wasm_compile"],
     [new Error("GPU device lost"), "webgpu_device_lost"],
     [new Error("Device was destroyed."), "webgpu_device_lost"],
     [new Error("Failed to get GPU adapter."), "webgpu_no_adapter"],

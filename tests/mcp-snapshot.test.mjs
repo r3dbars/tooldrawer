@@ -2,10 +2,16 @@
 // and analytics payload is hashed after normalizing random ids, clocks and
 // build hashes. Regenerate after an intended change:
 //   UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
+// The fixture keeps only hashes. To read a failure as a diff, dump the replies
+// at a commit that passes, then point the failing run at that dump:
+//   MCP_SNAPSHOT_DUMP=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs
+//   MCP_SNAPSHOT_BASE=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { formatDump, lineDiff, parseDump } from "./helpers.mjs";
+import { withBuildFiles } from "./build-output.mjs";
 
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
 const snapshotUrl = new URL("./fixtures/mcp-responses.json", import.meta.url);
@@ -14,7 +20,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const SESSION = /<uuid>\.\d+\.([^.]+)\.([^.]+)\.([^."]+)\.[A-Za-z0-9_-]{43}/g;
 
 async function transcript() {
-  const generated = await import(generatedUrl.href);
+  const generated = withBuildFiles(await import(generatedUrl.href));
   const { default: worker } = await import("../src/worker/index.js");
   const build = [
     [generated.UI_HTML, "<UI_HTML>"],
@@ -138,16 +144,29 @@ async function transcript() {
           await call(tool.name + " blank text", tool.name, { text: "   " });
         }
       }
+      // Absorbed calls are no longer listed but stay callable (src/tools/call-modes.js).
+      // Same labels as when they were listed, so their recorded replies must not move.
+      // Both endpoints get all seven, as before: /mcp/claude still rejects the five it never served.
+      for (const name of ["clip_proof", "grab", "handwriting", "compare_estimates", "feedback", "find_screenshot", "bleep"]) {
+        await call(name + " {}", name, {});
+        await call(name + " no args", name, undefined);
+      }
+      for (const [name, mode] of [["clip", "context"], ["cutout", "object"], ["extract", "handwriting"], ["compare", "estimates"],
+        ["cluster", "feedback"], ["find_source", "screenshots"], ["edit_audio", "mute"], ["clip", "excerpt"], ["compare", "versions"]]) {
+        await call(name + " mode " + mode, name, { mode });
+      }
+      await call("cutout bad mode", "cutout", { mode: "Alex's photo" });
+      await call("cluster feedback text", "cluster", { mode: "feedback", text: "Synthetic reply from Example Co." });
       await call("read_aloud voice", "read_aloud", { text: "Hi there", voice: "bella" });
       await call("read_aloud voice prefix", "read_aloud", { text: "Hi there", voice: "AM_Adam" });
       await call("read_aloud bad voice", "read_aloud", { text: "Hi", voice: "robot" });
       await call("read_aloud long", "read_aloud", { text: "word ".repeat(3000) });
       await call("read_aloud missing", "read_aloud", {});
-      await call("transcribe youtube redirect", "transcribe_audio", { youtube_url: "https://youtu.be/dQw4w9WgXcQ" });
+      await call("transcribe youtube redirect", "transcribe_audio", { youtube_url: "https://youtu.be/abcDE123_-4" });
       await call("youtube bad url", "youtube_transcript", { youtube_url: "https://example.com/v" });
       await call("transcribe hint", "transcribe_audio", { hint: "meeting notes" });
-      await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
-      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
+      await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" });
+      for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf", "transcript of a youtube video", "transcript"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
       for (const id of ["home", "HOME ", "Voice", "missing", "", ...liveIds]) await call("open " + id, "open_tool", { tool_id: id });
       await call("open home extra", "open_tool", { tool_id: "home", text: "x" });
       await call("open voice text", "open_tool", { tool_id: "voice", text: "Read me", voice: "George" });
@@ -177,7 +196,7 @@ test("MCP replies and analytics payloads match the recorded snapshot", { skip: !
   const entries = await transcript();
   const hashes = Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex").slice(0, 24)]));
   if (process.env.MCP_SNAPSHOT_DUMP) {
-    writeFileSync(process.env.MCP_SNAPSHOT_DUMP, Object.entries(entries).map(([k, v]) => "### " + k + "\n" + v).join("\n\n"));
+    writeFileSync(process.env.MCP_SNAPSHOT_DUMP, formatDump(entries));
   }
   if (process.env.UPDATE_MCP_SNAPSHOT === "1") {
     writeFileSync(snapshotUrl, JSON.stringify(hashes, null, 1) + "\n");
@@ -185,7 +204,23 @@ test("MCP replies and analytics payloads match the recorded snapshot", { skip: !
   }
   const expected = JSON.parse(readFileSync(snapshotUrl, "utf8"));
   assert.deepEqual(Object.keys(hashes), Object.keys(expected), "case list changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended");
-  for (const key of Object.keys(expected)) {
-    assert.equal(hashes[key], expected[key], `${key} changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended.\n${entries[key].slice(0, 4000)}`);
-  }
+  const changed = Object.keys(expected).filter((key) => hashes[key] !== expected[key]);
+  if (changed.length) assert.fail(describeChanges(changed, entries));
 });
+
+// Every changed case at once, as a diff against MCP_SNAPSHOT_BASE when given,
+// otherwise as the new reply text.
+function describeChanges(changed, entries) {
+  const base = process.env.MCP_SNAPSHOT_BASE ? parseDump(readFileSync(process.env.MCP_SNAPSHOT_BASE, "utf8")) : {};
+  const shown = changed.slice(0, 20).map((key) => {
+    const body = key in base ? lineDiff(base[key], entries[key]) : entries[key].slice(0, 4000);
+    return "### " + key + (key in base ? " (diff against MCP_SNAPSHOT_BASE)" : " (new reply)") + "\n" + body;
+  });
+  return [
+    `${changed.length} MCP replies changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended.`,
+    process.env.MCP_SNAPSHOT_BASE ? "" : "For a diff, dump a passing commit with MCP_SNAPSHOT_DUMP=<file> and rerun with MCP_SNAPSHOT_BASE=<file>.",
+    ...shown,
+    changed.length > shown.length ? `…and ${changed.length - shown.length} more: ${changed.slice(shown.length).join(", ")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+

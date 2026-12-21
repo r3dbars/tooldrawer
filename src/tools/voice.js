@@ -1,11 +1,12 @@
 import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
 import { normalizeText, splitSentences, splitOpeningClause } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
-export { KOKORO_VOICES, splitSentences };
+import { PHONON_VOICES } from "./phonon-voices.js";
+export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
+import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, unlinkCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
@@ -139,7 +140,7 @@ function computePcmPeaks(pcm, barCount) {
 export function createVoiceTool({
   container,
   appEl,
-  onStatusHtml,
+  onStatus,
   onBusyChange,
   onCacheChanged,
   onSendToHost,
@@ -154,12 +155,21 @@ export function createVoiceTool({
   voiceLinkOpener,
 }) {
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
+  // Embedded cards without a tab hint mount Voice as a placeholder before the
+  // host names the requested tool. Defer WebGPU adapter probing until the route
+  // settles so non-voice visits never queue a voice/kokoro adapter event.
+  let routeSettled = !chat || (() => {
+    try {
+      return Boolean((typeof location === "object" && new URLSearchParams(location.search).get("tab")) ||
+        typeof globalThis.__TD_TAB__ === "string");
+    } catch { return false; }
+  })();
   const restricted = self !== top && !canCompile();
   // Put the three demo voices first without changing the model's bank or web shortcuts.
   const featured = ["af_heart", "af_nova", "bm_george"];
   const priority = v => featured.includes(v.id) ? featured.indexOf(v.id) : featured.length;
   const bank = chat ? KOKORO_VOICES.slice().sort((a, b) => priority(a) - priority(b)) : KOKORO_VOICES;
-  const voices = restricted ? bank : [...bank, ...QUICK_VOICES];
+  const voices = restricted ? bank : [...bank, ...PHONON_VOICES, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   // A replacement frame can select different weights after an idle reset.
@@ -241,7 +251,9 @@ export function createVoiceTool({
   // One `control` event per press, with fixed labels and counts only.
   // Never text, file names or system voice names.
   const press = (name, data) => control("voice." + name, { tool: "voice", ...data });
-  const modelId = () => curVoice.quick ? "kitten" : "kokoro";
+  const isPhonon = v => v?.engine === "phonon";
+  const isAlt = v => Boolean(v?.quick || v?.engine === "phonon");
+  const modelId = () => isPhonon(curVoice) ? "phonon" : curVoice.quick ? "kitten" : "kokoro";
   let knownBackend;
   function noteBackend(backend) {
     if (!backend || backend === knownBackend) return;
@@ -260,6 +272,8 @@ export function createVoiceTool({
   function heard() {
     firstValue("voice", "first_audio", { warm: askedWarm, model_id: modelId(), backend: knownBackend });
   }
+  // The cancel a newer request sends to the job it replaces.
+  const supersededBy = err => err?.name === "AbortError" || ["aborted", "cancelled"].includes(classifyError(err));
   function failed(stage, err, extra) {
     if (err?.[REPORTED]) return;
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
@@ -392,7 +406,7 @@ export function createVoiceTool({
     const token = ++preferenceRevision;
     if (clearing) await clearing;
     if (token !== preferenceRevision) return;
-    if (curVoice.quick) {
+    if (isAlt(curVoice)) {
       engine.setSmallModel(true);
       modelSelect.value = "small";
       options.hidden = modelSelect.hidden = true;
@@ -417,7 +431,7 @@ export function createVoiceTool({
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     if (engine.ready) noteBackend(container.dataset.backend);
-    onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
+    onStatus?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
@@ -450,7 +464,7 @@ export function createVoiceTool({
   // Your own draft or narrator change, or any run, spends a chat request's
   // link. The host reads the count so a late copy cannot restore it.
   let changes = 0;
-  const unlink = () => { changes++; bindCall(); };
+  const unlink = () => { changes++; unlinkCall("edited"); };
   const copyBtn = $("#v-copyBtn");
   const voiceMeta = $("#v-voiceMeta");
   const keysEl = $("#v-keys");
@@ -572,7 +586,7 @@ export function createVoiceTool({
       });
       device.reset();
 
-      onStatusHtml?.(phone ? "On this iPhone" : "Text to Speech unavailable");
+      onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
       if (!phone) altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
@@ -1271,7 +1285,7 @@ export function createVoiceTool({
   function reportLoading(event = {}) {
     if (preparation?.background && (activeTake || isSynth || scriptId())) return;
     // Progress counts decoded model bytes, even for a compact download.
-    const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
+    const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.totalMb || (event.gpu ? 326 : 92))));
     const label = event.phase === "fallback" ? "Trying another way…" :
       event.phase === "buffered-download" ? (event.compressed ? "Loading voice · 62 MB…" : "Loading voice · 92 MB…") :
       pct ? "Loading voice · " + pct + "%" : "Preparing voice…";
@@ -1291,7 +1305,8 @@ export function createVoiceTool({
     const load = preparation = { report, background };
     if (background) syncDeckHeader();
     const input = { prepare: true };
-    if (curVoice.quick) input.quick = curVoice.quick;
+    if (isPhonon(curVoice)) input.phonon = true;
+    else if (curVoice.quick) input.quick = curVoice.quick;
     else if (restricted && curText.trim().length <= 220) input.short = true;
     load.done = engine.run(input, event => {
       if (preparation !== load) return;
@@ -1323,7 +1338,7 @@ export function createVoiceTool({
   function lookAhead() {
     if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
         ahead.texts[0] !== splitSentences(curText)[0])) ahead = null;
-    if (ahead || restricted || curVoice.quick || !engine.ready || preparation || isSynth || activeTake ||
+    if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
     const texts = splitSentences(curText);
     const voice = curVoice.id, model = modelSelect.value;
@@ -1374,6 +1389,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
   function prepareOnOpen() {
+    routeSettled = true;
     preloadExample();
     if (restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
@@ -1387,7 +1403,7 @@ export function createVoiceTool({
       prepare(reportLoading, true).catch(error => {
         if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
         if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
-          onStatusHtml?.("Press Play to retry");
+          onStatus?.("Press Play to retry");
       });
     });
   }
@@ -1533,6 +1549,8 @@ export function createVoiceTool({
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
       ? new Forecast(sentences.map(s => s.length)) : null;
     if (native && queue instanceof SpeechQueue) {
+      // The native player replaces the Web Audio clock for good.
+      queue.ctx?.close().catch(() => {});
       queue = grokVoice.nativeQueue(audio, encodeWav, drained, () => {
         if (!stream) return;
         reportControl("interrupted");
@@ -1547,6 +1565,7 @@ export function createVoiceTool({
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
       const recording = selected?.pending ?? (script && recordedSpeech(curVoice.id, script, sentences.length, request));
+      routeSettled = true;
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
       if (job !== revision) return null;
@@ -1567,7 +1586,7 @@ export function createVoiceTool({
       let cursorSec = 0, byteOffset = 44, peakOffset = 0;
       // Index only the existing bounded take cache. Never persist user audio.
       let model = clips ? "recording" : modelSelect.value;
-      stats.requested = clips ? "recording" : voice.quick ? "quick" : model;
+      stats.requested = clips ? "recording" : isPhonon(voice) ? "phonon" : voice.quick ? "quick" : model;
       const reuse = new Map();
       for (const take of takeCache.values()) {
         if (restricted && !clips && (!engine.ready || take.frameGeneration !== frameGeneration)) continue;
@@ -1598,13 +1617,13 @@ export function createVoiceTool({
           }
           if (event.mb) {
             stats.mb = Math.max(stats.mb,Math.round(event.mb));
-            const pct = Math.min(75, Math.floor(event.mb * 4 / (event.gpu ? 326 : 92)) * 25);
+            const pct = Math.min(75, Math.floor(event.mb * 4 / (event.totalMb || (event.gpu ? 326 : 92))) * 25);
             if (event.phase !== "ready" && pct > milestone) loadEvent("progress", milestone = pct);
           }
           if (event.phase === "ready") {
             if (loading) loadEvent("ready", 100, event.compact);
             loading = false;
-            resumed = performance.now();
+            resumed = performance.now() - (event.overlap_ms || 0);
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
           if (job !== revision) return;
@@ -1620,7 +1639,7 @@ export function createVoiceTool({
         };
         const match = reuse.get(sentences[i]);
         const pending = !clips && !match && head && head.texts[i] === sentences[i] && head.runs[i] &&
-          head.voice === voice.id && head.model === model && !voice.quick ? head.runs[i] : null;
+          head.voice === voice.id && head.model === model && !isAlt(voice) ? head.runs[i] : null;
         const early = pending && await pending;
         if (job !== revision) return null;
         if (head && !clips && !match && !early) {
@@ -1658,12 +1677,14 @@ export function createVoiceTool({
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
         } else {
           const started = performance.now();
-          const input = voice.quick
-            ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
-            : { text: sentences[i], voice: voice.id };
+          const input = isPhonon(voice)
+            ? { text: sentences[i], voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
+            : voice.quick
+              ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
+              : { text: sentences[i], voice: voice.id };
           out = await engine.run(input, report);
           compute += performance.now() - Math.max(started, resumed || 0);
-          if (job === revision && model === modelSelect.value && !restricted && !voice.quick)
+          if (job === revision && model === modelSelect.value && !restricted && !isAlt(voice))
             recordVoiceSpeed(model, performance.now() - started, out.audio.byteLength / (2 * out.sampling_rate));
         }
         if (job !== revision) return null;
@@ -1752,9 +1773,13 @@ export function createVoiceTool({
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
-      const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
-      if (job !== revision) return null;
       const segs = buildRealSegments(segMeta);
+      const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
+      // A newer request owns the player now. Release this take's object URL.
+      if (job !== revision) {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        return null;
+      }
 
       const take = {
         url,
@@ -1796,9 +1821,10 @@ export function createVoiceTool({
       // A warm run never sees a ready event, so take the file that served
       // the loaded Kokoro model from the engine.
       const compact = clips || voice.quick ? undefined : stats.compact ?? engine.compact;
-      finish("ready",{...stats,...continuity(),model:clips ? "recording" : voice.quick ? "quick" : model,
+      finish("ready",{...stats,...continuity(),model:clips ? "recording" : isPhonon(voice) ? "phonon" : voice.quick ? "quick" : model,
         compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined,
-        backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
+        // `none`: a cached take or a recording, so nothing ran on any backend.
+        backend:!compute ? "none" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.
         generation_pct:compute > 0 && !stats.reused && !stats.fallback && !clips
@@ -1826,10 +1852,19 @@ export function createVoiceTool({
     } catch (err) {
       // Leave the engine idle for a retry.
       if (head) await head.done;
-      if (job !== revision) return null;
+      const stage = voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
+        loading || !engine.ready ? "load" : "infer");
+      if (job !== revision) {
+        // A newer request owns the page, so the person sees nothing. A job that
+        // really failed (not the cancel that superseded it) still ends failed.
+        if (!supersededBy(err)) {
+          failed(stage, err, { fallback: stats.fallback });
+          finish("failed", stats, err);
+        }
+        return null;
+      }
       // Report the original error before it becomes a sentence for the person.
-      failed(voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
-        loading || !engine.ready ? "load" : "infer"), err, { fallback: stats.fallback });
+      failed(stage, err, { fallback: stats.fallback });
       stopStream();
       if (loading) loadEvent("load_failed");
       loading = false;
@@ -1995,6 +2030,7 @@ export function createVoiceTool({
     if (!picker.open) return stopAudition();
     voiceChanged = false;
     reportChoice("voices_opened");
+    if (!choice) { routeSettled = true; choice = prepareChoice(); }
   });
   pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
   // Escape closes the open picker from any voice or preview key and returns
@@ -2014,7 +2050,7 @@ export function createVoiceTool({
   const keysFrag = document.createDocumentFragment();
   // Nine rows of dots per voice. The preview button and the closed picker share the mark.
   function emblem(v) {
-    const rows = {
+    let rows = {
       Heart:[0,102,255,255,255,126,60,24,0], Nova:[16,16,56,124,511,124,56,16,16],
       George:[0,56,198,257,313,257,198,56,0], Bella:[0,108,108,16,198,16,108,108,0],
       Sky:[0,0,24,36,194,257,254,0,0], Michael:[0,16,56,124,254,124,56,16,0],
@@ -2022,13 +2058,31 @@ export function createVoiceTool({
       Luna:[0,120,28,14,14,30,190,124,0], Jasper:[0,0,68,170,273,68,170,17,0],
       Rosie:[0,56,56,198,214,198,56,56,0], Bruno:[0,0,14,28,56,112,224,0,0],
     }[v.name];
+    if (!rows) {
+      // Deterministic symmetric 9x9 glyph for voices without a handcrafted mark.
+      rows = [0];
+      for (let y = 1; y < 8; y++) {
+        let bits = 0;
+        for (let x = 0; x <= 4; x++) {
+          if (mulberry32((v.seed || 7) * 97 + y * 13 + x) > 0.56) bits |= (1 << x) | (1 << (8 - x));
+        }
+        rows.push(bits);
+      }
+      rows.push(0);
+    }
     let dots = "";
-    rows?.forEach((bits,y) => {
+    rows.forEach((bits,y) => {
       for (let x=0; x<9; x++) if (bits & (1<<x))
         dots += '<circle cx="'+(x*3+(v.name==="Heart"?3.5:2))+'" cy="'+(y*3+2)+'" r="1.22"/>';
     });
     return dots;
   }
+  const sectionLabels = new Map([
+    [PHONON_VOICES.find(x => x.group === "us"), "Natural voices · US"],
+    [PHONON_VOICES.find(x => x.group === "uk"), "Natural voices · UK"],
+    [PHONON_VOICES.find(x => x.group === "char"), "Character voices"],
+    [QUICK_VOICES[0], "Quick voices"],
+  ]);
   const keyEls = voices.map((v) => {
     const b = ce("button");
     b.type = "button";
@@ -2045,10 +2099,11 @@ export function createVoiceTool({
       picker.open = false;
       pickerSummary.focus({preventScroll:true});
     });
-    if (v === QUICK_VOICES[0]) {
+    const heading = sectionLabels.get(v);
+    if (heading) {
       const label = ce("span");
       label.className = "quick-label";
-      label.textContent = "Quick voices";
+      label.textContent = heading;
       keysFrag.appendChild(label);
     }
     const row = ce("div");
@@ -2082,7 +2137,8 @@ export function createVoiceTool({
   }
 
   function setVoiceUI(v) {
-    const switchModel = curVoice.quick !== v.quick;
+    const engineKey = x => x.engine || x.quick || "kokoro";
+    const switchModel = engineKey(curVoice) !== engineKey(v);
     curVoice = v;
     if (switchModel) {
       cancelSynthesis();
@@ -2188,6 +2244,7 @@ export function createVoiceTool({
     selectVoice(voices[j]);
     cue("pick");
     keyEls[j].focus();
+    keyEls[j].scrollIntoView?.({ block: "nearest" });
   });
 
   // ---------- Speed ----------
@@ -2550,7 +2607,8 @@ export function createVoiceTool({
       } else if (e.key === "Escape") {
         e.preventDefault();
         exitEdit();
-        if (chat) reader.focus({preventScroll:true});
+        // Keep keyboard focus in the panel: the hidden editor would drop it to the page top.
+        (chat ? reader : editBtn).focus({preventScroll:true});
       }
       return;
     }
@@ -2595,8 +2653,15 @@ export function createVoiceTool({
     get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
+        onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
         device.reset();
+        return;
+      }
+      if (!routeSettled && !isStandalone()) {
+        showVoiceStatus();
+        requestAnimationFrame(() => {
+          resize();
+        });
         return;
       }
       const selection = choice ??= prepareChoice();
@@ -2604,13 +2669,14 @@ export function createVoiceTool({
       if (isStandalone() || isConnected?.()) prepareOnOpen();
       // A chat names its tool after the handshake. Until then, start only a
       // model this browser has already stored. Another tool cancels it.
-      else if (chat && !restricted && !deferVoiceDownload()) selection.then(() => !curVoice.quick && choice === selection && engine.warm())
+      else if (chat && !restricted && !deferVoiceDownload()) selection.then(() => !isAlt(curVoice) && choice === selection && engine.warm())
         .then(() => { if (engine.ready && !isSynth && !preparation) showVoiceStatus(); });
       requestAnimationFrame(() => {
         resize();
       });
     },
     onDeactivate() {
+      routeSettled = true;
       clearTimeout(warmTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
@@ -2626,7 +2692,7 @@ export function createVoiceTool({
       clearTimeout(voicePress);
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      queue.ctx?.close();
+      queue.ctx?.close().catch(() => {});
       clearTimeout(warmTimer);
       clearTimeout(progressTimer);
       clearTimeout(releaseTimer);
@@ -2670,6 +2736,7 @@ export function createVoiceTool({
       updateTime();
     },
     applyInput(args, { host = false } = {}) {
+      routeSettled = true;
       if (host && !receivedHostInput) {
         receivedHostInput = true;
         if (locallyEdited || isEditing) return false;

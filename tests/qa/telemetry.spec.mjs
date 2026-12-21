@@ -23,7 +23,7 @@ test("@telemetry web choice gates reports and WAV export stays audible", async (
   expect(events).toEqual([]);
   await choice.check();
   await page.goto("/voice?test=" + canary);
-  await page.evaluate((message) => window.dispatchEvent(new ErrorEvent("error", { message })), canary);
+  await page.evaluate((message) => window.dispatchEvent(new ErrorEvent("error", { message, error: new Error(message) })), canary);
   await page.locator("#v-playBtn").click();
   await expect
     .poll(() => events.some((e) => e.event === "playback" && e.action === "started"), { timeout: 120000 })
@@ -160,7 +160,7 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
     localStorage.setItem("td-metrics-v1", "on");
     sessionStorage.setItem("td-metrics-v1", "malformed");
   });
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const find = page.locator("dialog#find");
   const search = find.getByRole("searchbox", { name: "Search tools" });
   const results = find.locator("#results a");

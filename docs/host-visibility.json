@@ -1,0 +1,1092 @@
+{
+  "version": 1,
+  "updated": "2026-12-18",
+  "cells": {
+    "claude/web": {
+      "host": "claude",
+      "surface": "web",
+      "host_app": [
+        "claude_web"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "b8bo68i4z0-simclaude",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 3,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 4
+              },
+              "labels": {
+                "client": [
+                  "claude"
+                ],
+                "version": [
+                  "0.1"
+                ],
+                "http": [
+                  "claude"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "claude/desktop": {
+      "host": "claude",
+      "surface": "desktop",
+      "host_app": [
+        "claude_desktop"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "b8bo68i4z0-simclaude",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 3,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 4
+              },
+              "labels": {
+                "client": [
+                  "claude"
+                ],
+                "version": [
+                  "0.1"
+                ],
+                "http": [
+                  "claude"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "claude/phone": {
+      "host": "claude",
+      "surface": "phone",
+      "host_app": [
+        "claude_ios",
+        "claude_android"
+      ],
+      "columns": {
+        "client": {
+          "status": "seen",
+          "source": "real",
+          "reason": "name, version and host_app reported and tied by call_id",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "seen",
+              "counts": {
+                "initialize_reported": 18,
+                "reported_events": 43,
+                "with_version": 18,
+                "hint_events": 1,
+                "http_match": 44,
+                "panel_host_app": 92,
+                "tied_reported": 3,
+                "tied_version": 3,
+                "tied_hint": 0,
+                "edge_run_requests": 218
+              },
+              "labels": {
+                "client": [
+                  "claude-code"
+                ],
+                "version": [
+                  "2.1"
+                ],
+                "http": [
+                  "claude"
+                ],
+                "host_app": [
+                  "claude_ios"
+                ]
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "seen",
+          "source": "real",
+          "reason": "handshake ok, ticket arrived",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "seen",
+              "counts": {
+                "mount": 5,
+                "handshake_ok": 5,
+                "handshake_bad": 0,
+                "capability": 9,
+                "ticket_on": 5,
+                "mode_full": 5,
+                "mode_restricted": 0,
+                "offered": 5
+              },
+              "labels": {
+                "opaque": "no"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "status": "not_seen",
+          "source": "real",
+          "reason": "basic diagnostics only: the share flag and td_host result/linked are detailed-only",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "not_seen",
+              "counts": {
+                "share_true": 0,
+                "share_false": 0,
+                "connected_basic": 5,
+                "context_sent": 0,
+                "context_failed": 0,
+                "result": 0,
+                "linked": 0
+              }
+            }
+          ]
+        },
+        "call_join": {
+          "status": "seen",
+          "source": "real",
+          "reason": "3 of 3 runs joined",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "seen",
+              "counts": {
+                "run_started": 3,
+                "with_call": 3,
+                "joined": 3,
+                "server_calls_with_id": 5
+              }
+            }
+          ]
+        }
+      }
+    },
+    "chatgpt/web": {
+      "host": "chatgpt",
+      "surface": "web",
+      "host_app": [
+        "chatgpt_web"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "kl28z99qd8-simchatgpt",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 3,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 5
+              },
+              "labels": {
+                "client": [
+                  "openai"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "openai"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "chatgpt/desktop": {
+      "host": "chatgpt",
+      "surface": "desktop",
+      "host_app": [
+        "chatgpt_desktop"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "kl28z99qd8-simchatgpt",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 3,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 5
+              },
+              "labels": {
+                "client": [
+                  "openai"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "openai"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "chatgpt/phone": {
+      "host": "chatgpt",
+      "surface": "phone",
+      "host_app": [
+        "chatgpt_ios",
+        "chatgpt_android"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "kl28z99qd8-simchatgpt",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 3,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 5
+              },
+              "labels": {
+                "client": [
+                  "openai"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "openai"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "grok/web": {
+      "host": "grok",
+      "surface": "web",
+      "host_app": [
+        "grok"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "x8ppxeq5iy-simgrok",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 6
+              },
+              "labels": {
+                "client": [
+                  "grok"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "node"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "grok/desktop": {
+      "host": "grok",
+      "surface": "desktop",
+      "host_app": [
+        "grok"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "x8ppxeq5iy-simgrok",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 6
+              },
+              "labels": {
+                "client": [
+                  "grok"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "node"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "grok/phone": {
+      "host": "grok",
+      "surface": "phone",
+      "host_app": [
+        "grok"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "x8ppxeq5iy-simgrok",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 6
+              },
+              "labels": {
+                "client": [
+                  "grok"
+                ],
+                "version": [
+                  "1.0"
+                ],
+                "http": [
+                  "node"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "codex/web": {
+      "host": "codex",
+      "surface": "web",
+      "host_app": [
+        "codex"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "zl4zbbhcol-simcodex",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 1
+              },
+              "labels": {
+                "client": [
+                  "codex"
+                ],
+                "version": [
+                  "0.178"
+                ],
+                "http": [
+                  "other"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "codex/desktop": {
+      "host": "codex",
+      "surface": "desktop",
+      "host_app": [
+        "codex"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "zl4zbbhcol-simcodex",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 1
+              },
+              "labels": {
+                "client": [
+                  "codex"
+                ],
+                "version": [
+                  "0.178"
+                ],
+                "http": [
+                  "other"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    },
+    "codex/phone": {
+      "host": "codex",
+      "surface": "phone",
+      "host_app": [
+        "codex"
+      ],
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "simulated",
+          "reason": "simulated: no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "zl4zbbhcol-simcodex",
+              "source": "simulated",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 1
+              },
+              "labels": {
+                "client": [
+                  "codex"
+                ],
+                "version": [
+                  "0.178"
+                ],
+                "http": [
+                  "other"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        }
+      }
+    }
+  },
+  "related": [
+    {
+      "label": "claude-code-connector",
+      "host": "claude",
+      "note": "Claude Code calling find_tool through the claude.ai QA connector; no panel",
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "real",
+          "reason": "no panel host_app; name from the signed session; initialize not in the window",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 0,
+                "reported_events": 1,
+                "with_version": 0,
+                "hint_events": 0,
+                "http_match": 1,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 218
+              },
+              "labels": {
+                "client": [
+                  "claude-code"
+                ],
+                "version": [],
+                "http": [
+                  "claude"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "partial",
+          "source": "real",
+          "reason": "server minted call_id; no card run reported",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "lqfm2fsycd",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "run_started": 0,
+                "with_call": 0,
+                "joined": 0,
+                "server_calls_with_id": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "claude-code-cli",
+      "host": "claude",
+      "note": "claude -p 2.1 with a temporary --mcp-config, open_tool voice; terminal, no panel",
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "real",
+          "reason": "no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "v1kls2dwjb-claudecli",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 4,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 4,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 7
+              },
+              "labels": {
+                "client": [
+                  "claude-code"
+                ],
+                "version": [
+                  "2.1"
+                ],
+                "http": [
+                  "claude"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "not_seen",
+          "source": "real",
+          "reason": "panel offered, no panel reports",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "v1kls2dwjb-claudecli",
+              "source": "real",
+              "status": "not_seen",
+              "counts": {
+                "mount": 0,
+                "handshake_ok": 0,
+                "handshake_bad": 0,
+                "capability": 0,
+                "ticket_on": 0,
+                "mode_full": 0,
+                "mode_restricted": 0,
+                "offered": 1
+              },
+              "labels": {
+                "opaque": "unknown"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "partial",
+          "source": "real",
+          "reason": "server minted call_id; no card run reported",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "v1kls2dwjb-claudecli",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "run_started": 0,
+                "with_call": 0,
+                "joined": 0,
+                "server_calls_with_id": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "codex-cli",
+      "host": "codex",
+      "note": "codex exec 0.178 with a one-off -c server URL, open_tool voice; terminal, no panel",
+      "columns": {
+        "client": {
+          "status": "partial",
+          "source": "real",
+          "reason": "no panel host_app",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "2ii9186m5i-codexcli",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "initialize_reported": 1,
+                "reported_events": 3,
+                "with_version": 1,
+                "hint_events": 0,
+                "http_match": 0,
+                "panel_host_app": 0,
+                "tied_reported": 0,
+                "tied_version": 0,
+                "tied_hint": 0,
+                "edge_run_requests": 3
+              },
+              "labels": {
+                "client": [
+                  "codex"
+                ],
+                "version": [
+                  "0.178"
+                ],
+                "http": [
+                  "other"
+                ],
+                "host_app": []
+              }
+            }
+          ]
+        },
+        "panel": {
+          "status": "not_seen",
+          "source": "real",
+          "reason": "panel offered, no panel reports",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "2ii9186m5i-codexcli",
+              "source": "real",
+              "status": "not_seen",
+              "counts": {
+                "mount": 0,
+                "handshake_ok": 0,
+                "handshake_bad": 0,
+                "capability": 0,
+                "ticket_on": 0,
+                "mode_full": 0,
+                "mode_restricted": 0,
+                "offered": 1
+              },
+              "labels": {
+                "opaque": "unknown"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "status": "untested",
+          "source": "none",
+          "reason": "not run",
+          "evidence": []
+        },
+        "call_join": {
+          "status": "partial",
+          "source": "real",
+          "reason": "server minted call_id; no card run reported",
+          "evidence": [
+            {
+              "date": "2026-12-18",
+              "qa_run": "2ii9186m5i-codexcli",
+              "source": "real",
+              "status": "partial",
+              "counts": {
+                "run_started": 0,
+                "with_call": 0,
+                "joined": 0,
+                "server_calls_with_id": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

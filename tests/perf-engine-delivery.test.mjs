@@ -7,6 +7,7 @@ import { makeWorker } from "../src/tools/engine-runtime.js";
 import { infer, joinWindow } from "../src/tools/inference.js";
 import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload } from "../src/tools/engine.js";
 import { canCompile, diagnostics, recordBlock } from "../src/tools/capabilities.js";
+import { VERSION } from "../src/version.js";
 
 const STRIDE = 4 * 1024 * 1024;
 const sha = data => createHash("sha256").update(data).digest();
@@ -81,7 +82,7 @@ test("delivery rejects single-bit corruption across block boundaries and oversiz
   }
 });
 
-test("delivery header fast paths preserve exact Headers semantics for probes, duplicates, auth and empty headers", async () => {
+test("delivery header fast paths keep exact Headers semantics and never pass manifest URLs through", async () => {
   const data = Buffer.from("voice");
   const passthroughs = [];
   const scope = {
@@ -103,11 +104,13 @@ test("delivery header fast paths preserve exact Headers semantics for probes, du
   }
   assert.equal(passthroughs.length, 0);
 
-  // Duplicate range header or authorization must pass through
-  assert.equal(await scope.fetch(TEST_URL, { headers: { range: "bytes=0-0", Range: "bytes=1-2" } }), "passthrough");
-  assert.equal(await scope.fetch(TEST_URL, { headers: { Range: "bytes=0-0", Authorization: "Bearer tok" } }), "passthrough");
-  assert.equal(await scope.fetch(TEST_URL, { headers: new Headers({ Range: "bytes=0-0", Authorization: "Bearer tok" }) }), "passthrough");
-  assert.equal(passthroughs.length, 3);
+  // A combined range is a partial request: refused, never sent unverified.
+  await assert.rejects(scope.fetch(TEST_URL, { headers: { range: "bytes=0-0", Range: "bytes=1-2" } }), { code: "not_supported" });
+  // Credentials cannot change pinned bytes, so a probe with them is still a probe.
+  for (const headers of [{ Range: "bytes=0-0", Authorization: "Bearer tok" }, new Headers({ Range: "bytes=0-0", Authorization: "Bearer tok" })]) {
+    assert.equal((await scope.fetch(TEST_URL, { headers })).headers.get("content-length"), "5");
+  }
+  assert.equal(passthroughs.length, 0);
 
   // Empty plain object, empty Headers, and undefined headers download verified bytes
   for (const headers of [undefined, {}, new Headers()]) {
@@ -249,7 +252,7 @@ test("capabilities diagnostics format stays unchanged", () => {
   const text = diagnostics(false, true);
   const lines = text.split("\n");
   assert.equal(lines.length, 6);
-  assert.equal(lines[0], "ToolDrawer 0.5.2");
+  assert.equal(lines[0], "ToolDrawer " + VERSION);
   assert.match(lines[1], /^View: (MCP|browser|embedded)$/);
   assert.match(lines[2], /^WebAssembly: (available|blocked)$/);
   assert.match(lines[3], /^Cache API: (present|unavailable)$/);

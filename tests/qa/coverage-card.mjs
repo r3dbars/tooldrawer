@@ -1,0 +1,42 @@
+// A local MCP host. Exercise the same sample controls as the website inside
+// the actual resources/read document. No signed-in client is involved.
+import { expect, rpc } from "./fixture.mjs";
+import { routePublic } from "../../scripts/bench/mcp-perf-serve.mjs";
+import { issueTicket } from "../../src/worker/panel-ticket.js";
+
+export async function cardHost(page, request, tool) {
+  const { resources } = await rpc(request, "resources/list", {});
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
+  const script = "A yellow sail crossed the quiet harbor.";
+  const result = await rpc(request, "tools/call", tool === "voice"
+    ? { name: "read_aloud", arguments: { text: script, voice: "af_nova" } }
+    : { name: "open_tool", arguments: { tool_id: tool } });
+  const ticket = await issueTicket("ab".repeat(32), Date.now(), "other", { audit: true });
+  const html = contents[0].text.replace("<head>", '<head><meta name="td-panel-ticket" content="' + ticket + '">');
+  await page.goto("/health");
+  await routePublic(page);
+  await page.setContent('<style>body{margin:0}iframe{width:100%;height:100vh;border:0}</style><iframe></iframe>');
+  await page.evaluate(({ html, result }) => {
+    const frame = document.querySelector("iframe");
+    window.addEventListener("message", event => {
+      if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
+      const { id, method, params } = event.data;
+      if (method === "ui/notifications/initialized") {
+        event.source.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result }, "*");
+        window.cardReady = true;
+      }
+      if (id == null) return;
+      const reply = method === "ui/initialize" ? {
+        protocolVersion: params.protocolVersion, hostInfo: { name: "Local QA", version: "1" },
+        hostCapabilities: { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
+      } : {};
+      event.source.postMessage({ jsonrpc: "2.0", id, result: reply }, "*");
+    });
+    frame.srcdoc = html;
+  }, { html, result });
+  await page.waitForFunction(() => window.cardReady, null, { timeout: 15000 });
+  const frame = page.frames()[1];
+  await expect(frame.locator(`main[data-panel="${tool}"]`)).toBeVisible({ timeout: 15000 });
+  if (tool === "voice") await expect(frame.locator("#v-reader")).toHaveText(script);
+  return frame;
+}

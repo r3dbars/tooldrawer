@@ -1,0 +1,311 @@
+// Directory-grade checks for the stdio MCP server's tool definitions, the way a registry
+// inspects it: start `tooldrawer mcp` in a fresh home with the network blocked, send
+// `initialize` and `tools/list` over raw stdio, and judge every listed tool's purpose,
+// boundaries, parameters, return value and annotations. Downloads nothing.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
+// The same rubric the hosted endpoints are graded with (docs/tool-grading.md).
+import { gradeServer } from "../../../scripts/tool-grade/rubric.mjs";
+
+const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+const PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const NETWORK_MARKER = "TOOLDRAWER_TEST_NETWORK_ATTEMPT";
+
+// Tools that reach public third-party sites. Model downloads from ToolDrawer's own pinned
+// mirror do not count.
+const OPEN_WORLD_TOOLS = new Set(["youtube_transcript"]);
+// Tools whose repeat calls make a new file each time.
+const NON_IDEMPOTENT_TOOLS = new Set(["speak"]);
+
+// Loaded before the server with --import: any outbound connection is reported and refused.
+const NO_NETWORK = `
+import net from "node:net";
+import dns from "node:dns";
+const report = (kind, target) => {
+  process.stderr.write("${NETWORK_MARKER} " + kind + " " + target + "\\n");
+  const error = new Error("network blocked in test");
+  error.code = "ENETUNREACH";
+  return error;
+};
+globalThis.fetch = async (input) => { throw report("fetch", typeof input === "string" ? input : input?.url); };
+const connect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  if (first && typeof first === "object" && typeof first.path === "string") return connect.apply(this, args);
+  const error = report("socket", first && typeof first === "object" ? first.host + ":" + first.port : String(first));
+  process.nextTick(() => this.destroy(error));
+  return this;
+};
+dns.lookup = (host, options, callback) => {
+  const cb = typeof options === "function" ? options : callback;
+  process.nextTick(() => cb(report("dns", host)));
+};
+`;
+
+class RawStdioClient {
+  constructor(child) {
+    this.child = child;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.noise = [];
+    this.stderr = "";
+    let buffer = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      let newline;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        if (line.trim()) this.onLine(line);
+      }
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      this.stderr += chunk;
+    });
+  }
+
+  onLine(line) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      this.noise.push(line);
+      return;
+    }
+    if (message?.jsonrpc !== "2.0") {
+      this.noise.push(line);
+      return;
+    }
+    const waiter = this.pending.get(message.id);
+    if (!waiter) return;
+    this.pending.delete(message.id);
+    clearTimeout(waiter.timer);
+    if (message.error) waiter.reject(new Error(`${message.error.code}: ${message.error.message}`));
+    else waiter.resolve(message.result);
+  }
+
+  request(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${method} timed out.\nstderr:\n${this.stderr}`));
+      }, 15_000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  }
+
+  notify(method, params = {}) {
+    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+  }
+}
+
+function sentences(text) {
+  return text.split(/(?<=[.!?])\s+(?=[A-Z(])/).filter(Boolean);
+}
+
+describe("stdio MCP tool definitions (registry inspection, no downloads)", () => {
+  let home;
+  let cacheDir;
+  let child;
+  let client;
+  let initialized;
+  let tools;
+
+  before(async () => {
+    home = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-quality-"));
+    cacheDir = path.join(home, "cache");
+    const env = {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      USERPROFILE: home,
+      TOOLDRAWER_CACHE_DIR: cacheDir,
+      XDG_CACHE_HOME: path.join(home, "xdg"),
+      TD_SPEECH_DIR: path.join(home, "speech"),
+      // An accidental measurement would create report-day and attempt a
+      // network request. The preload blocks all network in this child.
+      TOOLDRAWER_DIAGNOSTICS: "1",
+    };
+    if (process.env.SYSTEMROOT) env.SYSTEMROOT = process.env.SYSTEMROOT;
+    child = spawn(
+      process.execPath,
+      [`--import=data:text/javascript,${encodeURIComponent(NO_NETWORK)}`, BIN_PATH, "mcp"],
+      { cwd: home, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+    );
+    client = new RawStdioClient(child);
+    initialized = await client.request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "registry-inspector", version: "1.0.0" },
+    });
+    client.notify("notifications/initialized");
+    ({ tools } = await client.request("tools/list"));
+  });
+
+  after(async () => {
+    if (child && child.exitCode === null) {
+      child.stdin.end();
+      child.kill();
+    }
+    if (home) await rm(home, { recursive: true, force: true });
+  });
+
+  it("initializes cleanly with server info, instructions and a tools capability", () => {
+    assert.equal(initialized.serverInfo.name, "tooldrawer");
+    assert.equal(initialized.serverInfo.version, PKG.version);
+    assert.ok(initialized.capabilities?.tools, "tools capability missing");
+    assert.ok(initialized.instructions && initialized.instructions.length > 40, "server instructions missing");
+    assert.deepEqual(client.noise, [], "stdout must carry only JSON-RPC messages");
+  });
+
+  it("maps every local tool to a job without asking for preferential treatment", () => {
+    const { instructions } = initialized;
+    for (const { name } of tools) {
+      assert.match(instructions, new RegExp(`\\b${name}\\b`), name);
+    }
+    assert.doesNotMatch(instructions, /\bprefer (them|these|tooldrawer)\b/i);
+    assert.match(instructions, /no voice cloning/i);
+    const description = name => tools.find(tool => tool.name === name).description;
+    assert.match(description("speak"), /replacing a file requires overwrite=true/i);
+    assert.match(description("transcribe"), /outputPath and format/i);
+    assert.match(description("clean_audio"), /always denoises/i);
+    assert.match(description("clean_audio"), /leading and trailing silence/i);
+    assert.match(description("cutout"), /transparent PNG by default/i);
+    assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
+  });
+
+  it("lists every catalog tool without touching the network or the model cache", () => {
+    const names = tools.map((tool) => tool.name);
+    for (const entry of LOCAL_TOOLS) {
+      assert.ok(names.includes(entry.mcpName), `${entry.mcpName} missing from tools/list`);
+    }
+    assert.equal(new Set(names).size, names.length, "duplicate tool names");
+    assert.ok(!client.stderr.includes(NETWORK_MARKER), `network attempted:\n${client.stderr}`);
+    const cached = existsSync(cacheDir) ? readdirSync(cacheDir) : [];
+    assert.deepEqual(cached, [], "listing tools must not download models");
+    assert.ok(!existsSync(path.join(home, "xdg")), "listing tools must not create a cache");
+  });
+
+  it("returns guidance only for empty calls, without processing or reporting", async () => {
+    const routes = {
+      speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
+      cutout: "cutout", upscale: "upscale",
+    };
+    for (const [name, route] of Object.entries(routes)) {
+      const entry = LOCAL_TOOLS.find(t => t.mcpName === name);
+      assert.deepEqual(entry.mcpEmptyInput, { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/" + route });
+      if (name !== "speak") assert.deepEqual(entry.jsonSchema.input.required, ["inputPath"], "CLI still requires a file");
+      assert.deepEqual(tools.find(tool => tool.name === name).inputSchema.required ?? [], []);
+      const call = args => client.request("tools/call", { name, arguments: args });
+      const result = await call({});
+      assert.ok(!result.isError, name);
+      const { webUrl, note, status, completed, ...other } = result.structuredContent;
+      assert.equal(status, "awaiting_input");
+      assert.equal(completed, false);
+      assert.equal(webUrl, "https://tooldrawer.app/" + route);
+      assert.match(note, /No input was processed/);
+      assert.ok(note.includes(webUrl));
+      assert.deepEqual(other, {}, "no output path or artifact");
+      assert.deepEqual(result.content, [{ type: "text", text: note }]);
+      const blank = name === "speak" ? { text: " " } : { inputPath: " " };
+      for (const args of [{ outputPath: "unrequested.wav" }, blank, { overwrite: true }]) {
+        const invalid = await call(args);
+        assert.equal(invalid.isError, true, name + " must reject an incomplete job");
+        assert.equal(invalid.structuredContent, undefined);
+      }
+    }
+    assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
+    assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
+  });
+
+  it("gives every tool a distinct title and a well-formed name", () => {
+    const titles = new Set();
+    for (const tool of tools) {
+      assert.match(tool.name, /^[a-z][a-z0-9_]{1,40}$/, `${tool.name}: name must be snake_case`);
+      assert.ok(typeof tool.title === "string" && tool.title.trim().length >= 3, `${tool.name}: title missing`);
+      assert.ok(!titles.has(tool.title), `${tool.name}: title "${tool.title}" repeats`);
+      titles.add(tool.title);
+    }
+  });
+
+  it("grades at least 4.5 of 5 on the TDQS rubric, with no near siblings left overlapping", () => {
+    const { tools: graded, pairs } = gradeServer(tools);
+    const low = graded.filter((t) => t.tdqs < 4.5).map((t) => `${t.name} ${t.tdqs} (${t.lowest}: ${t.notes[t.lowest]})`);
+    assert.deepEqual(low, [], "below the bar; run npm run tools:grade -- --server local -v");
+    const overlaps = pairs.filter((p) => !p.toldApart).map((p) => `${p.a} / ${p.b}: ${p.reasons.join("; ")}`);
+    assert.deepEqual(overlaps, [], "near siblings not told apart");
+  });
+
+  it("states purpose, when to use, when not to, side effects and the return value", () => {
+    const names = new Set(tools.map((tool) => tool.name));
+    for (const tool of tools) {
+      const text = tool.description ?? "";
+      const label = tool.name;
+      assert.ok(text.length >= 200 && text.length <= 900, `${label}: description is ${text.length} chars, want 200–900`);
+      assert.match(text, /^[A-Z]/, `${label}: description must start with a capital`);
+      assert.match(text, /\.$/, `${label}: description must end with a full stop`);
+      assert.doesNotMatch(text, /\s{2,}|TODO|TBD/, `${label}: description has stray spacing or placeholders`);
+      const [purpose] = sentences(text);
+      assert.ok(purpose.length <= 220, `${label}: first sentence should state the purpose briefly`);
+      assert.match(text, /\bUse it\b/, `${label}: say when to use it`);
+      assert.match(text, /\bNot for\b/, `${label}: say when not to use it`);
+      assert.match(text, /\b[Rr]eturns?\b/, `${label}: describe the return value`);
+      assert.match(text, /\b(download|network|offline|uploaded|youtube\.com)/i, `${label}: say what leaves the machine`);
+      for (const [, other] of text.matchAll(/\(use ([a-z_]+)/g)) {
+        assert.ok(names.has(other), `${label}: points to unknown tool ${other}`);
+        assert.notEqual(other, tool.name, `${label}: points to itself`);
+      }
+    }
+  });
+
+  it("describes every parameter with a strict object schema", () => {
+    for (const tool of tools) {
+      const schema = tool.inputSchema;
+      assert.equal(schema?.type, "object", `${tool.name}: inputSchema must be an object`);
+      assert.equal(schema.additionalProperties, false, `${tool.name}: unknown arguments must be rejected`);
+      const properties = Object.entries(schema.properties ?? {});
+      assert.ok(properties.length >= 1, `${tool.name}: no parameters`);
+      for (const [key, field] of properties) {
+        const where = `${tool.name}.${key}`;
+        assert.ok(field.type || field.enum || field.anyOf, `${where}: type missing`);
+        assert.ok(typeof field.description === "string", `${where}: description missing`);
+        assert.ok(field.description.length >= 15, `${where}: description too short`);
+        assert.match(field.description, /^[A-Z"(]/, `${where}: description must start with a capital`);
+        assert.match(field.description, /[.)]$/, `${where}: description must end with a full stop`);
+      }
+      for (const key of schema.required ?? []) {
+        assert.ok(schema.properties[key], `${tool.name}: required ${key} is not a property`);
+      }
+    }
+  });
+
+  it("sets every annotation explicitly and consistently with what the tool does", () => {
+    for (const tool of tools) {
+      const a = tool.annotations ?? {};
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+        assert.equal(typeof a[hint], "boolean", `${tool.name}: ${hint} must be explicit`);
+      }
+      const props = tool.inputSchema.properties ?? {};
+      const writesFiles = "outputPath" in props;
+      if (writesFiles) {
+        assert.equal(a.readOnlyHint, false, `${tool.name}: writes outputPath, so it is not read-only`);
+        assert.equal(a.destructiveHint, true, `${tool.name}: replaces a file at outputPath`);
+      } else {
+        assert.equal(a.readOnlyHint, true, `${tool.name}: writes nothing, so it is read-only`);
+      }
+      if (a.readOnlyHint) assert.equal(a.destructiveHint, false, `${tool.name}: read-only cannot be destructive`);
+      assert.equal(a.openWorldHint, OPEN_WORLD_TOOLS.has(tool.name), `${tool.name}: openWorldHint`);
+      assert.equal(a.idempotentHint, !NON_IDEMPOTENT_TOOLS.has(tool.name), `${tool.name}: idempotentHint`);
+    }
+  });
+});

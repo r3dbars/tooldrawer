@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// `npm run qa:coverage`: the whole telemetry coverage run. First every live tool's sample in
+// Chrome (tests/qa/telemetry-coverage.spec.mjs), then every CLI command
+// (scripts/qa/telemetry-coverage-cli.mjs). Both write dist/telemetry-coverage/<port>/matrix.json
+// and score records. Prints the summary and the total wall time. Exit 1 when any item is missing
+// or invalid. Run it inside a heavy-job slot; it starts a local Worker and Chrome.
+//
+//   npm run qa:coverage
+//   npm run qa:coverage -- --tools voice,cutout --cli-tools speak    a subset of each half
+//   npm run qa:coverage -- --web-only | --cli-only
+//   npm run qa:coverage -- --alone        each web tool in its own empty browser profile, so a
+//                                         tool cannot pass on weights an earlier tool cached
+//
+// QA_PORT picks the Worker port and the matrix folder. QA_MODEL_CACHE=1 serves pinned weights
+// from dist/qa-models (npm run models -- --cache) instead of downloading them again.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { newQaRun } from "../../src/telemetry/qa-run.js";
+import { matrixDir, pickTools } from "./telemetry-coverage.mjs";
+import { ROOT } from "./flows.mjs";
+
+const { values } = parseArgs({ options: {
+  tools: { type: "string" }, "cli-tools": { type: "string" }, "web-only": { type: "boolean" }, "cli-only": { type: "boolean" },
+  alone: { type: "boolean" }, card: { type: "boolean" },
+} });
+pickTools(values.tools);
+const port = Number(process.env.QA_PORT || 8937);
+const env = { ...process.env, QA_RUN: process.env.QA_RUN || newQaRun(), QA_PORT: String(port) };
+if (values.tools) env.TD_COVERAGE_TOOLS = values.tools;
+if (values.card) env.TD_COVERAGE_CARD = "1";
+if (values.alone) env.TD_COVERAGE_ALONE = "1";
+const started = Date.now();
+let failed = false;
+const step = (args) => {
+  const res = spawnSync(process.execPath, args, { cwd: ROOT, env, stdio: "inherit" });
+  if (res.status !== 0) failed = true;
+};
+if (!values["cli-only"]) step([join(ROOT, "scripts/qa/run.mjs"), "tests/qa/telemetry-coverage.spec.mjs", "--grep", "@coverage"]);
+if (!values["web-only"]) step([join(ROOT, "scripts/qa/telemetry-coverage-cli.mjs"), "--port", String(port),
+  ...(values["cli-tools"] ? ["--tools", values["cli-tools"]] : [])]);
+const file = join(matrixDir(port), "matrix.json");
+try {
+  const { summary } = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
+  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + (env.TD_COVERAGE_CARD === "1" ? "card " + JSON.stringify(summary.card) : "web " + JSON.stringify(summary.web)) + ", cli " + JSON.stringify(summary.cli));
+} catch {
+  console.log("\nNo matrix at " + file);
+  failed = true;
+}
+console.log("Wall time " + Math.round((Date.now() - started) / 1000) + " s. Matrix: " + file);
+process.exit(failed ? 1 : 0);

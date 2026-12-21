@@ -111,7 +111,7 @@ try {
   });
   const handle = init.headers.get("mcp-session-id");
   assert.ok(handle);
-  const list = await send({ id: 1, method: "tools/list" }, handle);
+  const list = await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, handle);
   const tools = (await list.json()).result.tools;
   const opened = await send(call("read_aloud", { text: canary }), handle);
   const result = (await opened.json()).result;
@@ -154,7 +154,7 @@ try {
     assert.notEqual(sink.at(-1).properties.$session_id, session);
     assert.equal(sink.at(-1).properties.session_evidence, "request");
   }
-  await send({ id: 1, method: "resources/read", params: { uri: canary } }, handle);
+  await send({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: canary } }, handle);
   assert.equal(sink.at(-1).event, "$mcp_resource_read");
   assert.ok(!JSON.stringify(sink).includes(canary));
   assert.ok(!JSON.stringify(sink).includes(handle));

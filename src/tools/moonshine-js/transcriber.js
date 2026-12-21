@@ -1,7 +1,9 @@
 // Moonshine Tiny speech recognition with the same settings as the WebAssembly
 // path (Transformers.js automatic-speech-recognition): 16 kHz mono input,
-// greedy decoding from token 1, at most 6 new tokens per whole second of
-// audio (at least one), stopping at token 2, special tokens skipped.
+// greedy decoding from token 1, stopping at token 2, special tokens skipped.
+// The token budget is 6 per second of audio, rounded up, and never below 8.
+// Transformers.js floors to whole seconds, which leaves a clip under one
+// second a single token; longer clips get the same or a slightly higher cap.
 import { tensor } from "../kokoro-js/kernels.js";
 import { runGraph, prepareGraph } from "./graph.js";
 
@@ -10,6 +12,12 @@ const START = 1;
 const END = 2;
 // The three stride-2+ convolutions need this many samples for one frame.
 const MIN_SAMPLES = 895;
+const MIN_NEW_TOKENS = 8;
+
+// The most tokens a clip may decode, counting the start token.
+export function maxLength(samples) {
+  return 1 + Math.max(MIN_NEW_TOKENS, Math.ceil(samples / RATE * 6));
+}
 
 // From tokenizer.json: ids to pieces, and the special ids decoding skips.
 export function readTokenizer(json) {
@@ -74,7 +82,7 @@ export function* transcribe({ encoder, decoder, tokenizer }, pcm, budget, onStep
   const encoded = yield* runGraph(encoder, { input_values: tensor([1, pcm.length], pcm) }, budget);
   const hidden = encoded.last_hidden_state;
   onStep?.({ phase: "encode" });
-  const maxLength = 1 + Math.floor(pcm.length / RATE) * 6;
+  const limit = maxLength(pcm.length);
   const ids = [START];
   const feeds = new Map([["encoder_hidden_states", hidden]]);
   const pastNames = decoder.inputs.filter(name => name.startsWith("past_key_values."));
@@ -87,7 +95,7 @@ export function* transcribe({ encoder, decoder, tokenizer }, pcm, budget, onStep
     const next = argmax(logits.d, logits.d.length - vocab, vocab);
     ids.push(next);
     onStep?.({ tokens: ids.length - 1 });
-    if (next === END || ids.length >= maxLength) break;
+    if (next === END || ids.length >= limit) break;
     // The cached branch returns empty cross-attention values. Keep the
     // first step's, as the WebAssembly path does, and grow the self-attention cache.
     for (const name of pastNames) {

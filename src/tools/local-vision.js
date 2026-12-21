@@ -4,6 +4,9 @@ import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep, prepareEngine } from "./warm.js";
+import { pageText } from "./passage-search.js";
+import { ocrCachePath, ocrBlocks, pageText as ocrText } from "./ocr-setup.js";
+import { OCR, ocrMirror, ocrOutput } from "./ocr-settings.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
@@ -146,24 +149,85 @@ async function decodePhoto(file) {
       };
       image.src = url;
     });
+    // Finish decoding while the object URL still exists; drawing a lazily
+    // decoded image after revoking it can come out blank in some webviews.
+    await image.decode?.().catch(() => {});
     return image;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-function release(canvas) {
-  canvas.width = canvas.height = 0;
+// Free a canvas's pixel memory now instead of waiting for garbage collection.
+export function release(canvas) {
+  if (canvas) canvas.width = canvas.height = 0;
 }
 
-export async function raster(source, opaque = false, validateSize) {
+// Read width and height from a PNG, JPEG, GIF or WebP header without decoding
+// the pixels. Returns null when the header is not one of these or is cut off.
+export function imageSize(bytes) {
+  const b = bytes, n = b.length;
+  const u16 = (i) => (b[i] << 8) | b[i + 1];
+  const u32 = (i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+  const le16 = (i) => b[i] | (b[i + 1] << 8);
+  const le24 = (i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  const ascii = (i, len) => String.fromCharCode(...b.subarray(i, i + len));
+  if (n >= 24 && b[0] === 0x89 && ascii(1, 3) === "PNG" && ascii(12, 4) === "IHDR")
+    return { width: u32(16), height: u32(20) };
+  if (n >= 10 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a")) return { width: le16(6), height: le16(8) };
+  if (n >= 30 && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
+    const kind = ascii(12, 4);
+    if (kind === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+    if (kind === "VP8L" && b[20] === 0x2f) {
+      const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+    if (kind === "VP8 ") return { width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+    return null;
+  }
+  if (n >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < n; ) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1];
+      if (marker === 0xff) {
+        i++;
+        continue;
+      }
+      // Start of frame: baseline, progressive and the rarer coding modes.
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+        return { width: u16(i + 7), height: u16(i + 5) };
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        i += 2;
+        continue;
+      }
+      i += 2 + u16(i + 2);
+    }
+  }
+  return null;
+}
+
+// Check a photo's size from its header first, so an oversized image is turned
+// away before it is decoded into memory. Decoding checks again afterwards.
+async function precheck(source, validateSize) {
+  if (!validateSize || typeof source?.slice !== "function") return;
+  let size;
+  try {
+    size = imageSize(new Uint8Array(await source.slice(0, 256 * 1024).arrayBuffer()));
+  } catch {
+    return;
+  }
+  if (size?.width > 0 && size.height > 0) validateSize(size.width, size.height);
+}
+
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200 } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
-  const canvas = el("canvas");
   const pdf = typeof source.getViewport === "function";
+  if (!pdf) await precheck(source, validateSize);
+  const canvas = el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
     const width = image?.naturalWidth ?? image?.width;
@@ -174,7 +238,7 @@ export async function raster(source, opaque = false, validateSize) {
       throw e;
     }
     validateSize?.(width, height);
-    const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
+    const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     const c = canvas.getContext("2d");
@@ -267,7 +331,7 @@ function ocrCached(sha) {
         const db = req.result;
         try {
           if (!db.objectStoreNames.contains("keyval")) return resolve(false);
-          const get = db.transaction("keyval").objectStore("keyval").getKey("tooldrawer-ocr-" + sha + "/eng.traineddata");
+          const get = db.transaction("keyval").objectStore("keyval").getKey(ocrCachePath(sha) + "/eng.traineddata");
           get.onsuccess = () => resolve(get.result !== undefined);
           get.onerror = () => resolve(false);
         } catch {
@@ -320,7 +384,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     // Tesseract's integer "best_int" English file, pinned in the manifest.
     load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1, ...modelLabels("tesseract", "q8", "tesseract.js@6.0.1") });
     mark("start");
-    const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
+    const { default: ocr } = await timed(import(cdn + OCR.runtime));
     signal.throwIfAborted();
     const { models } = await import("./model-manifest.js");
     signal.throwIfAborted();
@@ -331,10 +395,9 @@ async function loadOCR(engine, tool, signal, prepared) {
     function loadLanguage(langPath) {
       loading = langPath;
       return new Promise((resolve, reject) => {
-        ocr.createWorker("eng", 1, {
+        ocr.createWorker(OCR.lang, OCR.oem, {
           langPath,
-          // Scope the library's IndexedDB entry to the pinned language.
-          cachePath: "tooldrawer-ocr-" + file.sha256,
+          cachePath: ocrCachePath(file.sha256),
           cacheMethod: "write",
           errorHandler: reject,
           logger: (e) => {
@@ -356,7 +419,7 @@ async function loadOCR(engine, tool, signal, prepared) {
         }, reject);
       });
     }
-    const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
+    const primary = ocrMirror(file.sha256);
     try {
       engine.worker = await timed(loadLanguage(primary).catch((error) => {
         if (executionBlocked(error) || prepared) throw error;
@@ -376,7 +439,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     }
     signal.throwIfAborted();
     stage = "model_session";
-    await timed(engine.worker.setParameters({ preserve_interword_spaces: "1" }));
+    await timed(engine.worker.setParameters(OCR.params));
     signal.throwIfAborted();
     load.done({ tool });
     setBackend("wasm", undefined, tool);
@@ -435,10 +498,7 @@ export async function scanFiles(ctx, files, visit) {
         return { items: [] };
       });
       ctx.signal.throwIfAborted();
-      const text = items
-        .map((i) => (i.str || "") + (i.hasEOL ? "\n" : " "))
-        .join("")
-        .trim();
+      const text = pageText(items);
       if (text) return visit({ name, text });
     }
     const canvas = await raster(source, true);
@@ -451,7 +511,7 @@ export async function scanFiles(ctx, files, visit) {
     const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
     scanned++;
     if (!data.text.trim()) blank++;
-    await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
+    await visit({ name, canvas: redact ? canvas : undefined, text: ocrText(data), lines });
   }
   const log = (e) => {
     if (!ctx.signal.aborted && e?.status === "recognizing text") ctx.status("Scanning " + currentName, e.progress);
@@ -491,10 +551,10 @@ export async function scanFiles(ctx, files, visit) {
       await ready;
     }
     ctx.signal.throwIfAborted();
-    const blocks = redact || (ctx.tool.id === "spreadsheet" && ctx.mode !== "receipts");
+    const blocks = ocrBlocks(ctx.tool.id, ctx.mode);
     let data;
     try {
-      ({ data } = await within(engine.worker.recognize(input, {}, { text: true, blocks }), ctx.signal, timeouts));
+      ({ data } = await within(engine.worker.recognize(input, {}, ocrOutput(blocks)), ctx.signal, timeouts));
     } catch (error) {
       healthy = false;
       if (!ctx.signal.aborted) reportOnce("model_infer", described(error), { tool, model_id: "ocr", backend: "wasm" }, error);
@@ -541,9 +601,19 @@ export async function scanFiles(ctx, files, visit) {
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
+    if (!(pic.naturalWidth > 0 && pic.naturalHeight > 0)) {
+      const e = new Error("This cutout has no usable dimensions.");
+      reportOnce("export", fault("bad_format"), { tool: "cutout" }, e);
+      throw e;
+    }
     canvas.width = pic.naturalWidth;
     canvas.height = pic.naturalHeight;
     const c = canvas.getContext("2d");
+    if (!c) {
+      const e = new Error("Could not allocate image memory. Try a smaller image.");
+      reportOnce("export", fault("out_of_memory"), { tool: "cutout" }, e);
+      throw e;
+    }
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(pic, 0, 0);
@@ -552,15 +622,31 @@ async function flatten(pic, color) {
     release(canvas);
   }
 }
+// The upscaler takes at most 1,024 px on the long side and 600,000 pixels.
+// A larger cutout would be shrunk before upscaling, so the result could come
+// out smaller than the cutout itself: offer the handoff only up to 1,024 px.
+// Within that, report the exact size it is resized to before the person taps.
+export function upscaleOffer(width, height) {
+  if (!(width > 0 && height > 0) || Math.max(width, height) > 1024) return null;
+  const scale = Math.min(1, Math.sqrt(600000 / (width * height)));
+  return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
+}
+
 export async function cutout(ctx, file) {
-  const original = await raster(file);
+  // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
+  // largest canvas Safari allows.
+  let source;
+  const original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
   }
   const { width, height } = original;
-  const url = ctx.url(await png(original, true));
-  const blob = await infer(ctx, "cutout", url);
+  // Pass the PNG Blob directly into the worker instead of a blob: URL so
+  // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
+  const input = await png(original, true);
+  const url = ctx.url(input);
+  const blob = await infer(ctx, "cutout", input);
   ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
   const stage = el("div", "checker"),
     pic = el("img"),
@@ -645,12 +731,10 @@ export async function cutout(ctx, file) {
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
   preview(0);
-  // The upscaler has a strict input budget. Show the actual conversion before
-  // the user commits and keep the full transparent PNG available separately.
   // It always receives the transparent cutout, never the preview background.
-  const scale = Math.min(1, 1024 / Math.max(width, height), Math.sqrt(600000 / (width * height)));
-  const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
-  const upscale = button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
+  const offer = upscaleOffer(width, height);
+  const { scale, w, h } = offer || {};
+  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
@@ -675,7 +759,7 @@ export async function cutout(ctx, file) {
       upscale.disabled = false;
     }
   });
-  tag(upscale, "vision.cutout_upscale");
+  if (upscale) tag(upscale, "vision.cutout_upscale");
   const backgroundLabel = el("span", "", "Preview background");
   backgroundLabel.setAttribute("aria-hidden", "true");
   const backgrounds = line(backgroundLabel, ...swatches);
@@ -684,12 +768,15 @@ export async function cutout(ctx, file) {
   const saves = line(tag(button("Save transparent PNG", () => save(blob, "cutout.png"), true), "vision.cutout_save_transparent"), exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
+  // Say so when a photo larger than 4096 px was reduced.
+  const reduced = width < source.w ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
   ctx.show(
     stage,
+    ...reduced,
     line("Cutout", slide, reveal),
     backgrounds,
     saves,
-    upscale,
+    ...(upscale ? [upscale] : []),
     feedback,
   );
 }

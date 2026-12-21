@@ -128,7 +128,7 @@ const lvhEl = $('#lvh');
 // Each chapter's address (#m-voice … #drawer) sits where a link to it lands.
 const anchors = $$('.chap[data-k]', trackEl);
 
-const NAMES = { voice: 'Text to Speech', transcribe: 'Speech to Text', 'clean-audio': 'Audio Enhancer', cutout: 'Background Remover', upscale: 'Image Upscaler', drawer: 'All tools' };
+const NAMES = { voice: 'Text to Speech', transcribe: 'Speech to Text', 'clean-audio': 'Clean Up Audio', cutout: 'Background Remover', upscale: 'Image Upscaler', drawer: 'All tools' };
 const ACCEPTS = { voice: 'text', transcribe: 'audio', 'clean-audio': 'audio', cutout: 'image', upscale: 'image' };
 
 /* ------------------------------------------------------------------ */

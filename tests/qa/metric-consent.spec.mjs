@@ -33,7 +33,7 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await expect(choice).not.toBeChecked();
   await choice.check();
 
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await expect.poll(() => events.find((e) => e.event === "page_viewed")).toBeTruthy();
   const firstVisit = events.find((e) => e.event === "page_viewed").visit;
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-report-day"))).toMatch(/^\d+$/);

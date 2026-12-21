@@ -11,9 +11,10 @@
 // Worker running in memory, and every captured batch goes through the real
 // collector code in memory. Nothing reaches PostHog or Sentry.
 //
-// With E2E_TARGET=prod the same flows run against https://tooldrawer.app with
-// X-ToolDrawer-Probe: audit on every report and MCP call, so the events land in
-// PostHog as release=local with audit_release set to the deployed commit.
+// With E2E_PROD=1 (tests/qa/e2e-prod.config.mjs) or E2E_TARGET=prod the same
+// flows run against https://tooldrawer.app with X-ToolDrawer-Probe: audit on
+// every report and MCP call, so the events land in PostHog as release=local
+// with audit_release set to the deployed commit.
 // E2E_LOG=<file> writes the sent event IDs for a later PostHog lookup.
 import { readFile, appendFile } from "node:fs/promises";
 import { test, expect, rpc, localMedia, holdable } from "./fixture.mjs";
@@ -21,7 +22,7 @@ import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
-const PROD = process.env.E2E_TARGET === "prod";
+const PROD = process.env.E2E_PROD === "1" || process.env.E2E_TARGET === "prod";
 const SITE = "https://tooldrawer.app";
 const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 
@@ -212,6 +213,7 @@ async function openCard(page, request, sink, id, name) {
   };
   u.open = async () => {
     await app.locator("#toolSwitch").click();
+    await app.locator("#drawerSearch").fill(id);
     await app.locator(`button.dr-item[data-tool="${id}"]`).click();
     await expect(u.root).toBeVisible();
   };
@@ -922,6 +924,75 @@ for (const [id, flow] of Object.entries(tools)) for (const surface of ["web", "p
     if (id === "redact") expect(sink.events.slice(from).some(e => e.event === "action_taken" && e.action === "copied")).toBe(true);
     noLeaks(sink);
     await keep(sink, test.info().title);
+    await helper.close();
+  });
+}
+
+// ---------------------------------------------------------------- split addresses
+
+// OCR reads "marisol.quenby@" as "marisol. quenby@", and a line can wrap after
+// "tobias.". The text review and the exported scan hide every part of the
+// address; plain sentences with periods stay as they are.
+for (const surface of ["web", "panel"]) {
+  test(`@e2e @redact ${surface}: an address split by OCR or a line wrap is masked whole`, async ({ page, request }) => {
+    test.setTimeout(PROD ? 900_000 : 600_000);
+    const sink = await reportSink();
+    const helper = await scratch(page);
+    const u = surface === "web" ? await openWeb(page, sink, "redact") : await openCard(page, request, sink, "redact", "redact");
+
+    const paste = u.root.getByRole("textbox", { name: "Or paste text to redact…" });
+    await u.edit(paste, "Email: marisol. quenby@example.net\nPlease write to tobias.\nwrenfield@example.org today. Done. Next step.");
+    await u.btn("Review text").click();
+    await expect(u.root.getByRole("textbox", { name: "Review redacted text" }))
+      .toHaveValue("Email: [redacted]\nPlease write to [redacted] today. Done. Next step.");
+    await fresh(u);
+
+    // A scan whose address wraps after the dot. Note where its two parts are drawn.
+    const png = await textImage(helper, ["Invoice for the studio", "Please write to <span>tobias.</span>",
+      "<span>wrenfield@example.org</span> today", "Done. Next step is lunch."]);
+    const parts = await helper.evaluate(() => {
+      const s = document.querySelector("#s").getBoundingClientRect();
+      return [...document.querySelectorAll("#s span")].map((b) => {
+        const r = b.getBoundingClientRect();
+        return [r.left - s.left, r.top - s.top, r.width, r.height].map(Math.round);
+      });
+    });
+    expect(parts).toHaveLength(2);
+    await u.pick([file("zq-card.png", "image/png", png)]);
+    await u.idle();
+    const out = await u.save(u.btn("Save flattened PNG"));
+    expect(out.name).toBe("redacted.png");
+
+    // Inside the inked area of both parts, every pixel is under a mask: no
+    // white background shows between the letters.
+    const light = await helper.evaluate(async ({ input, output, parts }) => {
+      const pixels = async (b64) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+        const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+        c.drawImage(img, 0, 0);
+        return { w: img.width, d: c.getImageData(0, 0, img.width, img.height).data };
+      };
+      const before = await pixels(input), after = await pixels(output);
+      const dark = (p, x, y) => { const i = (y * p.w + x) * 4; return p.d[i] + p.d[i + 1] + p.d[i + 2] < 3 * 128; };
+      return parts.map(([x, y, w, h]) => {
+        // The ink's own bounds inside the span's box.
+        let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+        for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++)
+          if (dark(before, i, j)) { x0 = Math.min(x0, i); y0 = Math.min(y0, j); x1 = Math.max(x1, i); y1 = Math.max(y1, j); }
+        let n = 0;
+        for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) if (!dark(after, i, j)) n++;
+        return x1 < 0 ? -1 : n;
+      });
+    }, { input: png.toString("base64"), output: out.bytes.toString("base64"), parts });
+    expect(out.bytes.readUInt32BE(16), "the export keeps the scan's size").toBe(png.readUInt32BE(16));
+    expect(light, "light pixels inside the ink of tobias. and wrenfield@example.org").toEqual([0, 0]);
+
+    // Read the export back with the site's own OCR: nothing of the address, the rest intact.
+    const text = await ocrBack(helper, file("check.png", "image/png", out.bytes));
+    expect(text).toMatch(/Invoice/);
+    expect(text).toMatch(/Next step/);
+    expect(text).not.toMatch(/tobias|wrenfield|example\.org/i);
+    noLeaks(sink);
     await helper.close();
   });
 }

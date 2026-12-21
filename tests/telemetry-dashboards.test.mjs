@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { health, diagnostics, ttfv, MODEL_FUNNEL, MCP_ARG_KEYS } from "../scripts/app-health.mjs";
-import { QA_WINDOWS, outsideQa } from "../scripts/voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa } from "../scripts/analytics/voice-dashboard.mjs";
 import { example, report } from "../scripts/agent-report.mjs";
 import { exportQuery } from "../scripts/analytics/export.mjs";
 import { DIAGNOSTIC_EVENTS } from "../scripts/analytics/diagnostic-events.mjs";
@@ -80,8 +80,12 @@ test("MCP error insight bands every declared argument and latency reports p95 by
   for (const m of src.matchAll(/properties:\s*\{([\s\S]*?)\n\s{6}\}/g))
     for (const k of m[1].matchAll(/^\s{8}([a-z_]+):/gm)) declared.add(k[1]);
   if (/properties: textDescription \? \{ text:/.test(src)) declared.add("text");
-  // One-line schemas, such as youtube_transcript's.
+  // One-line schemas.
   for (const m of src.matchAll(/properties: \{ ([a-z_]+): \{ type:/g)) declared.add(m[1]);
+  // No hosted call declares youtube_url since YouTube Transcript left /mcp
+  // (src/edition.js hostedMcpOmits), but cached tool lists still send it and get
+  // an error, so the error insight keeps its band.
+  for (const retired of ["youtube_url"]) declared.add(retired);
   assert.deepEqual([...declared].sort(), [...MCP_ARG_KEYS].sort());
   const errors = sql("Call errors");
   for (const k of MCP_ARG_KEYS) assert.ok(errors.includes(`properties.arg_${k}_band`), k);
@@ -152,7 +156,8 @@ test("a run's regression score does not change when diagnostics arrive with it",
 });
 
 test("the weekly export leaves out diagnostic events so they cannot fill the bounded window", () => {
-  const q = exportQuery();
+  // The rows selected; the load join reads td_model_load for model labels only, one row per load.
+  const q = exportQuery().match(/\nWHERE event IN \([^)]*\)/)[0];
   for (const e of DIAGNOSTIC_EVENTS) assert.doesNotMatch(q, new RegExp("'" + e + "'"));
   for (const e of ["$mcp_tool_call", "td_run_started", "td_run_finished", "td_host", "td_export"]) assert.ok(q.includes("'" + e + "'"), e);
   for (const e of DIAGNOSTIC_EVENTS) assert.ok(Object.hasOwn(eventSchema.actions, e.slice(3)), e);

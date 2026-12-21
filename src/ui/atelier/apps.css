@@ -8,7 +8,7 @@
   }
   html body.standalone {
     color-scheme: light dark;
-    --card: light-dark(#fff, #101011);
+    --card: light-dark(#fff, #0b0b0c);
     --field: light-dark(#fafafa, #18181a);
     --card-2: light-dark(#f6f6f7, #1c1c1e);
     --well: light-dark(#ededf0, #2a2a2e);
@@ -69,7 +69,7 @@
   .standalone .intro {
     --tile: 42px;
   }
-  .standalone .intro h1 {
+  .standalone .intro :is(h1, h2) {
     font-size: clamp(17px, 4vw, 20px);
     font-weight: 550;
     letter-spacing: -0.025em;
@@ -158,9 +158,14 @@
     border-radius: var(--control-radius);
     box-shadow: none;
   }
-  .standalone .add-btn {
+  .standalone #topbar .add-btn {
     padding-inline: 14px;
+    background: #29292c;
+    color: #f3c443;
+    font-weight: 580;
+    border: 0;
   }
+  .standalone #topbar .add-btn:hover { background: #343437; }
   .standalone .app .hw-btn:not(.primary) {
     color: var(--text);
   }

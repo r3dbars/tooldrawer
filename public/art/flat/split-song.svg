@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Split Any Song">
+  <rect x="24" y="30" width="132" height="22" rx="11" fill="#FF591F"/>
+  <rect x="24" y="64" width="106" height="22" rx="11" fill="#309DE3"/>
+  <circle cx="145" cy="75" r="11" fill="#309DE3"/>
+  <rect x="24" y="98" width="124" height="22" rx="11" fill="#FFC416"/>
+  <rect x="24" y="132" width="90" height="22" rx="11" fill="#8C6BFF"/>
+  <circle cx="136" cy="143" r="11" fill="#8C6BFF"/>
+</svg>

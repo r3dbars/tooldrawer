@@ -292,3 +292,22 @@ test("test traffic stays out of every cohort", () => {
   assert.deepEqual(report.regressions, []);
   assert.deepEqual(report.cohorts.regressions, []);
 });
+
+test("a failure rise confined to one model variant names the variant, past the packed key", () => {
+  // Voice runs on one laptop setup; half read the compact Kokoro file. Only those fail more often.
+  const kokoro = { tool: "voice", ...laptop, backend: "webgpu", gpu_vendor: "apple", model_rev: "kokoro-82m-v1-0-onnx-1939ad2", runtime: "kokoro-js-1-2-1" };
+  const week = (fails) => [
+    ...runs(2900, { ...kokoro, model_variant: "fp32" }),
+    ...runs(100, { ...kokoro, model_variant: "fp32", action: "failed" }),
+    ...runs(300 - fails, { ...kokoro, model_variant: "compact" }),
+    ...runs(fails, { ...kokoro, model_variant: "compact", action: "failed" }),
+  ];
+  const report = regressions(week(45), week(10));
+  const top = report.cohorts.regressions;
+  assert.ok(top.length >= 1, JSON.stringify(report.cohorts));
+  assert.deepEqual(top[0].cohort, { tool: "voice", model_variant: "compact" });
+  assert.deepEqual(top[0].current, { runs: 300, count: 45, rate: 0.15, distinct_groups: 20 });
+  assert.ok(!top.some((f) => f.cohort.model_variant === "fp32"));
+  // The model labels are cohort keys the export carries.
+  for (const d of ["model_rev", "model_variant", "runtime"]) assert.ok(COHORT_DIMENSIONS.includes(d) && columns.includes(d), d);
+});

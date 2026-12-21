@@ -87,7 +87,7 @@ test("@site @mobile landing, search, help, connect and docs", async ({ page }) =
   }
 });
 
-test("@site @desktop keyboard search, switch through all six website apps and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all five website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");
@@ -100,7 +100,7 @@ test("@site @desktop keyboard search, switch through all six website apps and es
   for (const tool of apps) {
     await page.locator("#toolSwitch").click();
     await expect(page.locator(".dr-item b")).toHaveText(Object.values(websiteApps));
-    await expect(page.locator(".dr-cat")).toHaveCount(4);
+    await expect(page.locator(".dr-cat")).toHaveCount(3);
     await search.fill(websiteApps[tool.id]);
     await expect(page.locator(".dr-item")).toHaveCount(1);
     await page.locator('.dr-item[data-tool="' + tool.id + '"]').click();
@@ -110,27 +110,17 @@ test("@site @desktop keyboard search, switch through all six website apps and es
     await expect(page.locator("#intro h1")).toHaveAccessibleName(websiteApps[tool.id]);
     const guide = page.locator("#tool-guide");
     await expect(guide).toHaveAttribute("data-tool", tool.id);
-    if (tool.id === "transcribe") {
-      await expect(page.locator("#toolSwitchIcon svg")).toBeVisible();
-    } else {
-      const icon = page.locator("#toolSwitchIcon img");
-      await expect(icon).toHaveAttribute("src", "/art/flat/" + tool.id + ".svg");
-      await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
-    }
+    const icon = page.locator("#toolSwitchIcon img");
+    await expect(icon).toHaveAttribute("src", "/art/tools/" + tool.id + ".svg");
+    await icon.evaluate(el => el.decode());
     const help = page.getByRole("button", { name: "How it works" });
-    if (tool.id === "transcribe" || tool.id === "clean-audio") {
-      // The audio file tools keep their guide in the footer's help dialog.
-      await expect(guide).toBeHidden();
-      await help.click();
-      await expect(page.locator("#tx-help")).toBeVisible();
-      await expect(guide).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(guide).toBeHidden();
-      await expect(help).toBeFocused();
-    } else {
-      await expect(guide).toBeVisible();
-      await expect(help).toHaveCount(0);
-    }
+    await expect(guide).toBeHidden();
+    await help.click();
+    await expect(page.locator("#tx-help")).toBeVisible();
+    await expect(guide).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(guide).toBeHidden();
+    await expect(help).toBeFocused();
   }
   await page.locator("#toolSwitch").click();
   await page.keyboard.press("Escape");
@@ -150,6 +140,7 @@ test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
   await page.locator("#tx-sampleBtn").click();
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  await expect(page.locator(".result-example")).toBeHidden();
   await fits(page);
   const text = await output.innerText();
   await page.locator("#tx-copyBtn").click();

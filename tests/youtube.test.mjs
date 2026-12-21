@@ -1,4 +1,4 @@
-import { pastedCaptions } from "../src/tools/pasted-captions.js";
+import { pastedCaptions, readPastedCaptions } from "../src/tools/pasted-captions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { videoUrl, youtubeId } from "../src/youtube.js";
@@ -12,11 +12,15 @@ const en = { languageCode: "en", baseUrl: baseUrl + "&fmt=srv3" };
 
 test("YouTube shares normalize to one ID and cannot change the lookup origin", async () => {
   for (const link of [videoUrl(id) + "&list=extra", "https://youtu.be/" + id + "?si=token",
-    "https://m.youtube.com/shorts/" + id, "https://youtube.com/live/" + id, "https://www.youtube.com/embed/" + id])
+    "https://m.youtube.com/shorts/" + id, "https://youtube.com/live/" + id, "https://www.youtube.com/embed/" + id,
+    // Links typed or copied without their scheme.
+    "youtube.com/watch?v=" + id, " www.youtube.com/watch?v=" + id + "&t=42s", "youtu.be/" + id + "?si=token",
+    "m.youtube.com/shorts/" + id])
     assert.equal(youtubeId(link), id);
   for (const link of ["https://youtube.com.evil.example/watch?v=" + id, "https://x@youtu.be/" + id,
     "https://youtu.be/" + id + "/abc", "http://youtu.be/" + id, "https://youtube.com:8000/watch?v=" + id,
-    videoUrl(id) + "&v=" + id, videoUrl("abc"), "javascript:alert(1)", null])
+    videoUrl(id) + "&v=" + id, videoUrl("abc"), "javascript:alert(1)", null,
+    "youtube.com.evil.example/watch?v=" + id, "evil.example/youtube.com/watch?v=" + id, "//youtu.be/" + id])
     assert.equal(youtubeId(link), null);
   const response = await youtubeResponse("https://example.org/", () => assert.fail("unexpected fetch"));
   assert.equal(response.status, 400);
@@ -105,6 +109,14 @@ test("paste handles YouTube's split and inline timestamps, subtitles and plain t
   assert.deepEqual(pastedCaptions("No time here."), [{ ms: null, text: "No time here." }]);
   assert.deepEqual(pastedCaptions("0:00\n0:05"), []);
   assert.deepEqual(pastedCaptions("x".repeat(500001)), []);
+});
+
+test("paste names the limit an over-limit transcript passed, apart from an empty one", () => {
+  assert.deepEqual(readPastedCaptions(""), { cues: [], limit: null });
+  assert.deepEqual(readPastedCaptions("0:00\n0:05"), { cues: [], limit: null });
+  assert.deepEqual(readPastedCaptions("x".repeat(500001)), { cues: [], limit: "characters" });
+  assert.deepEqual(readPastedCaptions("a\n".repeat(15000)), { cues: [], limit: "captions" });
+  assert.deepEqual(readPastedCaptions("0:01 Hello"), { cues: [{ ms: 1000, text: "Hello" }], limit: null });
 });
 
 function chunked(text, size) {

@@ -1,10 +1,8 @@
 import { websiteApps } from "../website.js";
-import { inEdition } from "../edition.js";
+import { inEdition, directoryBuild } from "../edition.js";
 import { DRAWERS, FORMER_NAMES } from "./drawers.js";
-import { intentFor } from "./intent.js";
-import { mountDrawer } from "./studio.js";
-import { createVoiceTool } from "./voice.js";
-import { createTranscribeTool } from "./transcribe.js";
+// Split website builds swap this import for registry-mounts-lazy.js.
+import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
 
 /**
  * ToolDrawer tool registry.
@@ -51,7 +49,7 @@ export const TOOL_REGISTRY = [
     blurb: "Paste text, pick a voice and listen",
     shortDesc: "Read any text aloud in a natural voice (about 35 MB on CPU or 32 MB on WebGPU, cached once)",
     tags: ["read aloud", "tts", "voice", "speech", "narrate", "wav", "kokoro"],
-    mount: createVoiceTool,
+    mount: mountFor({ id: "voice" }),
   },
   {
     id: "transcribe",
@@ -66,9 +64,11 @@ export const TOOL_REGISTRY = [
     blurb: "Turn a recording into text",
     shortDesc: "Transcribe a file or record English speech on this device",
     tags: ["transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "text", "privacy", "moonshine"],
-    mount: createTranscribeTool,
+    mount: mountFor({ id: "transcribe" }),
   },
-  {
+  // Neither chat resource (the /mcp panel and the Claude directory panel) has
+  // YouTube: it is dropped at bundle time (src/edition.js hostedMcpOmits).
+  ...typeof __CHAT_RESOURCE__ !== "undefined" ? [] : [{
     id: "youtube",
     mcpToolName: "youtube_transcript",
     label: "YouTube Transcript",
@@ -79,12 +79,12 @@ export const TOOL_REGISTRY = [
     size: "No model needed",
     blurb: "Get a transcript from a YouTube link",
     tags: ["youtube", "captions", "transcript", "timestamps", "video link"],
-    mount: createTranscribeTool,
-  },
+    mount: mountFor({ id: "youtube" }),
+  }],
   ...DRAWERS.map(tool => ({
     ...tool, label: tool.name, title: tool.name, category: tool.category.toLowerCase(),
     blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
-    mount: options => mountDrawer(tool, options),
+    mount: mountFor(tool),
   })),
 ].filter(t => inEdition(t.id));
 
@@ -97,6 +97,10 @@ if (typeof __SITE_BUILD__ !== "undefined") {
 export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;
 }
+
+// Keep the site order and skip panels unavailable in this chat build. The
+// directory edition has its own allowlist and cannot offer the same set.
+export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById).filter(Boolean);
 
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();
@@ -124,7 +128,7 @@ export function toolInCategory(tool, categoryId) {
 }
 
 /** Match exact tool names, requested outcomes, or words in the tool listing. */
-export function toolMatchesQuery(tool, query, intent = intentFor(query)) {
+export function toolMatchesQuery(tool, query, intent = intentOf(query)) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;
   if (q === tool.id || q === tool.mcpToolName || namedAs(tool, q)) return true;
@@ -135,7 +139,5 @@ export function toolMatchesQuery(tool, query, intent = intentFor(query)) {
   return q.split(/\s+/).every((word) => hay.includes(word)) || intent === tool.id;
 }
 
-/** No-op in single-file chat builds; overridden in split website builds to lazy-load tool modules. */
-export function loadTool() {
-  return Promise.resolve();
-}
+/** No-op in single-file chat builds; split website builds lazy-load tool modules. */
+export { loadTool };

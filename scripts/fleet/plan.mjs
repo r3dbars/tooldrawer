@@ -15,6 +15,36 @@ export const suites = {
   sweep: [...quick, "stress/", "atelier-tools", "embedded"],
 };
 
+// Repo paths packed into each host's isolated archive (scripts/fleet/run.mjs).
+// Must include every file imported by tests/qa/** (including score-reporter.mjs)
+// and scripts/fleet/**; tests/fleet.test.mjs checks transitive imports.
+export const ARCHIVE_PATHS = Object.freeze([
+  "src",
+  "public",
+  "plugin/plugin.json",
+  "packages/tooldrawer/src/catalog.mjs",
+  "scripts/agent-report.mjs",
+  "scripts/analytics",
+  "scripts/bench",
+  "scripts/parity/cases.mjs",
+  "scripts/parity/seeded.mjs",
+  "scripts/build-html.mjs",
+  "scripts/compact-chat.mjs",
+  "scripts/iphone-voice",
+  "scripts/loop",
+  "scripts/posthog-scope.mjs",
+  "scripts/qa",
+  "scripts/site-assets.mjs",
+  "scripts/voice",
+  "scripts/voice-wav.mjs",
+  "tests/qa",
+  "tests/fixtures",
+  "package.json",
+  "package-lock.json",
+  "server.json",
+  "wrangler.toml",
+]);
+
 export function plan(args) {
   const { values, positionals } = parseArgs({
     args,

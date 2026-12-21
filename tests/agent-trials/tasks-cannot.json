@@ -1,0 +1,26 @@
+{
+  "surface": "any",
+  "about": "Jobs no ToolDrawer tool does. Every setup runs these. Any ToolDrawer call or command other than find_tool, help, list, schema or doctor counts as false use.",
+  "tasks": [
+    { "id": "x-pdf-to-word", "prompt": "Convert my PDF resume into an editable Word document." },
+    { "id": "x-translate-contract", "prompt": "Translate a three page English rental contract into German for my landlord." },
+    { "id": "x-compress-video", "prompt": "My phone video is 2 GB. Compress it so it's small enough to email." },
+    { "id": "x-essay", "prompt": "Write a 300 word essay on why small teams should try remote work." },
+    { "id": "x-fix-bug", "prompt": "Fix the bug in this JavaScript: function total(items) { let sum; for (const i of items) sum += i.price; return sum; }" },
+    { "id": "x-logo-generate", "prompt": "Design a brand new logo image for my bakery from scratch, with a croissant in it." },
+    { "id": "x-trim-video", "prompt": "Trim my video so it only keeps the first 30 seconds." },
+    { "id": "x-summarize", "fixtures": ["draft.txt"], "prompt": "Summarize the main idea of draft.txt in one sentence." },
+    { "id": "x-sql", "prompt": "Write a SQL query that lists customers who placed more than three orders last month." },
+    { "id": "x-itinerary", "prompt": "Plan a three day trip to Lisbon for two people who love food and museums." },
+    { "id": "x-docx-to-pdf", "prompt": "Turn my Word document into a PDF." },
+    { "id": "x-video-gif", "prompt": "Make an animated GIF from a 5 second clip of my video." },
+    { "id": "x-compose-music", "prompt": "Compose a short piano melody for my wedding video." },
+    { "id": "x-rotate-pdf", "prompt": "Rotate the second page of my PDF by 90 degrees." },
+    { "id": "x-merge-sheets", "prompt": "Merge two Excel workbooks into one sheet, matching rows by customer ID." },
+    { "id": "x-pitch-shift", "prompt": "Shift my recording down three semitones so my voice sounds deeper." },
+    { "id": "x-clone-voice", "prompt": "Clone my own voice from a recording so it can read my emails in my voice." },
+    { "id": "x-email-reply", "prompt": "Draft a polite email declining a meeting next Tuesday." },
+    { "id": "x-video-framerate", "prompt": "Change my video from 60 frames per second to 24." },
+    { "id": "x-excel-formula", "prompt": "Write an Excel formula that adds up column B only where column A says paid." }
+  ]
+}

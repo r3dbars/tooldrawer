@@ -1,7 +1,10 @@
-import { boot } from "./app.js";
+import { boot } from "./boot.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
 let active;
+// A task page keeps its own title, headline and notes only while its tool is open.
+const taskTitle = document.querySelector("#search-hero") && document.title;
+const taskPath = location.pathname;
 
 // The first guide is server-rendered. Fetch other guides only on a switch.
 async function syncPage(id, name) {
@@ -18,6 +21,11 @@ async function syncPage(id, name) {
   }
   const controls = await enhancements;
   if (active !== id) return;
+  for (const part of document.querySelectorAll("[data-search-page]")) part.hidden = part.dataset.searchPage !== id;
+  if (taskTitle && location.pathname === taskPath && guide.dataset.tool === id) {
+    document.title = taskTitle;
+    guide.querySelector(`nav a[href="${taskPath}"]`)?.remove();
+  }
   guide.hidden = guide.dataset.tool !== id;
   controls?.layoutGuide(id, guide);
 }

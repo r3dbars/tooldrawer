@@ -478,5 +478,80 @@
         "sha256": "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91"
       }
     }
+  },
+  "opus-mt-es-en": {
+    "revision": "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480",
+    "repo": "Xenova/opus-mt-es-en",
+    "files": {
+      "onnx/encoder_model_quantized.onnx": {
+        "bytes": 52899742,
+        "parts": [
+          "0FQdbcMwawLNUEpEW5NtlaM/pXrdGajYnEXyTnVeGcw=",
+          "wHxueIwtXLnXF7FCCAxMKQXNRxRmEzkVIvfaVpYLcCk=",
+          "f5RO3qIHrNpUO7hxU9WMXgX/8QZpzKqnDk30ujG/cUE=",
+          "RBy5iQGWXqOFhMcXURtGJiBgTPke5hknk1sq9s6GBa0=",
+          "fefkjrZrxrogcTw55u0fT6VEUSGju0yE3phE+AQfdHI=",
+          "MmGJqXZdKXzmKAMjBFKUn46aCgH4EJS9tGVMXsmZKyo=",
+          "EnT7q5JAHHbMTGvHHhB0im0nZcIUBCJYwi5Zm6meQ+o=",
+          "EGOS2lF0VG/SDdDXjxJfm40OZSha86xrUIeYSbyWzEc=",
+          "oJ0LOgOdkn1FilHVSMq3miVYyvr0qsSfUgJM04uUlJA=",
+          "uoznggbb+X7ZP/FCND1paI2h7TIxmOoYJWMtdh87sgk=",
+          "E1fpB6aVst9pD9DBJZh1xOvEt2U737Hs0VDXjD6cAII=",
+          "dQPTkOUcLrDKu0ErAJOqwHO92hgTWdJSiT1pDbfEZ0U=",
+          "MWr+KE+lOgIqidK6EgwsyctDnGg0CJWpf3Ad8DFZAIA="
+        ],
+        "sha256": "c01e70f8455efc350831aa2af7ed187b16829241f0018ba07d1ba643a391bc18",
+        "gzip": 34893196
+      },
+      "onnx/decoder_model_merged_quantized.onnx": {
+        "bytes": 60212804,
+        "parts": [
+          "WH+oyrzQpYdeDXN3mZqQSSSMKHvNKXyIZo4rFBn09KU=",
+          "GJ0+RbPtoUoG8peLSg/FEfIq+N2JYYlKa0a3r32kvjE=",
+          "6Ky3r7wMhPPZ3AYafLJuB4g0OXIt/0RBT0+uj9jpnzE=",
+          "unxlVu4ILenCH7FUAI3czsU8l+JZucfCsLSVggjRo14=",
+          "o5BKqWh1UT/mtNiSe+an1BxDAQdQKTYKpqppHpIoEis=",
+          "vjxz6oHp8R7Cj6hnkGxs0yjAVDu7ISi3uUbKpSdP0jI=",
+          "t9odCYAsd5OPzjqnypG2w4uhIh9ksybbWdgHRnywNvg=",
+          "XzXRnpUXgTSQs0ZEp7VoOqAESu2KfprDt1O1bFTJYPg=",
+          "G8PE6+no8ViVprsX7RseovIrWrrc2jrOn4KSpfk93kc=",
+          "61IK3pFjP7dcPVAD1u1milQ+MbBXci+t4Er7IMIB3TE=",
+          "eeipDQ1xN1yNlNiYqLw0dRQfBfs552/Kj2am9JLLxiA=",
+          "nSEvOpPwTbPIYa885xNrwWOQoy5nsM2piJmFLqK2n9w=",
+          "ICMXHpqpLDtkmBTcUM+nCrzhWDbo1dwq/isl5jCehgg=",
+          "lVcuCXygO2HV2p+do/Ddbg4wV5ZrPzLjz/Tv6/3ZSCE=",
+          "fHt5KG+EBNFPX+jPR6GG8+owWavgsT0PfNCHO7QN6zI="
+        ],
+        "sha256": "4cd91ab30240d295ce907b5100826031838c672005e57e524d711122d75605fa",
+        "gzip": 40386868
+      }
+    }
+  },
+  "pyannote-segmentation-3.0": {
+    "revision": "733a93b6473d019a773298e08cefa686894b1854",
+    "files": {
+      "onnx/model_quantized.onnx": {
+        "bytes": 1542308,
+        "parts": [
+          "k6PrEGkjybdqfYrwesM33STC0NzSDxtsVfIRM+lE1lg="
+        ],
+        "sha256": "93a3eb106923c9b76a7d8af07ac337dd24c2d0dcd20f1b6c55f21133e944d658",
+        "gzip": 1179665
+      }
+    }
+  },
+  "rnnoise": {
+    "npm": "@shiguredo/rnnoise-wasm@2025.1.5",
+    "files": {
+      "dist/rnnoise.js": {
+        "bytes": 4827304,
+        "parts": [
+          "AnVamYGpYbGG1kZrwwpv6fz5KPiuqw+UQEuOJLLcBrE=",
+          "dMhgZa7LSH7CRQfJ2WONKNF+aLazXU1EQwwmkUbEBoM="
+        ],
+        "sha256": "e6958293a0118bf9860cb2753332f7562531cc987c914552c426cd7d7180a63e",
+        "gzip": 3175578
+      }
+    }
   }
 }

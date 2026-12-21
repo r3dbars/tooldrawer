@@ -1,6 +1,8 @@
 import { modelBytes } from "./cached-model.js";
+import { verifiedImport } from "./verified-import.js";
 import { button, editor, el, followWords, line, playFile, save, select } from "./controls.js";
-import { field, note, report } from "./workflow-kit.js";
+import { field, note, report, coded, ctl, editSession, markReported as reported } from "./workflow-kit.js";
+import { unknownWorkflow } from "./workflow-list.js";
 import { timestamp, phrases } from "./formats.js";
 import { mono, wav } from "./sound.js";
 import { audioStrip } from "./transport.js";
@@ -9,37 +11,16 @@ import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, reportError } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
+import { turnAt, speakerLabel } from "./speaker-labels.js";
+import { editPCM, phraseMatches, repeatedWords, suggestedWords, wordTimeline } from "./word-edit.js";
+import { findPassages, passageBounds } from "./quote-search.js";
+import { YAMNET, labelFrames } from "./sound-labels.js";
+export { editPCM, repeatedWords, wordTimeline };
+import { parseCues, exportCues } from "./subtitle-cues.js";
+export { parseCues, exportCues };
 const rate = 16000;
 // MODEL_IDS has no sound classifier label yet; modelTimer records "other" until it does.
 const SOUND_MODEL = "yamnet";
-// Marks an error already reported at a specific stage so the drawer skips it.
-const REPORTED = Symbol.for("td.reported");
-function reported(err) {
-  try {
-    if (err && typeof err === "object") err[REPORTED] = true;
-  } catch {}
-  return err;
-}
-// Telemetry: fixed control labels, counts, lengths and positions only, never text. Never throws.
-function ctl(ctx, id, data) {
-  try {
-    control(id, { tool: ctx.tool.id, ...data });
-  } catch {}
-}
-// One event per editing session: change fires once after a person edits a
-// field and leaves it. Programmatic value changes fire nothing.
-export function editSession(input, onEdit) {
-  let before = input.value;
-  input.addEventListener("focus", () => (before = input.value));
-  input.addEventListener("change", () => {
-    try {
-      onEdit(editShape(before, input.value));
-    } catch {}
-    before = input.value;
-  });
-}
-// A fixed reason for a readable validation message, so its error event is not "unknown".
-const coded = (message, code) => Object.assign(Error(message), { code });
 // Count timed items that fall outside the recording or run backwards.
 function badRanges(items, seconds, ordered = true) {
   let issues = 0, last = 0;
@@ -48,46 +29,6 @@ function badRanges(items, seconds, ordered = true) {
     else last = Math.max(last, start);
   }
   return issues;
-}
-export function parseCues(text) {
-  const cues = [];
-  for (const block of text
-    .replace(/^\uFEFF/, "")
-    .replace(/\r/g, "")
-    .trim()
-    .split(/\n[ \t]*\n/)) {
-    const lines = block.split("\n");
-    if (/^(WEBVTT|NOTE|STYLE|REGION)\b/.test(lines[0])) continue;
-    const id = lines[0].includes("-->") ? "" : lines.shift();
-    const timing = lines.shift();
-    if (
-      !timing?.match(/^(?:\d+:)?\d\d:\d\d[.,]\d{3}\s+-->\s+(?:\d+:)?\d\d:\d\d[.,]\d{3}/) ||
-      !lines.join("").trim()
-    )
-      throw coded("Check caption timing and blank lines between cues.", "bad_format");
-    cues.push({ id, timing, text: lines.join(" ") });
-  }
-  if (!cues.length || cues.length > 150) throw coded("Select 1 to 150 timed Spanish captions.", cues.length ? "too_large" : "empty_input");
-  return cues;
-}
-export function exportCues(cues, vtt) {
-  return (
-    (vtt ? "WEBVTT\n\n" : "") +
-    cues
-      .map(({ id, timing, text }, i) => {
-        const stamp = timing.replace(/(\d+):(\d\d)[.,](\d{3})/g, "$1:$2" + (vtt ? "." : ",") + "$3");
-        const times = vtt
-          ? stamp
-          : stamp
-              .split(/\s+-->\s+/)
-              .map((s) => s.split(" ")[0])
-              .map((s) => (s.split(":").length === 2 ? "00:" + s : s))
-              .join(" --> ");
-        return [id || String(i + 1), times, text].join("\n");
-      })
-      .join("\n\n") +
-    "\n"
-  );
 }
 export async function subtitlesWorkflow(ctx, file) {
   const cues = parseCues(await file.text());
@@ -139,73 +80,6 @@ export async function subtitlesWorkflow(ctx, file) {
   }
   ctx.show(list, bar);
 }
-export function editPCM(pcm, words, mode) {
-  const copy = pcm.slice();
-  const ranges = [];
-  for (const word of words) {
-    const pad = mode === "cut" ? 0 : 1280;
-    const start = Math.max(0, Math.floor(word.start * rate) - pad);
-    const end = Math.min(copy.length, Math.ceil(word.end * rate) + pad);
-    if (end <= start) continue;
-    if (ranges.length && ranges.at(-1)[1] >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
-    else ranges.push([start, end]);
-  }
-  let from = 0,
-    to = 0;
-  for (const [a, b] of ranges) {
-    if (mode === "cut") {
-      for (let j = 0; j < 64; j++) {
-        if (a - 1 - j >= from) copy[a - 1 - j] *= j / 64;
-        if (b + j < copy.length) copy[b + j] *= j / 64;
-      }
-      copy.copyWithin(to, from, a);
-      to += a - from;
-      from = b;
-    } else
-      for (let i = a; i < b; i++)
-        copy[i] =
-          mode === "mute"
-            ? 0
-            : 0.18 * Math.sin(((i - a) * Math.PI) / 8) * Math.min(1, (i - a) / 80, (b - i - 1) / 80);
-  }
-  copy.copyWithin(to, from);
-  return copy.subarray(0, to + copy.length - from);
-}
-const normalizeWord = s => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
-
-// Suggest the second copy of adjacent phrases, never cut without a preview.
-// Bound the phrase length so a long transcript stays quick to open.
-export function repeatedWords(words) {
-  const tokens = words.map(w => normalizeWord(w.text));
-  const repeats = [];
-  for (let i = 0; i < words.length - 3; i++) {
-    for (let n = 2; n <= 12 && i + n * 2 <= words.length; n++) {
-      let j = 0;
-      while (j < n && tokens[i + j] && tokens[i + j] === tokens[i + n + j]) j++;
-      if (j !== n) continue;
-      repeats.push(...words.slice(i + n, i + n * 2));
-      i += n - 1;
-      break;
-    }
-  }
-  return repeats;
-}
-// Translate recognizer times to the shorter preview without moving the word buttons.
-export function wordTimeline(words, cuts) {
-  let removed = 0, last = 0;
-  const timeline = [];
-  words.forEach((word, index) => {
-    if (cuts?.has(word)) {
-      const start = Math.max(last, Math.floor(word.start * rate));
-      last = Math.max(start, Math.ceil(word.end * rate));
-      removed += last - start;
-    } else {
-      timeline.push({ index, start: word.start - removed / rate, end: word.end - removed / rate });
-    }
-  });
-  return timeline;
-}
-
 function modify(ctx, pcm, words) {
   const cut = ctx.tool.id === "edit-audio";
   const original = playFile(ctx, wav(pcm, rate));
@@ -309,16 +183,10 @@ function modify(ctx, pcm, words) {
     choices.append(b);
   }
   const mark = button("Mark all", () => {
-    const q = find.value.trim().split(/\s+/).map(normalizeWord);
-    if (!q[0]) return find.focus();
-    let found = false, matches = 0;
-    words.forEach((_, i) => {
-      if (q.every((t, j) => words[i + j] && normalizeWord(words[i + j].text) === t)) {
-        found = true;
-        matches++;
-        q.forEach((_, j) => marked.add(words[i + j]));
-      }
-    });
+    const hits = phraseMatches(words, find.value);
+    if (!hits) return find.focus();
+    const found = hits.matches > 0, matches = hits.matches;
+    hits.words.forEach((w) => marked.add(w));
     ctl(ctx, "studio.mark_phrase", { on: found, count: matches });
     if (!found) {
       count.textContent = "No match. Try a shorter phrase.";
@@ -331,8 +199,7 @@ function modify(ctx, pcm, words) {
     if (event.key === "Enter" && !event.isComposing) mark.click();
   };
   const suggest = button(cut ? "Suggest fillers" : "Mark numbers", () => {
-    const pattern = cut ? /^(uh+|um+|erm+|ah+)\b/i : /\d|\b(one|two|three|four|five|six|seven|eight|nine|zero)\b/i;
-    const hits = words.filter(w => pattern.test(w.text));
+    const hits = suggestedWords(words, cut);
     ctl(ctx, cut ? "studio.suggest_fillers" : "studio.mark_numbers", { count: hits.length });
     if (!hits.length) {
       count.textContent = cut ? "No fillers found. Tap any word to cut it." : "No numbers found. Tap words to mask them.";
@@ -369,23 +236,21 @@ function modify(ctx, pcm, words) {
   refresh();
 }
 async function sounds(ctx, pcm) {
-  const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/";
+  const cdn = YAMNET.bundle;
   const tool = ctx.tool.id,
-    timer = modelTimer(SOUND_MODEL, { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-audio@0.10.21") });
+    timer = modelTimer(SOUND_MODEL, { backend: "wasm", ...modelLabels("mediapipe-models/yamnet", "fp32", "@mediapipe/tasks-audio@0.10.21") });
   let model, stage = "model_fetch";
   try {
     timer.mark("start", { tool });
     timer.mark("fetch_start");
-    const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
+    const { AudioClassifier, FilesetResolver } = await verifiedImport(cdn + "audio_bundle.mjs", YAMNET.bundleSha256);
     const fileset = await FilesetResolver.forAudioTasks(cdn + "wasm");
-    const modelAssetBuffer = await modelBytes(
-      "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
-      "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf", 4126810, ctx.signal);
+    const modelAssetBuffer = await modelBytes(YAMNET.url, YAMNET.sha256, YAMNET.bytes, ctx.signal);
     timer.mark("fetch_done", { bytes_mb: 4 });
     stage = "model_session";
     model = await AudioClassifier.createFromOptions(fileset, {
       baseOptions: { modelAssetBuffer },
-      maxResults: 4,
+      maxResults: YAMNET.maxResults,
     });
     timer.mark("session_created");
     timer.done();
@@ -397,24 +262,20 @@ async function sounds(ctx, pcm) {
     }
     throw err;
   }
-  const events = [];
-  let unlabeled = 0;
+  let events, unlabeled = 0, first = true;
   try {
-    for (let i = 0; i < pcm.length; i += rate) {
-      ctx.status("Listening for sounds…", i / pcm.length);
-      const frame = new Float32Array(rate);
-      frame.set(pcm.subarray(i, i + rate));
-      const [prediction] = model.classify(frame, rate);
-      if (!i) timer.mark("first_infer");
+    events = await labelFrames(pcm, rate, (frame, r) => {
+      const [prediction] = model.classify(frame, r);
+      if (first) timer.mark("first_infer");
+      first = false;
       const labels = prediction.classifications[0].categories;
       if (!labels.length) unlabeled++;
-      events.push({
-        start: i / rate,
-        end: Math.min(i + rate, pcm.length) / rate,
-        text: labels.map((c) => c.categoryName).join(" · "),
-      });
-      if (events.length % 5 === 0) await new Promise((r) => setTimeout(r, 0));
-    }
+      return labels;
+    }, (i) => {
+      // Cancel stops listening here, so no clips are built from a partial pass.
+      ctx.signal.throwIfAborted();
+      ctx.status("Listening for sounds…", i / pcm.length);
+    });
   } catch (err) {
     if (!ctx.signal.aborted) {
       reportError("model_infer", err, { tool, model_id: SOUND_MODEL, backend: "wasm" });
@@ -471,28 +332,15 @@ function clips(ctx, pcm, events, sound, words = events) {
   }
   function filter() {
     list.replaceChildren();
-    const target = q.value.toLowerCase().trim();
-    const matches = events.filter((e) => e.text.toLowerCase().includes(target));
-    if (!sound && !matches.length && target) {
-      const clean = (s) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
-      const terms = target.split(/\s+/).map(clean);
-      for (let i = 0; i <= words.length - terms.length; i++) {
-        if (!terms.every((t, j) => clean(words[i + j].text) === t)) continue;
-        const excerpt = words.slice(i, i + terms.length);
-        matches.push({
-          start: excerpt[0].start,
-          end: excerpt.at(-1).end,
-          text: excerpt.map((w) => w.text).join(" "),
-        });
-      }
-    }
+    const matches = findPassages(events, words, q.value, sound);
     if (!matches.length) list.append(note("No match. Try a shorter phrase."));
     for (const [index, e] of matches.entries()) {
       const b = button(timestamp(e.start).slice(0, 8) + " · " + e.text, () => {
         ctl(ctx, "studio.clip_pick", { index, count: matches.length, position_s: e.start });
         source.pause();
-        start.value = Math.max(0, e.start - (sound ? 0 : 2)).toFixed(3);
-        end.value = Math.min(pcm.length / rate, e.end + (sound ? 0 : 2)).toFixed(3);
+        const span = passageBounds(e, pcm.length / rate, sound);
+        start.value = span.start;
+        end.value = span.end;
         show();
       });
       list.append(b);
@@ -547,7 +395,7 @@ async function speakers(ctx, pcm, words) {
   let uncovered = 0;
   for (const w of words) {
     const mid = (w.start + w.end) / 2;
-    const t = turns.find((t) => t.start <= mid && t.end >= mid);
+    const t = turnAt(turns, mid);
     if (!t) uncovered++;
     const id = t?.id ?? blocks.at(-1)?.id ?? 0;
     const last = blocks.at(-1);
@@ -572,7 +420,7 @@ async function speakers(ctx, pcm, words) {
   }
   for (const [index, b] of blocks.entries()) {
     b.pick = select("Speaker at " + timestamp(b.start), { 0: "A", 1: "B" });
-    b.pick.value = String(b.id % 2);
+    b.pick.value = String(speakerLabel(b.id));
     b.pick.addEventListener("change", () => ctl(ctx, "studio.speaker_pick", { index, count: blocks.length }));
     b.area = editor(b.text, "Words at " + timestamp(b.start));
     editSession(b.area, (shape) => ctl(ctx, "studio.turn_edit", { ...shape, index }));
@@ -601,7 +449,10 @@ async function speakers(ctx, pcm, words) {
   );
   refresh();
 }
+const AUDIO_WORKFLOWS = new Set(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound"]);
 export async function audioWorkflow(ctx, file) {
+  // Refuse an id this file has no flow for before decoding the recording.
+  if (!AUDIO_WORKFLOWS.has(ctx.tool.id)) throw unknownWorkflow(ctx.tool.id);
   const pcm = await mono(file, rate),
     id = ctx.tool.id;
   if (!pcm.length || pcm.length > rate * (id === "speaker-turns" ? 120 : 600))

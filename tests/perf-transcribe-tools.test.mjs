@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { registerHooks } from "node:module";
-import { compactWorker } from "../src/tools/compact-worker.js";
+import { compactScript, compactWorker } from "../src/tools/compact-worker.js";
 import { pastedCaptions } from "../src/tools/pasted-captions.js";
 import { youtubeId, validVideoId, videoUrl } from "../src/youtube.js";
 import { checkQuote } from "../src/tools/quote.js";
@@ -219,8 +219,7 @@ async function invokeSerializedWorker(type, input) {
     },
   };
   try {
-    const fn = new Function("return " + compactWorker.toString())();
-    fn();
+    new Function(compactScript(type, null))();
     await globalThis.self.onmessage({ data: { type, input } });
     return { result: finalMsg.result, transfer: finalTransfer };
   } finally {

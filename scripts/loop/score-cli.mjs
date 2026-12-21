@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Compare score records for two commits and give a keep or revert verdict.
 //
-//   npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs]
+//   npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
 //   npm run score -- show [commit] [--json] [--dir dist/scores]
+//   npm run score -- noise build|show|missing|budgets ...   (scripts/loop/noise-cli.mjs)
 //
 // A ref is a commit (full, short or any git ref), a path to a .jsonl file, or either one with
 // :clean or :dirty to keep only records from a clean or dirty tree at that commit.
@@ -13,25 +14,14 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readScores, scoreKey, SCORES_DIR } from "./contracts.mjs";
 import { BUDGETS, budgetFor, budgetTolerance, loadBudgets, meets } from "./budgets.mjs";
+import { loadNoise, median, robustSigma, SPREAD_K, storedSigma } from "./noise.mjs";
+import { noiseMain } from "./noise-cli.mjs";
+
+export { median, robustSigma, SPREAD_K };
 
 // Statuses, worst first. regressed and missing fail the comparison.
 export const STATUSES = ["regressed", "missing", "new", "changed", "improved", "unchanged"];
 export const FAILING = new Set(["regressed", "missing"]);
-// Spread tolerance: this many robust standard deviations of the difference of two draws.
-export const SPREAD_K = 3;
-
-export function median(xs) {
-  if (!xs.length) return null;
-  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-// Robust standard deviation from the median absolute deviation, or null with fewer than two values.
-export function robustSigma(xs) {
-  if (xs.length < 2) return null;
-  const m = median(xs);
-  return 1.4826 * median(xs.map(x => Math.abs(x - m)));
-}
 
 const latest = rs => rs.reduce((a, b) => (Date.parse(b.at) >= Date.parse(a.at) ? b : a));
 
@@ -71,14 +61,26 @@ export function headFailures(h, budget) {
   return out;
 }
 
+// The sigma one side contributes: its own robust sigma with two or more values at the commit,
+// else the stored sigma for its key from the noise table, else null.
+export function sideSigma(g, noise) {
+  if (!g || g.median === null) return null;
+  if (g.values.length >= 2) return { sigma: g.sigma, from: "repeats" };
+  const s = storedSigma(noise, g);
+  return s ? { sigma: s.sigma, from: "stored", n: s.n, sessions: s.from === "sessions" } : null;
+}
+
 // Compare one key. b or h may be undefined when only one side has it.
-export function compareGroup(b, h, budgets = BUDGETS) {
+// tolerance = max(budget, K * sqrt(sb^2 + sh^2)), K = 3. A side with no sigma borrows the other's;
+// with none on either side the noise term is 0 and the budget alone applies.
+export function compareGroup(b, h, budgets = BUDGETS, noise = null, scope = "compare") {
   const meta = h ?? b;
-  if (b && h && (b.unit !== h.unit || b.better !== h.better)) throw Error(`Scores for ${meta.key} disagree on unit or direction`);
-  const budget = budgetFor(meta, budgets);
+  if (b && h && b.median !== null && h.median !== null && (b.unit !== h.unit || b.better !== h.better))
+    throw Error(`Scores for ${meta.key} disagree on unit or direction`);
+  const budget = budgetFor(meta, budgets, scope);
   const row = { key: meta.key, check: meta.check, tool: meta.tool, metric: meta.metric, unit: meta.unit, better: meta.better,
     base: b?.median ?? null, head: h?.median ?? null, delta: null, tolerance: null, status: "unchanged", reason: "",
-    n_base: b?.n ?? 0, n_head: h?.n ?? 0, budget: budget?.gate ?? null };
+    n_base: b?.n ?? 0, n_head: h?.n ?? 0, budget: budget?.gate ?? null, sigma_base: null, sigma_head: null, noise: null };
   const done = (status, reason) => Object.assign(row, { status, reason });
 
   if (!h) return done("missing", "no head record");
@@ -90,21 +92,29 @@ export function compareGroup(b, h, budgets = BUDGETS) {
   if (!b || b.median === null) return fails.length ? done("regressed", fails.join("; ")) : done("new", b ? "first measured value" : "no base record");
 
   row.delta = h.median - b.median;
-  const sigmas = [b.sigma, h.sigma].filter(s => s !== null);
-  const spread = sigmas.length ? SPREAD_K * Math.hypot(b.sigma ?? h.sigma, h.sigma ?? b.sigma) : 0;
-  row.tolerance = Math.max(budgetTolerance(budget, b.median), spread);
+  const sb = sideSigma(b, noise), sh = sideSigma(h, noise);
+  const σb = sb?.sigma ?? sh?.sigma ?? null, σh = sh?.sigma ?? sb?.sigma ?? null;
+  const spread = σb === null ? 0 : SPREAD_K * Math.hypot(σb, σh);
+  Object.assign(row, { sigma_base: σb, sigma_head: σh,
+    noise: !sb && !sh ? null : [sb?.from, sh?.from].filter(Boolean).every(f => f === "stored") ? "stored"
+      : [sb?.from, sh?.from].filter(Boolean).every(f => f === "repeats") ? "repeats" : "mixed" });
+  // A noise budget covers drift; a key stored as exact does not drift, so it never applies there.
+  const exact = budget?.gate === "noise" && noise && storedSigma(noise, meta)?.exact;
+  const allowed = exact ? 0 : budgetTolerance(budget, b.median);
+  row.tolerance = Math.max(allowed, spread);
   if (fails.length) return done("regressed", fails.join("; ") + (b.median !== null && headFailures(b, budget).length ? " (base failed too)" : ""));
   const eps = 1e-9 * Math.max(1, Math.abs(b.median), Math.abs(h.median));
-  if (Math.abs(row.delta) <= row.tolerance + eps) return done("unchanged", sigmas.length && spread >= budgetTolerance(budget, b.median) ? "within noise" : "within budget");
+  const why = row.noise && spread >= allowed ? (row.noise === "stored" ? "within stored noise" : "within noise") : "within budget";
+  if (Math.abs(row.delta) <= row.tolerance + eps) return done("unchanged", why);
   if (meta.better === "none") return done("changed", "no better direction");
   const better = meta.better === "higher" ? row.delta > 0 : row.delta < 0;
   return done(better ? "improved" : "regressed", better ? "" : "beyond tolerance");
 }
 
-export function compareScores(baseRecords, headRecords, { budgets = BUDGETS } = {}) {
+export function compareScores(baseRecords, headRecords, { budgets = BUDGETS, noise = null } = {}) {
   const B = groupScores(baseRecords), H = groupScores(headRecords);
   const keys = [...new Set([...B.keys(), ...H.keys()])];
-  const rows = keys.map(k => compareGroup(B.get(k), H.get(k), budgets))
+  const rows = keys.map(k => compareGroup(B.get(k), H.get(k), budgets, noise))
     .sort((x, y) => STATUSES.indexOf(x.status) - STATUSES.indexOf(y.status) || x.key.localeCompare(y.key));
   const counts = Object.fromEntries(STATUSES.map(s => [s, rows.filter(r => r.status === s).length]));
   const verdict = rows.some(r => FAILING.has(r.status)) ? "revert" : "keep";
@@ -148,8 +158,9 @@ const table = (head, rows) => {
 
 export function formatComparison(result, base, head) {
   const lines = [`Scores  base ${base.commit.slice(0, 10)} (${base.records.length} records)  head ${head.commit.slice(0, 10)} (${head.records.length} records)`, ""];
-  lines.push(table(["status", "key", "base", "head", "delta", "tolerance", "note"],
-    result.rows.map(r => [r.status, r.key, num(r.base), num(r.head), signed(r.delta), num(r.tolerance), r.reason])));
+  lines.push(table(["status", "key", "base", "head", "delta", "tolerance", "sigma", "note"],
+    result.rows.map(r => [r.status, r.key, num(r.base), num(r.head), signed(r.delta), num(r.tolerance),
+      r.noise ? num(Math.max(r.sigma_base, r.sigma_head)) + " " + r.noise : "-", r.reason])));
   const summary = STATUSES.filter(s => result.counts[s]).map(s => `${result.counts[s]} ${s}`).join(", ");
   lines.push("", `Verdict: ${result.verdict.toUpperCase()}  (${summary || "no scores"})`);
   return lines.join("\n");
@@ -163,22 +174,25 @@ export function showRows(records) {
 }
 
 function parse(argv) {
-  const opts = { json: false, dir: SCORES_DIR, budgets: null }, pos = [];
+  const opts = { json: false, dir: SCORES_DIR, budgets: null, noise: undefined }, pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") opts.json = true;
-    else if (a === "--dir" || a === "--budgets") { if (!argv[i + 1]) throw Error(a + " needs a value"); opts[a.slice(2)] = argv[++i]; }
-    else if (a.startsWith("--dir=") || a.startsWith("--budgets=")) { const [k, v] = a.slice(2).split("="); opts[k] = v; }
+    else if (a === "--no-noise") opts.noise = null;
+    else if (a === "--dir" || a === "--budgets" || a === "--noise") { if (!argv[i + 1]) throw Error(a + " needs a value"); opts[a.slice(2)] = argv[++i]; }
+    else if (/^--(dir|budgets|noise)=/.test(a)) { const [k, v] = a.slice(2).split("="); opts[k] = v; }
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
     else pos.push(a);
   }
   return { cmd: pos[0], args: pos.slice(1), opts };
 }
 
-const USAGE = `usage: npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs]
-       npm run score -- show [commit] [--json] [--dir dist/scores]`;
+const USAGE = `usage: npm run score -- compare <base> <head> [--json] [--dir dist/scores] [--budgets file.mjs] [--noise file.json | --no-noise]
+       npm run score -- show [commit] [--json] [--dir dist/scores]
+       npm run score -- noise build|show|missing|budgets [--json]`;
 
 export async function main(argv, { log = console.log, error = console.error } = {}) {
+  if (argv[0] === "noise") return noiseMain(argv.slice(1), { log, error });
   let parsed;
   try { parsed = parse(argv); } catch (e) { error(e.message + "\n" + USAGE); return 2; }
   const { cmd, args, opts } = parsed;
@@ -186,9 +200,11 @@ export async function main(argv, { log = console.log, error = console.error } = 
     if (cmd === "compare") {
       if (args.length !== 2) { error(USAGE); return 2; }
       const budgets = await loadBudgets(opts.budgets);
+      const noise = opts.noise === null ? null : loadNoise(opts.noise);
       const base = loadRef(args[0], opts), head = loadRef(args[1], opts);
-      const result = compareScores(base.records, head.records, { budgets });
+      const result = compareScores(base.records, head.records, { budgets, noise });
       if (opts.json) log(JSON.stringify({
+        noise: noise ? { file: opts.noise ?? "scripts/loop/noise.json", keys: Object.keys(noise.entries).length } : null,
         base: { ref: base.ref, commit: base.commit, records: base.records.length },
         head: { ref: head.ref, commit: head.commit, records: head.records.length }, ...result }, null, 2));
       else log(formatComparison(result, base, head));
@@ -215,4 +231,6 @@ function isMain() {
   try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
 }
 
-if (isMain()) process.exitCode = await main(process.argv.slice(2));
+// No top-level await: release-scores.mjs imports this module, and `noise missing` imports that one
+// while main runs, so this module must finish evaluating first.
+if (isMain()) main(process.argv.slice(2)).then(code => { process.exitCode = code; });

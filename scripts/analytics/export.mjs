@@ -5,6 +5,10 @@ import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
 
+// Model labels that td_model_load carries and other events reach through their `load` ID. Runs,
+// first values and model errors name only the load (src/ui/metrics.js), so the readers join them.
+export const LOAD_LABELS = Object.freeze(["model_rev", "model_variant", "runtime"]);
+
 const keys = [
   "release", "audit_release", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
   "session_evidence", "route", "outcome", "top_match", "batch", "intent", "intent_source", "missing_capability",
@@ -15,22 +19,57 @@ const keys = [
   // Cohort dimensions for regressions (COHORT_KEYS). All basic diagnostics; browser, client,
   // backend and model are above, and model is detailed only.
   "host_app", "platform", "device_class", "os_major", "gpu_vendor",
+  // Browser major version (0 when the user agent names none, as in chat-app webviews), the model
+  // family, a run's or error's stage and code, and the random ID of the model load it used.
+  "major", "model_id", "stage", "err_code", "load",
+  // Which pinned file, weight variant and library ran the load: from the event, or else joined
+  // from the td_model_load events of its `load` (see loadJoin).
+  ...LOAD_LABELS,
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
+
+const windowStart = previous => "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
+const windowEnd = previous => "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");
+
+// A LEFT JOIN, as `ml`, from each load ID to the last value of each model label its td_model_load
+// events sent. Loads up to a day before the window count, so a run early in the window keeps its
+// load. Labels and IDs only; one row per load, so the join never adds rows.
+export function loadJoin(previous = false) {
+  const pick = k => "  nullIf(argMaxIf(toString(properties.`" + k + "`), timestamp, properties.`" + k + "` IS NOT NULL), '') AS `" + k + "`";
+  return [
+    "LEFT JOIN (",
+    "SELECT toString(properties.`load`) AS load_id,",
+    LOAD_LABELS.map(pick).join(",\n"),
+    "FROM events",
+    "WHERE event = 'td_model_load' AND properties.`load` IS NOT NULL",
+    "  AND timestamp >= " + windowStart(previous) + " - INTERVAL 1 DAY",
+    "  AND timestamp < " + windowEnd(previous),
+    "GROUP BY load_id",
+    ") AS ml ON toString(properties.`load`) = ml.load_id",
+  ];
+}
+// A model label from the event itself, else from its load.
+export const loadLabelSql = k => "ifNull(properties.`" + k + "`, ml.`" + k + "`)";
 
 // The seven-day windows and test-traffic exclusions of the weekly export, one clause per line.
 // Other weekly queries (scripts/analytics/diagnostics-summary.mjs) share them so both windows match.
 export function exportScope(previous = false) {
   return [
     ADOPTION_SQL,
-    "timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
-    "timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+    "timestamp >= " + windowStart(previous),
+    "timestamp < " + windowEnd(previous),
   ];
 }
 
 // A keyset cursor: the timestamp and uuid of the last row of the previous page.
 export const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
 export const CURSOR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The events the report reads. Diagnostic events (td_error, td_model_load, td_panel, td_control)
+// feed no report module and td_control is high volume, so they would only use up a bounded export.
+export function exportEvents() {
+  return ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)].filter(name => !isDiagnostic(name));
+}
 
 // Options for paged pulls (scripts/telemetry-pull.mjs):
 //   after  { timestamp, uuid } of the last row already fetched; rows strictly after it follow
@@ -41,19 +80,17 @@ export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, c
   if (after && !(CURSOR_TIMESTAMP.test(after.timestamp ?? "") && CURSOR_UUID.test(after.uuid ?? "")))
     throw Error("Invalid export cursor");
   if (after && count) throw Error("A count covers the whole window");
-  // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
-  // td_control is high volume, so they would only use up the bounded export.
-  const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
-    .filter(name => !isDiagnostic(name));
-  const ts = after && "toDateTime('" + after.timestamp + "')", id = after && "toUUID('" + after.uuid + "')";
-  const from = "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
-  const to = "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");
+  const events = exportEvents();
+  const ts = after && "toDateTime64('" + after.timestamp + "', 6)", id = after && "toUUID('" + after.uuid + "')";
+  const from = windowStart(previous), to = windowEnd(previous);
   return [
     ...(count ? ["SELECT count() AS `rows`, toString(" + from + ") AS window_from, toString(" + to + ") AS window_to"] : [
       "SELECT uuid, timestamp, distinct_id, event,",
-      keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+      keys.map(key => "  " + (LOAD_LABELS.includes(key) ? loadLabelSql(key) : "properties.`" + key + "`") + " AS `" + key + "`").join(",\n"),
     ]),
     "FROM events",
+    // One row per load, so the count (which skips the join) still matches the pages.
+    ...(count ? [] : loadJoin(previous)),
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
     ...exportScope(previous).slice(0, 1).map(clause => "  AND " + clause),
     "  AND timestamp >= " + from,

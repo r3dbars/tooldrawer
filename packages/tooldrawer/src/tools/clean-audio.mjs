@@ -1,8 +1,11 @@
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
+import { noteModel } from "../core/diagnostics.mjs";
+import { bundledRnnoise } from "../core/model-identity.mjs";
 import { decodeAudioToMono, writeMonoWav } from "../core/audio.mjs";
-import { ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { shortenPauses } from "../shared/pauses.js";
+import { keepVoice } from "../shared/voice-mix.js";
 
 const SAMPLE_RATE = 48000;
 const FRAME_SIZE = 480;
@@ -58,6 +61,8 @@ async function loadRnnoiseModel() {
       throw error;
     });
   }
+  // Name the bundled model on this command's diagnostics row, warm or cold.
+  noteModel(bundledRnnoise());
   return rnnoiseModelPromise;
 }
 
@@ -99,6 +104,7 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
   signal?.throwIfAborted();
 
   const output = new Float32Array(input.length);
+  const voice = new Float32Array(Math.ceil(input.length / FRAME_SIZE));
   const frame = new Float32Array(FRAME_SIZE);
   const state = model.createDenoiseState();
   const totalEnd = input.length + DELAY_SAMPLES;
@@ -130,10 +136,11 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
         frame.fill(0, Math.max(0, read));
       }
 
-      state.processFrame(frame);
+      const heard = state.processFrame(frame);
 
       if (i >= DELAY_SAMPLES) {
         const outOffset = i - DELAY_SAMPLES;
+        if (outOffset / FRAME_SIZE < voice.length) voice[outOffset / FRAME_SIZE] = Number.isFinite(heard) ? heard : 0;
         const write = Math.min(FRAME_SIZE, input.length - outOffset);
         for (let j = 0; j < write; j++) {
           const cleaned = frame[j] / 32768;
@@ -148,7 +155,8 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
   }
 
   signal?.throwIfAborted();
-  return output;
+  // Same as the website: keep a little of the original where RNNoise hears a voice.
+  return keepVoice(output, input, voice, FRAME_SIZE);
 }
 
 export async function cleanAudio({
@@ -157,6 +165,7 @@ export async function cleanAudio({
   shortenPauses: doShorten = false,
   keepPauseMs = 450,
   minPauseMs = 900,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -170,6 +179,10 @@ export async function cleanAudio({
   }
 
   const absInput = await ensureReadableFile(inputPath);
+  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "wav", "-clean"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
 
   if (typeof onProgress === "function") {
     onProgress({
@@ -223,7 +236,6 @@ export async function cleanAudio({
   }
 
   const outputRmsDb = rmsDbfs(finalSamples);
-  const outPath = resolveOutputPath(absInput, outputPath, "wav", "-clean");
 
   if (typeof onProgress === "function") {
     onProgress({
@@ -233,7 +245,7 @@ export async function cleanAudio({
     });
   }
 
-  const wavInfo = await writeMonoWav(outPath, finalSamples, SAMPLE_RATE);
+  const wavInfo = await writeMonoWav(outPath, finalSamples, SAMPLE_RATE, { overwrite, inputPaths: [absInput] });
 
   if (typeof onProgress === "function") {
     onProgress({

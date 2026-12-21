@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
+import { read } from "./helpers.mjs";
 
-const read = (path) => readFile(new URL("../" + path, import.meta.url), "utf8");
-const [app, header, sfx, controls] = await Promise.all(
-  ["src/ui/app.js", "src/ui/components/header.js", "src/ui/sfx.js", "src/tools/controls.js"].map(read));
+const [header, sfx, controls] = ["src/ui/components/header.js", "src/ui/sfx.js", "src/tools/controls.js"].map(read);
+// The shell is split across app.js, boot.js and drawer.js; check them as one source.
+const app = ["src/ui/app.js", "src/ui/boot.js", "src/ui/drawer.js"].map(read).join("\n");
 const since = (n, event) => diagnosticLog().slice(n).filter(e => e.event === event);
 
 // A tiny page: enough for save(), browserLink() and setupSound() to run in Node.
@@ -128,7 +128,7 @@ test("Send to chat and a host-routed tool link are each counted once", async () 
 });
 
 test("an opaque card's refused storage estimate is a recorded condition, not an error", async () => {
-  assert.match(app, /if \(globalThis\.origin === "null"\) metric\("lifecycle", "storage_blocked", errorFields\(err\)\);\n\s+else reportError\("storage", err\);/);
+  assert.match(app, /if \(globalThis\.origin === "null"\) metric\("lifecycle", "storage_blocked", errorFields\(err\)\);\n\s+else reportError\("storage", err, \{ err_site: "storage_estimate" \}\);/);
   // The collector accepts both expected conditions as basic, non-error events.
   const { validEvent } = await import("../src/worker/observability.js");
   const { randomUUID: id } = await import("node:crypto");

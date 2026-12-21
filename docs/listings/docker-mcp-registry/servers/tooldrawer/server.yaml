@@ -3,16 +3,16 @@ type: remote
 meta:
   category: productivity
   tags:
-    - productivity
-    - audio
-    - transcription
     - text-to-speech
-    - image-editing
-    - redaction
+    - speech-to-text
+    - background-removal
+    - audio-enhancement
+    - image-upscaling
+    - productivity
     - remote
 about:
   title: ToolDrawer
-  description: Open small tools for voiceovers, transcripts, cleaner audio, background removal and redaction. Files you choose in a tool are processed on your device. No account or API key.
+  description: Open small tools for text to speech, transcription, background removal, audio cleanup and image upscaling. Files you choose in a tool are processed on your device. No account or API key.
   icon: https://tooldrawer.app/favicon.svg
 remote:
   transport_type: streamable-http

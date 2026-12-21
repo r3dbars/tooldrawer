@@ -13,7 +13,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 (() => {
   "use strict";
   startMetrics("home");
-  void takeAudio().catch(err => reportError("storage", err));
+  void takeAudio().catch(err => reportError("storage", err, { err_site: "file_handoff" }));
   const doc = document;
   const root = doc.documentElement;
   const reduce = !!matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -194,6 +194,8 @@ import { classifyIntent } from "../tools/intent-category.js";
     if (first) { try { first.focus({ preventScroll: true }); } catch { first.focus(); } }
   }
   function closeModal() {
+    // A second close or a reopen must not leave an older timer to hide the sheet.
+    clearTimeout(closeTimer);
     if (!modal || modal.hidden) return;
     modal.classList.remove("is-open");
     modal.inert = true;
@@ -603,7 +605,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     stash(file).then(
       token => { location.href = "/transcribe#handoff=" + token; },
       err => {
-        reportError("storage", err);
+        reportError("storage", err, { err_site: "file_handoff" });
         toast("Could not open that file here. Open Speech to Text and choose the file directly.");
       },
     );

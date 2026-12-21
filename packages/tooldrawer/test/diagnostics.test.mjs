@@ -101,3 +101,120 @@ test("a QA runner's reports go out as audit rows for its run, and only in the st
     assert.equal(Object.hasOwn(body, "qa_run"), false);
   }
 });
+
+test("a report names the model and library of the largest model file the command loaded", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-model-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+  delete process.env.DO_NOT_TRACK;
+  const events = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    events.push(JSON.parse(options.body));
+    return new Response(null, {status:204});
+  });
+  const {noteModel} = await import("../src/core/diagnostics.mjs");
+  const {bundledRnnoise} = await import("../src/core/model-identity.mjs");
+  const found = source => async () => ({cached:true, source});
+  // Weights then a smaller tokenizer: the weights name the run.
+  await measure("speak","0.6.0",null,false,async () => {
+    await assetLookup(found("compact"), [], {key:"Kokoro-82M-v1.0-ONNX", file:"onnx/model_quantized.onnx"});
+    await assetLookup(found("cache"), [], {key:"Kokoro-82M-v1.0-ONNX", file:"tokenizer.json"});
+    return 0;
+  });
+  await measure("ocr","0.6.0",null,false,async () => {
+    await assetLookup(found("cache"), [], {key:"tesseract", file:"eng.traineddata.gz"});
+    return 0;
+  });
+  await measure("clean-audio","0.6.0",null,false,async () => { noteModel(bundledRnnoise()); return 0; });
+  await measure("image-info","0.6.0",null,false,async () => 0);
+  const by = tool => events.find(e => e.tool === tool);
+  assert.deepEqual([by("speak").model_rev, by("speak").model_variant, by("speak").runtime],
+    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-24-3"]);
+  assert.deepEqual([by("ocr").model_variant, by("ocr").runtime], ["q8", "tesseract-6-0-1"]);
+  assert.match(by("ocr").model_rev, /^tesseract-[0-9a-f]{7}$/);
+  assert.deepEqual([by("clean-audio").model_rev, by("clean-audio").model_variant, by("clean-audio").runtime],
+    ["rnnoise-weights-2025-1-5", "bundled", "rnnoise-2025-1-5"]);
+  for (const k of ["model_rev", "model_variant", "runtime"]) assert.equal(k in by("image-info"), false, k);
+  for (const e of events) for (const [k, v] of Object.entries(e))
+    if (typeof v === "string") assert.ok(k === "version" ? /^\d+\.\d+\.\d+$/.test(v) : LABEL.test(v), k);
+  delete process.env.TOOLDRAWER_DIAGNOSTICS;
+  delete process.env.TOOLDRAWER_CACHE_DIR;
+});
+
+test("a failed run names the step it failed in, and every row carries cohort labels and one process ID", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-stage-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+  t.after(() => { delete process.env.TOOLDRAWER_DIAGNOSTICS; delete process.env.TOOLDRAWER_CACHE_DIR; });
+  const rows = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => { rows.push(JSON.parse(options.body)); return new Response(null, {status:204}); });
+  const { step, LOCAL_STAGES } = await import("../src/core/stage.mjs");
+  const { ensureReadableFile, writeOutputFile } = await import("../src/core/io.mjs");
+  const ort = (await import("onnxruntime-node")).default;
+  const fail = (tool, run) => measure(tool, "0.6.0", null, false, run).catch(() => {});
+
+  // The model file arrives, then onnxruntime refuses it: model_session.
+  await fail("speak", async () => {
+    await assetLookup(async () => ({cached:true, source:"cache", bytes:Buffer.from("not a model")}), []);
+    await step("model_session", () => ort.InferenceSession.create(Buffer.from("not a model")));
+  });
+  // The download fails: model_fetch.
+  await fail("transcribe", async () => {
+    await assetLookup(async () => { throw Object.assign(new Error("offline"), {code:"ENOTFOUND"}); }, []);
+  });
+  // The input file is missing: input_read.
+  await fail("ocr", async () => { await ensureReadableFile(join(dir, "missing.png")); });
+  // The output already exists: output.
+  await writeFile(join(dir, "taken.wav"), "x");
+  await fail("speak", async () => {
+    await ensureReadableFile(join(dir, "taken.wav"));
+    await writeOutputFile(join(dir, "taken.wav"), Buffer.from("y"));
+  });
+  // A step that succeeded is not blamed for a later failure.
+  await fail("upscale", async () => {
+    await step("model_session", async () => {});
+    throw new Error("later");
+  });
+  // A run that works names no stage.
+  await measure("speak", "0.6.0", null, false, async () => 0);
+  // A stdio MCP result that reports an error, without throwing, after inference started.
+  await measure("speak", "0.6.0", "claude-code", false, async () => {
+    try { await step("model_infer", async () => { throw new Error("inference"); }); } catch { return {isError:true}; }
+  });
+
+  assert.deepEqual(rows.map(r => [r.tool, r.ok, r.stage]), [
+    ["speak", false, "model_session"], ["transcribe", false, "model_fetch"], ["ocr", false, "input_read"],
+    ["speak", false, "output"], ["upscale", false, "run"], ["speak", true, undefined], ["speak", false, "model_infer"],
+  ]);
+  for (const r of rows) {
+    if (r.stage) assert.ok(LOCAL_STAGES.includes(r.stage), r.stage);
+    assert.ok(["x64", "arm64", "other"].includes(r.arch), r.arch);
+    assert.equal(r.node_major, Number(process.versions.node.split(".")[0]));
+    assert.ok(Number.isSafeInteger(r.os_major) && r.os_major >= 0 && r.os_major <= 999);
+    assert.match(r.process, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  }
+  assert.equal(new Set(rows.map(r => r.process)).size, 1, "one random ID for the whole process");
+  assert.doesNotMatch(JSON.stringify(rows), /not a model|missing\.png|taken\.wav|offline|later|inference/);
+});
+
+test("each ONNX tool marks its session and inference steps", async () => {
+  for (const file of ["speak", "cutout", "transcribe", "upscale"]) {
+    const source = await readFile(new URL(`../src/tools/${file}.mjs`, import.meta.url), "utf8");
+    assert.match(source, /stageStep\("model_session", \(\) => (?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create/, file);
+    assert.match(source, /stageStep\("model_infer"/, file);
+    assert.doesNotMatch(source.replace(/stageStep\("model_session", \(\) => (?:Promise\.all\(\[\s*)?ort\.InferenceSession\.create\([^]*?\)\)/g, ""),
+      /await ort\.InferenceSession\.create/, file + ": an unmarked session");
+  }
+});
+
+test("a second process gets a different random ID", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const script = 'import("./src/core/diagnostics.mjs").then(m => process.stdout.write(m.cohort().process))';
+  const run = () => execFileSync(process.execPath, ["--input-type=module", "-e", script],
+    { cwd: new URL("..", import.meta.url), encoding: "utf8" });
+  const [a, b] = [run(), run()];
+  assert.match(a, /^[0-9a-f-]{36}$/);
+  assert.notEqual(a, b);
+});

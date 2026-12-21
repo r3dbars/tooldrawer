@@ -7,15 +7,22 @@ import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { validEvent } from "../src/worker/observability.js";
 
-// sound.js loads RNNoise from a CDN. Give every import a fresh mock module so
-// a failed download in one test does not stay cached for the next.
+// sound.js loads RNNoise through the model mirror. Give every import a fresh mock module so
+// a failed download in one test does not stay cached for the next. Its pinned
+// hash check has its own tests, so import the mock directly here.
 let imports = 0;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.includes("rnnoise-wasm")) return { shortCircuit: true, url: "mock:rnnoise?" + ++imports };
+    if (specifier === "./verified-import.js") return { shortCircuit: true, url: "mock:verified-import" };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url === "mock:verified-import") {
+      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model, stats) => {" +
+          " if (globalThis.__mirrorFallback) Object.assign(stats, { mirror_fallback: true, fallback_reason: globalThis.__mirrorFallback });" +
+          " return import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]); };" };
+    }
     if (url.startsWith("mock:rnnoise")) {
       if (globalThis.__failDownload) throw new TypeError("Failed to fetch");
       return {
@@ -155,12 +162,18 @@ test("a failed denoiser download reports model_fetch and lets the next run try a
 
 test("a fresh denoiser load marks ready and first inference once; a warm run adds no load events", async () => {
   globalThis.__loadNoise = () => noiseModel();
+  // The module came from jsDelivr after the mirror copy failed its check.
+  globalThis.__mirrorFallback = "hash_mismatch";
   const first = await logged(() => run().done);
+  globalThis.__mirrorFallback = undefined;
   assert.deepEqual(find(first, "model_load").map((e) => e.action),
     ["start", "fetch_start", "fetch_done", "session_created", "ready", "first_infer"]);
   const ready = find(first, "model_load", "ready")[0].fields;
   assert.equal(typeof ready.load_ms, "number");
   assert.equal(typeof ready.session_ms, "number");
+  assert.equal(ready.mirror_fallback, true);
+  assert.equal(ready.fallback_reason, "hash_mismatch");
+  assert.equal(ready.model_rev, "rnnoise-weights-2025-1-5");
   assert.equal(find(first, "model_load", "first_infer")[0].fields.model_id, "denoise");
   const second = await logged(() => run().done);
   assert.deepEqual(find(second, "model_load"), []);

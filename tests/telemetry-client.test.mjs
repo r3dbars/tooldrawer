@@ -25,7 +25,7 @@ const UA = {
 };
 const CLAUDE_ORIGIN = "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com";
 const CHATGPT_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
-const TICKET = "1765000000000.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "A".repeat(43) + "=";
+const TICKET = `${Date.now()}.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e.${"A".repeat(43)}=`;
 
 test("hostApp names the app from client name, origin, protocol and user agent", () => {
   const cases = [
@@ -149,12 +149,25 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
   assert.equal(first.attempt, 2);
   assert.equal(first.online, true);
   assert.equal(first.filename, undefined);
-  assert.doesNotMatch(first.err_msg, /secret|someone/);
+  assert.equal(first.err_msg, undefined, "a browser message without a fixed code stays on the device");
+  assert.doesNotMatch(JSON.stringify(sent), /secret|someone/);
   assert.equal(first.host_app, "browser");
   assert.equal(typeof first.os_major, "number");
 
   for (let i = 0; i < 40; i++) { clock.now += 2001; m.reportError("ui", new Error("x")); }
   assert.equal(events().filter(e => e.event === "error").length, 25, "at most 25 error events per view");
+});
+
+test("a recovered error does not hide the final failure that follows it inside 2 s", async t => {
+  const clock = { now: 1000 };
+  const { m, events } = await page(t, { consent: true, clock });
+  const err = new TypeError("Failed to fetch");
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 1, fallback: true });
+  clock.now += 300;
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 2 });
+  m.reportError("model_fetch", err, { model_id: "moonshine", backend: "wasm", attempt: 2 }); // duplicate within 2 s
+  const errors = events().filter(e => e.event === "error" && e.action === "model_fetch");
+  assert.deepEqual(errors.map(e => [e.err_code, e.fallback ?? false, e.attempt]), [["fetch_failed", true, 1], ["fetch_failed", false, 2]]);
 });
 
 test("modelTimer reports per-stage and cumulative timings and ignores marks after the end", async t => {
@@ -272,6 +285,32 @@ test("basic panel diagnostics send errors, model loads and panel events but neve
   assert.equal(local.fields.err_msg, "Load failed", "the local log keeps the message");
 });
 
+// 14 of 39 real card runs once arrived with no host_app: all from five card builds
+// of 2026-12-17 whose basic events carried no device fields. Every basic run event
+// must now name a host_app in every chat host, before and after the host names itself.
+test("every basic card run event names a host app in each chat host", async t => {
+  const hosts = [
+    [{ ua: UA.iosWebview, origin: CLAUDE_ORIGIN }, "Claude", "claude_ios"],
+    [{ ua: UA.chromeMac, origin: CHATGPT_ORIGIN }, "ChatGPT", "chatgpt_web"],
+    [{ ua: UA.iosWebview, origin: "sand-mcp-app://panel" }, "", "grok"],
+    [{ ua: UA.chromeMac, origin: "https://panel.example.test" }, "codex-example-host", "codex"],
+  ];
+  for (const [where, name, want] of hosts) {
+    const { m, events } = await page(t, { embedded: true, basic: true, ...where });
+    m.acceptPanelTicket(TICKET);
+    const early = m.begin("voice", "prefill");
+    early("ready");
+    m.connected(name, {});
+    const late = m.begin("voice", "prefill");
+    late("ready");
+    const runs = events().filter(e => e.event === "run_started" || e.event === "run_finished");
+    assert.equal(runs.length, 4, want);
+    assert.ok(runs.every(e => e.basic === true && typeof e.host_app === "string" && e.host_app), want + ": " + JSON.stringify(runs.map(e => e.host_app)));
+    assert.ok(runs.every(validEvent), want);
+    assert.deepEqual(runs.slice(2).map(e => e.host_app), [want, want], "after the host names itself");
+  }
+});
+
 test("the debug flag marks events but never turns reporting on", async t => {
   {
     const { m, local, events } = await page(t, { search: "?td_debug=1" });
@@ -305,6 +344,39 @@ test("window errors reach reportError and keep the three-per-view cap", async t 
   assert.equal(errors.length, 3);
   assert.equal(errors[0].action, "script");
   assert.equal(errors[0].err_name, "RangeError");
+});
+
+// Production showed this shape on Firefox for iPhone, which injects scripts into every page:
+// script errors with no thrown value (err_name other, err_code unknown) in visits that worked.
+test("muted script errors from other origins are not reported and leave the cap for ours", async t => {
+  const clock = { now: 0 };
+  const { m, window, events } = await page(t, { consent: true, clock });
+  const muted = { message: "Script error.", filename: "", lineno: 0, colno: 0, error: null };
+  for (const shape of [muted, { ...muted, filename: "user-script:4" }, { ...muted, filename: "https://injected.example/a.js" }]) {
+    for (let i = 0; i < 2; i++) {
+      clock.now += 3000;
+      window.dispatchEvent(Object.assign(new Event("error"), shape));
+    }
+  }
+  assert.equal(events().filter(e => e.event === "issue" || e.event === "error").length, 0, "nothing from a muted error");
+  // Ours still count: a thrown value, even a string, or no value from the page's own file.
+  const ours = [
+    { error: new RangeError("Maximum call stack size exceeded") },
+    { error: "plain text", filename: "" },
+    { error: null, filename: "https://tooldrawer.app/tools.js", message: "x" },
+  ];
+  for (const shape of ours) {
+    clock.now += 3000;
+    window.dispatchEvent(Object.assign(new Event("error"), shape));
+  }
+  const sent = events();
+  assert.equal(sent.filter(e => e.event === "issue").length, 3, "the three-per-view cap went to our errors");
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.err_name), ["RangeError", "other", "ErrorEvent"]);
+  // No thrown value from our own file: a fixed code, not unknown (tests/telemetry-error-causes.test.mjs).
+  assert.equal(sent.filter(e => e.event === "error").at(-1).err_code, "script_no_value");
+  assert.equal(m.mutedScriptError({ error: null, filename: "https://a.example/x.js" }, "https://b.example"), true);
+  assert.equal(m.mutedScriptError({ error: null, filename: "https://b.example/x.js" }, "https://b.example"), false);
+  assert.equal(m.mutedScriptError({ error: new Error("x"), filename: "" }, "https://b.example"), false);
 });
 
 test("the diagnostics view formats entries as plain text", () => {
@@ -357,7 +429,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   const long = "Fetch failed while loading the local model in a worker after several tries ".repeat(3);
   for (let i = 0; i < 8; i++) {
     clock.now += 2001;
-    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503 }), { model_id: "kokoro", backend: "webgpu",
+    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503, code: "fetch_failed" }), { model_id: "kokoro", backend: "webgpu",
       attempt: 2, fallback: true, asset: "weights", transfer: "stream", format: "audio", bytes_mb: 92, ms: 1000 });
   }
   const sent = events();
@@ -399,11 +471,21 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
 
   const { m, events } = await page(t, { consent: true });
   m.reportError("host", new Error("Download refused for Avery budget plan"));
-  m.reportError("export", new Error("Encoder stopped"));
+  m.reportError("export", Object.assign(new Error("Encoder stopped"), { code: "encode_failed" }));
+  m.reportError("input_read", new DOMException("Cannot open Avery budget.pdf", "NotReadableError"));
+  m.reportError("worker", { name: "ErrorEvent", message: "Uncaught Error: Avery", code: "not_a_code" });
+  m.reportError("model_session", { name: "ErrorEvent", message: "Uncaught Error: Avery notes", code: "worker_crashed" });
   const sent = events().filter(e => e.event === "error");
   const host = sent.find(e => e.action === "host"), exp = sent.find(e => e.action === "export");
-  assert.ok(host && exp);
+  const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
+  assert.ok(host && exp && read && worker);
   assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
-  assert.equal(exp.err_msg, "Encoder stopped");
+  assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
+  assert.equal(read.err_msg, undefined, "a browser message is never sent");
+  assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
+  const crash = sent.find(e => e.action === "model_session");
+  assert.ok(crash);
+  assert.equal(crash.err_code, "worker_crashed");
+  assert.equal(crash.err_msg, undefined, "a worker ErrorEvent message is never sent, even with a fixed code");
   assert.doesNotMatch(JSON.stringify(sent), /Avery/);
 });

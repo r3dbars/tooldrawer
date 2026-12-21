@@ -94,8 +94,8 @@ test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup
     assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
     assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
-      [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Audio Enhancer"],
-      [origin + "/upscale", "Image Upscaler"], [origin + "/youtube", "YouTube Transcript"],
+      [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
+      [origin + "/upscale", "Image Upscaler"],
     ]);
   }
   assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
@@ -110,11 +110,11 @@ test("info page renderers preserve escaping, active nav, and bounded origin cach
   const escapedSpecial = "https://a&amp;b&quot;c&lt;d&gt;e&#39;f - g.example";
 
   const cases = [
-    ["docs", "/docs", renderDocsPage, true],
+    ["docs", "/docs", renderDocsPage, false],
     ["support", "/support", renderSupportPage, false],
     ["pro", "/pro", renderProPage, false],
-    ["privacy", "/privacy", renderPrivacyPage, true],
-    ["terms", "/terms", renderTermsPage, true],
+    ["privacy", "/support", renderPrivacyPage, false],
+    ["terms", "/support", renderTermsPage, false],
   ];
 
   for (const [name, pathname, fn, hasActive] of cases) {

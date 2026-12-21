@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import { collect, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS,
+  BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { REF_CATS, VIA_LABELS } from "../src/telemetry/vocab.js";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
 
 const SITE = "https://tooldrawer.app";
@@ -22,9 +24,15 @@ test("the basic contract is exactly this list", () => {
     "panel", "playback", "run_closed", "run_finished", "run_hidden", "run_interrupted", "run_started", "tool_opened", "ttfv",
     "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
-  // The server's random call ID, on a card's run start and finish only.
-  assert.deepEqual([...BASIC_LINK], ["call_id"]);
+  // The server's random call ID, on a card's run start and finish only, and
+  // why a card's run has or lacks it (a fixed label, on its start only).
+  assert.deepEqual([...BASIC_LINK], ["call_id", "call_link"]);
   assert.deepEqual([...BASIC_LINK_EVENTS], ["run_started", "run_finished"]);
+  // How a website visit arrived, on its first page view only.
+  assert.deepEqual([...BASIC_ENTRY], ["ref_cat", "via"]);
+  assert.deepEqual([...BASIC_ENTRY_EVENTS], ["page_viewed"]);
+  assert.deepEqual([...eventSchema.options.ref_cat], REF_CATS);
+  assert.deepEqual([...eventSchema.options.via], VIA_LABELS);
   for (const banned of ["err_msg", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
     "return_band", "workflow", "retry_of", "check", "items", "issues", "target", "experiment", "variant", "index", "count",
     "drag", "drag_ms", "requested", "model", "webview", "saveData", "mcp_family"])
@@ -47,16 +55,27 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
-async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage() } = {}) {
+async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
+  pathname = "/", hash = "" } = {}) {
   const posts = [];
   const window = new EventTarget();
+  // The address bar: replaceState rewrites it, as a browser would.
+  const addresses = [];
+  const location = { search, pathname, hash, origin: embedded ? CARD_ORIGIN : SITE, hostname: new URL(embedded ? CARD_ORIGIN : SITE).hostname,
+    protocol: "https:" };
+  const history = { state: null, replaceState(state, _title, url) {
+    const next = new URL(url, SITE);
+    addresses.push(url);
+    Object.assign(location, { pathname: next.pathname, search: next.search, hash: next.hash });
+  } };
   const globals = {
     self: { crossOriginIsolated: true, Worker() {} },
     window,
     innerWidth: 390,
     localStorage: local,
     sessionStorage: session,
-    location: { search: "", origin: embedded ? CARD_ORIGIN : SITE, protocol: "https:" },
+    location,
+    history,
     navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
       ...(gpc !== undefined && { globalPrivacyControl: gpc }), ...(dnt !== undefined && { doNotTrack: dnt }) },
     fetch: async (url, init) => {
@@ -65,7 +84,9 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
       return new Response(null, { status: 202 });
     },
   };
-  if (embedded) globals.document = { createElement: element, getElementById: () => null, querySelectorAll: () => [], body: element("body") };
+  if (embedded) globals.document = { createElement: element, getElementById: () => null, querySelectorAll: () => [], body: element("body"),
+    referrer: referrer ?? "" };
+  else if (referrer !== undefined) globals.document = { referrer };
   for (const [key, value] of Object.entries(globals)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -75,7 +96,7 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
   m.startMetrics(embedded ? "panel" : "app", embedded);
   const flush = () => window.dispatchEvent(new Event("pagehide"));
   const events = () => { flush(); return posts.flatMap(p => p.events); };
-  return { m, posts, local, session, window, events, flush };
+  return { m, posts, local, session, window, events, flush, location, addresses };
 }
 
 // A card the way a host shows it: the panel boots on its default tab, the host
@@ -447,6 +468,113 @@ test("the collector keeps a basic call_id only as a UUID on a card's run start o
     assert.equal(validEvent({ ...raw }), false, JSON.stringify(extra));
     const e = stripUnsafeFields(raw);
     assert.equal("call_id" in e, false, JSON.stringify(extra));
+    assert.equal(validEvent(e), true, JSON.stringify(extra));
+  }
+});
+
+// ---- How a website visit arrived: ref_cat and via on the first page view. ----
+
+const entryOf = sent => sent.filter(e => "ref_cat" in e || "via" in e);
+// Host names and addresses that must never leave the page.
+const ADDRESS_RE = /google|glama\.ai|chatgpt|github\.com|duckduckgo|npmjs|example\.test|avery|quill|secret|search\?|https?:|@/i;
+
+test("basic website: the first page view carries a referrer category and an allowed via label, nothing else", async t => {
+  const cases = [
+    // [referrer, search, ref_cat, via]
+    [undefined, "", "direct", undefined],
+    ["", "?via=glama", "direct", "glama"],
+    ["https://www.google.com/search?q=Avery+Quill+secret+notes", "", "search", undefined],
+    ["https://glama.ai/mcp/servers/some-listing?ref=secret", "?via=glama&td_debug=0", "mcp_dir", "glama"],
+    ["https://chatgpt.com/c/0f8b2c4e-secret", "?VIA=npm", "ai_chat", undefined],
+    ["https://github.com/example/awesome-list#readme", "?via=awesome_mcp", "github", "awesome_mcp"],
+    ["https://tooldrawer.app/tools", "", "internal", undefined],
+    ["https://private-cedar-kq7x.example.test/Avery/notes.txt?q=secret", "?via=avery.quill%40example.test", "other", undefined],
+    ["https://example.test/", "?via=someone-elses-site", "other", undefined],
+    ["not a url with Avery Quill", "?via=Glama", "other", "glama"],
+  ];
+  for (const [referrer, search, ref_cat, via] of cases) {
+    await t.test(`${ref_cat} ${search || "(no via)"}`, async t => {
+      const p = await page(t, { referrer, search, pathname: "/voice", hash: "#start" });
+      p.m.opened("voice", "route");
+      p.m.begin("voice", "file")("ready");
+      const sent = p.events();
+      const entry = entryOf(sent);
+      assert.deepEqual(entry.map(e => e.event), ["page_viewed"], "only the first page view");
+      assert.equal(entry[0].ref_cat, ref_cat);
+      assert.equal(entry[0].via, via);
+      assert.ok(sent.every(e => isBasic(e) && validEvent({ ...e })), JSON.stringify(sent));
+      assert.doesNotMatch(JSON.stringify(sent), ADDRESS_RE);
+      // via never stays in the address bar; everything else does.
+      assert.doesNotMatch(p.location.search, /via=/i);
+      assert.equal(p.location.pathname, "/voice");
+      assert.equal(p.location.hash, "#start");
+      if (search.includes("td_debug=0")) assert.equal(p.location.search, "?td_debug=0");
+      // The collector forwards both labels and nothing derived from the address.
+      const { forwarded, results } = await submit(t, sent);
+      for (const r of results) assert.deepEqual([r.status, r.accepted], [202, r.sent]);
+      const viewed = forwarded.find(r => r.event === "td_page_viewed");
+      assert.equal(viewed.properties.ref_cat, ref_cat);
+      assert.equal(viewed.properties.via, via);
+      assert.doesNotMatch(JSON.stringify(forwarded), ADDRESS_RE);
+    });
+  }
+});
+
+test("basic website: a resumed visit says nothing about how it arrived", async t => {
+  const session = storage();
+  const first = await page(t, { session, referrer: "https://duckduckgo.com/", search: "?via=hn" });
+  assert.deepEqual(entryOf(first.events()).map(e => [e.ref_cat, e.via]), [["search", "hn"]]);
+  // Same tab, same 30-minute visit: a reload or a later page.
+  const again = await page(t, { session, referrer: "https://news.ycombinator.com/item?id=1", search: "?via=reddit" });
+  const sent = again.events();
+  assert.equal(sent[0].event, "page_viewed");
+  assert.equal(sent[0].visit, first.events()[0].visit, "the same visit");
+  assert.deepEqual(entryOf(sent), []);
+  assert.doesNotMatch(again.location.search, /via=/, "via still leaves the address bar");
+});
+
+test("GPC, DNT or the off switch: nothing about the visit is sent, and via still leaves the address", async t => {
+  for (const opts of [{ gpc: true }, { dnt: "1" }, { local: Object.assign(storage(), {}) }]) {
+    if (opts.local) opts.local.setItem(BASIC_OFF_KEY, "off");
+    const p = await page(t, { ...opts, referrer: "https://www.bing.com/search?q=Avery", search: "?via=glama&x=1" });
+    p.m.opened("voice", "route");
+    assert.deepEqual(p.events(), [], JSON.stringify(Object.keys(opts)));
+    assert.equal(p.location.search, "?x=1");
+    assert.equal(p.session.data.size, 0, "no visit ID is stored");
+  }
+});
+
+test("detailed website reports carry the same two labels, and cards never do", async t => {
+  const local = storage();
+  local.setItem("td-metrics-v1", "on");
+  const detailed = await page(t, { local, referrer: "https://www.npmjs.com/package/tooldrawer", search: "?via=npm" });
+  const rows = detailed.events();
+  assert.equal(rows[0].basic, undefined);
+  assert.deepEqual(entryOf(rows).map(e => [e.event, e.ref_cat, e.via]), [["page_viewed", "npm", "npm"]]);
+  assert.ok(validEvent({ ...rows[0] }));
+
+  const c = await card(t, "voice", { referrer: "https://claude.ai/chat/secret" });
+  c.m.metric("page_viewed", "panel", { ref_cat: "ai_chat", via: "glama" });
+  assert.deepEqual(entryOf(c.events()), [], "a card has no entry labels");
+});
+
+test("the collector keeps ref_cat and via only as listed labels on a website page view", () => {
+  const base = extra => ({ tool: "home", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(),
+    basic: true, event: "page_viewed", action: "home", ref_cat: "search", via: "glama", ...extra });
+  assert.equal(validEvent(base()), true);
+  for (const value of REF_CATS) assert.equal(validEvent(base({ ref_cat: value })), true, value);
+  for (const value of VIA_LABELS) assert.equal(validEvent(base({ via: value })), true, value);
+  // Anything outside the lists is refused outright.
+  for (const extra of [{ ref_cat: "www.google.com" }, { ref_cat: "https://glama.ai/x" }, { via: "avery.quill@example.test" },
+    { via: "Glama" }, { via: "someone-elses-site" }, { ref_cat: 3 }])
+    assert.equal(validEvent(base(extra)), false, JSON.stringify(extra));
+  // On any other event or on a card, basic strips both and detailed is refused.
+  for (const extra of [{ event: "tool_opened", action: "route", tool: "voice" }, { surface: "panel", client: "claude", action: "panel" }]) {
+    const raw = base(extra);
+    assert.equal(validEvent({ ...raw }), false, JSON.stringify(extra));
+    assert.equal(validEvent({ ...raw, basic: undefined }), false, JSON.stringify(extra));
+    const e = stripUnsafeFields(raw);
+    assert.equal("ref_cat" in e || "via" in e, false);
     assert.equal(validEvent(e), true, JSON.stringify(extra));
   }
 });

@@ -1,11 +1,15 @@
 import test from "node:test";
+import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { installDelivery } from "../src/tools/delivery.js";
+import { withBuildFiles } from "./build-output.mjs";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
 import { cachedKokoroQ8 } from "../src/tools/kokoro-patch.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
+
+import { sha256, stride, parts as earlyParts } from "../src/tools/kokoro-js/early-pins.js";
 
 const STRIDE = 4194304;
 const R2 = "https://models.tooldrawer.app/v1/";
@@ -33,6 +37,12 @@ function localCompact(file, researchName) {
 }
 const SKIP = "compact Kokoro files not found. Set KOKORO_COMPACT_DIR to a folder with v5.tdk and " +
   "q8small_v2.tdk (or <sha256>.bin), or run `npm run models -- --cache` after they are published";
+// Real-file checks skip with a reason by default. REQUIRE_COMPACT=1 turns a
+// missing input into a failure, so a run meant to cover them cannot pass empty.
+const REQUIRE = process.env.REQUIRE_COMPACT === "1";
+const skipUnless = (present, reason) =>
+  present || REQUIRE ? false : "SKIPPED, not tested: " + reason + " (REQUIRE_COMPACT=1 fails instead)";
+const need = (present, reason) => assert.ok(present, "REQUIRE_COMPACT=1 but " + reason);
 
 test("manifest pins both compact Kokoro objects and their decoded hashes", () => {
   for (const file of [fp, q8]) {
@@ -70,7 +80,8 @@ test("visible Kokoro sizes match what the compact downloads transfer", () => {
 
 for (const [label, file, researchName] of [["FP32", fp, "v5.tdk"], ["Q8", q8, "q8small_v2.tdk"]]) {
   const data = localCompact(file, researchName);
-  test(label + " compact file matches the manifest and decodes to the pinned graph", { skip: !data && SKIP }, async () => {
+  test(label + " compact file matches the manifest and decodes to the pinned graph", { skip: skipUnless(data, SKIP) }, async () => {
+    need(data, SKIP);
     assert.equal(data.length, file.compact.bytes);
     assert.equal(hex(data), file.compact.sha256);
     assert.deepEqual(partsOf(data), file.compact.parts);
@@ -82,8 +93,9 @@ for (const [label, file, researchName] of [["FP32", fp, "v5.tdk"], ["Q8", q8, "q
   });
 }
 
-test("Q8 delivery downloads the compact object, decodes, verifies and tags it", { skip: !localCompact(q8, "q8small_v2.tdk") && SKIP }, async () => {
+test("Q8 delivery downloads the compact object, decodes, verifies and tags it", { skip: skipUnless(localCompact(q8, "q8small_v2.tdk"), SKIP) }, async () => {
   const data = localCompact(q8, "q8small_v2.tdk");
+  need(data, SKIP);
   const calls = [], stats = {}, progress = [];
   const scope = {
     fetch: async (url, opts) => {
@@ -146,6 +158,8 @@ test("decoded compact bytes are verified and marked for the cache", async () => 
 const failures = {
   "a corrupted part": [{ serve: target => target.includes(hex(packed)) &&
     new Response(Buffer.concat([packed.subarray(0, STRIDE), Buffer.alloc(STRIDE), packed.subarray(2 * STRIDE)])) }, "hash"],
+  // The original file is the fallback, so a busy compact host is not retried.
+  "a busy compact host": [{ serve: target => target.includes(hex(packed)) && new Response("busy", { status: 503 }) }, "download"],
   "a missing object": [{ serve: target => target.includes(hex(packed)) && new Response("missing", { status: 404 }) }, "download"],
   "a truncated object": [{ serve: target => target.includes(hex(packed)) && new Response(packed.subarray(1)) }, "download"],
   "a decoder error": [{ decode: async () => { throw new Error("Unexpected compact model format"); } }, "decode"],
@@ -197,8 +211,9 @@ test("the Q8 rebuild skips a decoded FP32 entry without any request", async () =
 // functions it sees serialized by name. A pooled string in the decoder would
 // make every worker's compact decode fail (and silently fall back).
 const generated = new URL("../src/worker/html.generated.js", import.meta.url);
-test("built chat and speech-frame bundles keep the decoder source self-contained", { skip: !existsSync(generated) && "run npm run build:ui first" }, async () => {
-  const gen = await import(generated);
+test("built chat and speech-frame bundles keep the decoder source self-contained", { skip: skipUnless(existsSync(generated), "no built bundle; run npm run build:ui first") }, async () => {
+  need(existsSync(generated), "no built bundle; run npm run build:ui first");
+  const gen = withBuildFiles(await import(generated));
   for (const [name, code] of [["UI_HTML", gen.UI_HTML], ["voice engine", gen.CHUNKS[gen.ENGINE_PATH]]]) {
     assert.ok(code.includes('"Unexpected compact model record"'), name + " pooled the decoder's strings");
     assert.ok(code.includes('"x-tooldrawer-decoded"'), name);
@@ -254,3 +269,139 @@ test("Voice reports the compact outcome on its load and on warm runs", () => {
   assert.match(voice, /stats\.compact \?\? engine\.compact/);
   assert.match(voice, /compact:COMPACT_OUTCOMES\.includes\(compact\) \? compact : undefined/);
 });
+
+test("deferred Q8 matches the regular decoder for packed and wider tables", async () => {
+  // One block with four interleaved states, nonuniform channel steps and a
+  // partial last row. Exercise both limits of the 8/12/12-bit lookup.
+  const decode = new Function("return " + decodeKokoroCompact.toString())();
+  for (const [freq, base] of [
+    [[4095, 1, 4095, 1], -128],
+    [[2048, 2048, 2048, 2048], 124],
+    [[4096, 2048, 2048, 0], -1],
+    [[2048, 2048, 2048, 2048], 125],
+  ]) {
+    const n = 19, side = Buffer.alloc(16);
+    side.set([2, 5, 254, 1]);
+    freq.forEach((f, i) => side.writeUInt16LE(f, 4 + 2 * i));
+    const record = [3, 0, n, 3, 2, base, 4, 0, 4, 12, 1, 0, 2, 1];
+    const json = Buffer.from(JSON.stringify({onnx:n, side:side.length, skel:0, t:[record]}));
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(json.length);
+    const header = deflateRawSync(Buffer.concat([size, json, side]));
+    const wire = Buffer.alloc(8 + header.length + 64 + (header.length % 2)).subarray(header.length % 2);
+    wire.write("TDK1");
+    wire.writeUInt32LE(header.length, 4);
+    wire.set(header, 8);
+    const words = new Uint16Array(wire.buffer, wire.byteOffset + 8 + header.length);
+    words.fill(0xace1);
+    words.set([1, 0, 1, 4095, 1, 4096, 1, 8191]);
+    const expected = await decode(wire);
+    let unpack;
+    const actual = await decode(wire, (_, __, fn) => { unpack = fn; });
+    assert.ok(actual.every(value => value === 0));
+    unpack();
+    assert.deepEqual(actual, expected);
+    assert.ok(actual.some(value => value !== 0));
+  }
+});
+
+test("early checkpoints match the current compact model", () => {
+  assert.equal(sha256, q8.compact.sha256);
+  assert.equal(earlyParts.length, Math.ceil(q8.compact.bytes / stride));
+  assert.ok(stride < STRIDE);
+});
+
+test("workerless Q8 waits only for verified weights and rejects late failures before reuse",
+  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP}, async t => {
+    const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
+    const bytes = localCompact(q8, "q8small_v2.tdk");
+    let sent, cancelled, verified, mode, progress, resume, fetched;
+    // Pause just after the header. An eager reader must be able to open
+    // the graph before the rest arrives and resume without another gate.
+    const boundary = 2 * stride;
+    const pause = () => new Promise(resolve => { resume = resolve; });
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      assert.equal(url, R2 + q8.compact.sha256 + ".bin");
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.referrerPolicy, "no-referrer");
+      sent = 0;
+      cancelled = verified = false;
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          if (sent === boundary) await pause();
+          // Split some checkpoints across reads and straddle others.
+          const part = bytes.slice(sent, sent + (sent < STRIDE ? stride : stride - 53));
+          if (mode === "tail" && sent + part.length === bytes.length) part[part.length - 1] ^= 1;
+          if (mode === "corrupt" && sent === STRIDE) part[3] ^= 1;
+          if (mode === "truncated" && sent === STRIDE) return controller.close();
+          sent += part.length;
+          controller.enqueue(part);
+          if (sent === bytes.length) {
+            if (mode === "extra") controller.enqueue(Uint8Array.of(0));
+            controller.close();
+          }
+        },
+        cancel() { cancelled = true; },
+      }, {highWaterMark:0}));
+    });
+    for (mode of ["corrupt", "abort", "truncated", "extra", "tail", "decoded", "success"]) {
+      const drained = new Promise(resolve => { fetched = resolve; });
+      const ctl = new AbortController();
+      const file = mode === "decoded" ? {...q8, compact:{...q8.compact, decoded:q8.sha256}} : q8;
+      const trial = await progressiveGraph(file, ctl.signal, e => { progress = e.mb; }, {mark(stage){ if (stage === "fetch_done") fetched(); }}, out => {
+        assert.equal(hex(out), q8.compact.decoded);
+        verified = true;
+      });
+      assert.equal(sent, boundary);
+      assert.equal(verified, false);
+      const gates = trial.graph.weightGates.filter(Boolean);
+      await gates.shift()();
+      assert.ok(sent < bytes.length);
+      if (mode === "abort") ctl.abort();
+      resume();
+      if (mode === "success") {
+        await drained;
+        assert.equal(sent, bytes.length);
+        assert.equal(verified, false);
+      }
+      const finish = async () => { for (const gate of gates) await gate(); };
+      if (mode === "success") {
+        await finish();
+        assert.equal(verified, true);
+        assert.equal(trial.graph.weightGates, undefined);
+        assert.ok(progress > 90);
+      } else {
+        const code = {truncated:"truncated", extra:"size_mismatch"}[mode] || "hash_mismatch";
+        await assert.rejects(finish, mode === "abort" ? {name:"AbortError"} : {code});
+        await trial.cancel();
+        assert.equal(verified, false);
+        if (mode === "corrupt" || mode === "abort") assert.equal(cancelled, true);
+      }
+    }
+  });
+
+
+test("aborting the last compact checksum does not wait for a trailing read",
+  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP, timeout: 20000}, async t => {
+    const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
+    const bytes = localCompact(q8, "q8small_v2.tdk");
+    const ctl = new AbortController();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    t.mock.method(crypto.subtle, "digest", async (alg, slice) => {
+      const hash = await digest(alg, slice);
+      if (slice.byteLength === bytes.length % stride) ctl.abort();
+      return hash;
+    });
+    let reads = 0;
+    t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+      pull(controller) {
+        assert.equal(++reads, 1, "read after the final checksum was cancelled");
+        controller.enqueue(bytes);
+      }
+    }, {highWaterMark:0})));
+    const trial = await progressiveGraph(q8, ctl.signal, () => {}, { mark() {} }, () => assert.fail("published aborted model"));
+    await assert.rejects(async () => {
+      for (const gate of trial.graph.weightGates) if (gate) await gate();
+    }, {name:"AbortError"});
+    assert.equal(reads, 1);
+  });

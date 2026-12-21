@@ -50,7 +50,7 @@ test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
 
   test("@craft compact reduced motion on home search, selection and studio press", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?demo=1");
 
     await page.getByRole("button", { name: "Search tools" }).click();
     const find = page.locator("dialog#find");

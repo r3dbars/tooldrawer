@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tooldrawer",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Turn scripts into voiceovers, clean up audio and remove photo backgrounds inside chat.",
   "homepage": "https://tooldrawer.app",
   "license": "MIT",
@@ -77,7 +77,7 @@
         }
       },
       "publication": {
-        "release_notes": "Browse ToolDrawer from chat, star tools and reopen recent tools. Move transcripts into Note Sorter or Redact locally. Check device support and open a browser fallback when a chat blocks local processing."
+        "release_notes": "First directory release. Open ToolDrawer's on-device tools inline in chat: Text to Speech, Transcribe, Cutout, Clean Audio, Redact, Spreadsheet and 37 more. Files chosen in the panel stay on the device. No account or API key."
       }
     }
   },

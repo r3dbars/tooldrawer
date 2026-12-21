@@ -10,6 +10,7 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 - A file with a `compact` entry (the two Kokoro weight files and the Erase MI-GAN file) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
 - If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision.
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
+- A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
 Not every model uses this manifest. The tools in [`compact-worker.js`](../src/tools/compact-worker.js) (cluster, upscale, trace, compare, fit-thread, client-check, private-copy) load pinned Hugging Face revisions directly with no hash check. Erase uses the same worker but goes through `installDelivery` when the manifest has a `migan` entry and the worker has Web Crypto (`compactScript`); without Web Crypto it fetches the pinned file directly. Its downloads, including decoded compact bytes, stay in `tooldrawer-compact-v1` under the pinned URL. Handwriting's two TrOCR weight files go through `installDelivery` too, gzip first. Transformers.js requests them by their pinned revision URL, so delivery also intercepts each file's `source` URL. [`visual-model.js`](../src/tools/visual-model.js), [`kitten.js`](../src/tools/kitten.js) and [`cached-model.js`](../src/tools/cached-model.js) (`modelBytes`) carry their own pinned digests. This document covers the manifest path.
 
@@ -47,6 +48,17 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
 
    Then load the tool in a browser and check its output with a realistic sample ([browser QA](browser-qa.md)). For inference changes also run the browser benchmark (README, "Audio performance").
 
+## Runtime modules
+
+Audio Enhancer's RNNoise is one self-contained JavaScript file with its weights compiled in. The manifest pins it as `"rnnoise": { "npm": "@shiguredo/rnnoise-wasm@2025.1.5", "files": { "dist/rnnoise.js": ... } }`, and the CLI bundles the same file from npm.
+
+- Pin one with `npm run add-model -- --npm <package>@<exact version> --files <path> --key <key>`. It downloads from jsDelivr, refuses tags and ranges, and prints `Content-Type: text/javascript` for both mirror objects.
+- `deliveredImport` in [`verified-import.js`](../src/tools/verified-import.js) installs delivery on a private `fetch` (the page's `fetch` stays untouched), reads the verified bytes and runs them from a blob URL. Its source URL is `https://cdn.jsdelivr.net/npm/<npm>/<file>`.
+- A host whose policy refuses blob: modules imports the URL that served the checked bytes, then the jsDelivr URL. That is why the mirror copy needs a script type: `node scripts/models.mjs --verify` checks it for `.js` files.
+- There is no Cache Storage here, so the first mirror attempt may use the HTTP cache. A warm load downloads nothing.
+- A two-block file streams, so delivery cannot switch hosts after a bad block. `deliveredImport` then loads the jsDelivr copy with its own integrity check, and records the reason as a fallback. Nothing from the bad copy runs.
+- Telemetry keeps the package labels (`rnnoise-weights-<version>`, `rnnoise-<version>`). An `npm` entry gets no `MODEL_REVS` label of its own. A host switch adds `mirror_fallback` and `fallback_reason` to the load's `ready` mark.
+
 ## Rules
 
 | Rule | Where it is enforced |
@@ -54,6 +66,8 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
 | Every manifest file has `bytes`, `sha256` (64 lowercase hex) and `parts`. | `scripts/models.mjs` (`assert.match(sha256, ...)`); `delivery.js` at load time |
 | `parts.length` must equal `ceil(bytes / 4 MiB)`. Each part is base64 SHA-256 of one 4 MiB block. | `checkedBody` in `delivery.js` throws `truncated` otherwise; `scripts/models.mjs`; `tests/delivery.test.mjs` |
 | Mirror keys are `v1/<sha256>.bin`, `v1/<sha256>.bin.gz`, and `v1/<sha256>/eng.traineddata.gz` for OCR. | `delivery.js`, `scripts/models.mjs`, `local-vision.js` |
+| An `npm` pin is an exact version. Each entry has exactly one of `revision`, `base` or `npm`. JavaScript mirror objects are served as `text/javascript`. | `checkManifest` in `scripts/add-model.mjs`; `scripts/models.mjs --verify`; `tests/add-model.test.mjs` |
+| A runtime module runs only after its blocks and SHA-256 match, from any host. Mirror 404s, 5xx and bad bytes fall back to jsDelivr. | `deliveredImport`; `tests/delivered-import.test.mjs` |
 | Every block is hashed as it arrives. A bad block, short body, extra bytes or missing EOF fails the download. | `checkedBody`; `tests/delivery.test.mjs` ("reject incomplete, altered or oversized streams") |
 | A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |
 | The gzip object must decode to the original bytes. Hashes and sizes stay those of the original. | `checkedBody` with `compressed`; `tests/delivery.test.mjs` ("gzip delivery preserves decoded length") |
@@ -63,7 +77,9 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
 | Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
 | Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |
 | `installDelivery`, `decodeKokoroCompact` and `cachedKokoroQ8` are serialized into workers with `toString()`. They must not import anything or use outer variables. | `tests/kokoro-compact.test.mjs` ("built chat and speech-frame bundles keep the decoder source self-contained") |
-| Probes (`Range: bytes=0-0`) and warm-ups never download weights. Requests with other headers, a signal, or a non-GET method pass through untouched. | `tests/delivery.test.mjs` |
+| Probes (`Range: bytes=0-0` or `HEAD`) and warm-ups never download weights. No request for a manifest URL reaches the network unverified: other headers are ignored, a signal cancels only that caller's transfer, and other methods or ranges fail with `not_supported`. | `tests/delivery.test.mjs` ("no request for a manifest URL reaches the network unverified") |
+| Without Web Crypto, manifest files fail with `not_supported` instead of loading unverified. The direct (no-worker) runtime installs delivery regardless. | `scope.fetch` in `delivery.js`; `directRuntime` in `engine-runtime.js`; `tests/runtime-timing.test.mjs` |
+| Concurrent callers share a small file's verified bytes, never a stream. Each gets its own body. | `scope.fetch`/`respond` in `delivery.js`; `tests/coalesce.test.mjs` |
 | An early transfer starts only on an explicit load of a multi-block file that is not cached. | `startTransfer`; `tests/delivery.test.mjs` ("no speculative transfer...") |
 | Only the first mirror attempt may use the HTTP cache, and only when Cache Storage is blocked. Retries use `no-store`. | `download`/`transfer` in `delivery.js`; `tests/delivery.test.mjs` ("denied storage...") |
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
@@ -78,7 +94,9 @@ Order for one file, in `download()` in `delivery.js`:
 2. **Compact.** If the file has `compact` and the page passes the decoder, download `v1/<compact sha256>.bin`, check its blocks, decode, check size and decoded hash. On any failure, `stats.compact` records why (`download`, `hash`, `decode`, `size`, `memory`) and delivery moves on. A page that passes `"guard"` instead of a decoder skips the compact file and records `guard`. Nothing passes it today; it is kept for a future host that needs the original files.
 3. **Gzip mirror**, if `gzip` is set: `v1/<sha256>.bin.gz`.
 4. **Original mirror:** `v1/<sha256>.bin`.
-5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.
+5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`, or `https://cdn.jsdelivr.net/npm/<package>@<version>/<file>` for an `npm` entry. Its bytes go through the same block checks.
+
+The last host for the original file is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404, bad bytes or the compact file is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
 Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened, and `stats.fallback_reason` records why the first switch happened: `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `hash_mismatch`, `size_mismatch`, `truncated` or `other` (from status, code and error name only, never the message). Each worker that uses delivery sends both on its load's `ready` mark. See [Fallback reasons](telemetry.md#fallback-reasons).
 

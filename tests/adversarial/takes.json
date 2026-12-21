@@ -1,0 +1,12 @@
+[
+  "find good takes thumbs up",
+  "user has ./intro_takes.mp4 (90 seconds) where they held a thumbs-up after each keeper and wants the timing of those takes as TXT",
+  "which of my recording attempts did I give a thumbs-up to in this clip",
+  "mark keeper takes by gesture locally, no upload",
+  "detect the thumbs-up after each good take in ./product_demo_tries.mov, adjust the in and out points, and export a timing list",
+  "find thumbs up takes in vidoe",
+  "log circle takes from a slate-less shoot where the talent signals with a thumbs-up, export in/out points",
+  "pull the start and end times of the approved attempts in ./hook_tries.mp4",
+  "find the good attempts in a short self-recorded video, free and offline",
+  "gesture-marked take selction"
+]

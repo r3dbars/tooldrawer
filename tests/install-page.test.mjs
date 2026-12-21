@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
+import { read } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
-const read = (path) => readFileSync(new URL(path, PUBLIC), "utf8");
-const html = read("install.html");
-const js = read("install/install.js");
-const logic = read("install/logic.js");
-const css = read("install/install.css");
+const html = read("public/install.html");
+const js = read("public/install/install.js");
+const logic = read("public/install/logic.js");
+const css = read("public/install/install.css");
 
 const decode = (text) =>
   text
@@ -26,28 +27,19 @@ const pre = (id) => {
   return copyText(decode(match[1]));
 };
 
-// Published release these commands were run against on December 18, 2026.
-const RELEASE = "0.5.2";
-// `npx -y tooldrawer@0.5.2 list --json` on that date.
-const PUBLISHED_TOOLS = [
-  { mcpName: "speak", cliName: "speak" },
-  { mcpName: "transcribe", cliName: "transcribe" },
-  { mcpName: "cutout", cliName: "cutout" },
-  { mcpName: "clean_audio", cliName: "clean-audio" },
-  { mcpName: "ocr", cliName: "ocr" },
-  { mcpName: "redact", cliName: "redact" },
-  { mcpName: "youtube_transcript", cliName: "youtube" },
-  { mcpName: "convert_image", cliName: "convert-image" },
-  { mcpName: "image_info", cliName: "image-info" },
-];
-const CLIENTS = ["claude-code", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
+// Directories that link back to the site need this page to link to them.
+const GLAMA_LISTING_URL = "https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer";
+const MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest";
+
+const ROUTES = ["chatgpt", "claude", "agents"];
+const CLIENTS = ["terminal", "claude-code", "claude-desktop", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "stdio"];
 const STDIO = { command: "npx", args: ["-y", "tooldrawer", "mcp"] };
 const COMMANDS = {
   "cmd-claude-code": "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp",
   "cmd-codex": "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp",
   "cmd-gemini": "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp",
   "cmd-openclaw": `openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60`,
-  "cmd-cli": 'npx -y tooldrawer redact --text "Email ana@example.com or call 555-019-2834" --json',
+  "cmd-cli": 'npx -y tooldrawer speak "Hello from ToolDrawer." -o hello.wav',
   "cmd-stdio": "npx -y tooldrawer mcp",
 };
 
@@ -102,16 +94,19 @@ test("every asset is local and exists", () => {
     assert.match(from, /^\.\/[\w-]+\.js$/);
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
-  // Outbound links only, never resources: npm and the two chat apps' connector settings.
-  const outbound = ["https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
+  // Outbound links only, never resources: the listings (Glama, the MCP Registry, npm)
+  // and the two chat apps' connector settings.
+  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
-test("all eight clients have a tab and a panel, in order", () => {
+test("three setup tabs and an agent picker lead to matching instructions", () => {
   const tabs = [...html.matchAll(/role="tab" id="tab-([\w-]+)" aria-controls="([\w-]+)"/g)];
-  assert.deepEqual(tabs.map((m) => m[1]), CLIENTS);
-  assert.deepEqual(tabs.map((m) => m[2]), CLIENTS);
+  assert.deepEqual(tabs.map((m) => m[1]), ROUTES);
+  assert.deepEqual(tabs.map((m) => m[2]), ROUTES);
   assert.match(html, /<div class="tabs" role="tablist" aria-label="[^"]+" hidden>/, "tabs stay hidden until the script runs");
+  for (const id of ROUTES) assert.ok(html.includes('<section id="' + id + '"'));
+  assert.deepEqual([...html.matchAll(/<option value="([\w-]+)"/g)].map(m => m[1]), CLIENTS);
   const panels = [...html.matchAll(/<section class="panel" id="([\w-]+)" data-client="[^"]+" aria-labelledby="(h-[\w-]+)">/g)];
   assert.deepEqual(panels.map((m) => m[1]), CLIENTS);
   for (const [, id, heading] of panels) {
@@ -131,7 +126,7 @@ test("editor config files register the same stdio server", () => {
   const vscode = JSON.parse(pre("cmd-vscode"));
   assert.deepEqual(Object.keys(vscode), ["mcpServers"]);
   assert.deepEqual(vscode.mcpServers["tooldrawer-local"], { type: "stdio", ...STDIO, tools: ["*"] });
-  for (const id of ["cmd-cursor", "cmd-windsurf"]) {
+  for (const id of ["cmd-cursor", "cmd-windsurf", "cmd-claude-desktop"]) {
     const config = JSON.parse(pre(id));
     assert.deepEqual(config, { mcpServers: { "tooldrawer-local": STDIO } }, id);
   }
@@ -140,28 +135,17 @@ test("editor config files register the same stdio server", () => {
   assert.match(html, /~\/\.config\/devin\/mcp_config\.json/);
 });
 
-test("first results are fast and say what to expect", () => {
-  assert.match(pre("ask-redact"), /^Use ToolDrawer to redact "Email ana@example\.com or call 555-019-2834"\.$/);
-  assert.match(html, /Email \[redacted\] or call \[redacted\]/);
-  assert.match(pre("ask-speak"), /hello\.wav/);
-  assert.match(html, /example\.com/);
-  assert.doesNotMatch(html, /@(?!example\.com)[a-z0-9-]+\.(?:com|net|org|io)\b/i, "only example addresses");
-});
-
-test("release and tool list match the published package", () => {
-  assert.match(html, new RegExp(`tooldrawer ${RELEASE.replace(/\./g, "\\.")}`));
-  const rows = [...html.replace(/<wbr>/g, "").matchAll(/<tr><th scope="row">[^<]+<\/th><td><code>([\w-]+)<\/code><\/td><td><code>([\w-]+)<\/code><\/td>/g)];
-  assert.deepEqual(
-    rows.map((m) => [m[1], m[2]]),
-    PUBLISHED_TOOLS.map((tool) => [tool.mcpName, tool.cliName])
-  );
-  // The checkout may hold tools newer than the release, never fewer or renamed ones.
-  for (const tool of PUBLISHED_TOOLS) {
-    const local = LOCAL_TOOLS.find((entry) => entry.mcpName === tool.mcpName);
-    assert.ok(local, `${tool.mcpName} is still in the catalog`);
-    assert.equal(local.cliName, tool.cliName);
+test("the terminal and agent examples produce the same recording", () => {
+  assert.doesNotMatch(html, /youtube/i);
+  for (const id of ["ask-speak", "cmd-cli"]) {
+    assert.match(pre(id), /hello\.wav/);
+    assert.match(pre(id), /Hello from ToolDrawer/);
   }
-  assert.match(html, /nine local tools/i);
+  assert.match(html, /Play <code>hello\.wav/);
+  for (const id of Object.keys(websiteApps)) {
+    const cli = id === "voice" ? "speak" : id;
+    assert.equal(LOCAL_TOOLS.find(t => t.cliName === cli)?.mcpName, cli.replaceAll("-", "_"));
+  }
 });
 
 test("tab keys wrap and jump like a native tab list", () => {
@@ -176,7 +160,7 @@ test("tab keys wrap and jump like a native tab list", () => {
   assert.equal(moveIndex("ArrowRight", 0, 0), -1);
 });
 
-test("a hash or saved choice opens only a known client", () => {
+test("a hash opens only a known client", () => {
   assert.equal(idFromHash("#codex", CLIENTS), "codex");
   assert.equal(idFromHash("cursor", CLIENTS), "cursor");
   assert.equal(idFromHash("#step-2", CLIENTS), null);
@@ -192,24 +176,15 @@ test("Copy places exactly the shown command on the clipboard", () => {
 });
 
 test("Claude and ChatGPT visitors find their own next steps and the privacy rule", () => {
-  // The jump sits in the intro, before any coding-agent setup.
-  const jump = html.indexOf('href="#chat-apps"');
-  assert.ok(jump > 0 && jump < html.indexOf('id="setup"'), "intro links to the chat-app section");
-  const section = html.split('<section class="step" id="chat-apps"')[1]?.split("</section>")[0];
-  assert.ok(section, "chat-app section");
-  const text = decode(section).replace(/\s+/g, " ");
   assert.equal(pre("mcp-url"), HOSTED_MCP_URL);
-  const hrefs = [...section.matchAll(/href="([^"]+)"/g)].map((m) => decode(m[1]));
-  assert.deepEqual(hrefs, [CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL]);
-  for (const name of ["Claude on desktop, web and iPhone", "ChatGPT on the web and iPhone"]) assert.match(text, new RegExp(name));
-  // Each step matches the site's own setup copy, so the two never drift apart.
-  assert.ok(text.includes(SETUP.claude.steps[1]), "Claude auth step");
-  assert.ok(text.includes(SETUP.claude.steps[2]), "Claude chat step");
-  assert.ok(text.includes(SETUP.claude.phone), "Claude phone note");
-  assert.ok(text.includes(SETUP.chatgpt.steps[1]), "ChatGPT URL step");
-  assert.ok(text.includes(SETUP.chatgpt.steps[2]), "ChatGPT chat step");
-  assert.ok(text.includes(SETUP.chatgpt.phone), "ChatGPT phone note");
-  assert.ok(text.includes(FILE_PRIVACY), "privacy rule");
+  assert.equal(pre("claude-url"), HOSTED_MCP_URL);
+  for (const host of ["claude", "chatgpt"]) {
+    const section = html.split('<section id="' + host + '"')[1].split("</section>")[0];
+    assert.ok(decode(section.match(/href="([^"]+)"/)[1]) === SETUP[host].href);
+    const text = decode(section).replace(/\s+/g, " ");
+    for (const step of SETUP[host].steps.slice(1)) assert.ok(text.includes(step), step);
+  }
+  assert.ok(html.includes(FILE_PRIVACY));
 });
 
 test("the site's coding-agent commands are the ones verified here", () => {
@@ -221,4 +196,12 @@ test("the site's coding-agent commands are the ones verified here", () => {
     assert.equal(SETUP[host].steps.length, 3, host);
     assert.match(SETUP[host].phone, /^On a phone, /, host);
   }
+});
+
+test("the footer says where ToolDrawer is listed, after setup", () => {
+  const foot = html.match(/<footer class="foot">([\s\S]*?)<\/footer>/)?.[1];
+  assert.ok(foot, "footer");
+  assert.match(decode(foot), /Listed on Glama, the MCP Registry and npm/);
+  for (const url of [GLAMA_LISTING_URL, MCP_REGISTRY_URL]) assert.ok(foot.includes(`href="${url}"`), url);
+  assert.ok(html.indexOf("Listed on") > html.indexOf('id="terminal"'), "below every setup step");
 });

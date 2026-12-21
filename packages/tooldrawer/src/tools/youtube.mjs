@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
-import { atomicWriteFile, ensureReadableFile, sha256 } from "../core/io.mjs";
+import { ensureReadableFile, sha256, writeOutputFile } from "../core/io.mjs";
+import { step as stageStep } from "../core/stage.mjs";
 import { EXIT_CODES, ToolError, inputError, networkError } from "../core/errors.mjs";
 import { validVideoId, videoUrl, youtubeId } from "../shared/youtube-url.js";
 import { subtitles } from "../shared/formats.js";
@@ -332,7 +333,7 @@ function mapLookupError(err, videoId) {
       return new ToolError(msg, {
         code: "lookup_blocked",
         exitCode: EXIT_CODES.NETWORK,
-        hint: "Open the video on YouTube, click Show transcript, and pass the text with --paste or --paste-file.",
+        hint: "Open the video on YouTube, click Show transcript, and pass the text with paste (--paste) or pasteFile (--paste-file).",
         details: {
           reason: "lookup_blocked",
           videoId,
@@ -357,20 +358,20 @@ function mapLookupError(err, videoId) {
       return new ToolError("No public captions found for this YouTube video.", {
         code: "no_captions",
         exitCode: EXIT_CODES.INPUT,
-        hint: "Paste the transcript manually via --paste / --paste-file, or transcribe the audio locally with transcribe.",
+        hint: "Paste the transcript with paste (--paste) or pasteFile (--paste-file), or transcribe the audio locally with transcribe.",
         details: { reason: "no_captions", videoId },
       });
     }
     if (err.reason === "empty_input") {
       return inputError(
         "YouTube returned an empty caption track.",
-        "Try pasting the transcript manually via --paste or --paste-file.",
+        "Try pasting the transcript with paste (--paste) or pasteFile (--paste-file).",
         { reason: "empty_input", videoId },
       );
     }
     return networkError(
       err.message || "YouTube caption lookup failed.",
-      "Retry in a moment, or paste the transcript manually via --paste or --paste-file.",
+      "Retry in a moment, or paste the transcript with paste (--paste) or pasteFile (--paste-file).",
       {
         reason: err.reason,
         videoId,
@@ -380,7 +381,7 @@ function mapLookupError(err, videoId) {
   }
   return networkError(
     `YouTube caption lookup failed: ${err?.message || String(err)}`,
-    "Check network connectivity, or paste the transcript manually via --paste or --paste-file.",
+    "Check network connectivity, or paste the transcript with paste (--paste) or pasteFile (--paste-file).",
     { reason: "network_error", videoId },
   );
 }
@@ -636,7 +637,7 @@ export async function fetchYouTubeCaptions(
     if (timedOut) {
       throw networkError(
         `YouTube caption lookup timed out after ${timeoutMs} ms.`,
-        "Retry in a moment, or paste the transcript manually via --paste or --paste-file.",
+        "Retry in a moment, or paste the transcript with paste (--paste) or pasteFile (--paste-file).",
         { reason: "timeout", videoId, timeoutMs },
       );
     }
@@ -660,6 +661,7 @@ export async function youtubeTranscript({
   outputPath,
   format = "json",
   timestamps = true,
+  overwrite = false,
   fetchFn = fetch,
   signal,
 } = {}) {
@@ -731,7 +733,7 @@ export async function youtubeTranscript({
     if (typeof url !== "string" || !url.trim()) {
       throw inputError(
         "A YouTube URL/video ID (url), pasted transcript (paste), or transcript file (pasteFile) is required.",
-        "Pass an https://youtube.com/watch?v=... link, bare 11-character ID, --paste, or --paste-file.",
+        "Pass an https://youtube.com/watch?v=... link, bare 11-character ID, paste (--paste) or pasteFile (--paste-file).",
       );
     }
     const resolvedId = resolveVideoId(url);
@@ -743,7 +745,7 @@ export async function youtubeTranscript({
     }
 
     source = "youtube";
-    const result = await fetchYouTubeCaptions(resolvedId, { fetchFn, signal });
+    const result = await stageStep("network", () => fetchYouTubeCaptions(resolvedId, { fetchFn, signal }));
     videoId = resolvedId;
     canonicalUrl = videoUrl(resolvedId);
     title = result.title;
@@ -797,7 +799,7 @@ export async function youtubeTranscript({
         ) + "\n";
     }
     const buffer = Buffer.from(serialized, "utf8");
-    writtenPath = await atomicWriteFile(outputPath, buffer);
+    writtenPath = await writeOutputFile(outputPath, buffer, { overwrite, inputPaths: [pasteFile] });
     bytes = buffer.byteLength;
     hash = sha256(buffer);
   }

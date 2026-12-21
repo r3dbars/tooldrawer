@@ -14,6 +14,7 @@ const COMMON_NAMES = Object.freeze({
     "stt", "speech-to-text", "transcribe-audio", "transcript", "transcription", "dictate",
     "dictation", "subtitles", "subtitle", "moonshine",
   ],
+  upscale: ["image-upscaler", "upscaler", "upscale-image", "enlarge", "super-resolution"],
   cutout: [
     "background-remover", "background-removal", "remove-background", "remove-bg",
     "bg-remove", "bg-remover", "cut-out", "no-bg",
@@ -65,7 +66,7 @@ function editDistance(a, b) {
 /**
  * Suggest the command someone most likely meant, or null.
  * @param {string} query What they typed.
- * @param {{ toolsOnly?: boolean }} [options] Only suggest the nine tool commands.
+ * @param {{ toolsOnly?: boolean }} [options] Only suggest tool commands.
  * @returns {string | null} A CLI command name such as "speak".
  */
 export function suggestCommand(query, { toolsOnly = false } = {}) {

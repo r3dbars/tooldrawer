@@ -1,0 +1,602 @@
+[
+  {
+    "id": "speak-01",
+    "tool": "speak",
+    "prompt": "Can you turn \"Welcome to the garden tour. Please follow the blue signs.\" into a recording I can put in a slideshow?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-01",
+    "tool": "transcribe",
+    "prompt": "I have a voice memo of a recipe. What's the easiest way to get the words into my notes?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-01",
+    "tool": "clean_audio",
+    "prompt": "My desk fan is louder than I thought in my podcast intro. Can you find me a way to tone it down?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-01",
+    "tool": "cutout",
+    "prompt": "How do I get just the person out of a photo so I can put them on a poster?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-01",
+    "tool": "upscale",
+    "prompt": "My only copy of a photo is 400 by 300. How can I make it 800 by 600 without it looking so soft?",
+    "split": "public"
+  },
+  {
+    "id": "speak-02",
+    "tool": "speak",
+    "prompt": "I hate recording my own voice. What's a good way to narrate a screen capture from a script?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-02",
+    "tool": "transcribe",
+    "prompt": "Can you show me how to get a written copy of an English interview without sending it to a server?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-02",
+    "tool": "clean_audio",
+    "prompt": "How can I get rid of the steady hiss under my voice in a recording?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-02",
+    "tool": "cutout",
+    "prompt": "I need the couch gone from behind my cat for a sticker. Can you point me to an easy option?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-02",
+    "tool": "upscale",
+    "prompt": "Is there a free way to enlarge a small product shot for my store?",
+    "split": "public"
+  },
+  {
+    "id": "speak-03",
+    "tool": "speak",
+    "prompt": "Where can I paste a paragraph and get a spoken version I can save without signing up?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-03",
+    "tool": "transcribe",
+    "prompt": "I recorded my lecture on my phone and want to search it for a phrase. What should I use?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-03",
+    "tool": "clean_audio",
+    "prompt": "I need to make an interview easier to hear without uploading it anywhere. What should I try?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-03",
+    "tool": "cutout",
+    "prompt": "What's a free way to give a product photo a transparent background?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-03",
+    "tool": "upscale",
+    "prompt": "I need a bigger version of a tiny PNG logo that keeps the transparent parts. What would you use?",
+    "split": "public"
+  },
+  {
+    "id": "speak-04",
+    "tool": "speak",
+    "prompt": "I want to hear how my wedding toast sounds before I practice it. Is there a reader I can use on my phone?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-04",
+    "tool": "transcribe",
+    "prompt": "I need to dictate a few paragraphs and copy the text into an email. Can you help me set that up?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-04",
+    "tool": "clean_audio",
+    "prompt": "Can you help me reduce the air conditioner noise in a voice memo I already recorded?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-04",
+    "tool": "cutout",
+    "prompt": "I'm making a slide and only want the bicycle from my street photo. How do I get it by itself?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-04",
+    "tool": "upscale",
+    "prompt": "Help me get a sharper print from a low resolution family snapshot.",
+    "split": "public"
+  },
+  {
+    "id": "speak-05",
+    "tool": "speak",
+    "prompt": "Make a short WAV that says \"Your order is ready for pickup.\"",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-05",
+    "tool": "transcribe",
+    "prompt": "What free website can turn a short MP3 into a text file?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-05",
+    "tool": "clean_audio",
+    "prompt": "Is there a free tool for making a noisy spoken recording sound clearer on my phone?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-05",
+    "tool": "cutout",
+    "prompt": "Can you help me isolate a headshot without sending my picture off my laptop?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-05",
+    "tool": "upscale",
+    "prompt": "How can I double the pixel dimensions of a drawing on my laptop without uploading it?",
+    "split": "public"
+  },
+  {
+    "id": "speak-06",
+    "tool": "speak",
+    "prompt": "How can I listen to my study notes on the bus when there's no signal?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-06",
+    "tool": "transcribe",
+    "prompt": "I have a voicemail with directions. How can I read what they said instead of playing it out loud?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-06",
+    "tool": "clean_audio",
+    "prompt": "I recorded directions in the car and there's road rumble under every word. How do I quiet that down?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-06",
+    "tool": "cutout",
+    "prompt": "I need a PNG of my mug with nothing around it. How do I do that on my phone?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-06",
+    "tool": "upscale",
+    "prompt": "I have a little avatar that looks fuzzy on a large screen. Can you find something to make it bigger and clearer?",
+    "split": "public"
+  },
+  {
+    "id": "speak-07",
+    "tool": "speak",
+    "prompt": "I need a calm English voice for a breathing exercise. Can you point me to something that lets me hear a few voices first?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-07",
+    "tool": "transcribe",
+    "prompt": "Can you find me a way to get the exact wording from a recording and listen back to check it?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-07",
+    "tool": "clean_audio",
+    "prompt": "Help me rescue a narration track with computer fan noise without changing its length.",
+    "split": "public"
+  },
+  {
+    "id": "cutout-07",
+    "tool": "cutout",
+    "prompt": "Where can I get rid of the wall behind a portrait without tracing the hair by hand?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-07",
+    "tool": "upscale",
+    "prompt": "What can I run from the command line to enlarge a JPEG with a detail enhancing model?",
+    "split": "public"
+  },
+  {
+    "id": "speak-08",
+    "tool": "speak",
+    "prompt": "I have a line of dialogue for a game prototype. Can you give me a file of someone saying \"The bridge is out. Try the old road.\"?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-08",
+    "tool": "transcribe",
+    "prompt": "How do I put the dialogue from my own short video into a document?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-08",
+    "tool": "clean_audio",
+    "prompt": "Where can I compare a noisy voice clip with a cleaned version before saving it?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-08",
+    "tool": "cutout",
+    "prompt": "I want to paste a picture of a shoe onto different colored pages without a white box. What should I use?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-08",
+    "tool": "upscale",
+    "prompt": "My map illustration gets blurry when I stretch it across a slide. How do I get a higher resolution copy?",
+    "split": "public"
+  },
+  {
+    "id": "speak-09",
+    "tool": "speak",
+    "prompt": "Is there a free way to turn my blog posts into audio for readers?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-09",
+    "tool": "transcribe",
+    "prompt": "I keep a spoken journal. Is there something that can type it up on my computer while I'm offline?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-09",
+    "tool": "clean_audio",
+    "prompt": "I need a command I can use to reduce background noise in a WAV of someone speaking.",
+    "split": "public"
+  },
+  {
+    "id": "cutout-09",
+    "tool": "cutout",
+    "prompt": "Can you give me a terminal command to separate the main object in a photo from the scenery?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-09",
+    "tool": "upscale",
+    "prompt": "I need to blow up a picture for a birthday card and only have the thumbnail. Any ideas?",
+    "split": "public"
+  },
+  {
+    "id": "speak-10",
+    "tool": "speak",
+    "prompt": "How would I generate a spoken welcome message from a shell script without paying per character?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-10",
+    "tool": "transcribe",
+    "prompt": "What's the simplest way to get a rough transcript of my podcast without a monthly subscription?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-10",
+    "tool": "clean_audio",
+    "prompt": "Can you suggest a browser based fix for the static behind my lecture recording?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-10",
+    "tool": "cutout",
+    "prompt": "I took a photo of a plant on my desk. Help me turn just the plant into a collage element.",
+    "split": "public"
+  },
+  {
+    "id": "upscale-10",
+    "tool": "upscale",
+    "prompt": "Where can I increase a photo's resolution in the browser without a subscription?",
+    "split": "public"
+  },
+  {
+    "id": "speak-11",
+    "tool": "speak",
+    "prompt": "I need a temporary narrator for a rough cut. Where can I get a voice track from my draft?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-11",
+    "tool": "transcribe",
+    "prompt": "Help me get the words from a WAV into a plain text file using the terminal.",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-11",
+    "tool": "clean_audio",
+    "prompt": "I can hear the fridge running throughout my cooking commentary. Can I soften that after the fact?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-11",
+    "tool": "cutout",
+    "prompt": "Is there a site that can automatically trace around my dog and make everything else see-through?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-11",
+    "tool": "upscale",
+    "prompt": "I have a 512 pixel square cover image and need it at 1024. Help me keep the edges crisp.",
+    "split": "public"
+  },
+  {
+    "id": "speak-12",
+    "tool": "speak",
+    "prompt": "Read \"Doors open at six and the show starts at seven\" in a friendly voice and let me download it.",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-12",
+    "tool": "transcribe",
+    "prompt": "I want to check whether the speaker said thirteen or thirty. Can I get text and replay that part of the clip?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-12",
+    "tool": "clean_audio",
+    "prompt": "What's an easy way to improve the sound of a spoken homework assignment without installing an editor?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-12",
+    "tool": "cutout",
+    "prompt": "I sell handmade bags. How do I remove the kitchen from the pictures without installing any software?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-12",
+    "tool": "upscale",
+    "prompt": "Can I get a small photo ready for a larger frame using just my phone?",
+    "split": "public"
+  },
+  {
+    "id": "speak-13",
+    "tool": "speak",
+    "prompt": "My draft contains internal figures. How do I get my laptop to read it to me privately?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-13",
+    "tool": "transcribe",
+    "prompt": "I'm on a school computer and can't install anything. How can I turn an audio assignment into text?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-13",
+    "tool": "clean_audio",
+    "prompt": "I have a scratchy mic recording of a speech. How do I make the voice stand out more?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-13",
+    "tool": "cutout",
+    "prompt": "I need a player photo for a team graphic. How can I keep the athlete and drop the field behind them?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-13",
+    "tool": "upscale",
+    "prompt": "I'd like to enlarge a piece of digital art and check the fine lines before downloading. How?",
+    "split": "public"
+  },
+  {
+    "id": "speak-14",
+    "tool": "speak",
+    "prompt": "Can you help me make a spoken version of this flashcard? \"A triangle has three sides.\"",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-14",
+    "tool": "transcribe",
+    "prompt": "I recorded a rehearsal. How do I get a written draft of what I actually said?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-14",
+    "tool": "clean_audio",
+    "prompt": "The audio from my training session has a constant buzz. Help me get a cleaner file for editing.",
+    "split": "public"
+  },
+  {
+    "id": "cutout-14",
+    "tool": "cutout",
+    "prompt": "What would you use to lift a toy out of a photo and save it with an alpha channel?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-14",
+    "tool": "upscale",
+    "prompt": "How do I make a bigger version of a web image without the usual blocky edges?",
+    "split": "public"
+  },
+  {
+    "id": "speak-15",
+    "tool": "speak",
+    "prompt": "Which site would you use to listen to an essay while proofreading it?",
+    "split": "public"
+  },
+  {
+    "id": "transcribe-15",
+    "tool": "transcribe",
+    "prompt": "Can I speak directly into a browser tab and save the words afterward?",
+    "split": "public"
+  },
+  {
+    "id": "clean_audio-15",
+    "tool": "clean_audio",
+    "prompt": "I recorded a bedtime story and there's a heater roaring behind me. Where could I fix that for free?",
+    "split": "public"
+  },
+  {
+    "id": "cutout-15",
+    "tool": "cutout",
+    "prompt": "Can I take the background off a selfie for free without creating an account?",
+    "split": "public"
+  },
+  {
+    "id": "upscale-15",
+    "tool": "upscale",
+    "prompt": "I need my portrait at twice its current resolution. Is there a tool I can try without signing in?",
+    "split": "public"
+  },
+  {
+    "id": "speak-16",
+    "tool": "speak",
+    "prompt": "I want an audio cue for the end of a timer that says \"Time to switch sides.\" Can you make that?",
+    "split": "holdout"
+  },
+  {
+    "id": "transcribe-16",
+    "tool": "transcribe",
+    "prompt": "My grandmother recorded a family story in English. I'd like to print out what she said. What would you try?",
+    "split": "holdout"
+  },
+  {
+    "id": "clean_audio-16",
+    "tool": "clean_audio",
+    "prompt": "My mic picked up the projector through the whole talk. How can I bring that down and keep the words intact?",
+    "split": "holdout"
+  },
+  {
+    "id": "cutout-16",
+    "tool": "cutout",
+    "prompt": "I'm laying out a flyer and want text to show around the outline of a guitar. How do I prepare the photo?",
+    "split": "holdout"
+  },
+  {
+    "id": "upscale-16",
+    "tool": "upscale",
+    "prompt": "The print shop flagged my picture for too few pixels. What could I try if I can't get the original?",
+    "split": "holdout"
+  },
+  {
+    "id": "speak-17",
+    "tool": "speak",
+    "prompt": "We keep changing the training script. How can I get a fresh narration each time without booking a recording session?",
+    "split": "holdout"
+  },
+  {
+    "id": "transcribe-17",
+    "tool": "transcribe",
+    "prompt": "I talk through ideas on walks. Help me turn those recordings into editable notes when I get home.",
+    "split": "holdout"
+  },
+  {
+    "id": "clean_audio-17",
+    "tool": "clean_audio",
+    "prompt": "Is there a simple way to reduce the wash of traffic under an outdoor interview?",
+    "split": "holdout"
+  },
+  {
+    "id": "cutout-17",
+    "tool": "cutout",
+    "prompt": "My cookie photo has an ugly tablecloth. Help me keep only the cookie so I can use it on a menu.",
+    "split": "holdout"
+  },
+  {
+    "id": "upscale-17",
+    "tool": "upscale",
+    "prompt": "I drew an icon too small and now it looks rough on a high density display. Can you suggest a way to scale it up?",
+    "split": "holdout"
+  },
+  {
+    "id": "speak-18",
+    "tool": "speak",
+    "prompt": "I need to put a talking instruction in a museum exhibit. All I have is the wording. Where do I start?",
+    "split": "holdout"
+  },
+  {
+    "id": "transcribe-18",
+    "tool": "transcribe",
+    "prompt": "Is there a way to pull the spoken instructions out of a screen recording so I can paste them into a help page?",
+    "split": "holdout"
+  },
+  {
+    "id": "clean_audio-18",
+    "tool": "clean_audio",
+    "prompt": "I need to send a clearer copy of a voice note. The original has this fuzzy sound whenever I talk. Any suggestions?",
+    "split": "holdout"
+  },
+  {
+    "id": "cutout-18",
+    "tool": "cutout",
+    "prompt": "Could you recommend something to make a floating portrait for a video thumbnail?",
+    "split": "holdout"
+  },
+  {
+    "id": "upscale-18",
+    "tool": "upscale",
+    "prompt": "Help me make a tiny picture from an old email large enough for a reunion slideshow.",
+    "split": "holdout"
+  },
+  {
+    "id": "speak-19",
+    "tool": "speak",
+    "prompt": "Could you make a sound file for my phone tree saying \"Press one for the front desk\"?",
+    "split": "holdout"
+  },
+  {
+    "id": "transcribe-19",
+    "tool": "transcribe",
+    "prompt": "I need a verbatim first pass of a two-minute field recording. Can you recommend something I can use right now?",
+    "split": "holdout"
+  },
+  {
+    "id": "clean_audio-19",
+    "tool": "clean_audio",
+    "prompt": "The ventilation in the booth ruined my audition tape. Can you walk me through trying to salvage the audio?",
+    "split": "holdout"
+  },
+  {
+    "id": "cutout-19",
+    "tool": "cutout",
+    "prompt": "I've got a single flower against a fence and I want to layer it over another picture. How do I get the flower on its own?",
+    "split": "holdout"
+  },
+  {
+    "id": "upscale-19",
+    "tool": "upscale",
+    "prompt": "I want a larger copy of my sticker art for a banner. Can I improve the detail while keeping the clear border?",
+    "split": "holdout"
+  },
+  {
+    "id": "speak-20",
+    "tool": "speak",
+    "prompt": "What's a quick way to try my story in a couple of different voices on a borrowed computer?",
+    "split": "holdout"
+  },
+  {
+    "id": "transcribe-20",
+    "tool": "transcribe",
+    "prompt": "I've got an audio message in English that I can't hear at work. Can you walk me through getting a readable version?",
+    "split": "holdout"
+  },
+  {
+    "id": "clean_audio-20",
+    "tool": "clean_audio",
+    "prompt": "What can I use locally to tame tape hiss on an old spoken recording without trimming any pauses?",
+    "split": "holdout"
+  },
+  {
+    "id": "cutout-20",
+    "tool": "cutout",
+    "prompt": "I want to make a digital sticker of my backpack. What's the quickest way to lose everything outside its outline?",
+    "split": "holdout"
+  },
+  {
+    "id": "upscale-20",
+    "tool": "upscale",
+    "prompt": "I've cropped a bird out of a landscape and the result is only 300 pixels wide. How can I make a cleaner 600 pixel version?",
+    "split": "holdout"
+  }
+]

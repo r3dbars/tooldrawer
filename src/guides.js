@@ -24,6 +24,40 @@ const DUMPLING_LIMIT = "The first two seconds are sampled. A single photo become
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
   ...workflowGuides,
+  "split-song": {
+    input: "MP3, WAV, M4A or video · up to 4 minutes",
+    output: "Separated WAV stems or custom mix WAV",
+    limit: "Runs on this device up to 4 minutes. Quiet backing parts or dense mixes can bleed slightly between tracks; listen to Solo before saving.",
+    linkText: "Split a song into stems",
+    title: "Split Any Song | Separate vocals, drums, bass and other tracks",
+    description: "Split a song into vocals, drums, bass and other tracks on your device. Toggle Karaoke or Solo while listening and save any stem or mix as WAV.",
+    heading: "How to split a song into stems",
+    steps: [
+      "Choose a song or try the built-in groove sample.",
+      "Play the mix and toggle Vocals, Drums, Bass or Other—or tap Karaoke or Solo.",
+      "Save your custom mix or any individual track as a stereo WAV.",
+    ],
+    question: "Can I make a karaoke track?",
+    answer: "Yes. Tap Karaoke to mute the vocals while keeping drums, bass and other instruments, listen to check the mix, and click Save WAV.",
+    related: ["clean-audio", "clip"],
+  },
+  "depth-pop": {
+    input: "JPG, PNG or WebP photo",
+    output: "Looping 3D tilt clip or portrait blur / depth PNG",
+    limit: "Depth is estimated from a single photo. Thin wires, glass, reflections and busy edges can warp slightly when tilted far.",
+    linkText: "Turn a photo into 3D",
+    title: "3D Photo Pop | Turn any photo into a tilting 3D view or portrait blur",
+    description: "Estimate depth in a photo on your device to preview an interactive 3D tilt, tap-to-focus portrait blur or grayscale depth map, and save a clip or PNG.",
+    heading: "How to turn a photo into a 3D view",
+    steps: [
+      "Choose a photo with a clear subject or try the sample.",
+      "Move across the preview to tilt in 3D, or switch to Portrait blur and tap anywhere to move focus.",
+      "Save a looping 3D clip or a PNG on your device.",
+    ],
+    question: "Does it work on portraits and pets?",
+    answer: "Yes. Photos with a clear foreground subject and background separate best. Switch to Portrait blur and tap the subject to check the edge.",
+    related: ["cutout", "upscale"],
+  },
   attention: {
     input: "Screenshot, photo or poster",
     output: "Heatmap PNG",
@@ -126,16 +160,16 @@ export const guides = {
   },
   upscale: {
     input: "Small JPG, PNG or WebP",
-    output: "PNG at three times the width and height",
+    output: "PNG up to 3× the original width and height",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 3×",
-    description: "Enlarge a small photo on your device. Compare the original and enhanced views, adjust edge detail and download a full-size PNG.",
+    description: "Enlarge a small image 2× or 3× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
     heading: "How to make a small photo bigger",
     steps: [
-      "Choose a small photo or try the drawer thumbnail. The model runs locally.",
-      "Choose View at 100% and pan to a fine edge. Switch between Original and Enhanced to compare at the same size.",
-      "In Enhanced, lower Detail if edges look harsh. Save PNG to keep the enlarged copy.",
+      "Choose a small photo or try the sample.",
+      "Choose View at 100%. Find a fine edge and switch between Original and Enhanced.",
+      "In Enhanced, lower Detail if edges look harsh. Keep the full 3× size or set Export width to twice the original width for 2×. Choose Save PNG.",
     ],
     question: "Will this recover missing details?",
     answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
@@ -288,8 +322,8 @@ export const guides = {
     heading: "How to turn text into speech",
     steps: [
       "Choose Edit text to paste your draft, or open Examples to try a sample.",
-      "Use Change voice to pick a narrator. Press Play to hear the text and follow along.",
-      "Select a sentence to hear it again, or save the whole recording as a WAV file.",
+      "Pick a narrator under Change voice. Press Play to follow along.",
+      "Select a sentence to replay it. Save the full recording as a WAV.",
     ],
     question: "Does playback speed change my download?",
     answer: "No. The WAV always saves at 1×. Press the speed button to cycle through 1.25×, 1.5× and 0.8×. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
@@ -301,16 +335,16 @@ export const guides = {
     limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
     linkText: "Transcribe audio",
     title: "Free Speech to Text | Transcribe MP3, M4A & WAV",
-    description: "Turn a voice memo, meeting recording or microphone input into a text transcript. Transcribe one file at a time in your browser and save a TXT file.",
+    description: "Transcribe an English voice memo, meeting or microphone recording in your browser. Replay the original to check a quote, then copy the text or save a TXT file.",
     heading: "How it works",
     steps: [
       "Choose an audio or video file, or drop it on the page. To use your microphone, select Record and then Stop.",
-      "Keep this tab open while your device transcribes the English speech.",
-      "Copy the text or download it as a TXT file.",
+      "Keep this tab open until the transcript appears.",
+      "Replay names and numbers to check them. If you see a timestamp, select it to jump there. Copy the text or save a TXT file.",
     ],
     question: "What gets downloaded?",
     answer: "On first use, your browser downloads Moonshine Tiny, a speech model of about 50 MB. Your recording stays on this device.",
-    related: ["voice", "clean-audio", "youtube"],
+    related: ["voice", "clean-audio"],
   },
   youtube: {
     input: "YouTube link or copied captions",
@@ -318,7 +352,7 @@ export const guides = {
     limit: "Public captions may be unavailable. Only the video ID is sent for lookup.",
     linkText: "Get a YouTube transcript",
     title: "YouTube Transcript | Search and Download Captions",
-    description: "Paste a video link to search public YouTube captions, jump to timestamps and download a text transcript.",
+    description: "Paste a YouTube link to search the captions. Pick a timestamp to open the video there or save the transcript as text.",
     heading: "How to get a YouTube transcript",
     steps: [
       "Paste the video link to look for public captions.",
@@ -349,32 +383,32 @@ export const guides = {
   "clean-audio": {
     input: "One audio or video file",
     output: "48 kHz mono WAV",
-    limit: "Designed for speech. The export combines stereo channels.",
+    limit: "Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
     linkText: "Clean up audio",
-    title: "Audio Enhancer | Remove Background Noise from Voice Recordings",
-    description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
+    title: "Clean Up Audio | Remove Background Noise from Voice Recordings",
+    description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
     heading: "How to clean up a noisy recording",
     steps: [
-      "Choose a voice memo, recorded interview or video with speech.",
-      "Press Play and switch between Original and Cleaned. Listen for the background noise between words.",
-      "Save the version you hear as a WAV. Open More options to shorten pauses or transcribe it.",
+      "Choose a voice memo, interview or video up to 10 minutes long. No separate noise sample is needed.",
+      "Press Play. Switch between Original and Cleaned to check that softer words still come through.",
+      "Select Cleaned and choose Save clean WAV. Leave Shorten pauses off to preserve timing. Open More options to transcribe the recording.",
     ],
     question: "Will my recording stay in stereo?",
-    answer: "Audio Enhancer exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
+    answer: "Clean Up Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
     related: ["transcribe", "voice"],
   },
   cutout: {
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
-    limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
+    limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
     linkText: "Remove a photo background",
     title: "Free Background Remover | Transparent PNG",
-    description: "Remove a photo background locally in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
+    description: "Remove a photo background in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
     heading: "How to make a transparent product photo",
     steps: [
       "Choose a JPG, PNG or WebP photo with a clear subject.",
       "Slide across the preview to compare the cutout with the original. Check fine edges against light and dark backgrounds.",
-      "Choose Save transparent PNG to use your own background later. For a solid background, pick White or Dark under Preview background, then choose Save with white background or Save with dark background.",
+      "Choose Save transparent PNG to add your own background later. To keep White or Dark, pick that color under Preview background and use the save button that names it.",
     ],
     question: "Will the preview background appear in my PNG?",
     answer: "Only if you choose the save button that names the color. Save transparent PNG and Upscale transparent PNG both keep the background transparent.",
@@ -599,7 +633,9 @@ export function updateGuide(guide, id, name) {
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;
   canonical.href = url;
-  document.querySelector('link[type="text/markdown"]').href = url + ".md";
+  // Task pages have no Markdown twin of their own.
+  const markdown = document.querySelector('link[type="text/markdown"]');
+  if (markdown) markdown.href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
   for (const [key, value] of [["title", title], ["description", description], ["url", url], ["image", image], ["image:alt", "ToolDrawer " + name + " icon"]]) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;

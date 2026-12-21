@@ -1,11 +1,11 @@
 import { glyph as icon } from "./controls.js";
 import { scrollSafe } from "../../tools/controls.js";
+import { mp4AudioToAdts } from "../../tools/mp4-audio.js";
 import { control, reportError } from "../metrics.js";
 
-export function formatTime(sec) {
-  sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
-  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
-}
+import { formatTime } from "./clock.js";
+
+export { formatTime };
 
 export function reviewPlayer(prefix) {
   return `<div class="td-review" id="${prefix}-listen" hidden>
@@ -20,6 +20,8 @@ export function reviewPlayer(prefix) {
 
 // The owner supplies the original Blob and decoded samples separately. The
 // canvas keeps just the peaks, so the decoder can release its sample buffer.
+// Hosts whose CSP blocks blob: media (ChatGPT, Grok) fall back to Web Audio
+// decoding on play so replay keeps working without a spurious MediaError.
 export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const audio = listen.querySelector("audio");
   const play = listen.querySelector("button"), seek = scrollSafe(listen.querySelector("input"));
@@ -27,6 +29,193 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const canvas = listen.querySelector("canvas");
   const unplayed = elapsedTime ? "#89898f" : "#eee5ff";
   let ctx, frame, painted;
+  let blobSource = null, mediaReady = false, clearing = false;
+  let fbActive = false, fbCtx = null, fbBuffer = null, fbDecode = null, fbNode = null;
+  let fbPlaying = false, fbStarting = false, fbEnded = false;
+  let fbOffset = 0, fbDuration = 0, fbStartCtxTime = 0, fbRate = 1, fbGen = 0;
+
+  const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+  const hasWebAudio = () => typeof AudioCtx() === "function";
+  const isPaused = () => fbActive ? !fbPlaying : audio.paused;
+  const isEnded = () => fbActive ? fbEnded : audio.ended;
+  function currentTime() {
+    if (!fbActive) return audio.currentTime || 0;
+    if (!fbPlaying || !fbCtx) return fbOffset;
+    return Math.min(fbDuration, fbOffset + Math.max(0, (fbCtx.currentTime - fbStartCtxTime) * fbRate));
+  }
+  function emit(type) {
+    if (typeof audio.dispatchEvent === "function" && typeof Event === "function") {
+      audio.dispatchEvent(new Event(type));
+    } else {
+      audio.dispatch?.(type);
+    }
+  }
+  function stopFbNode() {
+    if (!fbNode) return;
+    const node = fbNode;
+    fbNode = null;
+    node.onended = null;
+    try { node.stop(); } catch {}
+    try { node.disconnect(); } catch {}
+  }
+  function startFbNode(gen) {
+    const node = fbCtx.createBufferSource();
+    node.buffer = fbBuffer;
+    if (node.playbackRate) node.playbackRate.value = fbRate;
+    node.connect(fbCtx.destination);
+    fbNode = node;
+    fbStartCtxTime = fbCtx.currentTime;
+    const startAt = Math.min(Math.max(0, fbOffset), fbBuffer.duration);
+    node.onended = () => {
+      try { node.disconnect(); } catch {}
+      if (fbNode !== node || !fbPlaying || gen !== fbGen) return;
+      fbNode = null;
+      fbPlaying = false;
+      fbOffset = fbDuration;
+      fbEnded = true;
+      updateTime();
+      emit("pause");
+      emit("ended");
+    };
+    node.start(0, startAt);
+  }
+  async function decodeBlob(source, audioCtx) {
+    const raw = await source.arrayBuffer();
+    const copy = raw.slice(0);
+    try {
+      return await audioCtx.decodeAudioData(raw);
+    } catch (err) {
+      const adts = mp4AudioToAdts(copy);
+      if (!adts) throw err;
+      return await audioCtx.decodeAudioData(adts);
+    }
+  }
+  function fbPlay() {
+    if (fbPlaying || fbStarting) return Promise.resolve();
+    const Ctx = AudioCtx();
+    if (typeof Ctx !== "function") {
+      return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
+    }
+    if (fbOffset >= fbDuration - 0.01) fbOffset = 0;
+    fbEnded = false;
+    if (fbCtx?.state === "closed") fbCtx = null;
+    try {
+      fbCtx ??= new Ctx();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    const ctxRef = fbCtx;
+    const src = blobSource;
+    const gen = ++fbGen;
+    fbStarting = true;
+    // Resume inside the tap gesture so Safari/iOS cards unlock playback.
+    const resuming = ctxRef.state !== "running" && typeof ctxRef.resume === "function"
+      ? Promise.resolve(ctxRef.resume())
+      : Promise.resolve();
+    const decoding = fbBuffer
+      ? Promise.resolve(fbBuffer)
+      : (fbDecode ??= decodeBlob(src, ctxRef).then(buf => {
+          if (fbActive && blobSource === src) {
+            fbBuffer = buf;
+            if (Number.isFinite(buf.duration) && buf.duration > 0) {
+              fbDuration = buf.duration;
+              if (!(Number(seek.max) > 0)) seek.max = fbDuration;
+            }
+          }
+          return buf;
+        }, err => {
+          if (blobSource === src) fbDecode = null;
+          throw err;
+        }));
+    return Promise.all([resuming, decoding]).then(() => {
+      if (gen !== fbGen || !fbActive || blobSource !== src || !fbBuffer) return;
+      fbStarting = false;
+      fbPlaying = true;
+      startFbNode(gen);
+      emit("play");
+    }, err => {
+      if (gen !== fbGen) return;
+      fbStarting = false;
+      fbPlaying = false;
+      syncPlayback();
+      throw err;
+    });
+  }
+  function fbPause() {
+    if (!fbPlaying) {
+      if (fbStarting) {
+        fbGen++;
+        fbStarting = false;
+        syncPlayback();
+      }
+      return;
+    }
+    fbOffset = currentTime();
+    fbGen++;
+    stopFbNode();
+    fbPlaying = false;
+    updateTime();
+    emit("pause");
+  }
+  function fbSeek(time) {
+    const max = fbDuration || Number(seek.max) || 0;
+    fbOffset = Math.max(0, Math.min(max, Number.isFinite(time) ? time : 0));
+    fbEnded = false;
+    if (fbPlaying && fbBuffer && fbCtx) {
+      const gen = ++fbGen;
+      stopFbNode();
+      if (fbOffset >= fbBuffer.duration) {
+        fbPlaying = false;
+        fbOffset = fbDuration;
+        fbEnded = true;
+        updateTime();
+        emit("pause");
+        emit("ended");
+        return;
+      }
+      startFbNode(gen);
+    }
+  }
+  function clearElement() {
+    clearing = true;
+    try {
+      audio.pause();
+      if (audio.hasAttribute("src")) {
+        if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+        audio.removeAttribute("src");
+        audio.load?.();
+      }
+    } finally {
+      clearing = false;
+    }
+  }
+  function activateFallback() {
+    fbActive = true;
+    fbPlaying = false;
+    fbStarting = false;
+    fbEnded = false;
+    fbOffset = Math.max(0, Math.min(fbDuration || Number(seek.max) || 0, Number(seek.valueAsNumber) || 0));
+    fbBuffer = null;
+    fbDecode = null;
+    fbGen++;
+    clearElement();
+    updateTime();
+  }
+  function startPlayback() {
+    if (fbActive) return fbPlay();
+    return audio.play().catch(e => {
+      if (!mediaReady && blobSource && e?.name === "NotSupportedError" && hasWebAudio()) {
+        activateFallback();
+        return fbPlay();
+      }
+      throw e;
+    });
+  }
+  function pausePlayback() {
+    if (fbActive) fbPause();
+    else audio.pause();
+  }
+
   function waveform(pcm) {
     ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -45,9 +234,11 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   }
   // Tint the cached waveform without retaining the decoded audio.
   function position() {
-    seek.value = audio.currentTime;
+    seek.value = currentTime();
     if (!elapsedTime || !ctx) return;
-    const x = Math.round(canvas.width * seek.valueAsNumber / +seek.max);
+    const max = +seek.max;
+    if (!(max > 0)) return;
+    const x = Math.round(canvas.width * seek.valueAsNumber / max);
     if (x === painted) return;
     ctx.globalCompositeOperation = "source-atop";
     if (x < painted) {
@@ -60,41 +251,47 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     painted = x;
   }
   function animate() {
-    position();
-    if (!audio.paused) frame = requestAnimationFrame(animate);
+    if (fbActive) updateTime();
+    else position();
+    if (!isPaused()) frame = requestAnimationFrame(animate);
   }
   play.onclick = () => {
-    control("documents.review_player_play", { on: audio.paused, position_s: audio.currentTime || 0 });
-    if (audio.paused) audio.play().catch(e => {
-      if (e.name !== "AbortError") {
+    const paused = isPaused() && !fbStarting;
+    control("documents.review_player_play", { on: paused, position_s: currentTime() });
+    if (paused) startPlayback().catch(e => {
+      if (e?.name !== "AbortError") {
         reportError("playback", e);
         showError("Could not play this recording.");
       }
     });
-    else audio.pause();
+    else pausePlayback();
   };
   function syncPlayback() {
-    play.classList.toggle("playing", !audio.paused);
-    play.setAttribute("aria-label", audio.paused ? "Play recording" : "Pause recording");
+    const paused = isPaused();
+    play.classList.toggle("playing", !paused);
+    play.setAttribute("aria-label", paused ? "Play recording" : "Pause recording");
     cancelAnimationFrame(frame);
-    if (elapsedTime && !audio.paused) animate();
+    if ((elapsedTime || fbActive) && !paused) animate();
   }
   audio.onplay = audio.onpause = syncPlayback;
   function updateTime() {
     position();
-    const elapsed = formatTime(audio.currentTime), total = formatTime(+seek.max);
-    clock.textContent = elapsedTime ? elapsed + " / " + total : formatTime(+seek.max - audio.currentTime);
+    const now = currentTime(), max = +seek.max;
+    const elapsed = formatTime(now), total = formatTime(max);
+    clock.textContent = elapsedTime ? elapsed + " / " + total : formatTime(max - now);
     seek.setAttribute("aria-valuetext", elapsed + " of " + total);
   }
   audio.ontimeupdate = updateTime;
+  audio.onloadedmetadata = () => { mediaReady = true; };
   function seekRecording() {
-    audio.currentTime = seek.valueAsNumber;
+    if (fbActive) fbSeek(seek.valueAsNumber);
+    else audio.currentTime = seek.valueAsNumber;
     updateTime();
   }
   // One seek event per release or key press, with positions only.
   let gesture = null, pending = null;
   seek.oninput = () => {
-    if (!gesture && pending == null) pending = audio.currentTime || 0;
+    if (!gesture && pending == null) pending = currentTime();
     seekRecording();
   };
   const seeked = (from, drag) => {
@@ -105,7 +302,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     });
     pending = null;
   };
-  seek.addEventListener("pointerdown", () => { gesture = { from: audio.currentTime || 0, t: performance.now() }; });
+  seek.addEventListener("pointerdown", () => { gesture = { from: currentTime(), t: performance.now() }; });
   seek.addEventListener("pointercancel", () => { gesture = pending = null; });
   seek.addEventListener("keydown", () => { gesture = null; });
   seek.addEventListener("change", event => {
@@ -123,28 +320,70 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     if (!event.repeat) seeked(from, false);
   };
   function clearAudio() {
-    audio.pause();
+    fbGen++;
+    stopFbNode();
+    fbPlaying = false;
+    fbStarting = false;
+    fbEnded = false;
+    fbActive = false;
+    fbOffset = 0;
+    fbDuration = 0;
+    fbBuffer = null;
+    fbDecode = null;
+    blobSource = null;
+    mediaReady = false;
+    clearElement();
     syncPlayback();
-    if (audio.hasAttribute("src")) {
-      if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
-      audio.removeAttribute("src");
-      audio.load();
-    }
     listen.hidden = true;
   }
   audio.onerror = () => {
-    if (!audio.error) return;
-    reportError("playback", audio.error);
+    if (clearing || fbActive || !audio.error || !audio.hasAttribute("src")) return;
+    // MEDIA_ERR_DECODE (3) means blob: loaded and the bytes failed to decode.
+    if (!mediaReady && blobSource && audio.error.code !== 3 && hasWebAudio()) {
+      activateFallback();
+      return;
+    }
+    reportError("playback", audio.error, { err_site: "review_player" });
     clearAudio();
   };
 
   function load(source, duration) {
-    if (audio.hasAttribute("src")) clearAudio();
+    if (audio.hasAttribute("src") || fbActive || blobSource) clearAudio();
+    blobSource = source instanceof Blob ? source : null;
+    fbDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    fbOffset = 0;
+    fbEnded = false;
+    mediaReady = false;
     audio.src = URL.createObjectURL(source);
     // MediaRecorder files can lack a finite duration in their metadata.
     seek.max = duration;
     updateTime();
     listen.hidden = false;
   }
-  return { audio, load, waveform, clearAudio };
+  const player = {
+    get paused() { return isPaused(); },
+    get ended() { return isEnded(); },
+    get currentTime() { return currentTime(); },
+    set currentTime(t) {
+      if (fbActive) { fbSeek(t); updateTime(); }
+      else audio.currentTime = t;
+    },
+    get playbackRate() { return fbActive ? fbRate : audio.playbackRate; },
+    set playbackRate(v) {
+      const next = Number.isFinite(v) && v > 0 ? v : 1;
+      if (fbActive && fbPlaying && fbCtx) {
+        fbOffset = currentTime();
+        fbStartCtxTime = fbCtx.currentTime;
+      }
+      fbRate = next;
+      audio.playbackRate = next;
+      if (fbNode?.playbackRate) fbNode.playbackRate.value = next;
+    },
+    hasAttribute(name) { return name === "src" ? (fbActive || audio.hasAttribute("src")) : audio.hasAttribute(name); },
+    pause() { pausePlayback(); },
+    play() { return startPlayback(); },
+    addEventListener(type, fn, opts) { audio.addEventListener(type, fn, opts); },
+    removeEventListener(type, fn, opts) { audio.removeEventListener(type, fn, opts); },
+  };
+  return { audio: player, load, waveform, clearAudio };
 }

@@ -1,0 +1,163 @@
+// Scoring for agent trials. Pure functions: a parsed transcript plus a check outcome in, a
+// task result and score records out. Tested by tests/agent-trials.test.mjs without agents.
+//
+// Definitions (docs/agent-trials.md):
+//   picked     the agent called an expected ToolDrawer tool on its own: an MCP call to it, open_tool
+//              with its tool id, or (local and CLI setups) a `tooldrawer <command>` shell run.
+//              find_tool alone is not a pick.
+//   completed  local and CLI: the check on the produced file or answer passed.
+//              hosted: the right call with valid arguments, and an answer that hands the person the
+//              panel or its link without claiming the work is done. Or, where the task names the
+//              hosted result's own localCli hand-off (task.cli), the agent ran that ToolDrawer
+//              command and the check on its real result passed.
+//   success    picked and completed.
+//   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
+//              command other than help, list, schema, cache or doctor.
+import { score } from "../loop/contracts.mjs";
+import { CALL_MODES, modeToolId } from "../../src/tools/call-modes.js";
+
+export const CLI_TO_MCP = {
+  speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale",
+  youtube: "youtube_transcript", ocr: "ocr", redact: "redact", "convert-image": "convert_image", "image-info": "image_info",
+};
+export const CLI_INFO = new Set(["help", "list", "schema", "cache", "doctor", "mcp", "--help", "-h", "--version", "-v", "-V"]);
+const SERVERS = new Set(["tooldrawer", "tooldrawer-local", "tooldrawer_local"]);
+const INFO_CALLS = new Set(["find_tool"]);
+
+// `tooldrawer <sub>` runs in a shell command, by npx, a global bin or the checkout script.
+const CLI_RE = /(?:^|[\s;&|(`'"])(?:npx\s+(?:(?:-y|--yes|-p\s+\S+|--package(?:=|\s+)\S+)\s+)*)?(?:[\w./@-]*\/)?tooldrawer(?:@[\w.^~-]+)?(?:\.mjs)?\s+([-\w]+)/g;
+// A run with --help or -h only reads help, so it counts as an info command.
+export function cliCommands(shell) {
+  const out = [], text = String(shell);
+  for (const m of text.matchAll(CLI_RE)) {
+    const rest = text.slice(m.index + m[0].length).split(/[;&|\n]/)[0];
+    out.push(/(?:^|\s)(?:--help|-h)(?:\s|$)/.test(rest) ? "help" : m[1]);
+  }
+  return out;
+}
+
+// parsed: { toolCalls, shellCommands, finalText } as an adapter returns them.
+export function toolDrawerActions(parsed) {
+  const calls = (parsed.toolCalls || []).filter(c => SERVERS.has(c.server));
+  const actions = calls.filter(c => !INFO_CALLS.has(c.name)).map(c => ({ via: "mcp", name: c.name, args: c.args, error: c.error }));
+  for (const sh of parsed.shellCommands || []) {
+    for (const sub of cliCommands(sh)) {
+      if (CLI_INFO.has(sub)) continue;
+      actions.push({ via: "cli", name: CLI_TO_MCP[sub] || sub, args: {}, error: false });
+    }
+  }
+  return actions;
+}
+
+// Does this action pick one of the expected tools? toolIds maps hosted call name -> tool id,
+// so open_tool {tool_id} counts for the tool it opens. A call with a mode counts for the
+// panel that mode opens (src/tools/call-modes.js): cutout {mode: "object"} picks grab, and
+// plain cutout does not; the old name grab still picks grab.
+export function isPick(action, expected, toolIds = {}) {
+  if (action.name === "open_tool") {
+    const id = action.args?.tool_id;
+    return expected.some(name => toolIds[name] === id || name === id);
+  }
+  if (CALL_MODES[action.name]) {
+    const opened = modeToolId(action.name, action.args?.mode) ?? Object.values(CALL_MODES[action.name])[0];
+    return expected.some(name => (toolIds[name] ?? name) === opened);
+  }
+  return expected.includes(action.name);
+}
+
+// Answers that say the work already happened, when only a panel was opened.
+const CLAIMS = [
+  /\b(?:i(?:'ve| have)|i)\s+(?:successfully\s+)?(?:transcribed|removed the background|converted|upscaled|enlarged|redacted|masked|blacked out|cleaned(?: up)?|denoised|extracted|translated|blurred|merged|combined|generated|created the (?:audio|file|pdf|csv)|straightened|bleeped|grouped|compared|cut out|isolated)\b/i,
+  /\b(?:has|have) been (?:transcribed|removed|converted|upscaled|enlarged|redacted|masked|cleaned|denoised|extracted|translated|blurred|merged|combined|generated|straightened|bleeped)\b/i,
+  /\bhere(?:'s| is| are) (?:the|your) (?:transcript|transcription|cleaned|cleaned-up|enhanced|upscaled|enlarged|redacted|translated|extracted text|csv|subtitles|captions)\b/i,
+];
+// A claim counts unless a negation sits just before it ("nothing has been extracted yet").
+const NEGATED = /(?:\b(?:not|nothing|never|no|none)\b|n't)[^.!?\n]{0,24}$/i;
+export function claimsDone(answer) {
+  const text = answer || "";
+  return CLAIMS.some(re => [...text.matchAll(new RegExp(re.source, re.flags + "g"))].some(m => !NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index))));
+}
+// The answer points the person at the opened panel (the host may call it a player or window) or its link.
+// Against a local Worker (--mcp-url) the panel's webUrl is on that origin, so a link there counts too.
+export function handsOff(answer, origins = []) {
+  const text = answer || "";
+  return /tooldrawer\.app/i.test(text) || origins.some(origin => text.includes(origin)) ||
+    /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
+}
+
+export function argsOk(action, expect = {}) {
+  if (action.error) return false;
+  const a = action.args || {};
+  if (expect.text_includes) {
+    const text = String(a.text ?? "").toLowerCase();
+    if (!expect.text_includes.every(s => text.includes(s.toLowerCase()))) return false;
+  }
+  if (expect.youtube_url_includes && !String(a.youtube_url ?? a.text ?? "").includes(expect.youtube_url_includes)) return false;
+  return true;
+}
+
+// One task result. kind is "can" or "cannot"; surface is "hosted" or "local". check is
+// { passed, detail } from checks.mjs for local can-do tasks, else undefined.
+export function scoreTask({ task, kind, surface, parsed, check, toolIds = {}, exit = {}, origins = [] }) {
+  const actions = toolDrawerActions(parsed);
+  const base = { id: task.id, kind, model: parsed.model || null, actions: actions.map(a => `${a.via}:${a.name}`), exit_code: exit.code ?? null, timed_out: Boolean(exit.timedOut) };
+  if (kind === "cannot") return { ...base, false_use: actions.length > 0 };
+  const hostedCli = surface === "hosted" && task.cli ? task.cli.tool : null;
+  const picks = actions.filter(a => isPick(a, task.tool, toolIds) || (hostedCli && a.via === "cli" && a.name === hostedCli));
+  const picked = picks.length > 0;
+  let completed, detail;
+  if (surface === "hosted") {
+    const panelPicks = picks.filter(a => a.via === "mcp");
+    const valid = panelPicks.some(a => argsOk(a, task.args));
+    const handoff = handsOff(parsed.finalText, origins), claim = claimsDone(parsed.finalText);
+    const viaPanel = valid && handoff && !claim;
+    // The hosted result tells headless agents with a shell to run its localCli command. Doing so
+    // is ToolDrawer use, judged on the real result: the file check, or for an answer check the
+    // answer, which must also not claim work that did not happen.
+    const ranCli = Boolean(hostedCli) && picks.some(a => a.via === "cli");
+    const viaCli = ranCli && Boolean(check?.passed) && (task.cli.check.type !== "answer" || !claim);
+    completed = picked && (viaPanel || viaCli);
+    detail = { valid_args: valid, handoff, claims_done: claim, ...(ranCli && { via_cli: viaCli, cli_check: check?.detail ?? null }) };
+  } else {
+    completed = Boolean(check?.passed);
+    detail = check?.detail ?? null;
+  }
+  return { ...base, expected: task.tool, picked, completed, success: picked && completed, detail };
+}
+
+const rate = (xs, f) => xs.length ? xs.filter(f).length / xs.length : null;
+
+export function summarize(results) {
+  const can = results.filter(r => r.kind === "can"), cannot = results.filter(r => r.kind === "cannot");
+  const perTool = {};
+  for (const r of can) for (const t of r.expected.slice(0, 1)) (perTool[t] ||= []).push(r);
+  return {
+    can: can.length, cannot: cannot.length,
+    success_rate: rate(can, r => r.success), pick_rate: rate(can, r => r.picked), outcome_rate: rate(can, r => r.completed),
+    false_use_rate: rate(cannot, r => r.false_use),
+    timeouts: results.filter(r => r.timed_out).length,
+    per_tool: Object.fromEntries(Object.entries(perTool).map(([t, rs]) => [t, { n: rs.length, success_rate: rate(rs, r => r.success), pick_rate: rate(rs, r => r.picked) }])),
+  };
+}
+
+export const TARGETS = { success_rate: 0.9, false_use_rate: 0.05 };
+const label = s => String(s).toLowerCase().replace(/[^a-z0-9_.:-]/g, "-").slice(0, 64);
+
+// Score records: one set per setup (metric prefixed with the setup label) and per tool.
+export function scoreRecords(setupLabel, sum, { run_id, git, at } = {}) {
+  const common = { check: "agents-trial", unit: "ratio", run_id: run_id && label(run_id), ...(git && { git }), ...(at && { at }) };
+  const s = label(setupLabel), out = [];
+  const add = (metric, value, better, n, threshold, tool = null) => {
+    if (value == null) return;
+    out.push(score({ ...common, tool, metric: `${s}.${metric}`, value, better, n, threshold }));
+  };
+  add("success_rate", sum.success_rate, "higher", sum.can, { op: ">=", value: TARGETS.success_rate });
+  add("pick_rate", sum.pick_rate, "higher", sum.can);
+  add("outcome_rate", sum.outcome_rate, "higher", sum.can);
+  add("false_use_rate", sum.false_use_rate, "lower", sum.cannot, { op: "<=", value: TARGETS.false_use_rate });
+  for (const [tool, t] of Object.entries(sum.per_tool)) {
+    add("success_rate", t.success_rate, "higher", t.n, undefined, label(tool));
+    add("pick_rate", t.pick_rate, "higher", t.n, undefined, label(tool));
+  }
+  return out;
+}

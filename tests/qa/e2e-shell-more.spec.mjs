@@ -54,11 +54,12 @@ test("@e2e website: narrow menu, chapter navigation and footer", async ({ page }
   await page.locator(".peg-hint").click();
   // Keep the homepage alive until the click report reaches the local collector.
   await page.route("**/tools", async route => {
-    await reported("atelier.menu", "atelier.nav_privacy", "atelier.all_tools", "atelier.pip",
+    await reported("atelier.menu", "atelier.nav_privacy", "atelier.nav_tools", "atelier.pip",
       "atelier.footer_compare", "atelier.footer_wave");
     await route.continue();
   }, { times: 1 });
-  await page.getByRole("link", { name: "Browse all tools", exact: true }).click();
+  await page.locator(".menu-btn").click();
+  await page.locator('[data-td-control="atelier.nav_tools"]').click();
   await expect(page).toHaveURL(/\/tools$/);
   await expect(page.getByRole("searchbox")).toBeVisible();
 });
@@ -93,10 +94,10 @@ test("@e2e website: featured tools and rail follow the current chapter", async (
 test("@e2e website: composer routes a request and opens a text file in the reader", async ({ page }) => {
   const reported = await open(page, "/#drawer");
   await expect(page.locator("#composer")).toHaveClass(/\bopen\b/);
-  const ask = "bleep the swearing in my podcast";
+  const ask = "transcribe this YouTube video";
   await page.locator("#cIn").fill(ask);
   await page.locator("#cIn").press("Enter");
-  await expect(page.locator('.moment.opened[data-tool="bleep"] .bubble')).toHaveText(ask);
+  await expect(page.locator('.moment.opened[data-tool="youtube"] .bubble')).toHaveText(ask);
   const script = "The ferry horn sounded twice before noon.";
   await page.locator("#cFile").setInputFiles({ name: "harbor-notes.txt", mimeType: "text/plain", buffer: Buffer.from(script) });
   await expect(page.frameLocator('.moment.opened[data-tool="voice"] iframe').locator("#v-reader")).toHaveText(script);

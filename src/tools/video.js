@@ -1,12 +1,12 @@
 import { reportError } from "../ui/metrics.js";
+import { mediaErrorCode } from "../telemetry/vocab.js";
 
 // Telemetry stand-in for a failure without an Error object of its own. The
 // name, fixed code and developer message are constants; never the source URL.
 const failure = (name, code, message) => ({ name, code, message });
 // HTMLMediaElement error codes: aborted, network, decode, source not supported.
-const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
 export function mediaFailure(error) {
-  return failure("MediaError", MEDIA_CODES[error?.code] || "decode_failed", typeof error?.message === "string" && error.message ? error.message : "Video element error");
+  return failure("MediaError", mediaErrorCode(error?.code), typeof error?.message === "string" && error.message ? error.message : "Video element error");
 }
 
 // Render in real time so the original audio clock and burned captions agree.
@@ -14,7 +14,7 @@ export async function recordCaptions(ctx, src, rows, range) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const video = document.createElement("video");
-  let audio, destination, recorder, frame, stream, timer, fail;
+  let audio, destination, recorder, frame, stream, timer, fail, canvas;
   // Telemetry only: where the export is, and the first real failure seen.
   let phase = "load", reason;
   const stageOf = () => (phase === "record" ? "export" : "input_decode");
@@ -32,7 +32,7 @@ export async function recordCaptions(ctx, src, rows, range) {
       "video/webm;codecs=vp8,opus",
       "video/mp4",
     ].find((m) => MediaRecorder.isTypeSupported(m));
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     if (!mimeType || !canvas.captureStream) {
       phase = "record";
       throw Object.assign(new Error("Video recording unavailable."), { code: "not_supported" });
@@ -80,6 +80,8 @@ export async function recordCaptions(ctx, src, rows, range) {
     source.connect(destination);
     signal.throwIfAborted();
     if (!video.videoWidth) throw Object.assign(new Error("No video track found."), { code: "unsupported_format" });
+    // A zero height would size the canvas from Infinity or NaN.
+    if (!video.videoHeight) throw Object.assign(new Error("Video has no picture height."), { code: "bad_format" });
     let clipped = false;
     if (range) document.addEventListener("visibilitychange", hidden);
     if (range?.start) {
@@ -226,6 +228,8 @@ export async function recordCaptions(ctx, src, rows, range) {
       } catch {}
     }
     stream?.getVideoTracks().forEach((t) => t.stop());
+    // Free the frame buffer, up to 1920 pixels a side, now rather than at collection.
+    if (canvas) canvas.width = canvas.height = 0;
     destination?.stream.getTracks().forEach((t) => t.stop());
     try {
       audio?.close().catch(() => {});

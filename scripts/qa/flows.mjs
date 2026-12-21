@@ -22,7 +22,13 @@ export const GATES = [
   { name: "QA_DESIGN", value: "1", show: "1" },
   { name: "QA_WEBGPU", value: "1", show: "1" },
   { name: "QA_TEXT_FILE", value: "listing-only.txt", show: "{text_file}" },
+  // `npm run parity` writes a run folder with plan.json and inputs; without one the spec lists every case.
+  { name: "PARITY_DIR", value: "listing-only", show: "{parity_dir}" },
 ];
+
+// Specs the default config ignores (its testIgnore) because they run under their own config,
+// such as the opt-in tool latency pass. They are not listed as flows.
+export const OWN_CONFIG = { "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs" };
 
 // The harness itself: Chrome only, emulated viewports, a loopback Worker.
 export const HARNESS = {
@@ -81,6 +87,17 @@ export function command(flow, { port = PORT, all = false } = {}) {
   return [...env, "QA_PORT=" + port, "npm", "run", "qa", "--", target, ...grep].map(sh).join(" ");
 }
 
+// Registry tool ids a flow covers: from its tags (tool ids or MCP names) and its spec file name.
+// Score records also pass the describe titles above the test: one that is exactly a tool id counts.
+export function toolsFor(tags, label, tools, titles = []) {
+  const stem = label.split(":").pop();
+  const found = new Set();
+  for (const t of tags) if (tools.has(t)) found.add(tools.get(t));
+  for (const t of titles) if (tools.has(t)) found.add(tools.get(t));
+  if (tools.has(stem)) found.add(tools.get(stem));
+  return found;
+}
+
 // Derive one flow per test from a Playwright `--list --reporter=json` report.
 //   tools      registry tool ids found in tags, MCP names or the spec file name
 //   surfaces   telemetry surfaces: web, panel, mcp (@mcp flows call tools/call on the local server)
@@ -96,10 +113,7 @@ export function flowsFromReport(report, { tools = new Map(), env = {}, durations
   for (const { spec, titles } of entries) {
     const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))].sort();
     const label = flowLabel(spec.file);
-    const stem = label.split(":").pop();
-    const toolSet = new Set();
-    for (const t of tags) if (tools.has(t)) toolSet.add(tools.get(t));
-    if (tools.has(stem)) toolSet.add(tools.get(stem));
+    const toolSet = toolsFor(tags, label, tools);
     const panel = tags.some(t => PANEL_TAGS.has(t));
     const surfaces = new Set();
     if (panel) surfaces.add("panel");
@@ -182,14 +196,28 @@ export function lastDurations(root = ROOT) {
 
 function listReport(args, env) {
   const cli = join(ROOT, "node_modules/@playwright/test/cli.js");
-  const out = execFileSync(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
-    cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
-  });
-  const report = JSON.parse(out);
+  let out;
+  try {
+    out = execFileSync(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
+      cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (e) {
+    // Playwright exits 1 when a spec cannot load, but still prints the JSON report that says why.
+    // Without that report, the original error is the best clue.
+    if (!String(e.stdout || "").trimStart().startsWith("{")) throw e;
+    out = e.stdout;
+  }
+  return parseListReport(out);
+}
+
+// The --list JSON report, or an error that names the first spec that could not load.
+export function parseListReport(out) {
+  let report;
+  try { report = JSON.parse(out); } catch { throw Error("Playwright printed no JSON listing"); }
   if (report.errors?.length) {
     const first = String(report.errors[0].message || "").split("\n")[0];
-    throw Error("Playwright could not list the QA specs: " + first + (/generated/.test(first) ? " (run npm run build:ui first)" : ""));
+    throw Error("Playwright could not list the QA specs: " + first + (/\.generated\.js|dist\//.test(first) ? " (run npm run build:ui first)" : ""));
   }
   return report;
 }

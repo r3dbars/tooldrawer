@@ -138,7 +138,7 @@ export function initTourClip(panel) {
   });
   // A sample that will not decode or load in this browser (the play() rejection may not say why).
   audio.addEventListener("error", () => {
-    if (audio.getAttribute("src")) reportError("playback", audio.error || new Error("Sample audio failed"), { tool: "home" });
+    if (audio.getAttribute("src")) reportError("playback", audio.error || new Error("Sample audio failed"), { tool: "home", err_site: "tour_clip" });
   });
   for (const event of ["play", "pause", "ended", "timeupdate"]) audio.addEventListener(event, progress);
   const visibility = new IntersectionObserver(([entry]) => {

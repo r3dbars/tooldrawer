@@ -27,15 +27,17 @@ import {
   rms,
   sha256Hex,
   syntheticVoice,
+  syntheticVowel,
   trimActive,
   upsample2x,
 } from "./checks.mjs";
 
-// The seven tools every release must keep. More may be added.
+// The tools every release must keep. More may be added.
 export const REQUIRED_TOOLS = Object.freeze([
   "speak",
   "transcribe",
   "cutout",
+  "upscale",
   "clean_audio",
   "ocr",
   "redact",
@@ -137,6 +139,14 @@ async function rgba(ctx, bytes) {
   return { info, at: (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)] };
 }
 
+async function assertEnlargedMug(ctx, bytes, width) {
+  const img = await rgba(ctx, bytes);
+  assert.equal(img.info.width, width);
+  assert.equal(img.info.height, width);
+  assert.ok(img.at(10, 10)[0] > 230, "Light backdrop was lost");
+  assert.ok(img.at(width / 2, width / 2)[0] < 80, "Dark mug was lost");
+}
+
 async function assertCutout(ctx, bytes) {
   const img = await rgba(ctx, bytes);
   assert.equal(img.info.width, 512);
@@ -154,7 +164,7 @@ async function noisySpeechWav(ctx, name) {
   const { samples, quiet } = noisyTwoBursts(speech, 48000);
   const file = path.join(ctx.dir, name);
   await writeFile(file, encodeWav16(samples, 48000));
-  return { file, samples, quiet, speechLength: speech.length };
+  return { file, samples, quiet, speech, speechLength: speech.length, kiteSha256: sha256Hex(await readFile(ctx.state.kite.path)) };
 }
 
 async function assertMasksAreSolid(ctx, bytes, boxes) {
@@ -295,9 +305,26 @@ export const FIXTURES = Object.freeze([
       assert.equal(wav.sampleRate, 48000);
       assert.equal(wav.channels, 1);
       assert.equal(wav.sampleCount, samples.length, "Clean Audio must keep the exact length");
+
+      // A vowel RNNoise hears as a voice: no model, so the same input on every machine.
+      // It must keep its level while the pause noise goes. The output hash in the
+      // report shows whether the cleaner itself differs between machines.
+      const vowel = syntheticVowel(48000, 1.2);
+      const burst = noisyTwoBursts(vowel, 48000, { seed: 0xc1ea });
+      const vowelIn = path.join(ctx.dir, "vowel-noisy.wav");
+      await writeFile(vowelIn, encodeWav16(burst.samples, 48000));
+      const vowelOut = path.join(ctx.dir, "vowel-clean.wav");
+      const vowelRun = await ctx.cli(["clean-audio", vowelIn, "-o", vowelOut, "--json"]);
+      const cleaned = parseWav(await readWritten(vowelRun.json, vowelOut));
+      const window = [4800, vowel.length - 4800];
+      const kept = rms(cleaned.samples, ...window) / rms(vowel, ...window);
+      const pause = rms(cleaned.samples, ...burst.quiet) / rms(burst.samples, ...burst.quiet);
+      assert.ok(kept > 0.7, `The vowel should keep its level (kept ${kept.toFixed(2)} of it)`);
+      assert.ok(pause < 0.4, `Noise in the pause should drop by 60% (kept ${pause.toFixed(2)} of it)`);
+      return { vowelKept: Number(kept.toFixed(3)), vowelSha256: vowelRun.json.sha256 };
     },
     async cli(ctx) {
-      const { file, samples, quiet, speechLength } = await noisySpeechWav(ctx, "noisy-speech.wav");
+      const { file, samples, quiet, speech: input, speechLength, kiteSha256 } = await noisySpeechWav(ctx, "noisy-speech.wav");
       const out = path.join(ctx.dir, "clean-speech.wav");
       const { json, ms } = await ctx.cli(["clean-audio", file, "-o", out, "--json"], { budget: "clean-audio.cli" });
       assert.equal(json.pauseCuts, 0);
@@ -306,8 +333,12 @@ export const FIXTURES = Object.freeze([
       const before = rms(samples, ...quiet);
       const after = rms(wav.samples, ...quiet);
       assert.ok(after < before * 0.4, `Noise in the pause should drop by 60% (before ${before.toFixed(4)}, after ${after.toFixed(4)})`);
-      const speech = rms(wav.samples, 4800, Math.max(14400, speechLength - 4800));
-      assert.ok(speech > 0.02, `Speech should survive denoising (rms ${speech.toFixed(4)})`);
+      const window = [4800, Math.max(14400, speechLength - 4800)];
+      const speech = rms(wav.samples, ...window), spoken = rms(input, ...window);
+      // The input level comes from speak on this machine, so report it with any failure.
+      const seen = `rms ${speech.toFixed(4)}, input speech rms ${spoken.toFixed(4)}, speak sha256 ${kiteSha256.slice(0, 12)}`;
+      assert.ok(speech > 0.02, `Speech should survive denoising (${seen})`);
+      assert.ok(speech > spoken * 0.5, `Speech should keep at least half its level (${seen})`);
       ctx.measure("clean-audio.rtf", ms / 1000 / wav.durationSec);
 
       const shorter = path.join(ctx.dir, "clean-speech-short.wav");
@@ -315,6 +346,7 @@ export const FIXTURES = Object.freeze([
       assert.ok(cut.json.pauseCuts >= 1, `Expected a pause cut, got ${cut.json.pauseCuts}`);
       assert.ok(cut.json.removedSec > 0.3, `Expected > 0.3 s removed, got ${cut.json.removedSec}`);
       assert.ok(parseWav(await readWritten(cut.json, shorter)).sampleCount < samples.length);
+      return { inputSpeechRms: Number(spoken.toFixed(4)), outputSpeechRms: Number(speech.toFixed(4)), speakSha256: kiteSha256 };
     },
     async mcp(ctx) {
       const { file, samples } = await noisySpeechWav(ctx, "mcp-noisy-speech.wav");
@@ -326,6 +358,27 @@ export const FIXTURES = Object.freeze([
       assert.equal(wav.sampleRate, 48000);
       assert.ok(wav.sampleCount < samples.length);
       assertResourceLink(reply, "audio/wav");
+    },
+  },
+  {
+    cliName: "upscale",
+    mcpName: "upscale",
+    offlineMiss: async (ctx) => ["upscale", await mugPng(ctx), "--offline", "--json"],
+    async cli(ctx) {
+      const out = path.join(ctx.dir, "enlarged.png");
+      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"]);
+      assert.equal(json.tool, "upscale");
+      assert.equal(json.detail, 50);
+      await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
+    },
+    async mcp(ctx) {
+      const out = path.join(ctx.dir, "mcp-enlarged.png");
+      const reply = await ctx.mcp("upscale", {
+        inputPath: await mugPng(ctx), outputPath: out, width: 768, detail: 75, offline: true,
+      });
+      assert.equal(reply.data.detail, 75);
+      await assertEnlargedMug(ctx, await readWritten(reply.data, out), 768);
+      assertResourceLink(reply, "image/png");
     },
   },
   {

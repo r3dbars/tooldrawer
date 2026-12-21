@@ -4,6 +4,7 @@ import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
+import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 const tools = new Set(TOOLS_CATALOG.map(t=>t.id));
@@ -71,6 +72,7 @@ export function fullMatrix(report, plan) {
     if (!ids.has(row.qa_id)) matrix.rows.push({...row,qa_status:"blocked"});
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
+    if (qa_surface==="panel" && hostedMcpOmits.includes(tool)) continue;
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
       && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
@@ -84,7 +86,7 @@ export function fullMatrix(report, plan) {
 }
 export function protocolMatrix(log) {
   const labels = new Set([...log.matchAll(/^tools\/call ([a-z_0-9()-]+) OK:/gm)].map(m=>m[1]));
-  const rows=TOOLS_CATALOG.flatMap(({id,mcpToolName})=>
+  const rows=TOOLS_CATALOG.filter(({id})=>!hostedMcpOmits.includes(id)).flatMap(({id,mcpToolName})=>
     [[mcpToolName,"direct"],["open_tool("+id+")","open_tool"]].map(([label,qa_case])=>({
       tool:id,qa_surface:"loopback",qa_case,qa_status:labels.has(label)?"passed":"blocked"
     })));
@@ -117,15 +119,19 @@ export function hourlyMatrix(report) {
     return {qa_case,tool,qa_surface,qa_status:r?.ok===true?"passed":r?"failed":"blocked",...duration(r?.ms),
       ...(qa_case==="hostedAudit" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r?.call)?{call_id:r.call}:{})};
   });
-  return {rows};
+  const run = report.hourly?.qa_run;
+  if (run !== undefined && !validQaRun(run)) throw Error("Invalid hourly QA run");
+  return run === undefined ? {rows} : {rows, qa_run:run};
 }
 // qa_run is the runner's QA run id when it has one (src/telemetry/qa-run.js), so
 // these receipts join the audit events that run sent; otherwise a fresh UUID.
-export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target,run) {
+export function eventsFor({rows,controls=[],qa_run:reported},qa_suite,qa_build,qa_target,run) {
   if (!rows.length || !["browser","hourly","protocol","stdio","quick","repeat","gpu","baseline","candidate","followup"].includes(qa_suite) ||
     !["mac_arm64","linux_arm64"].includes(qa_target) || !/^([a-f0-9]{40}|\d{1,4}\.\d{1,4}\.\d{1,4})$/.test(qa_build))
     throw Error("Invalid QA manifest");
-  const qa_run=validQaRun(run)?run:randomUUID();
+  // The publisher may be a separate process. Only the hourly receipt can
+  // identify the probes it already sent. Older receipts have no such field.
+  const qa_run=qa_suite==="hourly" && validQaRun(reported) ? reported : validQaRun(run)?run:randomUUID();
   const event=(name,fields)=>({uuid:randomUUID(),event:"tooldrawer_qa_"+name,properties:{
     distinct_id:qa_run,$process_person_profile:false,$geoip_disable:true,release:"local",synthetic:true,
     qa_run,qa_target,qa_build,qa_suite,...fields}});

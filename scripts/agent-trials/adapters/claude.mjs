@@ -1,0 +1,76 @@
+// Claude Code adapter: `claude -p --output-format stream-json`, isolated by a throwaway
+// CLAUDE_CONFIG_DIR, --strict-mcp-config and a clean environment.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+
+export const cli = "claude";
+
+let cachedVersion;
+export function version() {
+  if (cachedVersion !== undefined) return cachedVersion;
+  try { cachedVersion = execFileSync("claude", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20000 }).trim().replace(/\s*\(.*\)$/, ""); }
+  catch { cachedVersion = null; }
+  return cachedVersion;
+}
+
+// The person's saved login, read once from the macOS Keychain and passed only in the child's
+// environment. Never written to disk or printed.
+let token;
+function oauthToken() {
+  if (token !== undefined) return token;
+  try {
+    const raw = execFileSync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    token = JSON.parse(raw).claudeAiOauth?.accessToken || null;
+  } catch { token = null; }
+  return token;
+}
+
+export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model }) {
+  const servers = setup === "remote" ? { [HOSTED_SERVER]: { type: "http", url: mcpUrl } }
+    : setup === "local" ? { [LOCAL_SERVER]: { type: "stdio", command: localMcpCommand[0], args: localMcpCommand.slice(1), env } }
+      : {};
+  mkdirSync(home, { recursive: true });
+  const mcpFile = join(home, "mcp.json");
+  writeFileSync(mcpFile, JSON.stringify({ mcpServers: servers }));
+  // Installed the way a person would: a user skill in Claude's config folder (~/.claude/skills).
+  if (setup === "cli") installSkill(join(home, "skills"));
+  const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", mcpFile];
+  if (model) args.push("--model", model);
+  // Hosted is tried like a chat app: no shell or file tools, only the connector.
+  if (setup === "organic") args.push("--tools", "WebSearch", "--allowedTools", "WebSearch");
+  else if (setup === "remote") args.push("--tools", "", "--allowedTools", `mcp__${HOSTED_SERVER}`);
+  else args.push("--allowedTools", ...(setup === "local" ? [`mcp__${LOCAL_SERVER}`] : []), "Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill");
+  const t = oauthToken();
+  return { cmd: "claude", args, env: baseEnv({ CLAUDE_CONFIG_DIR: home, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", ...env, ...(t && { CLAUDE_CODE_OAUTH_TOKEN: t }) }), model };
+}
+
+export function parse(text) {
+  const out = { model: null, toolCalls: [], shellCommands: [], finalText: "" };
+  const texts = [], byId = new Map();
+  for (const ev of jsonLines(text)) {
+    if (ev.type === "system" && ev.subtype === "init") out.model = ev.model || null;
+    // A rate-limited turn can still end with subtype "success". Only trust
+    // the structured provider error, never a phrase in the user's task.
+    if (ev.type === "assistant" && ev.error === "rate_limit") out.error = "provider: rate limit reached";
+    if (ev.type === "assistant") {
+      for (const c of ev.message?.content || []) {
+        if (c.type === "text") texts.push(c.text);
+        if (c.type !== "tool_use") continue;
+        const m = /^mcp__(.+?)__(.+)$/.exec(c.name || "");
+        if (m) { const call = { server: m[1], name: m[2], args: c.input || {}, error: false }; out.toolCalls.push(call); byId.set(c.id, call); }
+        else if (c.name === "Bash" && c.input?.command) out.shellCommands.push(c.input.command);
+      }
+    }
+    if (ev.type === "user") {
+      for (const c of ev.message?.content || []) if (c?.type === "tool_result" && c.is_error && byId.has(c.tool_use_id)) byId.get(c.tool_use_id).error = true;
+    }
+    if (ev.type === "result" && typeof ev.result === "string") out.finalText = ev.result;
+  }
+  out.finalText ||= texts.at(-1) || "";
+  return out;
+}
+
+export const run = opts => runAgent({ cli, version, build, parse }, opts);
+export const available = () => headlessCheck({ cli, version, run });

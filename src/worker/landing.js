@@ -6,7 +6,8 @@ import { websiteApps, websiteIcon } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
-import { BRAND, TOOLS_CATALOG } from "./catalog.js";
+import { BRAND } from "./catalog.js";
+import { websiteCatalog } from "./site-tools.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
@@ -85,7 +86,6 @@ const cardDescriptions = {
   cutout: "Lift the subject out of a photo. Keep the fine edges and save a transparent PNG.",
   "clean-audio": "Clear up a noisy recording. Listen to the difference before you save it.",
   upscale: "Enlarge a photo to three times its size. Drag across the eye to see the difference.",
-  youtube: "Search a video’s captions and jump to the moment you need.",
 };
 
 function liveCard(t, index) {
@@ -296,16 +296,14 @@ html.is-dragging .drop-veil{display:grid}
 
 // ---------- Static fragments (computed once at module load) ----------
 
-const LIVE_TOOLS = Object.entries(websiteApps).map(([id, name]) => {
-  const tool = TOOLS_CATALOG.find(t => t.id === id && t.status === "live");
-  if (!tool) throw new Error("Missing website app " + id);
-  return { ...tool, name, tags: [...tool.tags, tool.name] };
-});
+const LIVE_TOOLS = websiteCatalog.map(tool => ({
+  ...tool, name: websiteApps[tool.id], tags: [...tool.tags, tool.name],
+}));
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
-const TITLE = "ToolDrawer | Free AI tools for audio and images";
+const TITLE = "ToolDrawer | Free AI tools that run on your device";
 export const DESCRIPTION =
-  "Turn text into speech, transcribe or clean up audio, search YouTube captions, remove backgrounds and enlarge images on your device. Free to use without an account.";
+  "Turn text into speech, transcribe or clean up audio, remove backgrounds and enlarge images on your device. Free to use without an account.";
 
 const LIVE_CARDS_HTML = LIVE_TOOLS.map(liveCard).join("");
 
@@ -496,7 +494,7 @@ ${navigation}
       </details>
       <details>
         <summary>Where do my files go?</summary>
-        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} Some features need an internet connection. For example, Speech to Text sends the video ID to ToolDrawer to find YouTube captions. <a href="/privacy">Read the privacy policy</a>.</p>
+        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} <a href="/privacy">Read the privacy policy</a>.</p>
       </details>
       <details>
         <summary>Is ToolDrawer free?</summary>
@@ -581,7 +579,7 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
 
 // The homepage's <td-add-to-ai> without JavaScript: the same four parts in the same order.
 const noScriptSteps = host => `<ol>${SETUP[host].steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol><p>${esc(SETUP[host].phone)} ${esc(SETUP[host].limits)}</p>`;
-export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(SETUP.chatgpt.href)}">Add to ChatGPT</a> · <a href="${esc(SETUP.claude.href)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>ChatGPT</h3>${noScriptSteps("chatgpt")}<h3>Claude</h3>${noScriptSteps("claude")}<p><b>Keep files private.</b> ${esc(FILE_PRIVACY)}</p><h3>Coding agents</h3><ul>${AGENT_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${INSTALL_PATH}">All agents and editors</a></li><li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(SETUP.chatgpt.href)}">Add to ChatGPT</a> · <a href="${esc(SETUP.claude.href)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>ChatGPT</h3>${noScriptSteps("chatgpt")}<h3>Claude</h3>${noScriptSteps("claude")}<p><b>Keep files private.</b> ${esc(FILE_PRIVACY)}</p><h3>Coding agents, personal agents and CLI</h3><p>Run all six tools on local files from your terminal or agent.</p><ul>${AGENT_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${INSTALL_PATH}">All agents and editors</a></li><li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, constants, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, link, lstat, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { inputError } from "./errors.mjs";
+import { step } from "./stage.mjs";
 
 export function sha256(data) {
   let input = data;
@@ -31,7 +32,99 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600 } = {}) {
   }
 }
 
-export async function ensureReadableFile(filePath) {
+async function statOrNull(filePath) {
+  try {
+    return await stat(filePath);
+  } catch (err) {
+    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
+    throw err;
+  }
+}
+
+function sameFileStats(a, b) {
+  return Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
+}
+
+function outputExistsError(target) {
+  return inputError(
+    `Output file already exists: ${target}`,
+    "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
+    { path: target },
+  );
+}
+
+async function checkOutputTarget(target, { overwrite, inputPaths }) {
+  const targetStat = await statOrNull(target);
+  if (!targetStat) return null;
+  if (targetStat.isDirectory()) {
+    throw inputError(`Output path is a directory: ${target}`, "Pass a file path, not a directory.", { path: target });
+  }
+  for (const input of [inputPaths].flat()) {
+    if (typeof input !== "string" || !input.trim()) continue;
+    if (sameFileStats(targetStat, await statOrNull(resolve(input)))) {
+      throw inputError(
+        "The output path is the input file.",
+        "Write to a new path so the original stays as it was until you have checked the copy.",
+        { path: target },
+      );
+    }
+  }
+  return overwrite ? null : targetStat;
+}
+
+/**
+ * Fail early, before any slow work, when a tool would write over its input
+ * (compared by device and inode, so symlinks and hard links count) or over an
+ * existing file without `overwrite`. Returns the resolved target path.
+ */
+export async function assertOutputPathAllowed(filePath, { overwrite = false, inputPaths = [] } = {}) {
+  const target = resolve(filePath);
+  if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError(target);
+  return target;
+}
+
+/**
+ * Write a tool's result file with the same guards as assertOutputPathAllowed.
+ */
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600 } = {}) {
+  // A failure here reports stage `output` in diagnostics (stage.mjs).
+  return step("output", async () => {
+    const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
+    if (overwrite) {
+      return await atomicWriteFile(target, data, { mode });
+    }
+    return await atomicCreateFile(target, data, { mode });
+  });
+}
+
+// Like atomicWriteFile, but fails with EEXIST-style input error instead of
+// replacing a file that appears between the existence check and the write.
+async function atomicCreateFile(target, data, { mode }) {
+  const dir = dirname(target);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tmp, data, { flag: "wx", mode });
+    try {
+      await link(tmp, target);
+    } catch (err) {
+      if (err?.code === "EEXIST") throw outputExistsError(target);
+      // Filesystems without hard links: fall back to check-then-rename.
+      if (await lstat(target).then(() => true, () => false)) throw outputExistsError(target);
+      await rename(tmp, target);
+    }
+    return target;
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+// A failure here reports stage `input_read` in diagnostics (stage.mjs).
+export function ensureReadableFile(filePath) {
+  return step("input_read", () => readableFile(filePath));
+}
+
+async function readableFile(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw inputError("Input file path is required.", "Provide a path to an existing file.");
   }

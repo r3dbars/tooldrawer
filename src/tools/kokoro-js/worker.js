@@ -7,8 +7,8 @@ import { recordError, wasRecorded } from "./telemetry.js";
 // A card may pass a retry map (`assets`) and, to forward telemetry, `report`
 // (see forward.js).
 if (typeof document !== "undefined") {
-  document.currentScript.createVoice = (progress, signal, assets, report, parts) =>
-    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, assets, report, parts);
+  document.currentScript.createVoice = (progress, signal, assets, report, parts, early) =>
+    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, assets, report, parts, early);
 } else {
   // A page that forwards telemetry sends `td: 1` with its request. Then each
   // record (see telemetry.js) arrives as its own {type:"td", ...} message, the

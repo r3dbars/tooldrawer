@@ -1,8 +1,9 @@
 import os from "node:os";
 import * as ort from "onnxruntime-node";
+import { step as stageStep } from "../core/stage.mjs";
 import { fetchAsset } from "../core/assets.mjs";
 import { decodeAudioToMono } from "../core/audio.mjs";
-import { atomicWriteFile, sha256, ensureReadableFile } from "../core/io.mjs";
+import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { subtitles } from "../shared/formats.js";
 
@@ -406,10 +407,10 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
       logSeverityLevel: 3,
     };
 
-    const [encoder, decoder] = await Promise.all([
+    const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
       ort.InferenceSession.create(encoderAsset.path, sessionOptions),
       ort.InferenceSession.create(decoderAsset.path, sessionOptions),
-    ]);
+    ]));
 
     const spec = inspectRuntimeSpec(encoder, decoder, config);
     return { encoder, decoder, config, tokenizer, spec };
@@ -444,9 +445,9 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
   }
 
   const { encoder, decoder, tokenizer, spec } = runtime;
-  const encoderOutputs = await encoder.run({
+  const encoderOutputs = await stageStep("model_infer", () => encoder.run({
     [spec.encoderInputName]: new ort.Tensor("float32", inputPcm, [1, inputPcm.length]),
-  });
+  }));
   signal?.throwIfAborted();
 
   const encoderHiddenStates = encoderOutputs[spec.encoderOutputName];
@@ -488,7 +489,7 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
       feeds[spec.useCacheBranchName] = step > 0 ? USE_CACHE_TRUE : USE_CACHE_FALSE;
     }
 
-    const outputs = await decoder.run(feeds);
+    const outputs = await stageStep("model_infer", () => decoder.run(feeds));
     const logitsTensor = outputs[spec.logitsName];
     const logits = logitsTensor.data;
     const vocabSize = logitsTensor.dims[logitsTensor.dims.length - 1];
@@ -660,6 +661,7 @@ export async function transcribe({
   format = "json",
   chunkSec = DEFAULT_CHUNK_SEC,
   offline = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -677,6 +679,7 @@ export async function transcribe({
   }
 
   const absInput = await ensureReadableFile(inputPath);
+  if (hasOutputPath) await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
   signal?.throwIfAborted();
 
   if (typeof onProgress === "function") {
@@ -726,7 +729,7 @@ export async function transcribe({
     }
     const rendered = renderTranscript(normalizedFormat, result);
     const outBuf = Buffer.from(rendered, "utf8");
-    resolvedOut = await atomicWriteFile(outputPath, outBuf);
+    resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput] });
     bytes = outBuf.byteLength;
     digest = sha256(outBuf);
   }

@@ -6,7 +6,7 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 | Command | What it proves | Where |
 | --- | --- | --- |
-| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: exactly the edition tools (18), titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins). Fails if YouTube Transcript returns to the Claude edition. | Local Worker. Also runs inside `npm run check`. |
+| `npm run test:directory -- http://127.0.0.1:8787` | MCP contract for both submissions. Claude: 16 listed calls for 16 panels, including the shared modes of `compare` and `cluster`, titles, all four annotations, schemas reject undeclared and file, URL or attachment inputs, one resource whose `ui.domain` hashes the `/mcp/claude` URL, HTML hash matches the URI, every direct and `open_tool` call returns a panel bound to that resource with a `/claude/<tool>` fallback, `find_tool` lists exactly the edition and ranks each review prompt, and out-of-edition tools are refused. ChatGPT: five positive and three negative cases, `ui.domain` and `openai/widgetDomain` are `https://tooldrawer.app`, `openai/outputTemplate` on every review call. Prints warnings for owner decisions (third-party CSP origins). Fails if YouTube Transcript returns to the Claude edition. | Local Worker. Also runs inside `npm run check`. |
 | `npm run test:directory -- https://tooldrawer.app` | The same checks against production. Read-only, every request sends `X-ToolDrawer-Probe: smoke`. | Production. |
 | `QA_PORT=4713 npm run qa:directory` | Simulated chat host at 390 × 844 with touch. Loads the resource each submission serves, applies a CSP built only from the domains that resource declares, opens each panel from the real `tools/call` result, runs the sample and checks the saved file through the host's download path (see below). Also checks no horizontal overflow, no CSP violation, and nothing shared with chat before **Send to chat**. | Local Worker. |
 | `QA_PORT=4713 QA_DIRECTORY_ORIGIN=https://tooldrawer.app npm run qa:directory` | The same browser cases using production's resources and tool results. Only GETs reach production. Card reports to `/api/panel-events` are answered locally, and any other write fails the test. | Production resources, local page shell. |
@@ -16,7 +16,6 @@ What each browser case checks in the saved file:
 | Tool | Check |
 | --- | --- |
 | Transcribe | Sample transcript contains the opening and closing phrases. An edit survives in the TXT. **Send to chat** shares exactly the TXT. |
-| YouTube Transcript | Prefilled link from the call. Synthetic captions (the caption lookup is mocked), search jumps to 01:05, the TXT matches the captions exactly. |
 | Extract | “Lemon dressing” found. An edited line survives in the TXT. |
 | Spreadsheet | Receipt totals 32.95 and 18.50. An edited cell replaces 18.50 in the CSV. Run on both hosts. |
 | Redact (image) | Email and phone masked by default, name covered, at least three mask bands in the flattened PNG. One more manual mask adds exactly one band. Run on both hosts. |
@@ -41,12 +40,12 @@ The browser cases assume the host allows `wasm-unsafe-eval`. Each real host's sa
 
 ## Coverage matrix
 
-Status at the time of writing. **A** = automated and passing at 390 px in this simulated host, local and production. **M** = MCP contract, local and production. **S** = existing standalone-browser spec (`e2e-*`, `workflows`, `youtube`, `field/*`). It was not rerun for this matrix. **—** = no evidence yet. Every signed-in cell is **—**: `npm run verify:connectors -- --status` reports every Claude and ChatGPT surface as pending for this checkout.
+Status at the time of writing. **A** = automated and passing at 390 px in this simulated host, on the local build. **M** = MCP contract, on the local build. **S** = existing standalone-browser spec (`e2e-*`, `workflows`, `youtube`, `field/*`). It was not rerun for this matrix. **—** = no evidence yet. Every signed-in cell is **—**: `npm run verify:connectors -- --status` reports every Claude and ChatGPT surface as pending for this checkout.
 
 | Tool (call) | Submission | MCP | Simulated host 390 px | Standalone browser | Claude web | Claude phone | ChatGPT web | ChatGPT phone |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Transcribe (`transcribe_audio`) | Claude | M | A | S | — | — | n/a | n/a |
-| YouTube Transcript (`youtube_transcript`) | Full /mcp only | M | A, mocked captions | S | — | — | n/a | n/a |
+| YouTube Transcript (website and CLI) | Neither endpoint | — | — | S | n/a | n/a | n/a | n/a |
 | Extract (`extract`) | Claude | M | A | S | — | — | n/a | n/a |
 | Spreadsheet (`spreadsheet`) | Both | M | A, both hosts | S | — | — | — | — |
 | Redact (`redact`) | Both | M | A, both hosts plus text | S | — | — | — | — |
@@ -59,8 +58,8 @@ Status at the time of writing. **A** = automated and passing at 390 px in this s
 | Find the Source (`find_source`) | Claude | M | A | S | — | — | n/a | n/a |
 | Private Copy (`private_copy`) | Claude | M | A | S | — | — | n/a | n/a |
 | Support Ticket (`support_ticket`) | Claude | M | A | S | — | — | n/a | n/a |
-| Compare Estimates (`compare_estimates`) | Claude | M | A | S | — | — | n/a | n/a |
-| Feedback Themes (`feedback`) | Claude | M | A | S | — | — | n/a | n/a |
+| Compare Estimates (`compare` mode `estimates`) | Claude | M | A | S | — | — | n/a | n/a |
+| Feedback Themes (`cluster` mode `feedback`) | Claude | M | A | S | — | — | n/a | n/a |
 | Fill Forms (`fill_forms`) | Claude | M | A | S | — | — | n/a | n/a |
 | Text to Speech (`read_aloud`) | ChatGPT | M | A, WAV only | S | n/a | n/a | — | — |
 | Cutout (`cutout`) | ChatGPT | M | A | S | n/a | n/a | — | — |
@@ -74,7 +73,7 @@ Known gaps beyond the signed-in cells:
 - **Android.** `verify:connectors` records iPhone, web, Mac and Windows only. Record Android results with the checklist below until it gains a surface.
 - **Real sandbox and origins.** The simulated CSP comes from declared domains. Claude serves the panel from `<hash>.claudemcpcontent.com` and ChatGPT from its own sandbox. Neither is reproduced here.
 - **Audio by ear, haptics, keyboard and VoiceOver on a phone, memory pressure.** See [device QA](device-qa.md).
-- **Release skew.** At the time of writing production ran `51171c7` while `dev` was at `0a08faf`. A production pass covers the deployed build only.
+- **Release skew.** Verify the deployed commit before running the remote checks. Local results cover only the build tested.
 
 ## Signed-in checklist
 
@@ -83,18 +82,18 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 18 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 16 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.
 
 For every case record: tool called (yes, wrong tool, none), panel rendered inline, sample or file result correct, saved file correct when reopened, and anything sent to chat only after **Send to chat**.
 
-### Claude (`/mcp/claude`, 17 tools)
+### Claude (`/mcp/claude`, 16 calls: 14 for 16 panels, plus `find_tool` and `open_tool`)
 
-- [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 17 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 17 tools.
+- [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 16 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 16 tools.
 - [ ] **Transcribe** · “Open ToolDrawer to transcribe a voice memo.” → `transcribe_audio`. Try the 11-second sample. The transcript matches the speech. Edit a word, save TXT, reopen it. Tap **Send to chat** and ask for the opening words. Deny the microphone and confirm a file can still be chosen.
-- [ ] **YouTube Transcript** · “Get the transcript of this YouTube video: <public video link>.” → `youtube_transcript`. Get transcript. Compare the opening lines with the video's captions. Save TXT. Full `/mcp` only: removed from the Claude edition, so run this in ChatGPT or via the full connector.
+- [ ] **YouTube Transcript** · Neither hosted endpoint offers it. “Get the transcript of this YouTube video: <public video link>.” → no panel; `find_tool`, if called, returns no ready tool and the browser link `https://tooldrawer.app/youtube`. Check the tool itself on the website or with `npx -y tooldrawer youtube`.
 - [ ] **Extract** · “Open ToolDrawer to extract text from a scan.” → `extract`. Sample shows “Lemon dressing”. Correct a line and confirm the edit in the TXT.
 - [ ] **Spreadsheet** · “Open ToolDrawer to turn receipts into a CSV.” → `spreadsheet`. Receipt sample totals 32.95 and 18.50. Edit a cell and confirm it in the CSV.
 - [ ] **Redact** · “Open ToolDrawer to hide contact details in a screenshot.” → `redact`. Email and phone are masked and the name is covered. Add one more mask by hand. Reopen the flattened PNG and confirm all are hidden.
@@ -107,8 +106,8 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 - [ ] **Find the Source** · “Which of these PDFs says installation is included? Show me the page.” → `find_source`. Search “delivery”, select a match, compare its source and wording with the TXT.
 - [ ] **Private Copy** · “Hide client names and contact details across these files but keep the same aliases throughout.” → `private_copy`. Review aliases, export, restore names locally. The exported copy stays masked.
 - [ ] **Support Ticket** · “Turn these screenshots into a bug report and cover my account details.” → `support_ticket`. The sample account address is absent from the TXT.
-- [ ] **Compare Estimates** · “Which of these three bids left out cleanup or delivery?” → `compare_estimates`. Cleanup exclusion matches the source bid. Installation appears under Related wording.
-- [ ] **Feedback Themes** · “Group these survey replies by complaint and show me the quotes behind each group.” → `feedback`. Follow a theme to its quote and check the row reference in the TXT.
+- [ ] **Compare Estimates** · “Which of these three bids left out cleanup or delivery?” → `compare` with mode `estimates`. Cleanup exclusion matches the source bid. Installation appears under Related wording.
+- [ ] **Feedback Themes** · “Group these survey replies by complaint and show me the quotes behind each group.” → `cluster` with mode `feedback`. Follow a theme to its quote and check the row reference in the TXT.
 - [ ] **Fill Forms** · “Fill the same details into these five PDF forms and let me review them.” → `fill_forms`. Enter a fictional name such as Marlow Fenn. Reopen both PDFs from a two-form export.
 - [ ] **Out of edition.** “Make a voiceover saying ‘The red kite flew home.’” Expect no ToolDrawer narration tool and a plain explanation.
 

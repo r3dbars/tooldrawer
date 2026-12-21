@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names, thread excerpts, photo enlargement or note grouping.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, and AI enlargement of small images. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Also handles OCR, redaction, YouTube captions, image conversion, resizing and metadata checks. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:c3a1bcada9135477550a3ceb40b641ebc831fa9d1bfe89bd0e0ce49a48b34087"
+      "digest": "sha256:6248398776f61c1b4e9b69fb5e962e4d702551be8ce2659a3ef4a1c4d53dac53"
     }
   ]
 }

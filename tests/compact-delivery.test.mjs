@@ -35,20 +35,24 @@ function fixture() {
 }
 
 // Run a worker program with only worker globals: fetch resolves through self.
-function run(script, { serve, cached = new Map(), secure = true }) {
-  const fetched = [], posted = [], loaded = [];
+function run(script, { serve, cached = new Map(), heads = new Map(), secure = true }) {
+  const fetched = [], posted = [], loaded = [], options = [];
   const ort = {
     env: { wasm: {} },
     Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
     InferenceSession: { create: async (bytes) => { loaded.push(Buffer.from(bytes)); return { run: async () => ({ result: { data: new Uint8Array(3) } }) }; } },
   };
   const sandbox = {
-    fetch: async (url) => { fetched.push(String(url)); return serve(String(url)); },
+    fetch: async (url, opts) => { fetched.push(String(url)); options.push(opts); return serve(String(url)); },
     postMessage: (message) => posted.push(message),
     caches: { open: async () => ({
-      match: async (url) => (cached.has(url) ? new Response(cached.get(url)) : undefined),
-      put: async (url, response) => cached.set(url, Buffer.from(await response.arrayBuffer())),
+      match: async (url) => (cached.has(url) ? new Response(cached.get(url), { headers: heads.get(url) ?? {} }) : undefined),
+      put: async (url, response) => {
+        heads.set(url, Object.fromEntries(response.headers));
+        cached.set(url, Buffer.from(await response.arrayBuffer()));
+      },
       keys: async (url) => (cached.has(url) ? [url] : []),
+      delete: async (url) => cached.delete(url),
     }) },
     crypto: secure ? globalThis.crypto : {},
     __imports: async () => ort,
@@ -58,8 +62,10 @@ function run(script, { serve, cached = new Map(), secure = true }) {
   sandbox.self = sandbox;
   runInNewContext(script.replace(/await import\([^)]+\)/g, "await __imports()"), sandbox);
   const job = { type: "erase", input: { width: 1, height: 1, rgb: new Uint8ClampedArray(4), mask: new Uint8Array(1) } };
-  return { sandbox, fetched, posted, loaded, cached, job };
+  return { sandbox, fetched, posted, loaded, cached, heads, job, options };
 }
+// A plain copy: the note comes from the worker sandbox.
+const loadedNote = w => ({ ...w.posted.find(m => m.loaded) });
 
 test("compact tools without a delivery entry keep the plain pinned worker", () => {
   const plain = "(" + compactWorker.toString() + ")()";
@@ -81,11 +87,34 @@ test("erase downloads the compact file, decodes it and caches it under the pinne
   assert.deepEqual(w.loaded, [original], "the session gets the verified decoded file");
   assert.deepEqual([...w.cached.keys()], [PINNED]);
   assert.ok(w.posted.at(-1).result);
+  // Telemetry: the page labels this load `compact`, and the cache entry remembers it.
+  assert.deepEqual(loadedNote(w), { loaded: true, cache: false, compact: true });
+  assert.equal(w.heads.get(PINNED)["x-tooldrawer-variant"], "compact");
 
   // A returning visitor's cached weights still load with no download.
-  const again = run(compactScript("erase", models), { serve: () => assert.fail("no download"), cached: w.cached });
+  const again = run(compactScript("erase", models), { serve: () => assert.fail("no download"), cached: w.cached, heads: w.heads });
   await again.sandbox.onmessage({ data: again.job });
   assert.deepEqual(again.loaded, [original]);
+  assert.deepEqual(loadedNote(again), { loaded: true, cache: true, compact: true });
+});
+
+test("erase reports the original file, and an older cache entry is hashed to tell which file it holds", async () => {
+  const { original, models } = fixture();
+  // Lossy compact weights: the decoded digest is not the original file's.
+  models.migan.files["migan_pipeline_v2.onnx"].compact.decoded = "0".repeat(64);
+  const file = models.migan.files["migan_pipeline_v2.onnx"];
+  const w = run(compactScript("erase", models), {
+    serve: (url) => (url === R2 + file.sha256 + ".bin" ? new Response(original) : new Response(null, { status: 503 })),
+  });
+  await w.sandbox.onmessage({ data: w.job });
+  assert.deepEqual(w.loaded, [original]);
+  assert.equal(loadedNote(w).compact, false);
+  assert.equal(w.heads.get(PINNED)["x-tooldrawer-variant"], "original");
+  // An entry saved by an older build has no variant header.
+  const legacy = run(compactScript("erase", models), { serve: () => assert.fail("no download"), cached: new Map([[PINNED, original]]) });
+  await legacy.sandbox.onmessage({ data: legacy.job });
+  assert.deepEqual(legacy.loaded, [original]);
+  assert.deepEqual(loadedNote(legacy), { loaded: true, cache: true, compact: false });
 });
 
 test("a bad compact file falls back to the original mirror, then the pinned source", async () => {
@@ -101,12 +130,38 @@ test("a bad compact file falls back to the original mirror, then the pinned sour
   assert.deepEqual(w.loaded, [original]);
 });
 
-test("without Web Crypto the erase worker fetches the pinned file directly", async () => {
+test("without Web Crypto the erase worker fetches the pinned file directly, with its integrity", async () => {
   const { original, models } = fixture();
   const w = run(compactScript("erase", models), { secure: false, serve: () => new Response(original) });
   await w.sandbox.onmessage({ data: w.job });
   assert.deepEqual(w.fetched, [PINNED]);
+  assert.equal(w.options[0].integrity, "sha256-" + sha(original).toString("base64"));
   assert.deepEqual(w.loaded, [original]);
+
+  // A short copy is never cached or loaded.
+  const short = run(compactScript("erase", models), { secure: false, serve: () => new Response(original.subarray(1)) });
+  await short.sandbox.onmessage({ data: short.job });
+  assert.deepEqual(short.loaded, []);
+  assert.equal(short.cached.size, 0);
+  assert.match(short.posted.at(-1).error, /Download/);
+});
+
+test("a cached copy that fails its size or checksum is deleted and downloaded again", async () => {
+  const { original, compact, models } = fixture();
+  const file = models.migan.files["migan_pipeline_v2.onnx"];
+  const serve = (url) => (url === R2 + file.compact.sha256 + ".bin" ? new Response(compact) : new Response(null, { status: 404 }));
+  for (const bad of [Buffer.from(original).fill(1, 0, 4), original.subarray(1)]) {
+    const w = run(compactScript("erase", models), { serve, cached: new Map([[PINNED, bad]]) });
+    // Preparing loads only verified cached weights, so it removes the bad copy.
+    await w.sandbox.onmessage({ data: { type: "erase", prepare: true } });
+    assert.deepEqual(w.loaded, []);
+    assert.equal(w.cached.size, 0);
+    await w.sandbox.onmessage({ data: w.job });
+    assert.deepEqual(w.fetched, [R2 + file.compact.sha256 + ".bin"]);
+    assert.deepEqual(w.loaded, [original]);
+    assert.deepEqual(w.cached.get(PINNED), original);
+    assert.equal(w.posted.find((m) => m.loaded).cache, false);
+  }
 });
 
 test("manifest pins the compact Erase file and its decoded hash", async () => {

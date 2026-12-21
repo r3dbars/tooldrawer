@@ -2,7 +2,7 @@
 // desktop card cannot navigate a nested player or compile WebAssembly. Its
 // voice (Kokoro) and Transcribe (Moonshine) run in pinned plain-JavaScript
 // engines instead.
-import { testVoiceParts, reportError } from "./metrics.js";
+import { testVoiceEarly, testVoiceParts, reportError } from "./metrics.js";
 
 // One pinned engine script: Kokoro voice or Moonshine speech. `factory` is
 // the name the script sets on its own <script> element in a workerless card.
@@ -35,8 +35,9 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
       script.integrity = integrity;
       script.referrerPolicy = "no-referrer";
       try {
+        let abort;
         await new Promise((resolve, reject) => {
-          const abort = () => reject(signal.reason);
+          abort = () => reject(signal.reason);
           script.onload = resolve;
           // A script error event has no reason. Report the fixed failure here.
           script.onerror = () => {
@@ -46,7 +47,7 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
           };
           signal.addEventListener("abort", abort, {once:true});
           document.head.append(script);
-        });
+        }).finally(() => signal.removeEventListener("abort", abort));
         signal.throwIfAborted();
         if (!script[key]) {
           const err = Error(missing);
@@ -72,7 +73,8 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
       if (record?.kind === "error" || record?.err) recorded++;
       post(record);
     };
-    const run = factory(progress => post({progress}), lifetime.signal, assets, report, globalThis.origin === "null" && testVoiceParts());
+    const run = factory(progress => post({progress}), lifetime.signal, assets, report, globalThis.origin === "null" && testVoiceParts(),
+      key === "createVoice" && globalThis.origin === "null" && /iPhone/.test(navigator.userAgent) && testVoiceEarly());
     const port = {
       async postMessage({input}) {
         const before = recorded;

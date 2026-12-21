@@ -1,13 +1,19 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
 import { FALLBACK_REASONS } from "../telemetry/vocab.js";
+import { markReported } from "./workflow-kit.js";
 import { modelLabels } from "../telemetry/vocab.js";
 
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
-const REPORTED = Symbol.for("td.reported");
 // Every workflow model runs Q8 weights on Transformers (workflowModels, and
-// inference() for the cutout). Pinned manifest entries name their revision.
-const WORKFLOW_FILES = { handwriting: "trocr-small-handwritten", cutout: "ormbg-ONNX" };
+// inference() for the cutout), each pinned at a commit.
+const TRANSFORMERS = "@huggingface/transformers@4.3.2";
+export const WORKFLOW_LABELS = {
+  handwriting: modelLabels("trocr-small-handwritten", "q8", TRANSFORMERS),
+  cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
+  "translate-subtitles": modelLabels("Xenova/opus-mt-es-en", "q8", TRANSFORMERS),
+  "speaker-turns": modelLabels("onnx-community/pyannote-segmentation-3.0", "q8", TRANSFORMERS),
+};
 
 // Page side. Time one infer() job of a worker model from the status messages
 // it already sends: "Loading…" statuses are the download, the first other
@@ -30,7 +36,7 @@ export async function timeModel(ctx, type, work) {
   safe(() => {
     setBackend("wasm", undefined, tool);
     timer = modelTimer(WORKFLOW_MODEL_IDS[type] ?? "other",
-      { backend: "wasm", ...modelLabels(WORKFLOW_FILES[type], "q8", "@huggingface/transformers@4.3.2") });
+      { backend: "wasm", ...WORKFLOW_LABELS[type] });
     timer.mark("start", { tool });
     status = ctx.status;
     if (typeof status !== "function") return;
@@ -62,7 +68,7 @@ export async function timeModel(ctx, type, work) {
       // last file had finished and the session was starting.
       const named = /^model_(fetch|session|infer)$/.test(e?.stage) && e.stage;
       timer.fail(e, named || (ready ? "model_infer" : fetching && fraction >= 0.99 ? "model_session" : "model_fetch"), { tool });
-      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
+      markReported(e);
     });
     throw e;
   } finally {
@@ -126,7 +132,7 @@ export function workflowModels() {
       } catch { /* Cache Storage can be unavailable in embedded tools. */ }
       url = href;
     }
-    if (cachedOnly && href.startsWith(hub)) throw Error("Not cached");
+    if (cachedOnly && href.startsWith(hub)) throw Object.assign(Error("Not cached"), { code: "cancelled" });
     return send(url, options);
   };
   // The library keeps finished downloads under their pinned URLs. Preparing
@@ -176,6 +182,7 @@ export function workflowModels() {
             : ["translation", "Xenova/opus-mt-es-en"];
           const revision = PINNED[model];
           if (prepare && !(await stored(model, revision))) return;
+          if (prepare) stage = "model_session";
           cachedOnly = prepare;
           run = await (loaded = pipeline(task, model, { ...opts, revision })).catch((e) => {
             loaded = null;
@@ -185,7 +192,7 @@ export function workflowModels() {
           const net = self.tdDelivery;
           if (!prepare && net?.mirror_fallback) self.postMessage({ loaded: true, fallback_reason: net.fallback_reason || "other" });
         }
-        if (prepare) return;
+        if (prepare) return void (run && stage === "model_session" && self.postMessage({ prepare: true, loaded: true }));
         stage = "model_infer";
         if (type === "handwriting") {
           tell("Reading line…");
@@ -229,8 +236,8 @@ export function workflowModels() {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare)
-        self.postMessage({ error: e.message || "Could not load this model.", errorName: e?.name, stage });
+      if (!prepare || e?.code !== "cancelled")
+        self.postMessage({ ...(prepare && { prepare: true }), error: e.message || "Could not load this model.", errorName: e?.name, stage });
     }
   };
 }

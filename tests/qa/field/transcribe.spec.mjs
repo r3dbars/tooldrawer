@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { test, expect, download } from "../fixture.mjs";
+import { wavFile } from "../helpers/audio.mjs";
 
 test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the transcript", async ({ page }) => {
   await page.goto("/voice");
@@ -88,7 +89,7 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
   const help = page.getByRole("button", { name: "How it works" });
   await help.click();
   const dialog = page.getByRole("dialog", { name: "How it works" });
-  await expect(dialog.getByText(/downloads a speech model/)).toBeVisible();
+  await expect(dialog.getByText(/downloads .*speech model of about 50 MB/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Clear cache" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(help).toBeFocused();
@@ -96,11 +97,7 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
 
 test("@transcribe a silent file says no speech and offers nothing to copy", async ({ page }) => {
   // Ten seconds of digital silence at 16 kHz.
-  const samples = 16000 * 10, buffer = Buffer.alloc(44 + samples * 2);
-  buffer.write("RIFF", 0); buffer.writeUInt32LE(36 + samples * 2, 4); buffer.write("WAVEfmt ", 8);
-  buffer.writeUInt32LE(16, 16); buffer.writeUInt16LE(1, 20); buffer.writeUInt16LE(1, 22);
-  buffer.writeUInt32LE(16000, 24); buffer.writeUInt32LE(32000, 28); buffer.writeUInt16LE(2, 32);
-  buffer.writeUInt16LE(16, 34); buffer.write("data", 36); buffer.writeUInt32LE(samples * 2, 40);
+  const buffer = wavFile(new Int16Array(16000 * 10), 16000);
   await page.goto("/transcribe");
   const chooser = page.waitForEvent("filechooser");
   await page.locator("#tx-pickBtn").click();
@@ -120,13 +117,7 @@ async function longSpeech() {
   const at = bytes.indexOf("data") + 8;
   const speech = bytes.subarray(at, at + bytes.readUInt32LE(at - 4));
   const gap = Buffer.alloc(32000);
-  const data = Buffer.concat([speech, gap, speech, gap, speech]);
-  const head = Buffer.alloc(44);
-  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8);
-  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(16000, 24); head.writeUInt32LE(32000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
-  head.write("data", 36); head.writeUInt32LE(data.length, 40);
-  return Buffer.concat([head, data]);
+  return wavFile([speech, gap, speech, gap, speech], 16000);
 }
 
 test("@transcribe a long file shows its first words before the opening 25 seconds finish", async ({ page }) => {
@@ -155,6 +146,29 @@ test("@transcribe a long file shows its first words before the opening 25 second
   expect(words(drafts[0]).length).toBeLessThan(words(paragraphs[0]).length / 2);
   expect(words(drafts[0]).slice(0, 3)).toEqual(words(paragraphs[0]).slice(0, 3));
   expect(drafts.at(-1)).toBe(paragraphs[0]);
+});
+
+test("@transcribe @keyboard a paragraph's time plays the recording from there and the TXT is unchanged", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-file").setInputFiles({ name: "speech.wav", mimeType: "audio/wav", buffer: await longSpeech() });
+  const output = page.locator("#tx-output");
+  await expect(output).toBeVisible({ timeout: 120_000 });
+  const times = output.getByRole("button", { name: /^Play from \d\d:\d\d$/ });
+  await expect(times).toHaveCount(2);
+  const second = times.nth(1);
+  const start = Number((await second.innerText()).match(/:(\d\d)\]/)[1]);
+  const audio = page.locator("#tx-original");
+  // Where the tap put the playhead, before playback moves it on.
+  await audio.evaluate(el => el.addEventListener("seeking", () => { window.seekedTo ??= el.currentTime; }));
+  await second.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#tx-play")).toHaveAccessibleName("Pause recording");
+  await expect.poll(() => page.evaluate(() => window.seekedTo)).toBe(start);
+  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(start);
+  // The times are part of the text. Copy and TXT match what is shown.
+  const shown = await output.innerText();
+  expect(shown).toMatch(/^\[00:00\] [\s\S]+\n\n\[00:2\d\] /);
+  expect((await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/)).toString()).toBe(shown + "\n");
 });
 
 test("@transcribe @mic recording loads the speech model before Stop", async ({ page }) => {

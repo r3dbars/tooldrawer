@@ -1,3 +1,4 @@
+import { upscaleTiles } from "./upscale-tiles.js";
 import { installDelivery } from "./delivery.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 
@@ -8,21 +9,50 @@ const DELIVERED = { erase: "migan" };
 
 // The worker program for a compact tool. models is the loaded manifest, or null.
 export function compactScript(type, models) {
+  if (type === "upscale") return `(${compactWorker.toString()})(null, undefined, ${upscaleTiles.toString()});`;
   const key = DELIVERED[type], entry = key && models?.[key];
   if (!entry) return "(" + compactWorker.toString() + ")()";
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
+  // What a cached or directly fetched copy must match: its size, the SHA-256 of
+  // the original or of the decoded compact file, and the original's integrity.
+  // decoded is the compact file's decoded SHA-256, to tell which file served the model.
+  const pins = {};
+  for (const [name, file] of Object.entries(entry.files)) {
+    const raw = String.fromCharCode(...file.sha256.match(/../g).map((h) => parseInt(h, 16)));
+    pins[name] = { bytes: file.bytes, sha256: [file.sha256, file.compact?.decoded].filter(Boolean), integrity: "sha256-" + btoa(raw),
+      ...(file.compact?.decoded && { decoded: file.compact.decoded }) };
+  }
   // Delivery hashes every block, so it needs a secure context.
   return `const delivered = self.crypto?.subtle ? ${names} : null;
     if (delivered) (${installDelivery.toString()})(${lock}, self, self.tdDelivery = {}, undefined, ${decodeKokoroCompact.toString()});
-    (${compactWorker.toString()})(delivered);`;
+    (${compactWorker.toString()})(delivered, ${JSON.stringify(pins)});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // A worker serves one model. It keeps the session for later jobs of its tool,
 // and a prepare message loads only weights already in Cache Storage.
 // delivered lists the files that installDelivery serves for this worker.
-export function compactWorker(delivered) {
+// pins maps a file to { bytes, sha256: [accepted hex digests], integrity, decoded? },
+// where decoded is the SHA-256 of a compact version once decoded.
+// The `loaded` note's `compact` says whether the model graph came from the
+// decoded compact file (true) or the original (false), for telemetry.
+// enlargeTiles is upscaleTiles, passed in for the upscale worker only.
+// A storage failure the worker recovers from (Cache Storage unavailable, full or
+// holding a damaged copy) is posted as {recovered: {stage, name, code}} once per
+// kind, so a page can tell a failed write from a first visit. A preparation
+// posts {prepare: true} with `loaded` or with a real failure; one that found
+// nothing cached posts nothing.
+export function compactWorker(delivered, pins, enlargeTiles) {
   let loaded;
+  const noted = new Set();
+  const recovered = (stage, error, code) => {
+    try {
+      if (error?.name === "QuotaExceededError") code = "quota_exceeded";
+      if (noted.has(stage + code)) return;
+      noted.add(stage + code);
+      self.postMessage({ recovered: { stage, code, name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error" } });
+    } catch {}
+  };
   self.onmessage = async ({ data }) => {
     if (!data) return;
     const { type, input, prepare } = data;
@@ -67,27 +97,64 @@ export function compactWorker(delivered) {
       if (!spec) throw Error("Unsupported model request.");
       const [repo, revision, path] = spec;
       // Whether every model file came from Cache Storage, for load telemetry.
-      let fetched = false;
+      let fetched = false, compact;
+      // Which file a delivered graph with a compact version holds, saved with
+      // its cache entry. A lossless compact file decodes to the original's bytes.
+      const variant = "x-tooldrawer-variant";
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
+        const pin = pins?.[file];
         let cache;
         try {
           cache = await caches.open("tooldrawer-compact-v1");
-          const hit = await cache.match(url);
-          if (hit) return hit;
-        } catch {}
-        if (prepare) throw Error("Not cached");
+        } catch (e) {
+          recovered("model_cache", e, "cache_unavailable");
+        }
+        try {
+          const hit = cache && await cache.match(url);
+          if (hit && !pin) return hit;
+          if (hit) {
+            // A pinned file must match its manifest entry. Drop a damaged copy.
+            const bytes = new Uint8Array(await hit.arrayBuffer());
+            let ok = hit.ok && bytes.length === pin.bytes, digest;
+            if (ok && self.crypto?.subtle) {
+              const hash = new Uint8Array(await self.crypto.subtle.digest("SHA-256", bytes));
+              digest = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+              ok = pin.sha256.includes(digest);
+            }
+            if (ok) {
+              // Which file the model graph is: the note saved with the entry says,
+              // else (an entry from an older build) its digest.
+              const said = hit.headers.get(variant);
+              if (pin.decoded && file === path && (said || digest)) compact = said ? said === "compact" : digest === pin.decoded;
+              return new Response(bytes);
+            }
+            recovered("model_verify", null, hit.ok && bytes.length === pin.bytes ? "hash_mismatch" : "size_mismatch");
+            await cache.delete(url);
+          }
+        } catch (e) {
+          recovered("model_cache", e, "cache_unavailable");
+        }
+        if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         // Delivery intercepts the library-style main URL and returns verified
         // bytes. The cache keeps the pinned URL, so earlier downloads still count.
-        const source = delivered?.includes(file) ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
-        const response = await fetch(source, { credentials: "omit" });
+        const served = delivered?.includes(file);
+        const source = served ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
+        // Without delivery, the browser checks a pinned file's integrity itself.
+        const response = await fetch(source, pin && !served ? { credentials: "omit", integrity: pin.integrity } : { credentials: "omit" });
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
+        if (pin && bytes.byteLength !== pin.bytes) throw Error("Download incomplete. Check your connection and try again.");
+        // Delivery marks decoded compact bytes with their decoded digest.
+        const headers = pin?.decoded && file === path
+          ? { [variant]: (compact = response.headers.get("x-tooldrawer-decoded") === pin.decoded) ? "compact" : "original" } : undefined;
         if (cache)
           try {
-            await cache.put(url, new Response(bytes));
-          } catch {}
+            await cache.put(url, new Response(bytes, headers && { headers }));
+          } catch (e) {
+            recovered("model_cache", e, "cache_unavailable");
+          }
         return new Response(bytes);
       }
       async function load() {
@@ -99,7 +166,10 @@ export function compactWorker(delivered) {
         const opts = { executionProviders: ["wasm"] };
         if (type === "fit-thread")
           opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
-        const session = await ort.InferenceSession.create(await bytes(path), opts);
+        const graph = await bytes(path);
+        stage = "model_session";
+        const session = await ort.InferenceSession.create(graph, opts);
+        stage = "model_fetch";
         if (["upscale", "trace", "erase"].includes(type)) return { ort, session };
         const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
         const ner = type === "private-copy" || type === "client-check";
@@ -121,39 +191,16 @@ export function compactWorker(delivered) {
         // A delivery host switch says why (a fixed FALLBACK_REASONS label).
         const net = self.tdDelivery;
         if (!prepare) self.postMessage({ loaded: true, cache: !fetched,
-          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }) });
+          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }),
+          ...(typeof compact === "boolean" && { compact }) });
+        else self.postMessage({ prepare: true, loaded: true, ...(typeof compact === "boolean" && { compact }) });
       }
       if (prepare) return;
       stage = "model_infer";
       const { ort, session, tokenizer, labels } = model;
       if (type === "upscale") {
-        // The graph fixes the input at 224 square. Replicate the outer edge
-        // and discard a halo wider than the CNN receptive radius on every tile.
-        const { width, height, rgb } = input;
-        const halo = 8, step = 224 - 2 * halo;
-        const tile = new Float32Array(224 * 224);
-        const result = new Uint8ClampedArray(width * height * 9);
-        const total = Math.ceil(width / step) * Math.ceil(height / step);
-        let done = 0;
-        for (let y = 0; y < height; y += step) {
-          for (let x = 0; x < width; x += step) {
-            tell("Enlarging · " + (done + 1) + " of " + total, done++ / total);
-            for (let j = 0; j < 224; j++) {
-              const row = Math.min(height - 1, Math.max(0, y + j - halo)) * width;
-              for (let i = 0; i < 224; i++) {
-                const k = 4 * (row + Math.min(width - 1, Math.max(0, x + i - halo)));
-                tile[j * 224 + i] = (0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]) / 255;
-              }
-            }
-            const { output } = await session.run({ input: new ort.Tensor("float32", tile, [1, 1, 224, 224]) });
-            for (let j = 0; j < 3 * Math.min(step, height - y); j++) {
-              const start = (j + halo * 3) * 672 + halo * 3;
-              const offset = (3 * y + j) * width * 3 + x * 3;
-              for (let i = 0; i < 3 * Math.min(step, width - x); i++)
-                result[offset + i] = output.data[start + i] * 255;
-            }
-          }
-        }
+        const result = await enlargeTiles(input, ort, session, (tile, total) =>
+          tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
         self.postMessage({ result }, [result.buffer]);
         return;
       }
@@ -247,7 +294,8 @@ export function compactWorker(delivered) {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare) self.postMessage({
+      if (!prepare || e?.code !== "cancelled") self.postMessage({
+        ...(prepare && { prepare: true }), errorName: typeof e?.name === "string" ? e.name : undefined,
         error: e?.message || (typeof e === "string" ? e : "") || "The model could not start on this device.",
         errorStage: stage, errorStatus: Number.isInteger(e?.status) ? e.status : undefined,
       });

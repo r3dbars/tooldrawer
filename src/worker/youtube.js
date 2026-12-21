@@ -12,20 +12,21 @@ const NEEDS_WS_COLLAPSE_RE = /[^\S ]|  /;
 const PLAYER_HEADERS = Object.freeze({ "content-type": "application/json" });
 const YOUTUBE_HEADERS = new Headers({
   "cache-control": "no-store",
-  "access-control-allow-origin": "*",
   "cross-origin-resource-policy": "cross-origin",
   "x-content-type-options": "nosniff",
 });
 const YOUTUBE_JSON_HEADERS = new Headers({
   "content-type": "application/json",
   "cache-control": "no-store",
-  "access-control-allow-origin": "*",
   "cross-origin-resource-policy": "cross-origin",
   "x-content-type-options": "nosniff",
 });
 const INVALID_INIT = Object.freeze({ status: 400, headers: YOUTUBE_JSON_HEADERS });
 const UNAVAILABLE_INIT = Object.freeze({ status: 503, headers: YOUTUBE_JSON_HEADERS });
+const FORBIDDEN_INIT = Object.freeze({ status: 403, headers: YOUTUBE_JSON_HEADERS });
 const UTF8_ENCODER = new TextEncoder();
+const FORBIDDEN_BODY = UTF8_ENCODER.encode('{"error":"forbidden"}');
+const BUSY_BODY = UTF8_ENCODER.encode('{"error":"busy"}');
 const INVALID_BODY = UTF8_ENCODER.encode('{"error":"invalid"}');
 const UNAVAILABLE_BODY = UTF8_ENCODER.encode('{"error":"unavailable"}');
 
@@ -363,4 +364,48 @@ export async function youtubeResponse(id, request = fetch, env = {}, onError) {
     }
     return new Response(UNAVAILABLE_BODY, UNAVAILABLE_INIT);
   } finally { clearTimeout(timer); }
+}
+
+const OPENAI_SANDBOX_RE = /^https:\/\/(?:[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)?web-sandbox\.oaiusercontent\.com$/;
+const CLAUDE_SANDBOX_RE = /^https:\/\/[a-f0-9]{32}\.claudemcpcontent\.com$/;
+
+// Browser callers: the site itself and the hosted panels (the configured chat
+// sandboxes, Claude/ChatGPT custom connector sandboxes, opaque sandboxes and
+// Grok Bot), as the panel collector allows. Requests without an Origin
+// (agents, scripts) are served without CORS.
+function allowedOrigin(request, env) {
+  const origin = request.headers.get("origin");
+  if (origin === null) return { ok: true };
+  let own;
+  try { own = new URL(request.url).origin; } catch { own = ""; }
+  if (origin === own) return { ok: true };
+  const panels = typeof env?.PANEL_ORIGINS === "string" && env.PANEL_ORIGINS ? env.PANEL_ORIGINS.split(",") : [];
+  const ok = (origin.startsWith("https://") && (panels.includes(origin) || OPENAI_SANDBOX_RE.test(origin) || CLAUDE_SANDBOX_RE.test(origin))) ||
+    origin === "null" || origin === "https://grok.com" || /^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin);
+  return ok ? { ok, cors: origin } : { ok: false };
+}
+
+function withCors(response, origin) {
+  if (!origin) return response;
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+
+// The public /api/youtube/<id> route. Each lookup fans out to upstream
+// fetches, so unknown browser origins are refused and every address shares
+// one YOUTUBE_LIMIT budget keyed by the connecting IP.
+export async function youtubeRoute(id, request, env = {}, onError, upstream = fetch) {
+  const access = allowedOrigin(request, env);
+  if (!access.ok) return new Response(FORBIDDEN_BODY, FORBIDDEN_INIT);
+  if (env.YOUTUBE_LIMIT && validVideoId(id)) {
+    const key = request.headers.get("CF-Connecting-IP") || "local";
+    if (!(await env.YOUTUBE_LIMIT.limit({ key })).success) {
+      const headers = new Headers(YOUTUBE_JSON_HEADERS);
+      headers.set("retry-after", "60");
+      return withCors(new Response(BUSY_BODY, { status: 429, headers }), access.cors);
+    }
+  }
+  return withCors(await youtubeResponse(id, upstream, env, onError), access.cors);
 }

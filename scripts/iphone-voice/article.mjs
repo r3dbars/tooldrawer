@@ -6,11 +6,16 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { statSync, readFileSync, appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { UI_HTML, UI_HASH, CHUNKS } from "../../src/worker/html.generated.js";
+import * as generated from "../../src/worker/html.generated.js";
+import { withBuildFiles } from "../../tests/build-output.mjs";
 
-const article = readFileSync(new URL("river.txt", import.meta.url),"utf8").trim();
+const { UI_HTML, UI_HASH, CHUNKS } = withBuildFiles(generated);
+
+const early = process.argv.includes("--early");
+const port = early ? 10000 : 8443;
+const article = early ? "The red kite flew home." : readFileSync(new URL("river.txt", import.meta.url),"utf8").trim();
 const shared = process.argv.includes("--share");
-const base = shared ? "https://" + JSON.parse(execFileSync("tailscale",["status","--json"])).Self.DNSName.slice(0,-1) + ":8443" : "http://127.0.0.1:19526";
+const base = shared ? "https://" + JSON.parse(execFileSync("tailscale",["status","--json"])).Self.DNSName.slice(0,-1) + ":" + port : "http://127.0.0.1:19526";
 const restore = shared && process.argv.includes("--resume");
 const link = "dist/grok-article/link";
 const prefix = restore ? new URL(readFileSync(link,"utf8")).pathname : "/" + randomUUID() + "/";
@@ -19,21 +24,23 @@ const expiry = restore ? statSync(link).mtimeMs+7200000 : Date.now()+7200000;
 if (expiry<=Date.now()) throw Error("Article test expired");
 const inline = process.argv.includes("--inline");
 const diagnostics = process.argv.includes("--diagnostics");
+if (early && (!diagnostics || restore)) throw Error("Use --early with --integrated --diagnostics and a fresh URL");
 const secret = randomUUID() + randomUUID();
 const resourceTickets = new Set();
+const ticketForCard = () => issueTicket(secret, Date.now(), early ? "grok" : undefined, {audit:early, early});
 if (diagnostics && !process.argv.includes("--integrated")) throw Error("Use --integrated for diagnostics");
 const integrated = process.argv.includes("--integrated");
 const enginePath = Object.keys(CHUNKS).find(path => /^\/kokoro-local-[a-f0-9]{12}\.js$/.test(path));
 if (integrated && (!enginePath || inline || process.argv.includes("--recording"))) throw Error("Use the integrated player alone");
 const audio = process.argv.includes("--recording") ? readFileSync("dist/grok-article/river.m4a") : null;
 const root = base + prefix;
-const uri = integrated ? "ui://river/main-"+UI_HASH+".html" : inline ? "ui://river/inline-v1.html" : "ui://river/voice-" + UI_HASH + (audio ? "-recording" : "") + ".html";
+const uri = early ? "ui://river/early-"+UI_HASH+".html" : integrated ? "ui://river/main-"+UI_HASH+".html" : inline ? "ui://river/inline-v1.html" : "ui://river/voice-" + UI_HASH + (audio ? "-recording" : "") + ".html";
 const mimeType = "text/html;profile=mcp-app";
-const name = "read_river_article";
+const name = early ? "read_kite_early" : "read_river_article";
 const meta = {ui:{resourceUri:uri},"ui/resourceUri":uri};
 const domains = [base,"https://tooldrawer.app","https://models.tooldrawer.app","https://cdn.jsdelivr.net","https://fastly.jsdelivr.net","https://huggingface.co","https://storage.googleapis.com"];
 const resource = {uri,name:"River voice test",mimeType,_meta:{ui:{csp:{connectDomains:domains,resourceDomains:domains,frameDomains:["https://tooldrawer.app"]}}}};
-const result = {content:[{type:"text",text:integrated ? "Show the ToolDrawer player in this chat. Tap Play to read the river story here with Michael." : inline ? "Show the live voice card. Tap Read here to generate the story directly inside this chat." : "The river story is ready. For live generation on your iPhone, open this link in Safari and tap Play: "+root+"listen"}],
+const result = {content:[{type:"text",text:early ? "Show the ToolDrawer player for the fixed red kite sentence. Tap Play to hear Michael." : integrated ? "Show the ToolDrawer player in this chat. Tap Play to read the river story here with Michael." : inline ? "Show the live voice card. Tap Read here to generate the story directly inside this chat." : "The river story is ready. For live generation on your iPhone, open this link in Safari and tap Play: "+root+"listen"}],
   structuredContent:{tab:"voice",voice:"am_michael",text:article},_meta:meta};
 
 function observe(url,ending,recording) {
@@ -160,7 +167,7 @@ function card(kind){
       .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
       .replace("Card diagnostics","River test · Card diagnostics")
       .replace(/ This card shares tool,[^"]*?privacy settings\./, " Device capabilities, timing, playback and errors go to this test Mac only. No text or audio.")
-      .replace("<head>", `<head><script>
+      .replace("<head>", early ? "<head>" : `<head><script>
         // Keep the test button in view even when the host clips the card.
         const ready = new MutationObserver(() => {
           const box = document.getElementById("td-panel-diagnostics");
@@ -186,10 +193,10 @@ const send=data=>e.source.postMessage({jsonrpc:"2.0",...data},"*");
 if(method==="ui/notifications/initialized")send({method:"ui/notifications/tool-result",params:${JSON.stringify(result)}});
 if(id!=null)send({id,result:method==="ui/initialize"?{protocolVersion:params.protocolVersion,hostInfo:{name:"Safari comparison",version:"1"},hostCapabilities:{},hostContext:{theme:"dark"}}:{}});
 };f.src="player";</script>`;
-const tools=[{name,title:"Read the river article",description:"Play the fixed 1,253-word river story on this device. No input required.",annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false,idempotentHint:true},inputSchema:{type:"object",properties:{},additionalProperties:false},_meta:meta}];
+const tools=[{name,title:early ? "Read the kite sentence" : "Read the river article",description:early ? "Test the early voice player with the fixed red kite sentence. No input required." : "Play the fixed 1,253-word river story on this device. No input required.",annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false,idempotentHint:true},inputSchema:{type:"object",properties:{},additionalProperties:false},_meta:meta}];
 function rpc(method,p){
   switch(method) {
-    case "initialize":return {protocolVersion:["2025-03-26","2025-06-18","2025-11-25"].includes(p.protocolVersion)?p.protocolVersion:"2025-11-25",serverInfo:{name:"River Voice Test",version:"1.0.0"},capabilities:{tools:{},resources:{}}};
+    case "initialize":return {protocolVersion:["2025-03-26","2025-06-18","2025-11-25"].includes(p.protocolVersion)?p.protocolVersion:"2025-11-25",serverInfo:{name:early ? "Kite Early" : "River Voice Test",version:"1.0.0"},capabilities:{tools:{},resources:{}}};
     case "ping":return {};
     case "tools/list":return {tools};
     case "resources/list":return {resources:[resource]};
@@ -247,6 +254,7 @@ const server=createServer(async(req,res)=>{
           // Keep only fixed categories and bounded measurements, never IDs or payloads.
           const stats = {};
           for (const key of ["device_class","cores","ram","gpu","worker","backend","execution","player",
+            "compact","model_variant","ttfv_ms","fetch_ms","first_infer_ms","verify_ms","decode_ms","bytes_mb",
             "elapsed_ms","ms","load_ms","first_ms","compute_ms","generation_pct","load_pct","stalls","stall_ms",
             "rate_pct","position_s","jump_s","direction","audio_s","warm","cache","fallback","problem"])
             if (e[key] !== undefined) stats[key] = e[key];
@@ -276,13 +284,13 @@ const server=createServer(async(req,res)=>{
     if(!["string","number"].includes(typeof id))return reject(400);
     let data=rpc(method,params||{});
     if (diagnostics && method === "resources/read" && data?.contents) {
-      const ticket = await issueTicket(secret);
+      const ticket = await ticketForCard();
       if (resourceTickets.size >= 64) resourceTickets.delete(resourceTickets.values().next().value);
       resourceTickets.add(ticket);
       data.contents[0].text = embedded.replace("<head>", '<head><meta name="td-panel-ticket" content="'+ticket+'">');
     }
     if (diagnostics && data === result) data = {...result,_meta:{...meta,
-      "tooldrawer/call":randomUUID(),"tooldrawer/report":await issueTicket(secret)}};
+      "tooldrawer/call":randomUUID(),"tooldrawer/report":await ticketForCard()}};
     if(data)log("mcp",method);
     res.setHeader("Content-Type","application/json");
     res.end(JSON.stringify({jsonrpc:"2.0",id,...(data?{result:data}:{error:{code:-32601,message:"Only the fixed river article is available"}})}));
@@ -292,7 +300,7 @@ server.listen(19526,"127.0.0.1",()=>{
   const expires=new Date(expiry);
   if(!restore)writeFileSync(link,root,{mode:0o600});
   console.log(root+"mcp",expires.toISOString());
-  const tunnel=shared && spawn("tailscale",["funnel","--https=8443","http://127.0.0.1:19526"],{stdio:"inherit",detached:true});
+  const tunnel=shared && spawn("tailscale",["funnel","--https="+port,"http://127.0.0.1:19526"],{stdio:"inherit",detached:true});
   function stop(){
     server.close();
     server.closeAllConnections();

@@ -50,6 +50,8 @@ try {
     ["plugin/assets/tooldrawer.png", 512, appIconSvg, false],
     ["public/icon-512.png", 512, appIconSvg, false],
     ["public/icon-dark-512.png", 512, appIconDarkSvg, false],
+    // Directory listings that want a 400 × 400 icon.
+    ["public/listing/icon-400.png", 400, appIconSvg, false],
   ]) {
     writeFileSync(path, await renderPng(size, art, fillBackground));
   }
@@ -74,7 +76,7 @@ try {
     draw({ size: 4.33, open: 1, stem: 0, compact: 0, time: 1334, waveTime: 1180, angle: 1, flat: 0 });
     await document.fonts.ready;
   }, "data:text/javascript;base64," + script.toString("base64"));
-  await page.screenshot({ path: "public/art/minimal/share.png" });
+  await page.screenshot({ path: "public/art/minimal/share.jpg", type: "jpeg", quality: 85 });
 } finally {
   await browser.close();
 }
