@@ -2,7 +2,7 @@
 // an unknown name still fails with invalid_input, and the hint names the command.
 import { LOCAL_TOOLS } from "./catalog.mjs";
 
-export const UTILITY_COMMANDS = Object.freeze(["mcp", "list", "schema", "cache", "doctor", "help", "version"]);
+export const UTILITY_COMMANDS = Object.freeze(["install", "mcp", "list", "schema", "cache", "doctor", "help", "version"]);
 
 // Names people bring from the website, hosted MCP tools and other apps.
 const COMMON_NAMES = Object.freeze({
@@ -14,20 +14,33 @@ const COMMON_NAMES = Object.freeze({
     "stt", "speech-to-text", "transcribe-audio", "transcript", "transcription", "dictate",
     "dictation", "subtitles", "subtitle", "moonshine",
   ],
-  upscale: ["image-upscaler", "upscaler", "upscale-image", "enlarge", "super-resolution"],
+  upscale: ["image-upscaler", "photo-upscaler", "upscaler", "upscale-image", "enlarge", "super-resolution"],
   cutout: [
     "background-remover", "background-removal", "remove-background", "remove-bg",
     "bg-remove", "bg-remover", "cut-out", "no-bg",
   ],
   "clean-audio": [
     "audio-enhancer", "enhance-audio", "enhance", "denoise", "noise-reduction", "noise-removal",
-    "remove-noise", "clean", "cleanup", "clean-up", "audio-cleaner", "cleanaudio", "rnnoise",
+    "remove-noise", "clean", "cleanup", "clean-up", "clean-up-audio", "audio-cleaner", "cleanaudio", "rnnoise",
   ],
+  install: ["setup", "add", "configure"],
   mcp: ["server", "serve", "stdio", "mcp-server"],
   list: ["ls", "tools"],
   cache: ["models", "download", "prepare"],
   doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest", "self-test"],
 });
+
+// Commands that left after 0.6.0, by CLI name. MCP names differ for three.
+const RETIRED = ["ocr", "redact", "convert-image", "image-info", "youtube"];
+const RETIRED_AS = { "youtube-transcript": "youtube" };
+
+/** One sentence for a command that was removed, or null. */
+export function retiredCommand(query) {
+  const raw = normalize(query);
+  const name = RETIRED_AS[raw] ?? raw;
+  if (!RETIRED.includes(name)) return null;
+  return `"${query}" was removed after ToolDrawer 0.6.0, and 0.6.0 still has it: \`npx -y tooldrawer@0.6.0 ${name}\`.`;
+}
 
 const ALIAS_TO_COMMAND = new Map(
   Object.entries(COMMON_NAMES).flatMap(([command, names]) => names.map((name) => [name, command])),

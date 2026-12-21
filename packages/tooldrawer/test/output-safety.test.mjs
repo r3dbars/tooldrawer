@@ -3,7 +3,7 @@
 // Uses clean-audio on a tiny WAV, which runs bundled RNNoise with no network.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -47,6 +47,25 @@ describe("output path safety", () => {
 
   after(async () => {
     if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a folder it cannot write to before any slow work", async () => {
+    const locked = path.join(dir, "locked");
+    await mkdir(locked);
+    await chmod(locked, 0o500);
+    const folders = [path.join(clip, "sub")];
+    if (process.getuid?.() !== 0 && process.platform !== "win32") folders.push(locked, path.join(locked, "new"));
+    for (const folder of folders) {
+      await assert.rejects(assertOutputPathAllowed(path.join(folder, "x.wav")), (err) =>
+        err.code === "invalid_input" && err.message.includes(folder) && Boolean(err.hint));
+      const { code, json } = await runCli(["speak", "hi", "-o", path.join(folder, "x.wav")]);
+      assert.equal(code, 2);
+      assert.match(json.error.message, /Cannot save in this folder/);
+      assert.equal(json.source, undefined, "no model was looked up");
+    }
+    await chmod(locked, 0o700);
+    const nested = path.join(locked, "a", "b", "x.txt");
+    assert.equal(await writeOutputFile(nested, "ok"), nested);
   });
 
   it("writeOutputFile refuses existing files unless overwrite, and never the input", async () => {

@@ -294,8 +294,8 @@ async function fetchAssetImpl(
 
   if (offline) {
     throw coded(networkError(
-      "Model asset not found in local cache while --offline is set.",
-      "Run once without --offline to download verified weights.",
+      "This tool's model is not on this computer yet, and offline mode is on.",
+      "Run it once with offline mode off, or prepare the model first with `tooldrawer cache prepare <tool>`.",
       { modelKey, fileName, sha256: file.sha256 },
     ), "offline");
   }
