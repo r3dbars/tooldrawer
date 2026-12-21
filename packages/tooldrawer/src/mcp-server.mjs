@@ -5,9 +5,10 @@ import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
+import { VOICE_LIST } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
@@ -64,39 +65,6 @@ function sanitizeResult(result) {
   return cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) ? cleaned : { result: cleaned };
 }
 
-function mimeTypeForPath(filePath, fallback = "application/octet-stream") {
-  switch (extname(filePath).toLowerCase()) {
-    case ".wav":
-      return "audio/wav";
-    case ".png":
-      return "image/png";
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".avif":
-      return "image/avif";
-    case ".gif":
-      return "image/gif";
-    case ".tif":
-    case ".tiff":
-      return "image/tiff";
-    case ".pdf":
-      return "application/pdf";
-    case ".json":
-      return "application/json";
-    case ".srt":
-      return "application/x-subrip";
-    case ".vtt":
-      return "text/vtt";
-    case ".txt":
-      return "text/plain";
-    default:
-      return fallback;
-  }
-}
-
 function mimeForTranscriptFormat(format) {
   switch (format) {
     case "json":
@@ -110,7 +78,7 @@ function mimeForTranscriptFormat(format) {
   }
 }
 
-async function toolReply(rawResult, fallbackMime = "application/octet-stream", knownSize) {
+async function toolReply(rawResult, mimeType, knownSize) {
   const structured = sanitizeResult(rawResult);
   const rawPath = typeof structured.path === "string" && structured.path
     ? structured.path
@@ -139,7 +107,7 @@ async function toolReply(rawResult, fallbackMime = "application/octet-stream", k
       type: "resource_link",
       uri: pathToFileURL(absPath).href,
       name: basename(absPath),
-      mimeType: mimeTypeForPath(absPath, fallbackMime),
+      mimeType,
     };
     if (typeof size === "number") {
       resourceLink.size = size;
@@ -282,7 +250,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .max(100)
           .optional()
           .describe(
-            "Voice ID, name, or description: Heart (af_heart, warm US female), Bella (af_bella, soft), Nova (af_nova, bright), Sky (af_sky, airy), Michael (am_michael, deep US male), Adam (am_adam, crisp), Emma (bf_emma, British female), George (bm_george, British male).",
+            `Voice ID, name, or description: ${VOICE_LIST}.`,
           ),
         speed: z
           .number()
@@ -405,17 +373,17 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       description:
         "Transcribe English speech in a local recording into plain text, timed segments or subtitles with Moonshine Tiny. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for voice memos, interviews or meetings. To save a transcript, set outputPath and format (text, json, srt or vtt). " +
+        "Use it for voice memos, interviews or meetings. To save a transcript or subtitles, set outputPath, e.g. talk.srt. " +
         "Not for YouTube links, speaker labels, non-English audio or as a step in voice cloning. For a denoised recording use clean_audio. " +
         "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
-        "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
+        "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the transcript there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
           .trim()
           .min(1)
           .optional()
-          .describe("Path to a local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
+          .describe("Path to a local audio file up to 12 hours long (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
         outputPath: z
           .string()
           .trim()
@@ -429,7 +397,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
-          .describe("Transcript format: text (default), json, srt, or vtt."),
+          .describe("Format of the saved transcript: text, json, srt or vtt. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
         chunkSec: z
           .number()
           .min(5)
@@ -444,7 +412,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("transcribe", async (args, { signal }) => {
-      const { transcribe } = await import("./tools/transcribe.mjs");
+      const { transcribe, transcriptFormat } = await import("./tools/transcribe.mjs");
       return await enqueueInference(async () => {
         const result = await transcribe({
           inputPath: args.inputPath,
@@ -455,7 +423,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           offline: args.offline,
           signal,
         });
-        return await toolReply(result, mimeForTranscriptFormat(args.format));
+        return await toolReply(result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)));
       }, signal);
     }),
   );
@@ -550,7 +518,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Path to a local voice recording to clean, e.g. memo.wav (other formats need ffmpeg)."),
+          .describe("Path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (other formats need ffmpeg)."),
         outputPath: z
           .string()
           .trim()

@@ -109,16 +109,6 @@ function normalizeFormat(raw, flagName = "--format") {
   return mapped;
 }
 
-function inferFormatFromPath(filePath) {
-  if (typeof filePath !== "string") return undefined;
-  const lower = filePath.trim().toLowerCase();
-  if (lower.endsWith(".srt")) return "srt";
-  if (lower.endsWith(".vtt")) return "vtt";
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".txt")) return "text";
-  return undefined;
-}
-
 async function readStreamText(stream) {
   const chunks = [];
   for await (const chunk of stream) {
@@ -239,12 +229,13 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio locally with Moonshine-Tiny ONNX.",
+    "Transcribe English audio locally with Moonshine-Tiny ONNX. Recordings up to 12 hours.",
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
+    "                       --out file name, otherwise text)",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
@@ -286,7 +277,7 @@ const COMMAND_HELP = {
   "clean-audio": [
     "Usage: tooldrawer clean-audio <file> [options]",
     "",
-    "Denoise voice recordings locally with bundled RNNoise WASM and export a 48 kHz WAV.",
+    "Denoise voice recordings up to 12 hours long with bundled RNNoise WASM and export a 48 kHz WAV.",
     "--shorten-pauses runs after noise reduction, which lowers the room tone so quiet gaps",
     "can be found. It cuts only gaps between words, keeps the sound around each word and",
     "crossfades the room tone, where a fixed-level silence filter can clip quiet word endings.",
@@ -803,7 +794,7 @@ async function executeCli(argv, io) {
           );
         }
 
-        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
+        const format = normalizeFormat(values.format);
         const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 5, max: 30 });
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
