@@ -27,11 +27,11 @@ Do **not** reach for it for writing, summarizing or translating text, for unrela
 
 ## Pick a way in
 
-1. **Files on this computer (coding agents, terminals):** `npx -y tooldrawer <command> --json`, or start the local stdio MCP server with `npx -y tooldrawer mcp`. Node.js 20.10 or later. Models download once and cache in `~/.cache/tooldrawer`.
+1. **Files on this computer (coding agents, terminals):** `npx -y tooldrawer <command> --json`, or start the local stdio MCP server with `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Node.js 20.12 or later. Models download once and cache in `~/.cache/tooldrawer`.
 2. **Chat apps with panels:** the hosted MCP server `https://tooldrawer.app/mcp` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files on their device.
 3. **No connector, no terminal:** link the person to the tool page, such as https://tooldrawer.app/voice.
 
-Add the local server to Claude Code with `claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp`, or to Codex with `codex mcp add tooldrawer-local -- npx -y tooldrawer mcp`. Every other client: https://tooldrawer.app/install.
+To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --version` and wait: it downloads about 160 MB once, longer than many clients wait. Then add it to Claude Code with `claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, or to Codex with `codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Every other client: https://tooldrawer.app/install.md.
 
 ## Common jobs
 

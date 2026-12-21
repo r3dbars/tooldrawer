@@ -25,7 +25,7 @@ These five commands match the website and this checkout. The published npm packa
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 
-WAV works without a separate decoder. Install ffmpeg for other audio formats. On Linux x64, set `ONNXRUNTIME_NODE_INSTALL=skip` before installing to skip the optional CUDA download. The tools run on CPU.
+WAV works without a separate decoder. Install ffmpeg for other audio formats. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
 ```sh
 npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
@@ -40,33 +40,39 @@ For a full example of each output, error codes, cache settings and Docker, see t
 
 ## Stdio MCP server setup
 
-Install the server on the machine with the files. The client starts `npx -y tooldrawer mcp`. Verify that the client lists the five names in the MCP column. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
+Install the server on the machine with the files. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the five names in the MCP column. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
-[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522tooldrawer%2522%252C%2522mcp%2522%255D%257D)
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D)
+
+Before adding a client by hand, run this once and wait for it to finish. It downloads about 160 MB, longer than many clients wait on a first start.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest --version
+```
 
 ### Claude Code
 
 ```bash
-claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Codex CLI
 
 ```bash
-codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
+codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Gemini CLI
 
 ```bash
-gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 **OpenClaw**
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
 openclaw mcp probe
 ```
 
@@ -77,7 +83,7 @@ openclaw mcp probe
   "mcpServers": {
     "tooldrawer-local": {
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"]
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]
     }
   }
 }
@@ -91,7 +97,7 @@ openclaw mcp probe
     "tooldrawer-local": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"],
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"],
       "tools": ["*"]
     }
   }
@@ -107,7 +113,7 @@ Open Settings → Developer → Edit Config, add this and restart Claude Desktop
   "mcpServers": {
     "tooldrawer-local": {
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"]
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]
     }
   }
 }

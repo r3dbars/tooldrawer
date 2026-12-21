@@ -8,7 +8,7 @@ import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL, with
 import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { directoryIds, hostedMcpOmits } from "../edition.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
 import {
   injectAppRouteMeta,
@@ -24,6 +24,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, relatedResults } from "./find-tool-search.js";
 import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
+import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
@@ -1418,6 +1419,14 @@ const HTML_CACHE_300_INIT = Object.freeze({
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
+const INSTALL_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    ...Object.fromEntries(HTML_CACHE_300_INIT.headers),
+    link: '</install.md>; rel="alternate"; type="text/markdown"',
+    vary: "Accept",
+  }),
+});
 function unlisted(init) {
   const headers = new Headers(init.headers);
   headers.set("x-robots-tag", "noindex");
@@ -1540,7 +1549,7 @@ function toolDirectory(origin) {
     mcpUrl: HOSTED_MCP_URL,
     localCli: {
       package: "tooldrawer",
-      mcpCommand: "npx -y tooldrawer mcp",
+      mcpCommand: LOCAL_MCP_COMMAND,
     },
     docs: origin + "/docs",
     usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
@@ -2023,11 +2032,16 @@ async function route(request, env, ctx) {
         case "/tools":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), UNLISTED_HTML_INIT);
 
+        case "/install.md":
+          return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", true));
+
         case "/install": {
+          if (prefersMarkdown(request.headers.get("accept")))
+            return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", false));
           const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
           if (!page.ok) return new Response(null, CORS_404_INIT);
           const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
-          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }
 
         case "/docs":

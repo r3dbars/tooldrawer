@@ -1,8 +1,8 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer 0.6.0 runs the five tools on the website from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+ToolDrawer runs the five tools on the website from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
 
-`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -52,30 +52,44 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 Requires Node.js 20.10 or later.
 
-**Linux x64 installs:** `onnxruntime-node` runs a postinstall script there that downloads CUDA libraries from NuGet. ToolDrawer only uses the CPU, so the download is wasted, and the install can fail when NuGet is unreachable. Set `ONNXRUNTIME_NODE_INSTALL=skip` to skip it, for example `ONNXRUNTIME_NODE_INSTALL=skip npx -y tooldrawer --version`. The CPU binaries ship inside the package. macOS, Windows and Linux arm64 download nothing at install.
+Run this once before adding the server, and wait for it to finish. It downloads about 160 MB. Many clients stop waiting for a new server after 30 seconds, and `gemini mcp list` after 5.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest --version
+```
+
+If a client says disconnected or timed out, the download may still be running. Wait a minute and check again.
+
+Each flag in the server command has one job:
+
+- `tooldrawer@latest`: with the bare name, `npx` runs an old global install if there is one. With `@latest` it asks npm for the current version.
+- `--fetch-retries=0`: when npm can’t be reached, the cached copy starts in about 0.3 seconds. npm’s own retries take 70 seconds. On a network that drops packets silently the wait is still about 75 seconds.
+- `--ignore-scripts`: on Linux x64, `onnxruntime-node` runs an install script that downloads 205 MB of CUDA files from NuGet, and the install fails if NuGet is unreachable. ToolDrawer uses only the CPU binaries, which ship inside the package. The other platforms download nothing there. `ONNXRUNTIME_NODE_INSTALL=skip` does the same for installs without the flag.
+
+When `tooldrawer install [client]` is on npm, it can replace the two lines for each client below and on `/install`. The [release order](listings/release-order.md#after-the-npm-publish-put-the-install-command-on-install) has the steps.
 
 ### Claude Code
 
 ```sh
-claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Codex CLI
 
 ```sh
-codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
+codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Gemini CLI
 
 ```sh
-gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 **OpenClaw**
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
 openclaw mcp probe
 ```
 
@@ -88,7 +102,7 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
   "mcpServers": {
     "tooldrawer-local": {
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"]
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]
     }
   }
 }
@@ -107,7 +121,7 @@ npm ci --prefix packages/tooldrawer
 node packages/tooldrawer/bin/tooldrawer.mjs --help
 ```
 
-Then replace `npx -y tooldrawer mcp` with:
+Then replace `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp` with:
 
 ```sh
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
@@ -115,7 +129,7 @@ node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 
 ### Running in Docker
 
-The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg and Poppler are not included.
+The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg is not included.
 
 ```sh
 docker build -t tooldrawer .
@@ -166,6 +180,8 @@ Exit codes:
 | `4` | Unsupported format or feature (`unsupported`) |
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
+
+**The published 0.6.0 replaces an existing output file without asking, and even the input file if you give the same path. It has no `--overwrite`. Always use a new output name with it.** The rest of this paragraph describes this checkout.
 
 No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
 
@@ -364,9 +380,9 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
-| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
+| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
 | `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list five tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
-| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
+| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 
 The root check runs the shared-file and package tests. Run the package commands separately when working on this code.
@@ -375,5 +391,5 @@ The root check runs the shared-file and package tests. Run the package commands 
 
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
-- The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
+- The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`. It then packs both copies and compares every file. The same version with different files stops the release, unless the owner passes `--allow-package-drift "<reason>"`, which is printed and saved in the release tag. Shared files such as `model-files.json` are in the package, so changing one means a new package version.
 - Publishing to npm or the MCP Registry is a production release. Do it only when the owner explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

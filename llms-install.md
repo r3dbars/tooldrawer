@@ -4,14 +4,20 @@ Ask where the file lives. Choose the local server when the agent needs to read o
 
 ## Local server
 
-Requires Node.js 20.10 or later. Add this to the client's MCP settings:
+Requires Node.js 20.12 or later. Run this once and wait for it to finish. It downloads about 160 MB, longer than many clients wait on a first start.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest --version
+```
+
+Then add this to the client's MCP settings:
 
 ```json
 {
   "mcpServers": {
     "tooldrawer-local": {
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"]
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]
     }
   }
 }
@@ -20,14 +26,14 @@ Requires Node.js 20.10 or later. Add this to the client's MCP settings:
 Or add it from the terminal:
 
 ```sh
-claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
-codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
-gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
+codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
+gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 Look for the five calls shared with this checkout, `speak`, `transcribe`, `cutout`, `clean_audio` and `upscale`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
 
-To check the install, run `npx -y tooldrawer --version`, then list the server's tools and confirm all five appear. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. The first start can take a minute while `npx` fetches the package.
+To check the install, list the server's tools and confirm all five appear. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
 
 The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
 

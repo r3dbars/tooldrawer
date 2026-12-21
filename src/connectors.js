@@ -74,9 +74,15 @@ export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use
 export const REMOTE_NAME = "tooldrawer";
 export const LOCAL_NAME = "tooldrawer-local";
 export const LOCAL_PACKAGE = "tooldrawer";
-export const LOCAL_STDIO = Object.freeze({ command: "npx", args: Object.freeze(["-y", LOCAL_PACKAGE, "mcp"]) });
+// Clients wait about 30 seconds for a server to start, and npx asks npm for the version each time.
+// `@latest` stops an older global copy from answering. `--fetch-retries=0` starts the cached copy in
+// 0.3 s when npm can't be reached; npm's own retries take 70 s. `--ignore-scripts` skips the
+// onnxruntime-node script that downloads 205 MB of unused GPU files on Linux x64.
+export const LOCAL_STDIO = Object.freeze({ command: "npx", args: Object.freeze(["-y", "--ignore-scripts", "--fetch-retries=0", LOCAL_PACKAGE + "@latest", "mcp"]) });
 export const LOCAL_MCP_COMMAND = [LOCAL_STDIO.command, ...LOCAL_STDIO.args].join(" ");
-
+// Run once before a client first starts the server, so its wait is not spent on the download.
+// It keeps npm's normal retries. The package name must match LOCAL_STDIO's: npx caches by that text.
+export const LOCAL_PREFETCH = "npx -y --ignore-scripts " + LOCAL_PACKAGE + "@latest --version";
 
 // Terminal commands that add ToolDrawer to each agent CLI.
 export const CLIENT_COMMANDS = Object.freeze({

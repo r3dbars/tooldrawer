@@ -1,17 +1,30 @@
 // One source for every MCP client's setup. The /install page, the READMEs, llms-install.md,
 // docs/agent-cli.md and docs/listings/install-links.md are checked against it by
-// tests/install-configs.test.mjs. `verified` says how each entry was proven on CLIENTS_CHECKED:
-// "run" means the client added the server on a test machine and listed its tools
-// (scripts/verify-client-configs.mjs); "docs" means it follows the client's official docs
-// at `docs` and every link was decoded back to the same config; "earlier" means an earlier
-// run tested it and it was not rerun.
+// tests/install-configs.test.mjs. `verified` says how each entry was proven:
+// "run" means the client added the server on a test machine on CLIENTS_RUN and listed its
+// tools (scripts/verify-client-configs.mjs); "docs" means it follows the client's official docs at
+// `docs`, read on CLIENTS_CHECKED, and every link decodes back to the same config.
 // Server-side and tooling only: importing it from browser code grows the page bundle.
 import {
-  CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, CLIENT_COMMANDS, HOSTED_MCP_URL, LOCAL_NAME, LOCAL_STDIO,
+  CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, CLIENT_COMMANDS, HOSTED_MCP_URL, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO,
   REMOTE_NAME, SETUP,
 } from "./connectors.js";
 
-export const CLIENTS_CHECKED = "2026-12-18";
+export const CLIENTS_CHECKED = "2026-12-18"; // official docs read
+export const CLIENTS_RUN = "2026-12-21"; // scripts/verify-client-configs.mjs
+
+// The block a person pastes into a coding agent. /install and /install.md show the same text.
+// Download size: the npm cache after LOCAL_PREFETCH on an empty cache, 0.6.0 on macOS arm64 and npm
+// 11.19. Measure it again after a publish.
+export const FIRST_DOWNLOAD = "about 160 MB";
+export const SETUP_PROMPT = `Set up ToolDrawer, a local MCP server for speech, audio and images, in this coding agent.
+
+1. Check that Node.js 20.12 or newer is installed.
+2. Run this and wait for it to finish. It downloads ${FIRST_DOWNLOAD} once.
+${LOCAL_PREFETCH}
+3. Use this agent’s own MCP setup to add a local stdio server named ${LOCAL_NAME} with command ${LOCAL_STDIO.command} and arguments ${JSON.stringify(LOCAL_STDIO.args).replaceAll(",", ", ")}. Keep all other settings. If ${LOCAL_NAME} is already there, update it instead of adding a second one.
+4. List the server’s tools. If it says disconnected or timed out, wait a minute and check again.
+5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.`;
 
 const base64Json = value => {
   const json = JSON.stringify(value);
@@ -30,13 +43,15 @@ export const INSTALL_LINKS = Object.freeze({
   goose: params => "goose://extension?" + params.map(([key, value]) => key + "=" + encodeURIComponent(value)).join("&"),
 });
 
+// Goose shows this when it asks to add the server.
+const GOOSE_DESCRIPTION = "Voiceovers, transcripts, cleaner audio, background removal and image upscaling";
 const gooseRemote = [
   ["url", HOSTED_MCP_URL], ["type", "streamable_http"], ["id", REMOTE_NAME], ["name", "ToolDrawer"],
-  ["description", "Voiceovers, transcripts, cleaner audio, cutouts and redaction"], ["timeout", "300"],
+  ["description", GOOSE_DESCRIPTION + "."], ["timeout", "300"],
 ];
 const gooseLocal = [
   ["cmd", LOCAL_STDIO.command], ...LOCAL_STDIO.args.map(arg => ["arg", arg]), ["id", LOCAL_NAME], ["name", "ToolDrawer local"],
-  ["description", "Ten media and document tools on local files"], ["timeout", "300"],
+  ["description", GOOSE_DESCRIPTION + ". Works on local files."], ["timeout", "300"],
 ];
 
 // `remote` and `local` are null when the client cannot use that server; `unsupported` says why.
@@ -150,15 +165,15 @@ export const CLIENT_SETUP = Object.freeze([
   {
     id: "gemini", name: "Gemini CLI",
     docs: ["https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"],
-    remote: { verified: "docs", command: CLIENT_COMMANDS.gemini.remote, check: "gemini mcp list" },
-    local: { verified: "docs", command: CLIENT_COMMANDS.gemini.local, check: "gemini mcp list" },
+    remote: { verified: "run", command: CLIENT_COMMANDS.gemini.remote, check: "gemini mcp list" },
+    local: { verified: "run", command: CLIENT_COMMANDS.gemini.local, check: "gemini mcp list" },
   },
   {
     id: "openclaw", name: "OpenClaw",
     docs: [],
     remote: null,
     unsupported: "Use the local server on the machine that holds the files.",
-    local: { verified: "earlier", command: CLIENT_COMMANDS.openclaw.local, check: "openclaw mcp probe" },
+    local: { verified: "run", command: CLIENT_COMMANDS.openclaw.local, check: "openclaw mcp probe" },
   },
 ].map(client => Object.freeze(client)));
 export const clientSetup = id => CLIENT_SETUP.find(client => client.id === id);

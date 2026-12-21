@@ -36,7 +36,6 @@ test("docs separate the local npm server for coding agents from the hosted chat 
   const docs = pages["/docs"];
   const local = section(docs, "coding-agents");
   for (const { cmd } of AGENT_COMMANDS) assert.ok(local.includes(`<code>${cmd}</code>`), cmd);
-  assert.ok(local.includes("npx -y tooldrawer mcp"));
   assert.ok(local.includes(`href="${INSTALL_PATH}"`));
   assert.ok(!local.includes(HOSTED_MCP_URL), "local setup must not point at the hosted server");
   for (const { cmd } of CLI_COMMANDS) assert.ok(!docs.includes(cmd), `hosted command left on /docs: ${cmd}`);

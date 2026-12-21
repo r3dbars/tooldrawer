@@ -1,7 +1,7 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import { guides } from "../guides.js";
 import { examples } from "../examples.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
@@ -75,7 +75,7 @@ function quickRow(site, [id, job]) {
 const quickStart = site => `## Three ways to use it
 
 1. **Hosted MCP, for chat apps.** Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files, which stay on their device. In a host without panels, each call returns a browser link.
-2. **Local CLI and stdio MCP, for files on this computer.** \`npx -y tooldrawer mcp\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.10 or later. Models download once.
+2. **Local CLI and stdio MCP, for files on this computer.** \`${LOCAL_MCP_COMMAND}\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.12 or later. Models download once.
 3. **Browser link, nothing to install.** Send the person to a tool page such as ${site}/voice.
 
 [Local stdio calls and output checks](${site}/tools.json). Use \`localRecipe.call\` where provided as example parameters for \`tools/call\` on the local server only.
@@ -90,14 +90,14 @@ Not sure which fits? Call \`find_tool\` with the job in a few words. Every tool 
 
 const LOCAL_CLI_SECTION = `## Run locally in coding agents & terminals
 
-Setup for coding agents: https://tooldrawer.app/install
+Setup for coding agents: https://tooldrawer.app/install.md
 
 Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once and cache in \`~/.cache/tooldrawer\`.
 
 Start the local stdio MCP server:
 
 \`\`\`sh
-npx -y tooldrawer mcp
+${LOCAL_MCP_COMMAND}
 \`\`\`
 
 Or run individual tools directly with structured \`--json\` output:
@@ -290,7 +290,7 @@ function renderToolMarkdown(tool, site, level) {
   }
   const localCli = LOCAL_CLI_EXAMPLES[id];
   const localSection = localCli
-    ? `\n${level}# Run locally from a terminal or coding agent\n\nRun directly on local files with zero API keys or uploads (model weights cache in \`~/.cache/tooldrawer\`), or connect via local stdio MCP (\`npx -y tooldrawer mcp\`):\n\n\`\`\`sh\n${localCli}\n\`\`\`\n`
+    ? `\n${level}# Run locally from a terminal or coding agent\n\nRun directly on local files with zero API keys or uploads (model weights cache in \`~/.cache/tooldrawer\`), or connect via local stdio MCP (\`${LOCAL_MCP_COMMAND}\`):\n\n\`\`\`sh\n${localCli}\n\`\`\`\n`
     : "";
   const recipe = localRecipes[id];
   const stdioSection = recipe
