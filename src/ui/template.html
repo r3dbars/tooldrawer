@@ -647,7 +647,7 @@ body.standalone .dropzone{display:grid}
   box-shadow:inset 0 0 0 1px var(--line-strong),var(--raise);
 }
 .dz-ring i{width:22px;height:22px;border-radius:50%;background:var(--signal);box-shadow:0 0 0 4px #ff5a1f24;animation:pulseFast 1.1s ease-in-out infinite}
-.dropzone h3{margin:18px 0 0;font:600 18px/1.2 var(--sans);letter-spacing:-.016em}
+.dropzone strong{display:block;margin:18px 0 0;font:600 18px/1.2 var(--sans);letter-spacing:-.016em}
 .dropzone p{margin:7px 0 0;font:400 11.5px/1.3 var(--mono);color:var(--mute)}
 
 .standalone-bar .sb-add{display:none}
@@ -1086,7 +1086,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 <div class="dropzone" id="dropzone" aria-hidden="true">
   <div>
     <div class="dz-ring"><i></i></div>
-    <h3>Drop to transcribe</h3>
+    <strong></strong>
     <p>Stays on this device. Nothing is uploaded.</p>
   </div>
 </div>

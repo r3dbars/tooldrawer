@@ -7,6 +7,7 @@ import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../bran
 import { websiteCatalog } from "./site-tools.js";
 import { websiteApps } from "../website.js";
 import { hostedMcpOmits } from "../edition.js";
+import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
@@ -76,7 +77,7 @@ function getToolRouteMeta(tool) {
   const escTagline = escapeHtml(tool.tagline);
   const escPath = escapeHtml("/" + tool.id);
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
-  const [j0, j1, j2, j3, j4] = JSON.stringify(schema).replaceAll("<", "\\u003c").split(ORIGIN_TOKEN);
+  const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   const chunkMap = build.SITE_TOOL_CHUNKS;
   const preloads = chunkMap
@@ -87,11 +88,9 @@ function getToolRouteMeta(tool) {
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
     h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
-    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">${j0}`,
-    j1,
-    j2,
-    j3,
-    h5: `${j4}</script>\n<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`,
+    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
+    schemaParts,
+    h5: `\n<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none!important}</style></noscript>`,
     preloads,
     h1Tag: `<h1>${escName}</h1>`,
     pTag: `<p>${escTagline}</p>`,
@@ -116,13 +115,7 @@ function buildToolHead(meta, escOrigin, jsonOrigin) {
     meta.h3 +
     escOrigin +
     meta.h4 +
-    jsonOrigin +
-    meta.j1 +
-    jsonOrigin +
-    meta.j2 +
-    jsonOrigin +
-    meta.j3 +
-    jsonOrigin +
+    meta.schemaParts.join(jsonOrigin) +
     meta.h5
   );
 }
@@ -410,6 +403,7 @@ const SEARCH_CSS = `<style>
 #search-page p{margin:0 0 8px;max-width:68ch}
 #search-page :is(ol,ul){margin:6px 0 8px;padding-left:1.4em;max-width:68ch}
 #search-page li{margin-block:4px;padding-left:2px}
+#search-page pre{margin:6px 0 10px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;color:var(--text);font:400 13px/1.5 var(--mono)}
 #search-page a{color:var(--text);text-decoration-color:var(--line-strong);text-underline-offset:3px}
 #search-page nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 #search-page nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-weight:500}
@@ -421,12 +415,12 @@ const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
 const linkLabel = (path) => SEARCH_PATHS[path]?.[1] ?? guides[path.slice(1)].linkText;
 const searchText = (text) => linkedHtml(text, escapeHtml);
 
-function searchSection({ h, p = [], steps, list }) {
+function searchSection({ h, p = [], steps, list, code, after }) {
   const items = steps || list;
   const tag = steps ? "ol" : "ul";
   return `<section><h2>${escapeHtml(h)}</h2>${p.map((text) => `<p>${searchText(text)}</p>`).join("")}${
     items ? `<${tag}>${items.map((text) => `<li>${searchText(text)}</li>`).join("")}</${tag}>` : ""
-  }</section>`;
+  }${code ? `<pre tabindex="0"><code>${escapeHtml(code)}</code></pre>` : ""}${after ? `<p>${searchText(after)}</p>` : ""}</section>`;
 }
 
 const searchBodyCache = new Map();
@@ -487,7 +481,7 @@ function searchHead(page, tool, origin) {
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
-<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>${SEARCH_CSS}`;
+<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none!important}</style></noscript>${SEARCH_CSS}`;
 }
 
 /** The HTML for a task page, or null when the path is not one. */
@@ -628,6 +622,28 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
   };
 }
 
+/** The 404 page for a browser. It names a retired tool, and never repeats the requested path. */
+export function renderNotFoundPage(pathname) {
+  const retired = retiredTool(pathname.replace(/\.md$/, ""));
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="robots" content="noindex">
+<title>Page not found | ToolDrawer</title>
+${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
+  </div>
+</header>
+<main class="content" id="main" tabindex="-1">
+  <h1>Page not found</h1>
+  <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
+  <ul>${websiteCatalog.map(tool =>
+    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(websiteApps[tool.id])}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+    .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}</style></head>`);
+}
+
 // A tool the hosted connector omits (src/edition.js) shows where it runs instead of a call name.
 function renderCatalogCard(tool) {
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
@@ -687,7 +703,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     <h3>Claude</h3>
     ${setupSteps("claude")}
     <p>Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>. <a href="https://claude.com/docs/connectors/custom/add-unlisted">Claude setup guide</a></p>
-    <p>For a smaller set of transcription and document tools, use <code>https://tooldrawer.app/mcp/claude</code> instead. Ask Claude to open ToolDrawer home to browse the tools.</p>
+    <p>Ask Claude to open ToolDrawer home to browse the tools.</p>
     <h3>ChatGPT</h3>
     ${setupSteps("chatgpt")}
     <p><a href="${listed("chatgpt") ? "https://help.openai.com/en/articles/20001256-plugins-in-chatgpt" : "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"}">ChatGPT setup and availability</a></p>

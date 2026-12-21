@@ -3,6 +3,7 @@
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
 import { websiteApps } from "../website.js";
+import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
 import { BRAND } from "./catalog.js";
 import { websiteCatalog } from "./site-tools.js";
@@ -39,7 +40,15 @@ const SITE_TOKEN = "__TOOLDRAWER_SITE_ORIGIN__";
 const JSON_LD_PARTS = safeJson({
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", "@id": `${SITE_TOKEN}/#website`, name: BRAND.name, url: `${SITE_TOKEN}/`, description: DESCRIPTION },
+    {
+      "@type": "Organization", "@id": `${SITE_TOKEN}/#organization`, name: BRAND.name, url: `${SITE_TOKEN}/`,
+      logo: `${SITE_TOKEN}/icon-512.png`,
+      sameAs: [registry.repository.url, "https://www.npmjs.com/package/tooldrawer"],
+    },
+    {
+      "@type": "WebSite", "@id": `${SITE_TOKEN}/#website`, name: BRAND.name, url: `${SITE_TOKEN}/`, description: DESCRIPTION,
+      publisher: { "@id": `${SITE_TOKEN}/#organization` },
+    },
     {
       "@type": "ItemList",
       name: "Available ToolDrawer tools",

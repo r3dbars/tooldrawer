@@ -32,7 +32,7 @@ test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", a
   });
   const save = panel.getByRole("button", { name: "Save PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 120_000 });
-  const png = await download(page, save, /enlarged-3x\.png$/);
+  const png = await download(page, save, /square-upscaled\.png$/);
   const result = await page.evaluate(async data => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
     const g = new OffscreenCanvas(image.width, image.height).getContext("2d");

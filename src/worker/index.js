@@ -14,6 +14,7 @@ import {
   injectAppRouteMeta,
   renderSearchPage,
   renderDocsPage,
+  renderNotFoundPage,
   renderSupportPage,
   renderProPage,
   renderPrivacyPage,
@@ -1418,6 +1419,15 @@ const HTML_CACHE_300_INIT = Object.freeze({
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
+const HTML_404_INIT = Object.freeze({
+  status: 404,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    vary: "Accept",
+    ...SITE_HTML_SECURITY_HEADERS,
+  }),
+});
 function unlisted(init) {
   const headers = new Headers(init.headers);
   headers.set("x-robots-tag", "noindex");
@@ -1550,7 +1560,7 @@ function toolDirectory(origin) {
         ...summarizeLiveTool(tool, origin),
         ...(cliCommand ? { cliCommand } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),
-        description: guides[tool.id].description,
+        description: [guides[tool.id].description, guides[tool.id].agentNote].filter(Boolean).join(" "),
         input: guides[tool.id].input,
         output: guides[tool.id].output,
         limitation: guides[tool.id].limit,
@@ -1954,6 +1964,10 @@ async function route(request, env, ctx) {
         case "/compare-apps":
           return Response.redirect(url.origin + "/install", 308);
 
+        // The benchmark page is a static file, so only its .html address has content.
+        case "/local-model-benchmarks":
+          return Response.redirect(url.origin + "/local-model-benchmarks.html", 308);
+
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
           return new Response(isHead ? null : payload, JSON_CORS_INIT);
@@ -2110,6 +2124,10 @@ async function route(request, env, ctx) {
         url.pathname = pathname.slice(0, -1);
         return Response.redirect(url.href, 308);
       }
+
+      // Only a browser asks for text/html by name. Agents and scripts keep the short reply.
+      if (/text\/html/i.test(request.headers.get("accept") || ""))
+        return new Response(isHead ? null : renderNotFoundPage(pathname), HTML_404_INIT);
     }
 
     return new Response("Not Found", CORS_404_INIT);

@@ -1,5 +1,5 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
-import { guides } from "../guides.js";
+import { guides, guideFacts } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
@@ -25,6 +25,9 @@ const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filt
 const summary = "Free local AI tools for people and AI agents: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account, API key or signup. The models run on the person's own device.";
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
+
+const toolDescription = g => [g.description, g.agentNote].filter(Boolean).join(" ");
+const factLines = id => guideFacts(id).map(([label, value]) => `- ${label}: ${value}`).join("\n");
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // Published npm can trail the repository. Name the release a command needs.
@@ -203,7 +206,7 @@ function getAgentIndexEntry(site) {
     const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
-    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${hostedCall(t)} · ${g.description}`;
+    toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): ${hostedCall(t)} · ${toolDescription(g)}`;
   }
 
   let taskLines = "";
@@ -229,7 +232,7 @@ ${taskLines}
 
 ## Reference
 
-- [All guides in one file](${site}/llms-full.txt)
+- [All five tool guides](${site}/llms-full.txt)
 - [Tool IDs, browser links and MCP input schemas](${site}/tools.json)
 - [Connect Claude or ChatGPT](${site}/docs)
 - [Agent skill](${site}/.well-known/agent-skills/tooldrawer/SKILL.md)
@@ -251,22 +254,20 @@ export function agentIndexBytes(site) {
 // Task pages and their Markdown twins share the examples, questions and limits.
 // Preserve sample fragments when the text is read outside the original site.
 export function taskMarkdown(page, site) {
-  const guide = guides[page.tool];
   const tool = catalogToolById.get(page.tool);
   const name = websiteApps[page.tool] || tool.name;
   const parts = [
     `# ${page.h1}`,
     page.lede,
     `[Open ${name}](${site}${page.path}) · [Tool guide](${site}${tool.path}.md)`,
-    `- Input: ${guide.input}\n- Output: ${guide.output}\n- ${guide.limit}`,
+    factLines(page.tool),
   ];
-  if (page.tool === "transcribe") {
-    parts.push("Choose a file up to 500 MB. Microphone recording stops after 60 minutes.");
-  }
-  for (const { h, p = [], steps, list } of page.sections) {
+  for (const { h, p = [], steps, list, code, after } of page.sections) {
     parts.push(`## ${h}`, ...p);
     if (steps) parts.push(steps.map((step, i) => `${i + 1}. ${step}`).join("\n"));
     if (list) parts.push(list.map(item => `- ${item}`).join("\n"));
+    if (code) parts.push("```\n" + code + "\n```");
+    if (after) parts.push(after);
   }
   parts.push("## Questions");
   for (const { q, a } of page.faq) parts.push(`### ${q}`, a);
@@ -309,13 +310,11 @@ ${recipe.check}
   const linkBlock = link ? `\n${level}# Open from a link, with nothing installed\n\n${link(site)}\n` : "";
   return `${level} ${name} | ${g.linkText}
 
-${g.description}
+${g.summary}${g.agentNote ? "\n\n" + g.agentNote : ""}
 
 [Open ${name}](${site}${path})
 
-- Input: ${g.input}
-- Output: ${g.output}
-- ${g.limit}
+${factLines(id)}
 
 ${level}# ${g.heading}
 

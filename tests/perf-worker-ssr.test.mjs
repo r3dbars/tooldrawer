@@ -64,8 +64,12 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
     assert.ok(html.includes(`<meta property="og:url" content="${origin}/">`));
     assert.ok(html.includes(`<meta property="og:image" content="${origin}${shareImage}">`));
     const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
-    assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
-    assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
+    const [org, website, list] = ld["@graph"];
+    assert.equal(org["@id"], `${origin}/#organization`);
+    assert.equal(org.logo, `${origin}/icon-512.png`);
+    assert.equal(website["@id"], `${origin}/#website`);
+    assert.equal(website.publisher["@id"], org["@id"]);
+    assert.deepEqual(list.itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"],
