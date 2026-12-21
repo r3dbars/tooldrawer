@@ -219,3 +219,9 @@ QA_MODEL_CACHE=1 npm run qa -- --grep 'Grok Bot iPhone reads custom'
 The packer verifies the original SHA-256 and the decompressed result before writing under `dist/voice-model/`. The QA server serves the gzip representation with `Content-Encoding: gzip`. Native fetch integrity checks the decoded bytes against the original model. A `compressed` load milestone followed by `buffered` indicates a retry on the original URL. The ready size is the decoded model size.
 
 Gzip is enabled by the model manifest. The local mirror replays decoded files for assets without a packed fixture. Leave `QA_MODEL_CACHE` unset to exercise public gzip delivery. For the real phone check, follow [device QA](device-qa.md).
+
+## Scheduled five-tool coverage
+
+Run `QA_PORT=49731 QA_MODEL_CACHE=1 node scripts/qa/nightly.mjs --list` with a free port. Remove `--list` to run the local browser plan with cached models. The plan includes the five live routes, website results, simulated host results, privacy switches, recovery and connector controls. A successful simulated card does not verify a signed-in client or a phone.
+
+Compare the planned JSON with the executed report using `fullMatrix` in [qa-matrix.mjs](../scripts/qa-matrix.mjs). Missing tests, missing successful web or card journeys and absent control capture stay blocked. The control inventory keeps shared and current tool labels plus any additional observed controls. Compare missing actions only across labels common to both plans. The dev package reports five stdio tools, including Upscale. Older installed npm packages have a separate catalog.

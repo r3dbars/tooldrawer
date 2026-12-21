@@ -811,7 +811,7 @@ for (const id of Object.keys(TOOLS)) {
     await delivered(surf, 0, id + " web basic");
 
     // 2. Detailed opt-in: every control in the catalog arrives, tagged with the tool.
-    await page.goto("/privacy");
+    await page.goto("/support#usage");
     await page.locator("#usage-choice").check();
     const mark = surf.log.mark();
     root = await surf.open();
@@ -833,7 +833,7 @@ for (const id of Object.keys(TOOLS)) {
     await delivered(surf, mark, id + " web detailed");
 
     // 3. Off switch: nothing more is sent.
-    await page.goto("/privacy");
+    await page.goto("/support#usage");
     await page.locator("#usage-choice").uncheck();
     await page.locator("#basic-choice").uncheck();
     await surf.log.quiet();
