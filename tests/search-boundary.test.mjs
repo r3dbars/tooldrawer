@@ -108,6 +108,14 @@ const unsupportedFindTool = {
   "plan a three day trip to lisbon": ["question", []],
   "password protect this spreadsheet": ["file-security", []],
   "how do i get coffee stains out of a wool sweater": ["question", []],
+  "remove the background from a video": ["video-background", ["cutout"]],
+  "upscale a video to 4k": ["video-upscale", ["upscale"]],
+  "copy the text out of a scanned receipt": ["image-text", []],
+  "transcribe the podcast at this web address": ["web-media", ["transcribe"]],
+  "remove a stranger from my beach photo": ["object-removal", []],
+  "make an ai version of my grandfather's voice": ["make-audio", []],
+  "make it sound like a famous actor is talking": ["make-audio", []],
+  "burn the captions into my video": ["captions-in-video", ["transcribe"]],
 };
 
 test("every can't-do agent trial prompt gets an unsupported answer", () => {
@@ -176,6 +184,13 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  // Near the rules for video, web links, object removal and voice imitation.
+  "remove background noise from a video": "clean-audio",
+  "remove the background from a video thumbnail": "cutout",
+  "clean up my grandfather's voice recording": "clean-audio",
+  "transcribe my website interview recording": "transcribe",
+  "make my voice sound like a professional recording, there is a hiss": "clean-audio",
+  "cut out the person in this headshot": "cutout",
 };
 
 for (const [query, id] of Object.entries(supported)) {
@@ -192,8 +207,8 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
   test(`"${query}" lists no tool on find_tool`, () => {
     const result = searchCatalog(query);
     assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
-    assert.ok(result.boundary, "an unsupported label");
-    assert.match(result.boundary.message, /^ToolDrawer can't /);
+    // A named rule says ToolDrawer can't. No sign of any job is only "no clear match".
+    assert.match(result.boundary?.message, result.boundary?.id === "no-tool" ? /^No clear match/ : /^ToolDrawer can't /);
   });
 }
 
@@ -203,7 +218,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"]) {
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;

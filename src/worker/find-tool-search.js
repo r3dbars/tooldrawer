@@ -4,10 +4,11 @@
 // src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
-import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
+import { searchCatalog, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
-export { relatedResults } from "../tools/search-boundary-more.js";
+export { toolResults } from "../tools/search-boundary-more.js";
+export { wantsSubtitles } from "../tools/search-terms.js";
 
 // How much more likely, in log terms, the model's first choice must be than the
 // ranker's before it overrules the ranker. Short requests give the model few
@@ -17,7 +18,6 @@ const SHORT_WORDS = 6;
 const SHORT_MARGIN = 5;
 const LEAD_WEIGHT = 0.2;
 const COMPETING_BONUS_LIMIT = 2;
-const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
 const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
@@ -45,6 +45,10 @@ export const searchTools = searchWith(rankByModel);
 
 function search(query, scope, rank, terms) {
   const result = searchCatalog(query, scope, terms);
+  // Search reads English. A request with no Latin letters or digits has no words to match.
+  if (typeof query === "string" && /\p{L}/u.test(query) && !/[a-z0-9]/i.test(query)) {
+    return { ...result, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+  }
   // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
   if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
   if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
@@ -77,7 +81,7 @@ function search(query, scope, rank, terms) {
   if (best.id === current) return result;
 
   if (best.id === "unsupported") {
-    return { ...result, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+    return { ...result, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
   }
   const chosen = live.get(best.id);
   const rest = result.boundary

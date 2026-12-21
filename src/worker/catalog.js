@@ -1,6 +1,7 @@
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
+import { toolIdForName } from "../tools/tool-names.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
@@ -213,16 +214,16 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   return { entry, index, score, firstHit };
 }
 
-/**
- * Search the drawer by plain keywords.
- * Blank queries return everything: live tools first, then the ones in the workshop.
- */
-const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
+// Search found no sign of any tool's job. Not proof that none does it, so
+// find_tool lists what every tool makes and lets the agent judge.
+export const NO_TOOL = Object.freeze({ id: "no-tool", message: "No clear match for this request.", instead: Object.freeze([]) });
 const NO_TERMS = Object.freeze({ scores: new Map(), evidence: new Set() });
 // Weight of the job vocabulary in src/tools/search-terms.js against the keyword index.
 const TERM_WEIGHT = 3;
 
 /**
+ * Search the drawer by plain keywords.
+ * Blank queries return everything: live tools first, then the ones in the workshop.
  * `jobTerms` is src/tools/search-terms.js, passed in by find_tool through
  * src/worker/find-tool-search.js. Browser bundles call without it, which keeps
  * the job vocabulary out of the self-contained chat panel and the home page.
@@ -268,7 +269,7 @@ export function searchCatalog(query, scope, jobTerms) {
   // A request of a few words where no tool shows any sign of its job, only
   // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
   if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0)) {
-    return { ...base, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
   }
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
@@ -293,20 +294,22 @@ export function searchCatalog(query, scope, jobTerms) {
 // The frozen catalog is indexed once. The first entry matching a key wins, as
 // in a linear search. Worker startup looks up every drawer tool by name.
 let toolsByKey;
+// "Clean Up Audio", "clean_up_audio" and "clean-up-audio" are one name.
+const toolKey = (name) => normalize(name).replace(/[\s_]+/g, "-");
 function toolKeyIndex() {
   if (toolsByKey) return toolsByKey;
   toolsByKey = new Map();
   for (const t of TOOLS_CATALOG) {
-    for (const key of [normalize(t.id), normalize(t.name), t.mcpToolName ? normalize(t.mcpToolName) : "", ...t.aliases.map(normalize)]) {
+    for (const key of [t.id, t.name, t.mcpToolName, ...t.aliases].map(toolKey)) {
       if (key && !toolsByKey.has(key)) toolsByKey.set(key, t);
     }
   }
   return toolsByKey;
 }
 
-/** Find a tool by catalog id ("voice") or MCP tool name ("read_aloud"). */
+/** Find a tool by catalog id ("voice"), MCP tool name ("read_aloud") or another name people use ("tts"). */
 export function getToolById(id) {
-  const key = normalize(id);
+  const key = toolKey(id);
   if (!key) return null;
-  return toolKeyIndex().get(key) ?? null;
+  return toolKeyIndex().get(key) ?? toolKeyIndex().get(toolIdForName(key)) ?? null;
 }

@@ -21,8 +21,9 @@ import {
 } from "./pages.js";
 import { websiteCatalog } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
-import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
-import { searchTools, relatedResults } from "./find-tool-search.js";
+import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
+import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
+import { retiredTool } from "../tools/tool-names.js";
 import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
@@ -213,7 +214,7 @@ const CALLABLE_TOOLS = [
       properties: {
         query: {
           type: "string",
-          description: "A short, generic description of the result wanted, such as remove a photo background. No names or private content. Omit to list all tools.",
+          description: "A short, generic description of the result wanted, in English, such as remove a photo background. No names or private content. Omit to list all tools.",
         },
       },
     },
@@ -277,8 +278,8 @@ const panelOutput = (extra) => ({ type: "object", properties: extra ? { ...PANEL
 const PANEL_OUTPUT = panelOutput();
 const FIND_OUTPUT_FIELDS = {
   query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, any mcpArgs to pass, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
-  unsupported: { type: "string", description: "Set when no tool does the job; readyNow is then empty." },
-  instead: { ...LIST, description: "Related tools that make a different result, said in makes. None does the requested job." },
+  unsupported: { type: "string", description: "Set when readyNow is empty. no-tool: no clear match. Any other label: a job ToolDrawer can't do." },
+  instead: { ...LIST, description: "With no-tool, every tool and what it makes. Otherwise related tools that make a different result, said in makes." },
 };
 // An unknown tool_id opens no panel: status, message and suggestions replace tab.
 const OPEN_OUTPUT_FIELDS = {
@@ -340,24 +341,9 @@ const HOSTED_LIVE_TOOLS = LIVE_TOOLS.filter(onHostedMcp);
 const BROWSER_ONLY_HOW = "Browser or CLI only: share webUrl or run cliCommand. The hosted MCP endpoint does not offer it.";
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
-const TOOL_BY_KEY = new Map();
 const TOOL_HOW_TO_OPEN = new Map();
 const TOOL_PATH_BY_ID = new Map();
 const TOOL_STATIC_NOTE = new Map();
-
-for (const tool of CATALOG_LIST) {
-  if (!tool) continue;
-  const idKey = String(tool.id ?? "").toLowerCase().trim();
-  if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
-  for (const name of [tool.name, ...(tool.aliases ?? [])]) {
-    const nameKey = String(name ?? "").toLowerCase().trim();
-    if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
-  }
-  if (tool.mcpToolName) {
-    const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
-    if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
-  }
-}
 
 for (const tool of LIVE_TOOLS) {
   const path = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id || ""}`;
@@ -382,7 +368,7 @@ const TOOLS_BY_NAME = new Map(CALLABLE_TOOLS.map((t) => [t.name, t]));
 const DIRECTORY_TOOLS_BY_NAME = new Map(directoryTools.map((t) => [t.name, t]));
 withAliases(TOOLS, []);
 withAliases(directoryTools, []);
-const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, TOOL_BY_KEY.get(t.name.toLowerCase())]));
+const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, getToolById(t.name)]));
 const VOICE_TOOL = { id: "voice" };
 const TRANSCRIBE_TOOL = { id: "transcribe" };
 
@@ -502,12 +488,6 @@ const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTempl
 const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
 const DIRECTORY_TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: directoryTools });
 
-function lookupTool(id) {
-  if (!id) return null;
-  const key = id.trim().toLowerCase();
-  return key ? TOOL_BY_KEY.get(key) ?? null : null;
-}
-
 function normalizeVoice(voice = DEFAULT_VOICE) {
   const exact = VOICE_NAME_ALIASES.get(voice);
   if (exact !== undefined) return exact;
@@ -535,6 +515,7 @@ function callFields(tool) {
   return { mcpToolName: tool.mcpToolName };
 }
 
+const SUBTITLE_CLI = LOCAL_CLI_EXAMPLES.transcribe.replace("--format text -o transcript.txt", "--format srt -o captions.srt");
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
 // The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
 const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
@@ -721,7 +702,7 @@ function getFindAllCached(origin, focused) {
 
   let note;
   if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    note = `ToolDrawer has ${liveMatches.length} ready tools. Pick the one that makes the result the user wants. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
@@ -792,18 +773,22 @@ function buildFindToolPayload(query, origin, focused) {
   // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
   // model cannot present a loosely related tool as the answer.
   const boundary = result.boundary;
-  const instead = boundary
-    ? boundary.instead
-      .map(id => LIVE_TOOLS.find(t => t.id === id))
-      .filter(t => t && (focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t)))
-    : [];
+  const unclear = boundary?.id === NO_TOOL.id;
+  const served = LIVE_TOOLS.filter(t => focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t));
+  const instead = boundary ? served.filter(t => unclear || boundary.instead.includes(t.id)) : [];
+  // Speech to Text covers subtitles, but its panel saves plain text.
+  const subtitles = liveMatches[0]?.id === "transcribe" && wantsSubtitles(query);
 
   let note;
-  if (boundary) {
+  if (unclear) {
+    note = `${boundary.message}${/[^\x00-\x7f]/.test(query) ? " Search reads English, so try the request in English." : ""} The tools in instead are everything ToolDrawer makes. Open one only if its makes field is the result the user wants. If none is, say ToolDrawer can't do it. Browse tools at ${drawerLink}.`;
+  } else if (subtitles) {
+    note = `The Speech to Text panel saves plain text. For an SRT file run localCli in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open the panel only if plain text is enough.`;
+  } else if (boundary) {
     // Only the first sentence: a second one about a related tool reads as a way to do the job.
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
   } else if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`}${liveMatches.length === totalLive ? ". Pick the one that makes the result the user wants" : " for this"}. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   } else {
@@ -812,7 +797,10 @@ function buildFindToolPayload(query, origin, focused) {
 
   const payload = {
     query,
-    readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
+    readyNow: liveMatches.map((tool, i) => {
+      const summary = summarizeLiveTool(tool, origin, focused);
+      return subtitles && i === 0 ? { ...summary, localCli: SUBTITLE_CLI } : summary;
+    }),
     comingSoon: upcomingMatches.map(summarizeUpcomingTool),
     totalLive,
     totalCatalog,
@@ -821,14 +809,23 @@ function buildFindToolPayload(query, origin, focused) {
   if (boundary) {
     payload.unsupported = boundary.id;
     // No webUrl or howToOpen: these tools don't do the job, so nothing here invites opening one.
-    payload.instead = instead.map((tool) => ({ id: tool.id, name: tool.name, mcpToolName: tool.mcpToolName, makes: relatedResults[tool.id] ?? tool.tagline }));
+    payload.instead = instead.map((tool) => ({ id: tool.id, name: tool.name, mcpToolName: tool.mcpToolName, makes: toolResults[tool.id] }));
   }
   return payload;
 }
 
+// The local server and saved prompts use other names for the same tools. Say
+// which call works here. Never repeats the caller's text.
+function unknownCallMessage(name) {
+  const tool = getToolById(name);
+  if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
+  const file = tool.id === "voice" ? "" : ` It takes no file path: the user picks the file in its panel. To process a local file in a terminal, run ${LOCAL_CLI_EXAMPLES[tool.id]}`;
+  return `Unknown tool. On this server the call is ${tool.mcpToolName}.${file}`;
+}
+
 function buildOpenToolPayload(args, origin, focused, resolvedTool) {
   const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
-  const tool = resolvedTool !== undefined ? resolvedTool : lookupTool(toolId);
+  const tool = resolvedTool !== undefined ? resolvedTool : getToolById(toolId);
 
   if (tool && tool.status === "live") {
     return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
@@ -847,6 +844,21 @@ function buildOpenToolPayload(args, origin, focused, resolvedTool) {
         tagline: tool.tagline,
         message: `${tool.name || tool.id} is still in the ToolDrawer workshop and is not live yet. Offer the user one of the ready tools below instead, or point them to ${drawerUrl} to see what is coming.`,
         liveTools,
+        drawerUrl,
+      },
+    };
+  }
+
+  const retired = retiredTool(toolId);
+  if (retired) {
+    return {
+      withUi: false,
+      payload: {
+        status: "not_found",
+        tool_id: toolId,
+        message: `${retired.message} ${retired.nearest ? "Open it only if that result is what the user wants." : "No other ToolDrawer tool makes this result, so tell the user it is not available."}`,
+        suggestions: retired.nearest ? [summarizeLiveTool(getToolById(retired.nearest), origin, false)] : [],
+        comingSoon: [],
         drawerUrl,
       },
     };
@@ -1204,7 +1216,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
 
       const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
       const schema = toolMap.get(name)?.inputSchema;
-      if (!schema) return jsonRpcError(id, -32602, "Unknown tool. Call tools/list for the tool names.");
+      if (!schema) return jsonRpcError(id, -32602, unknownCallMessage(name));
       const required = schema.required;
       if (required) {
         for (let i = 0; i < required.length; i++) {
@@ -1270,8 +1282,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
           if (argCount !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
           return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
         }
-        const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
-        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
+        const tool = getToolById(normalizedId);
+        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, retiredTool(normalizedId)?.message ?? "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
         if (tool && !onHostedMcp(tool))
           return jsonRpcError(id, -32602, `${tool.name} is unavailable in this connector.`, "unavailable");
         const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;

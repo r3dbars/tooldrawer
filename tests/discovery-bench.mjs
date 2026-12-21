@@ -34,6 +34,9 @@ export const DISCOVERY_SETS = {
   "dev-7": { top1: 0.98, top3: 0.99 },
   "dev-8": { top1: 0.98, top3: 0.99 },
   "dev-9": { top1: 0.98, top3: 0.99 },
+  // Jobs the five tools took over when others were retired (subtitles, audiobooks), plus
+  // short, misspelled and indirect requests. Written for training, never an independent score.
+  "dev-10": { top1: 0.98, top3: 0.99 },
 };
 
 const NEGATIVES = "unsupported.json";

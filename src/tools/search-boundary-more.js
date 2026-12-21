@@ -12,9 +12,18 @@
 const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
 const boundaryVideo = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|film|movie|reels?|vlogs?)\b/;
 
-// What a tool in a rule's `instead` list makes, said so an agent reads it as a
-// different result, not a way to do the request. find_tool shows it as `makes`.
-export const relatedResults = {};
+// What each tool makes. find_tool shows it as `makes` in the `instead` list,
+// where an agent must see the result and its limits, not a slogan.
+export const toolResults = {
+  voice: "A WAV of pasted English text read aloud",
+  transcribe: "Text from an English recording saved as a file, or SRT and VTT with the local command",
+  "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
+  cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
+  upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+};
+
+// One frame of a video is an image, and the image tools take those.
+const boundaryStill = /\b(?:frames?|stills?|screenshots?|thumbnails?|screen ?grabs?|snapshots?|photos?|pictures?|images?|pics?|posters?|noise|noisy|hiss|hum)\b/;
 
 const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
 
@@ -27,6 +36,59 @@ export const moreBoundaryRules = [
       /\b(?:youtube|youtu ?be)\b/.test(q) &&
       /\b(?:transcript|transcrib\w*|captions?|subtitles?|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) &&
       !/\b(?:voice ?over|narrat\w*|read aloud|speak|tts)\b/.test(q),
+  },
+  {
+    id: "web-media",
+    message: "ToolDrawer can't fetch audio, video or images from a web address.",
+    instead: ["transcribe"],
+    test: (q) =>
+      /\b(?:transcri\w*|captions?|subtitles?|download\w*|text)\b/.test(q) &&
+      (/\b(?:https?|www|urls?|(?:web|internet) (?:address|page|site)|online video|(?:from|at|on) (?:an? |the |this |that |my )?(?:website|webpage))\b/.test(q) ||
+        /\b(?:from|at|of|in|on|behind) (?:this|that|a|the) link\b/.test(q)) &&
+      !/\b(?:without|no) (?:\w+ ){0,3}(?:website|url|link)\b/.test(q),
+  },
+  {
+    // Before the photo rules: these name an image job on a moving picture.
+    id: "video-background",
+    message: "ToolDrawer can't remove or replace the background of a video.",
+    instead: ["cutout"],
+    test: (q) =>
+      boundaryVideo.test(q) && !boundaryStill.test(q) &&
+      /\b(?:(?:remove|erase|delete|replace|change|blur|drop|strip|swap|get rid of) (?:\w+ ){0,3}(?:background|backdrop|bg)|(?:background|bg) (?:remov|eras|replac)\w*|transparent)\b(?! (?:noise|sounds?|music|hum|hiss|voices?|chatter|talking|audio))/.test(q),
+  },
+  {
+    id: "video-upscale",
+    message: "ToolDrawer can't upscale or sharpen video.",
+    instead: ["upscale"],
+    test: (q) =>
+      boundaryVideo.test(q) && !boundaryStill.test(q) &&
+      /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:to|in|into) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
+  },
+  {
+    id: "image-text",
+    message: "ToolDrawer can't read text out of images, scans or PDFs.",
+    instead: [],
+    test: (q) =>
+      /\bocr\b/.test(q) ||
+      (/\b(?:copy|extract|read|get|pull|grab|lift|recogni[sz]e|convert|turn|type (?:up|out)) (?:\w+ ){0,5}(?:text|words|writing|numbers)\b/.test(q) &&
+        /\b(?:scans?|scanned|screenshots?|photos?|photographed|pictures?|images?|receipts?|handwrit\w*|whiteboard|pdfs?|sign|label|jpe?g|png)\b/.test(q) ||
+        /\b(?:transcribe|digiti[sz]e|type (?:up|out)) (?:\w+ ){0,4}(?:scans?|scanned|screenshots?|photos?|pictures?|images?|receipts?|handwrit\w*|whiteboard|pdfs?)\b/.test(q)) &&
+      !/\b(?:audio|recordings?|voice|spoken|speech|video|podcast|interview|lecture|meeting|call|memos?|mp3|wav|m4a|aloud|out loud|background|transparent|bigger|larger|upscal\w*|enlarge|sharp\w*|blurry|readable|legible|resolution|cut ?out|sticker)\b/.test(q),
+  },
+  {
+    id: "object-removal",
+    message: "ToolDrawer can't erase a person or object from a photo.",
+    instead: [],
+    test: (q) =>
+      /\b(?:remove|erase|delete|take out|get rid of|edit out|paint out) (?:\w+ ){0,3}(?:strangers?|people|persons?|man|woman|guy|girl|boy|ex|tourists?|passers ?by|photo ?bombers?|crowds?|cars?|wires?|power lines?|poles?|trash|watermarks?|logos?|date stamps?|timestamps?|glare|reflections?|shadows?|blemish\w*|pimples?|acne|wrinkles?|scratch(?:es)?|objects?) (?:\w+ ){0,3}(?:from|in|out of|off|behind|on) (?:\w+ ){0,4}(?:photos?|photographs?|pictures?|pics?|images?|selfies?|shots?|portraits?|headshots?)\b/.test(q) &&
+      !/\b(?:background (?:of|from|behind)|backdrop|transparent|cutout|everything (?:else|behind)|sticker)\b/.test(q),
+  },
+  {
+    id: "captions-in-video",
+    message: "ToolDrawer can't burn captions into a video.",
+    instead: ["transcribe"],
+    test: (q) =>
+      /\b(?:captions?|subtitles?|subs)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|permanently|overlay)\b/.test(q),
   },
   {
     id: "duplicate-files",
@@ -54,6 +116,12 @@ export const moreBoundaryRules = [
   },
   {
     id: "photo-edit",
+    message: "ToolDrawer can't add a watermark to photos.",
+    instead: [],
+    test: (q) => /\b(?:add|put|place|stamp|apply|overlay) (?:\w+ ){0,4}watermarks?\b/.test(q),
+  },
+  {
+    id: "photo-edit",
     sideJob: true,
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     instead: [],
@@ -78,7 +146,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
     instead: [],
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model) of my voice|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|actors?|actress|singer|politician|president|robot|cartoon|chipmunk|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
@@ -87,6 +155,13 @@ export const moreBoundaryRules = [
     test: (q) =>
       /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
       !/\b(?:depth (?:map|image)|colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
+  },
+  {
+    // The summary is the job here, whatever the words came from.
+    id: "writing",
+    message: "ToolDrawer can't write, summarize or proofread text.",
+    instead: [],
+    test: (q) => /^ (?:(?:please|can you|could you|help me) )?summari[sz]e (?:\w+ ){0,3}(?:transcripts?|text|documents?|articles?|notes|pdfs?|emails?|reports?|papers?)\b/.test(q),
   },
   {
     id: "writing",
