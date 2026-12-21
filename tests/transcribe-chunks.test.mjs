@@ -40,3 +40,15 @@ test("helper workers only run on desktop-class devices and leave a core free", (
   assert.equal(helperCount(5, { ...desk, maxTouchPoints: 5 }), 0);
   assert.equal(helperCount(5, { ...desk, userAgent: "Mozilla/5.0 (Linux; Android 14)" }), 0);
 });
+
+test("reading a recording window by window gives the cuts of the whole recording", () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const [length, seconds] of [[70, 25], [51.4, 25], [27, 25], [26.9, 25], [23, 5], [8, 5], [3, 5]]) {
+    const pcm = Float32Array.from({ length: length * rate }, (_, i) => Math.sin(i / 9) * Math.abs(Math.sin(i / 7000)) * random());
+    const whole = speechCuts(pcm, rate, seconds), window = (seconds + 2) * rate, streamed = [0];
+    for (let at = 0; at < pcm.length; at = streamed.at(-1)) streamed.push(at + speechCuts(pcm.slice(at, at + window), rate, seconds)[1]);
+    assert.deepEqual(streamed, whole, `${length} seconds in chunks of ${seconds}`);
+    assert.ok(whole.every((cut, i) => !i || cut - whole[i - 1] <= seconds * rate));
+  }
+});
