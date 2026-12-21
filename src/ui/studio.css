@@ -350,7 +350,7 @@ body:not(.standalone) .studio {
 .studio :is(.checker, .enlargement.alpha) {
   background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px;
 }
-.studio .checker img {
+.studio .checker canvas {
   display: block;
   width: 100%;
   height: 100%;

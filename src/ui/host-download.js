@@ -83,6 +83,32 @@ export function installHostDownloads(app) {
       report(action, data);
     }
 
+    // A native download needs a fresh user gesture. It never sends bytes to
+    // the host or claims success when sandbox policy blocks the download.
+    let local;
+    function offerLocal() {
+      if (!/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
+          globalThis.origin !== "https://tooldrawer-app.web-sandbox.oaiusercontent.com") return;
+      if (!local) {
+        local = el("a", "studio-btn");
+        local.download = name;
+        try {
+          local.href = URL.createObjectURL(blob);
+        } catch {
+          local = null;
+          return;
+        }
+        local.textContent = "Download directly";
+        const hint = el("div", "note");
+        hint.setAttribute("role", "status");
+        content.append(hint);
+        local.onclick = () => {
+          hint.textContent = "Check Downloads. If your browser blocked the file, try another save option.";
+        };
+      }
+      actions.append(local);
+    }
+
     async function fallback(action, reason) {
       // A user may leave the chat without ever dismissing this message.
       closeAction = null;
@@ -90,6 +116,7 @@ export function installHostDownloads(app) {
       actions.replaceChildren(close);
       close.textContent = "Close";
       message.textContent = reason + " ";
+      offerLocal();
       if (isText) {
         message.append("Select and copy your result.");
         const area = el("textarea", "paper");
@@ -170,6 +197,7 @@ export function installHostDownloads(app) {
           large.setAttribute("data-td-control", "delivery.large_file_browser");
           message.append(large, ".");
         }
+        offerLocal();
         actions.append(button("Save via chat app", download, true));
         finish("dialog_opened");
       } else {
@@ -180,6 +208,7 @@ export function installHostDownloads(app) {
       if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);
       return dialog.returnValue === "saved";
     } finally {
+      if (local) setTimeout(() => URL.revokeObjectURL(local.href), 60000);
       controller.abort();
       dialog.remove();
       pending = null;

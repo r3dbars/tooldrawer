@@ -49,12 +49,9 @@ try {
       await click("White");
       assert(
         await panel
-          .locator(".checker img")
+          .locator(".checker canvas")
           .first()
-          .evaluate(async (img) => {
-            await img.decode();
-            return img.naturalWidth > 300;
-          }),
+          .evaluate(canvas => canvas.width > 300),
       );
     }
     if (id === "clip") {
