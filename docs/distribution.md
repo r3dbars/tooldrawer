@@ -4,38 +4,21 @@ Checked December 18, 2026, from a signed-out network and official sources. Reche
 
 Per-host acceptance and the Claude and ChatGPT portals are in [directory submission](connector-submission.md).
 
-YouTube Transcript is off the hosted `/mcp` endpoint (decided 2026-12-18, for ChatGPT review §3.5) and stays on the website and the CLI. Listings that describe the hosted server should not promise YouTube in chat. The change goes live with the next approved release.
-
 ## Release verification
 
-- Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- The npm package provides ten tools and declares Node 20.10 or newer in `engines`, the real minimum (0.5.0 declared 20.9). The current version is the one in `packages/tooldrawer/package.json` and `server.json` ([versions and publishing](agent-cli.md#versions-and-publishing)). Check npm with `npm view tooldrawer version engines`.
-- The public source is [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer), a mirror of the released commit. Development stays in the private `r3dbars/tooldrawer-dev`.
-- Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. Both hosted endpoints expose the same five tools plus search and routing. The local server built from this checkout has five calls. The [published package](agent-cli.md#which-tools-are-installed) at 0.6.0 has ten. Directory approval is a separate check.
 
 ## Listing copy
 
-Use the same name and links everywhere. Fit each field to its limit. Run `node -e 'console.log(process.argv[1].length)' "<text>"` when you change one.
+**ToolDrawer** · Free AI tools that run on your device.
 
-**Name** · ToolDrawer
-
-**Registry description** (93 of 100 characters, matches `server.json`) · On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs.
-
-**One-liner for the full server** (166 characters) · Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. Works in Claude, ChatGPT, your browser and the terminal. No account.
-
-**Long description for the full server**
-
-> ToolDrawer opens small, focused tools inside your chat or browser. Turn a script into a WAV voiceover, transcribe a recording, reduce background noise, cut a product out of a photo or cover contact details on a screenshot before you share it.
+> Read a draft aloud, transcribe a voice memo, clean up a recording, remove a background or enlarge a photo. Choose a file in the browser or chat panel, check the result and save it on your device. No ToolDrawer account or API key required.
 >
-> Files you choose in a ToolDrawer panel are processed on your device. Models download once on first use. Your chat provider receives what you type in chat, and ToolDrawer's server receives tool arguments such as text sent for narration. No ToolDrawer account, API key or subscription is required.
->
-> Use the hosted connector at `https://tooldrawer.app/mcp`, the web app at `https://tooldrawer.app`, or run ten tools on local files with `npx -y tooldrawer`.
+> Your chat provider receives what you put in chat. The hosted connector receives tool arguments. For a private draft, paste it directly into the website.
 
-**Links** · [Install](https://tooldrawer.app/install) · [Website](https://tooldrawer.app/) · [Guide](https://tooldrawer.app/docs) · [Support](https://tooldrawer.app/support) · hello@tooldrawer.app · [Privacy](https://tooldrawer.app/privacy) · [Terms](https://tooldrawer.app/terms) · [npm](https://www.npmjs.com/package/tooldrawer)
+[Website](https://tooldrawer.app/) · [Install](https://tooldrawer.app/install) · [Support](https://tooldrawer.app/support) · [Privacy](https://tooldrawer.app/support#privacy) · [npm](https://www.npmjs.com/package/tooldrawer)
 
-**Icon** · `plugin/assets/tooldrawer.png`, 512 × 512 PNG.
-
-The Claude focused listing needs different copy because it excludes narration and image tools. Use [the Claude listing](connector-submission.md#claude-listing-copy).
+Use the [registry manifest](../server.json) for the short description and [plugin icon](../plugin/assets/tooldrawer.png) for the 512 px image.
 
 ## GitHub
 
@@ -64,7 +47,7 @@ The npm workflow is separate. Its repository guard still names the public mirror
 Also still open:
 
 - Commit links in older notes point at development commits and do not open in the mirror.
-- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the drawer logo and "Give your AI a tool drawer." Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
+- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the five tool icons and the homepage drawer illustration. Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
 
   ```sh
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
@@ -72,7 +55,7 @@ Also still open:
     --screenshot="$PWD/docs/listings/social-preview.png" "file://$PWD/docs/listings/social-preview.html"
   ```
 
-  The image shows five named tools plus 39. Refresh it before submission to match the hosted catalog, which now has 45 panels.
+  For the README, render the same page at 1280 × 440 and save the result as `docs/images/drawer.webp`.
 
 ## Official MCP Registry
 
@@ -103,8 +86,8 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 
 | # | Target | Who finds us there | Fits | Method | State | Next step |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | README install buttons for Cursor and VS Code | Developers reading the README or npm page | Remote, local | `https` install links that open the editor's review dialog | In both READMEs on `dev`, [round-trip checked](listings/install-links.md) | The GitHub README shows them after the next mirror update, the npm page after the next package release |
-| 2 | [Glama](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) | Developers comparing servers by health and tool quality; feeds the awesome lists | Remote | Already listed from the official registry. Claim with `/.well-known/glama.json` | Listed: healthy, 46 tools, quality B. Claim route ready in the Worker | [Claim](listings/README.md#glama), which needs a secret and a release |
+| 1 | Install links | Readers of the README and npm page | Remote, local | [Setup by client](listings/install-links.md) | Commands checked against the catalog | Verify in each client |
+| 2 | [Glama](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) | Developers comparing servers | Remote | Registry listing | Check the latest crawl against the live catalog | [Claim instructions](listings/README.md#glama) |
 | 3 | [awesome-remote-mcp-servers](https://github.com/punkpeye/awesome-remote-mcp-servers) | GitHub readers looking for hosted servers | Remote | Pull request with Glama badge; tooldrawer.app must link to the Glama listing | [Entry ready](listings/README.md#awesome-remote-mcp-servers). Backlink verified on [the live docs](https://tooldrawer.app/docs#listings) on December 20 | The list requires a star from the submitting account. No star or submission made |
 | 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/), passes the catalog validator | Test in Docker Desktop, then open the pull request |
 | 5 | Goose and LM Studio links | Desktop agent and local-model users | Remote, local | App deeplinks for web pages and docs | [Links ready](listings/install-links.md) | Use in docs or listings. The site already has the LM Studio remote link |
@@ -120,7 +103,7 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 
 ## Channel measurement
 
-Every link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
+Every link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry-reference.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
 
 Use these website links. Only the website link carries the label; the remote MCP URL and `npx -y tooldrawer` stay unchanged, because MCP and CLI traffic is counted by client, not by listing.
 

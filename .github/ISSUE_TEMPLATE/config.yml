@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Get setup help
+    url: https://tooldrawer.app/support
+    about: Ask for help connecting an app or using a tool.
+  - name: Report a security or privacy problem
+    url: https://github.com/r3dbars/tooldrawer/security/policy
+    about: Contact the maintainer privately.

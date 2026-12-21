@@ -1,8 +1,8 @@
-# ToolDrawer CLI & Local MCP for Coding Agents
+# Use ToolDrawer from a terminal or an agent
 
-ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+ToolDrawer 0.6.0 runs the five tools on the website from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
 
-`upscale` needs 0.6.0 or later. 0.5.2 has every other command here. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -16,9 +16,22 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Text to Speech | `speak` | `speak` | `read_aloud` |
 | Speech to Text | `transcribe` | `transcribe` | `transcribe_audio` |
 | Background Remover | `cutout` | `cutout` | `cutout` |
-| Audio Enhancer | `clean-audio` | `clean_audio` | `clean_audio` |
+| Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
-| YouTube Transcript | `youtube` | `youtube_transcript` | Not offered; browser link or CLI |
+
+## Which tools are installed?
+
+The website and this checkout cover the five rows above. The published npm package at 0.6.0 also has these commands. They don’t open panels on the website.
+
+| Task | CLI | Local MCP |
+| --- | --- | --- |
+| Read text in an image | `ocr` | `ocr` |
+| Cover private details | `redact` | `redact` |
+| Convert an image | `convert-image` | `convert_image` |
+| Inspect image metadata | `image-info` | `image_info` |
+| Get public captions | `youtube` | `youtube_transcript` |
+
+The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally.
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -26,7 +39,7 @@ For a persistent agent such as OpenClaw, install the package on the machine that
 
 | Path | How it connects | Best for | Where work runs |
 | --- | --- | --- | --- |
-| **Interactive chat** | Remote connector `https://tooldrawer.app/mcp` in Claude or ChatGPT | Reviewing audio, edges, or redaction boxes in an inline UI panel | Browser sandbox inside chat (files chosen in the panel never upload) |
+| **Interactive chat** | Remote connector `https://tooldrawer.app/mcp` in Claude or ChatGPT | Reviewing audio, text or image edges in an inline UI panel | Browser sandbox inside chat (files chosen in the panel never upload) |
 | **Local CLI** | `tooldrawer <command> --json` from shell / bash tools | Scripts, pipelines, CI, and agents with terminal access | Local Node.js process on your disk |
 | **Local stdio MCP** | `tooldrawer mcp` over stdio | Claude Code, Codex CLI, Gemini CLI, Cursor calling tools directly on local files | Local Node.js process on your disk |
 | **Headless `/mcp`** | Remote Streamable HTTP `https://tooldrawer.app/mcp` without a UI host | Discovering tools (`find_tool`) and handing back a prefilled web link (`open_tool`) | Lightweight catalog lookup on `tooldrawer.app`; user opens the returned link locally |
@@ -34,8 +47,6 @@ For a persistent agent such as OpenClaw, install the package on the machine that
 Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce, inspect, or transform files on disk without uploading anything.
 
 > Check the public release with `npm view tooldrawer version`. Use the [local checkout command](#running-from-a-local-checkout) to test changes before publication.
-
-`convert-image` (`convert_image` in MCP) and `image-info` (`image_info`) need version 0.5.0 or later. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
 
 ## Setup for coding agents (local stdio MCP)
 
@@ -167,15 +178,15 @@ Commands that use model files add two fields to their `--json` result, including
 { "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
 ```
 
-When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Commands that use no model files (`convert-image`, `image-info`, `youtube`, `clean-audio`) add neither field.
+When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
 
 An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
 
-Every tool command accepts `--offline`. It stops model downloads. `clean-audio`, `convert-image` and `image-info` never download anything. `youtube --offline` refuses URL lookups with `network_error` (exit `3`) and still parses pasted captions.
+Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runtime. Install the package and prepare the cache before disconnecting. The `npx` launcher itself may need the network.
 
 ## Local tools
 
-The published stdio server exposes ten tools including `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
+Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -268,98 +279,7 @@ tooldrawer clean-audio noisy.wav -o tight.wav --shorten-pauses --json
 }
 ```
 
-### 5. OCR & Redact — `ocr` and `redact` (Tesseract.js + sharp)
-
-Extract text and line bounding boxes from images, or permanently cover emails, phone numbers, SSNs, labeled PII fields, and custom `--terms` in text or rasterized images.
-
-```sh
-tooldrawer ocr scan.png --json
-```
-
-```json
-{
-  "ok": true,
-  "tool": "ocr",
-  "text": "Invoice for Alex\nEmail: alex@example.com\n...",
-  "lineCount": 4,
-  "wordCount": 10,
-  "lines": [
-    { "text": "Invoice for Alex", "bbox": { "x0": 40, "y0": 32, "x1": 310, "y1": 68 } }
-  ]
-}
-```
-
-Image redaction flattens black masks onto the pixels and strips image metadata. A mask covers the whole address even when OCR splits it at a dot (`jordan. lee@example.com`) or a line wraps inside it:
-
-```sh
-tooldrawer redact scan.png -o redacted.png --terms "SecretProject" --json
-```
-
-```json
-{
-  "ok": true,
-  "tool": "redact",
-  "mode": "image",
-  "path": "/abs/path/redacted.png",
-  "maskCount": 3,
-  "boxes": [
-    { "x": 40, "y": 82, "width": 360, "height": 34 }
-  ],
-  "metadataStripped": true,
-  "bytes": 18240,
-  "sha256": "..."
-}
-```
-
-Text redaction runs without OCR:
-
-```sh
-tooldrawer redact --text "Email alex@example.com or call 555-019-2834" --json
-```
-
-```json
-{
-  "ok": true,
-  "tool": "redact",
-  "mode": "text",
-  "redactedText": "Email [redacted] or call [redacted]",
-  "maskCount": 2
-}
-```
-
-### 6. YouTube Transcript — `youtube` / MCP `youtube_transcript`
-
-Fetches public YouTube captions by URL (no video download, no API key) or parses a copied transcript locally with `--paste-file` (or `paste` in MCP).
-
-```sh
-tooldrawer youtube --paste-file captions.txt --format srt --json
-tooldrawer youtube "https://youtu.be/<video-id>" --format srt -o captions.srt --json
-```
-
-```json
-{
-  "ok": true,
-  "tool": "youtube",
-  "cueCount": 3,
-  "text": "Welcome to ToolDrawer...",
-  "cues": [
-    { "ms": 0, "text": "Welcome to ToolDrawer..." }
-  ],
-  "srt": "1\n00:00:00,000 --> 00:00:04,000\nWelcome to ToolDrawer...\n",
-  "vtt": "WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.000\nWelcome to ToolDrawer...\n"
-}
-```
-
-### 7. Convert Image and Image Info — `convert-image` / `image-info` (sharp)
-
-Convert, resize and strip private metadata into a new file, or list which private metadata an image carries without printing the values. Neither downloads a model.
-
-```sh
-tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
-tooldrawer image-info photo.jpg --json
-```
-
-### 8. Image Upscaler — `upscale` (0.6.0 or later)
+### 5. Image Upscaler — `upscale` (0.6.0 or later)
 
 Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check the resulting PNG against the original. The default is 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50).
 
@@ -371,7 +291,7 @@ npx -y tooldrawer upscale photo.jpg --detail 75 --offline
 
 ## Model caching and SHA-256 verification
 
-Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale`, `cutout`, `ocr` or `redact` by name. Clean Audio uses a bundled runtime. Fetching YouTube captions requires a connection. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
+Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale` or `cutout` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
 
 Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. A crashed owner can leave a lock for up to 90 seconds. Cache status and clearing cover files named by the current manifest. Unrelated files, old revisions, in-progress downloads and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
 
@@ -384,10 +304,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 ## Privacy
 
-- **Zero uploads**: audio, images, and pasted text stay on your machine during `speak`, `transcribe`, `upscale`, `cutout`, `clean-audio`, `ocr`, `redact`, and pasted `youtube` runs.
-- **No accounts, keys, or telemetry**: the CLI and stdio MCP server send no analytics and require no login. `tooldrawer doctor` makes two plain requests, a `HEAD` to the model host and a `GET` of `/api/status`. It sends no data and `--offline` skips both.
-- **Safe file handling**: outputs are written atomically with `0600` permissions; `redact` rasterizes masked images and strips EXIF/metadata (`metadataStripped: true`).
-- **YouTube URL lookup**: only the 11-character video ID is requested from YouTube when fetching public captions; use `--paste-file` / `paste` for completely offline parsing.
+The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the two connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 
@@ -406,7 +323,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
 
-The CLI shares code and mirrored models with the web app through `src/shared/`. `scripts/sync-cli-shared.mjs` lists each pair (`SHARED_FILES`) and copies them. That includes `src/tools/model-files.json`, so the CLI downloads the same hashed R2 objects as the browser. Inference code (ONNX Runtime Node, sharp, Tesseract.js) is separate from the browser code.
+The CLI shares code and mirrored models with the web app through `src/shared/`. `scripts/sync-cli-shared.mjs` lists each pair (`SHARED_FILES`) and copies them. That includes `src/tools/model-files.json`, so the CLI downloads the same hashed R2 objects as the browser. Inference code (ONNX Runtime Node, sharp) is separate from the browser code.
 
 ### Add a tool to the CLI and stdio MCP
 
@@ -433,26 +350,26 @@ node --test packages/tooldrawer/test/mcp-quality.test.mjs  # tool definitions an
 npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models
 ```
 
-Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail ana@example.com" --json` and `schema`, `list` and `cache status` still run. Set `TOOLDRAWER_CACHE_DIR` to a scratch folder to keep test caches out of your home cache.
+Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `schema`, `list` and `cache status` still run. Set `TOOLDRAWER_CACHE_DIR` to a scratch folder to keep test caches out of your home cache.
 
 ### Rules and what enforces them
 
 | Rule | Enforced by |
 | --- | --- |
-| `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. **Not** in `npm run check` or release. Run it yourself. |
-| MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). Not in `npm run check`. |
+| `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. Included in `npm run check`. |
+| MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). |
 | Every MCP tool states purpose, when to use it and not, side effects and return value, with explicit, accurate annotations; `tools/list` downloads nothing | `test/mcp-quality.test.mjs`. Not in `npm run check`; `npm run check:fast` runs it for package changes. |
-| Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings (such as `convert_image` and `image_info`) point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
+| Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
 | The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
-| `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
+| `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 40 tools, `/mcp/claude` 18 and the package 10 | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list five tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
 | Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
-| `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. Not in `npm run check`. |
+| `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 
-None of the package tests run in `npm run check`. Run them yourself before handoff.
+The root check runs the shared-file and package tests. Run the package commands separately when working on this code.
 
 ### Versions and publishing
 

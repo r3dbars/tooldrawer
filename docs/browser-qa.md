@@ -153,7 +153,7 @@ printf '%s\n' 'The price is $3.50. Read this twice.' > /tmp/td-example.txt
 QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm run qa -- --grep @repro
 ```
 
-Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](../README.md#audio-performance). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
+Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](architecture.md#why-a-sample-can-play-so-quickly). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
 
 ## Audio tools end to end
 
