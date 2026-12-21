@@ -39,9 +39,6 @@ export const REQUIRED_TOOLS = Object.freeze([
   "cutout",
   "upscale",
   "clean_audio",
-  "ocr",
-  "redact",
-  "youtube_transcript",
 ]);
 
 const KITE = "The red kite sailed over the dunes.";

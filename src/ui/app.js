@@ -206,8 +206,7 @@ function syncUrl(tabId) {
     const params = new URLSearchParams(window.location.search);
     ["tab", "text", "voice"].forEach((k) => params.delete(k));
     const qs = params.toString();
-    const hash = (tabId !== "youtube" && location.hash.startsWith("#youtube=")) ||
-      (location.hash === "#example" && location.pathname !== def.path) ? "" : location.hash;
+    const hash = location.hash === "#example" && location.pathname !== def.path ? "" : location.hash;
     const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
@@ -376,7 +375,7 @@ export function ensureTool(id) {
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
       onResult() {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
-        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !["voice", "transcribe", "youtube"].includes(id))
+        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !["voice", "transcribe"].includes(id))
           document.dispatchEvent(new Event("td-result"));
         nudge();
         offerFeedback(panel, id);
@@ -458,7 +457,7 @@ export function syncSwitcher(tabId) {
     (document.getElementById("v-actions") || appEl.querySelector(".tool-info")).prepend(voiceModes);
   } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
-  const audioTool = ["transcribe", "youtube", "clean-audio"].includes(tabId);
+  const audioTool = ["transcribe", "clean-audio"].includes(tabId);
   const target = appEl.querySelector((site && websiteApps[tabId]) || tabId === "voice" || audioTool ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;

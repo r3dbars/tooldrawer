@@ -54,7 +54,7 @@ function fixture() {
       line({ tool: "transcribe", backend: "wasm", warm: "False", load_ms: "2500", ms: "8000", processed_ms: "60000.0" }),
       // Exclusions.
       line({ ...cold, action: "failed", load_ms: "0", ms: "99999" }),
-      line({ tool: "redact", backend: "wasm", warm: "False", ms: "50" }),
+      line({ tool: "cutout", backend: "wasm", warm: "False", ms: "50" }),
       line({ ...cold, release: "local", load_ms: "0", ms: "1" }),
     ],
   };

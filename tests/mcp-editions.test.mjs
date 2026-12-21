@@ -22,12 +22,11 @@ test("focused instructions name only tools the focused edition lists", { skip },
   const names = new Set((await list("/mcp/claude")).map(t => t.name));
   for (const pv of ["2025-06-18", "2025-03-26", "2025-11-25", "1999-01-01"]) {
     const { instructions } = await rpc("/mcp/claude", "initialize", { protocolVersion: pv });
-    assert.doesNotMatch(instructions, /caption|read_aloud|voice/, pv);
-    for (const called of instructions.match(/\b[a-z]+_[a-z_]+\b/g)) assert.ok(names.has(called), `${called} is listed`);
+    for (const called of instructions.match(/\b[a-z]+_[a-z_]+\b/g) ?? []) assert.ok(names.has(called), `${called} is listed`);
   }
   const full = (await init("/mcp")).instructions;
-  assert.match(full, /Reserve caption/);
   assert.match(full, /read_aloud/);
+  assert.doesNotMatch(full, /caption|audiobook|redact/);
 });
 
 test("focused tool descriptions do not route to unlisted tools", { skip }, async () => {
@@ -53,7 +52,7 @@ test("open_tool offers the read_aloud voices and names every text-capable panel"
   assert.deepEqual(open.voice.enum, byName.get("read_aloud").inputSchema.properties.voice.enum);
   assert.equal(
     open.text.description,
-    "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel."
+    "Optional text already in chat for Text to Speech. Omit for private scripts so the user can paste them in the local panel."
   );
   // Every drawer with a text argument is named, so the list cannot drift.
   const { getToolById } = await import("../src/worker/catalog.js");
@@ -64,10 +63,10 @@ test("open_tool offers the read_aloud voices and names every text-capable panel"
   }
 });
 
-test("open_tool keeps accepting voice names at runtime and passes text to text-capable panels", { skip }, async () => {
+test("open_tool keeps accepting voice names at runtime", { skip }, async () => {
   const call = args => rpc("/mcp", "tools/call", { name: "open_tool", arguments: args });
   const voice = await call({ tool_id: "voice", text: "Hello from Example Co.", voice: "George" });
   assert.equal(voice.structuredContent.voice, "bm_george");
-  const redact = await call({ tool_id: "redact", text: "Synthetic line for Alex" });
-  assert.ok(JSON.stringify(redact).includes("Synthetic line for Alex"));
+  const cutout = await call({ tool_id: "cutout" });
+  assert.equal(cutout.structuredContent.tab, "cutout");
 });

@@ -5,14 +5,8 @@
 // Manifest key -> `model_rev` label (repo slug and pinned revision prefix).
 export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
   "Kokoro-82M-v1.0-ONNX": "kokoro-82m-v1-0-onnx-1939ad2",
-  "migan": "migan-406830d",
   "moonshine-tiny-ONNX": "moonshine-tiny-onnx-a6da124",
-  "opus-mt-es-en": "opus-mt-es-en-eadfd7c",
   "ormbg-ONNX": "ormbg-onnx-034e2d8",
-  "pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
-  "tesseract": "tesseract-45b4cb3",
-  "trocr-small-handwritten": "trocr-small-handwritten-02bea33",
-  "whisper-tiny.en": "whisper-tiny-en-79fb389",
 });
 
 // Model pinned in src outside the manifest -> `model_rev` label. Keys are
@@ -22,43 +16,17 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
   "KittenML/kitten-tts-nano-0.2": "kitten-tts-nano-0-2-9c81564",
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
-  "MixDirective/open-unmix-umxhq-vocals-onnx": "open-unmix-umxhq-vocals-onnx-e06097d",
-  "Shaboomi/teed-onnx": "teed-onnx-21b6202",
-  "TaylorAI/bge-micro-v2": "bge-micro-v2-3edf6d7",
-  "Xenova/all-MiniLM-L6-v2": "all-minilm-l6-v2-751bff3",
-  "Xenova/opus-mt-es-en": "opus-mt-es-en-eadfd7c",
-  "Xenova/trocr-small-handwritten": "trocr-small-handwritten-02bea33",
-  "andraniksargsyan/migan": "migan-406830d",
-  "bakshinghampalace/ettin-32m-nemotron-pii-onnx": "ettin-32m-nemotron-pii-onnx-c7ceb44",
   "gradium/phonon-31m-en": "phonon-31m-en-92741c5",
-  "kreiners/htdemucs-fp16-web-onnx": "htdemucs-fp16-web-onnx-6e6f405",
-  "litert-community/M-LSD-tiny-LiteRT": "m-lsd-tiny-litert-ae7c569",
-  "litert-community/MediaPipe-FaceLandmarker": "mediapipe-facelandmarker-cfb66f4",
-  "litert-community/MediaPipe-GestureRecognizer": "mediapipe-gesturerecognizer-cdc67a5",
-  "litert-community/MediaPipe-InteractiveSegmenter-MagicTouch": "mediapipe-interactivesegmenter-m-61de3ef",
-  "litert-community/UniSal-Saliency-LiteRT": "unisal-saliency-litert-a699e0f",
-  "mediapipe-models/blaze_face_short_range": "blaze-face-short-range-b4578f3",
-  "mediapipe-models/yamnet": "yamnet-4d8b4a5",
-  "onnx-community/EdgeTAM-ONNX": "edgetam-onnx-9c77c7b",
-  "onnx-community/depth-anything-v2-small": "depth-anything-v2-small-4472b73",
-  "onnx-community/granite-embedding-30m-english-ONNX": "granite-embedding-30m-english-on-a141ffa",
-  "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
   "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
-  "stefanj0/PP-DocLayout-S-ONNX": "pp-doclayout-s-onnx-7e851b9",
 });
 
 // Pinned `package@version` -> `runtime` label.
 export const RUNTIME_LABELS = /* @__PURE__ */ Object.freeze({
   "@huggingface/transformers@3.5.1": "transformers-3-5-1",
   "@huggingface/transformers@4.3.2": "transformers-4-3-2",
-  "@litertjs/core@2.6.0": "litert-2-6-0",
-  "@mediapipe/tasks-audio@0.10.21": "mediapipe-audio-0-10-21",
-  "@mediapipe/tasks-vision@0.10.21": "mediapipe-vision-0-10-21",
-  "@mediapipe/tasks-vision@1.4.0": "mediapipe-vision-1-4-0",
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-2025-1-5",
   "kokoro-js@1.2.1": "kokoro-js-1-2-1",
   "onnxruntime-web@1.22.0": "ort-1-22-0",
   "onnxruntime-web@1.23.2": "ort-1-23-2",
   "phonon-tts@0.10.0": "phonon-0-10-0",
-  "tesseract.js@6.0.1": "tesseract-6-0-1",
 });

@@ -6,13 +6,10 @@ import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { alignTokenTimes, joinWindow, trimPauses, speechWindows, chunkWords, pipelineScript, workflowScript } from "../../src/tools/inference.js";
+import { pipelineScript } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
-import { DEMUCS_CFG, stemWorker } from "../../src/tools/split-song.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
 import { engineScript } from "../../src/tools/engine-runtime.js";
-import { workflowModels } from "../../src/tools/workflow-models.js";
-import { visualWorker, sources } from "../../src/tools/visual-model.js";
 import modelFiles from "../../src/tools/model-files.json" with { type: "json" };
 import { checkTransferBudget, trackTransfers } from "./transfers.mjs";
 import { benchScores } from "./scores.mjs";
@@ -24,64 +21,14 @@ import { fixtureCache, clearFixtureCache } from "./fixture-cache.mjs";
 const groups = {
   voice: ["kokoro", "kitten", "kitten08"],
   transcribe: ["moonshine", "whisper"],
-  ocr: ["best-int", "fast"],
   cutout: ["ormbg", "modnet"],
   cleanup: ["rnnoise", "jitsi"],
-  // Tool quality tasks (scripts/bench/tool-metrics.mjs) and harder held-out tiers.
-  caption: ["whisper-words"],
-  spreadsheet: ["best-int", "fast"],
-  "missing-receipts": ["best-int", "fast"],
-  "blur-faces": ["blazeface"],
-  "translate-subtitles": ["opus-mt"],
   "transcribe-hard": ["moonshine", "whisper"],
   "cutout-hard": ["ormbg", "modnet"],
   upscale: ["espcn"],
-  trace: ["teed"],
-  "speaker-turns": ["pyannote"],
-  "clean-contacts": ["rules"],
-  "find-screenshot": ["bge-micro"],
-  "depth-pop": ["depth-anything-v2-small"],
-  "split-song": ["htdemucs-fp16"],
-  // Text tools (scripts/bench/text-bench.mjs).
-  compare: ["minilm"],
-  "client-check": ["ettin"],
-  "private-copy": ["ettin"],
-  "fit-thread": ["granite"],
-  cluster: ["bge-micro"],
-  feedback: ["bge-micro"],
-  "find-source": ["bge-micro"],
-  // Image tools (scripts/bench/image-tasks.mjs).
-  erase: ["migan"],
-  dumpling: ["face-landmarker"],
-  "product-photos": ["ormbg-square"],
-  attention: ["unisal"],
-  grab: ["edgetam"],
-  whiteboard: ["mlsd"],
-  takes: ["take-rules"],
-  "takes-camera": ["gesture"],
-  // Document, OCR and data tools (scripts/bench/tasks/docs.mjs, tasks/youtube.mjs).
-  "searchable-pdf": ["tesseract-pdf"],
-  "support-ticket": ["tesseract-ticket"],
-  "compare-estimates": ["tesseract-bids"],
-  handwriting: ["trocr"],
-  "fill-forms": ["pdf-lib"],
-  charts: ["doclayout"],
-  redact: ["tesseract-redact"],
-  youtube: ["parsers"],
-  // Audio tools (scripts/bench/tasks/audio.mjs).
-  clip: ["whisper-words"],
-  "clip-proof": ["whisper-words"],
-  bleep: ["whisper-words"],
-  "edit-audio": ["whisper-words"],
-  "find-sound": ["yamnet"],
-  audiobook: ["kokoro"],
-  "listening-queue": ["kokoro"],
 };
-// Tasks with no model to download: zero cold bytes is a complete count, not a lost one.
-// Fill Forms loads pdf-lib while building its fixture, before the count starts.
-const OFFLINE = new Set(["clean-contacts", "takes", "fill-forms"]);
-// Tasks with no model and no browser API run in Node and fill the same row fields.
-const NODE = { youtube: "./tasks/youtube.mjs" };
+const OFFLINE = new Set();
+const NODE = {};
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
 // browser, so every key gets N repeated score records for `npm run score -- noise build`.
 // --shipped runs only each task's shipped adapter (scripts/bench/tool-metrics.mjs SHIPPED).
@@ -163,21 +110,12 @@ async function measure(browser, row, voice) {
   // the page gets the same code the app ships.
   await page.evaluate(fns => {
     window.appSpeech = Object.fromEntries(Object.entries(fns).map(([k, src]) => [k, (0, eval)("(" + src + ")")]));
-  }, { alignTokenTimes: alignTokenTimes.toString(), joinWindow: joinWindow.toString(), trimPauses: trimPauses.toString(),
-    speechWindows: speechWindows.toString(), chunkWords: chunkWords.toString(), speechCuts: speechCuts.toString() });
+  }, { speechCuts: speechCuts.toString() });
   // The app's own worker programs, built as infer() builds them.
   await page.evaluate(src => { window.appWorkers = src; }, {
-    ...Object.fromEntries(["upscale", "trace", "cluster", "compare", "fit-thread", "client-check", "private-copy"]
-      .map(type => [type, compactScript(type, null)])),
-    "split-song": { source: "(" + stemWorker.toString() + ")()", cfg: DEMUCS_CFG },
-    "speaker-turns": "(" + workflowModels.toString() + ")()",
-    // Erase and Product Photos load through verified delivery, as the app's infer() does.
-    erase: compactScript("erase", modelFiles), cutout: pipelineScript("cutout", modelFiles),
-    handwriting: workflowScript("handwriting", modelFiles),
-    // Text to Speech and Transcribe: the engine worker program engine.js starts, with its
-    // verified and compact model delivery. Translate Subtitles: the translation worker.
-    engine: engineScript(null), "translate-subtitles": workflowScript("translate-subtitles", modelFiles),
-    charts: { code: "(" + visualWorker.toString() + ")()", source: sources.charts },
+    upscale: compactScript("upscale", null),
+    cutout: pipelineScript("cutout", modelFiles),
+    engine: engineScript(null),
   });
   report.profile = await page.evaluate(() => ({
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),

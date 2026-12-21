@@ -26,7 +26,7 @@ const overlap = (a, b) => [...new Set(a)].filter(x => new Set(b).has(x));
 const benchTask = (t) => /bench:models -- --run --(?:shipped|guard) ([a-z-]+)/.exec(t)?.[1];
 
 test("contract: every quality target has a guard, and validation demands one", () => {
-  assert.ok(quality.length >= 11, `${quality.length} quality targets`);
+  assert.ok(quality.length >= 2, `${quality.length} quality targets`);
   for (const t of quality) assert.ok(guardsOf(t).length, t.id + " has no guard");
   const t = quality[0];
   assert.throws(() => validateTarget({ ...t, guard: undefined }), /needs a guard/);
@@ -39,9 +39,6 @@ test("contract: every quality target has a guard, and validation demands one", (
   assert.throws(() => validateTarget({ ...t, guard: { ...g, paths: [] } }), /paths/);
   assert.throws(() => validateTarget({ ...t, guard: { ...g, extra: 1 } }), /unknown guard keys/);
   assert.throws(() => validateTarget({ ...t, guard: { ...g, better: "none" } }), /better/);
-  // A guard may read the other direction: Caption's match rate guards its timing error.
-  const caption = TARGETS.find(x => x.id === "caption-word-timing");
-  assert.deepEqual(guardsOf(caption).map(x => [x.metric, x.better]), [["word_mean_ms.clean", "lower"], ["word_match.clean", "higher"]]);
   assert.doesNotThrow(() => validateTarget({ ...t, guard: g }));
 });
 
@@ -79,7 +76,7 @@ test("contract: guard commands exist and run only the guard set", () => {
     // Discovery guards also hold the combined sealed rates, not only the tool's own.
     if (t.check === "discovery") assert.ok(guardsOf(t).some(g => g.tool === null), t.id);
   }
-  assert.ok(guardCommands().length >= 10);
+  assert.ok(guardCommands().length >= 2);
   assert.match(runSource, /--guard/);
   assert.match(runSource, /"dist\/guard-"/, "guard results never land in dist/bench-<port>, which a fixer reads");
   // The bench page serves every module the fixtures import, the guard sets included.
@@ -212,11 +209,11 @@ test("bench: a guard run writes guard.bench records, quality only, no gates", ()
 });
 
 test("records: guard values are told apart from tuning values", () => {
-  assert.ok(isGuardRecord(rec({ check: "guard.bench.caption", metric: "word_mean_ms.clean" })));
+  assert.ok(isGuardRecord(rec({ check: "guard.bench.transcribe-hard", metric: "wer_hard" })));
   assert.ok(isGuardRecord(rec({ check: "discovery", tool: "cutout", metric: "holdout_v3_top1_rate" })));
   assert.ok(isGuardRecord(rec({ check: "discovery", metric: "adversarial_v2_top1_rate" })));
-  assert.ok(!isGuardRecord(rec({ check: "bench.caption", metric: "word_mean_ms.clean" })));
-  assert.ok(!isGuardRecord(rec({ check: "discovery", tool: "youtube", metric: "adversarial_top1_rate" })));
+  assert.ok(!isGuardRecord(rec({ check: "bench.transcribe-hard", metric: "wer_hard" })));
+  assert.ok(!isGuardRecord(rec({ check: "discovery", tool: "cutout", metric: "dev3_top1_rate" })));
 });
 
 test("verdicts: a guard holds within its tolerance and fails closed when unmeasured", () => {
@@ -243,7 +240,7 @@ test("verdicts: a guard holds within its tolerance and fails closed when unmeasu
 });
 
 test("measure: guard commands run once each, after the tuning ones, only when asked", async () => {
-  const targets = quality.filter(t => ["contacts-messy-f1", "youtube-discovery", "grab-discovery"].includes(t.id));
+  const targets = quality.filter(t => ["transcribe-hard-wer", "cutout-discovery"].includes(t.id));
   const seen = [];
   const runner = (command) => { seen.push(command); return { status: 0, seconds: 0 }; };
   const slot = async (owner, fn) => fn(1);
@@ -255,31 +252,6 @@ test("measure: guard commands run once each, after the tuning ones, only when as
   assert.equal(guards.length, 2, seen.join("\n"));
   assert.equal(new Set(seen).size, seen.length, "each command once");
   // Cheap guard (sealed sets) after cheap tuning commands; heavy guard after the heavy tuning one.
-  assert.ok(seen.indexOf(guards[0]) > seen.indexOf(targets.find(t => t.id === "grab-discovery").score));
-  assert.ok(seen.indexOf(guards[1]) > seen.indexOf(targets.find(t => t.id === "contacts-messy-f1").score));
-});
-
-test("Blur Faces cannot trade group mask overlap for higher overall recall", () => {
-  const t = TARGETS.find(x => x.id === "blur-faces-recall");
-  const rows = (recall, group) => guardsOf(t).map(({ check, tool, metric }) =>
-    rec({ check, tool, metric, value: metric === "face_recall" ? recall : metric === "iou.group" ? group : 1 }));
-  const base = rows(0.73, 0.53);
-  assert.equal(guardVerdicts(t, base, rows(0.91, 0.52)).held, true);
-  assert.equal(guardVerdicts(t, base, rows(0.91, 0.51)).held, false);
-  assert.equal(guardsOf(t).length, 7);
-  assert.equal(guardCommands([t]).length, 1);
-});
-
-test("held-out subtitle files round-trip through the panel parser in reference order", async () => {
-  const { toolFixtures } = await import("../scripts/bench/tool-fixtures.mjs");
-  const { parseCues } = await import("../src/tools/subtitle-cues.js");
-  const cases = await toolFixtures("translate-subtitles", { guard: true });
-  assert.equal(cases.length, G.GUARD_TRANSLATE.length);
-  for (const [i, { input, reference }] of cases.entries()) {
-    const { seed, count, templates } = G.GUARD_TRANSLATE[i];
-    const pairs = G.guardCues(seed, count, templates);
-    assert.equal(typeof input, "string");
-    assert.deepEqual(parseCues(input).map(cue => cue.text), pairs.map(([source]) => source.replaceAll("\n", " ")));
-    assert.deepEqual(reference, pairs.map(([, target]) => target));
-  }
+  assert.ok(seen.indexOf(guards[0]) > seen.indexOf(targets.find(t => t.id === "cutout-discovery").score));
+  assert.ok(seen.indexOf(guards[1]) > seen.indexOf(targets.find(t => t.id === "transcribe-hard-wer").score));
 });

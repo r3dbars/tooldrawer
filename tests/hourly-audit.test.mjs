@@ -51,7 +51,7 @@ test("the Worker keeps hosted and legacy CLI and stdio events on the same hourly
   const env = { ...enabled, ...audit.childEnv };
   const capture = await h.record(async ctx => {
     for (const surface of ["cli", "stdio"]) {
-      const body = JSON.stringify({tool:"redact", version:"0.5.2", surface, agent:"terminal", os:"linux",
+      const body = JSON.stringify({tool:"cutout", version:"0.5.2", surface, agent:"terminal", os:"linux",
         hits:0, attempts:0, bytes:0, download_ms:0, ok:true, ms:10});
       const init = hourlyProbe(url, {method:"POST",body,headers:{"content-length":String(body.length),
         "content-type":"application/json"}}, env);

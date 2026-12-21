@@ -28,7 +28,7 @@ function window({ failing }) {
   const rows = [];
   const add = (event, distinct_id, properties) => rows.push({ event, distinct_id, properties: { release: "deadbeef", ...properties } });
   const session = id();
-  for (const tool of ["voice", "redact"]) for (const surface of ["panel", "web"]) {
+  for (const tool of ["voice", "cutout"]) for (const surface of ["panel", "web"]) {
     const visit = id(), run = id(), call_id = id();
     add("$mcp_tool_call", session, { tool, $session_id: session, session_evidence: "continued", $mcp_tool_name: "find_tool",
       route: "search", outcome: "matches", top_match: tool, $mcp_client_name: "claude-code" });
@@ -50,8 +50,8 @@ function window({ failing }) {
   }
   for (let i = 0; i < 4; i++) {
     const visit = id(), run = id();
-    add("td_run_started", visit, { tool: "redact", surface: "web", run, action: "file", missing_events: 2 });
-    add("td_feedback", visit, { tool: "redact", surface: "web", run, action: "unhelpful" });
+    add("td_run_started", visit, { tool: "cutout", surface: "web", run, action: "file", missing_events: 2 });
+    add("td_feedback", visit, { tool: "cutout", surface: "web", run, action: "unhelpful" });
     add("td_action_taken", visit, { tool: "home", surface: "web", action: "search_empty", intent: "speech" });
     add("$mcp_tool_call", id(), { tool: "none", $mcp_tool_name: "find_tool", route: "search", outcome: "no_match",
       missing_capability: "no_match", intent: "speech", intent_source: "query" });

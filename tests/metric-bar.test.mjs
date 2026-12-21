@@ -51,21 +51,13 @@ test("the generated audit in the docs is up to date", () => {
 
 // Shared-module proof for the earlier tools whose panels and bench already shared code but had no
 // test naming the module. SHARED cites this file for them.
-test("formats, voice-mix and face-tiles are the panels' own code in the bench", () => {
-  // formats.js: Spreadsheet and Missing Receipts parse OCR output with the panel's tableRows and receipt.
-  assert.match(read("src/tools/documents.js"), /import \{[^}]*\breceipt\b[^}]*\btableRows\b[^}]*\} from "\.\/formats\.js"/);
-  assert.match(read("scripts/bench/browser.mjs"), /import \{ tableRows, receipt \} from "\/formats\.js"/);
-  assert.match(read("scripts/bench/browser.mjs"), /tableScores\(reference, tableRows\(out\)\)/);
-  assert.match(read("scripts/bench/browser.mjs"), /receipt\(\{ name: "receipt-" \+ \(i \+ 1\), text \}\)/);
-  // voice-mix.js: Audio Enhancer keeps some of the original under a voice, in the panel and the bench.
+test("voice-mix is the panel's own code in the bench", () => {
+  // voice-mix.js: Clean Up Audio keeps some of the original under a voice, in the panel and the bench.
   assert.match(read("src/tools/sound.js"), /import \{ keepVoice \} from "\.\/voice-mix\.js"/);
   assert.match(read("scripts/bench/models.mjs"), /import \{ keepVoice \} from "\/voice-mix\.js"/);
   assert.match(read("scripts/bench/models.mjs"), /keepVoice\(output, input, voice, 480\)/);
-  // face-tiles.js: Blur Faces runs the same tiled detection.
-  assert.match(read("src/tools/workflow-images.js"), /import \{ detectTiled, canvasMaker \} from "\.\/face-tiles\.js"/);
-  assert.match(read("scripts/bench/models.mjs"), /import \{ detectTiled, canvasMaker \} from "\/face-tiles\.js"/);
   const run = read("scripts/bench/run.mjs");
-  for (const mod of ["formats.js", "voice-mix.js", "face-tiles.js"]) assert.ok(run.includes('"' + mod + '"'), "run.mjs serves " + mod);
+  assert.ok(run.includes('"voice-mix.js"'), "run.mjs serves voice-mix.js");
 });
 
 test("tiers come from measured cases, and the hard one is where the tool scores worse", () => {
@@ -87,9 +79,9 @@ test("the audit catches unmapped gates, missing seeds, unshared modules and new 
   assert.equal(seeded("scripts/bench/references.mjs"), true);
   assert.equal(seeded("scripts/bench/references/translate-es-en.json"), false);
   assert.equal(seeded("scripts/bench/missing.mjs"), false);
-  assert.deepEqual(sharedProblems(SHARED.erase[0]), []);
-  const wrong = sharedProblems({ module: "src/tools/erase-mask.js", panel: "src/tools/notes.js", test: "tests/word-times.test.mjs" });
-  assert.deepEqual(wrong, ["src/tools/notes.js does not import erase-mask.js", "tests/word-times.test.mjs does not name erase-mask.js"]);
+  assert.deepEqual(sharedProblems(SHARED.upscale[0]), []);
+  const wrong = sharedProblems({ module: "src/tools/photo-detail.js", panel: "src/tools/voice.js", test: "tests/delivery.test.mjs" });
+  assert.deepEqual(wrong, ["src/tools/voice.js does not import photo-detail.js", "tests/delivery.test.mjs does not name photo-detail.js"]);
   assert.deepEqual(benchGroups('const groups = {\n  voice: ["kokoro"],\n  "clean-contacts": ["rules", "x"],\n};'),
     { voice: ["kokoro"], "clean-contacts": ["rules", "x"] });
   // A tool with no entry misses every point.
@@ -98,37 +90,37 @@ test("the audit catches unmapped gates, missing seeds, unshared modules and new 
 
 test("fresh records are checked against gates, seeds and the stored noise", () => {
   const git = { commit: "abcdef0", dirty: false };
-  const row = { task: "trace", id: "teed", firstMs: 1, medianMs: 1, coldBytes: 1,
-    scores: [{ name: "plain", seed: 51, f: 1, precision: 1, recall: 1 }, { name: "soft", f: 0.5, precision: 0.97, recall: 0.97 }] };
+  const row = { task: "upscale", id: "espcn", firstMs: 1, medianMs: 1, coldBytes: 1,
+    scores: [{ name: "text", seed: 51, gainDb: 1.16, psnr: 25.4 }, { name: "shapes", gainDb: 0.5, psnr: 29.0 }] };
   const records = benchScores(row, { git });
-  const key = (m) => ["bench.trace", "trace", m, records[0].env.host ?? records[0].env.os].join("|");
-  const entry = (median, sigma) => ({ unit: "ratio", better: "higher", n: 5, median, sigma, rel_sigma: sigma / median });
-  const table = { v: 1, min_repeats: 5, entries: { [key("line_f.plain")]: entry(1, 0), [key("line_f.soft")]: entry(0.97, 0) } };
+  const key = (m) => ["bench.upscale", "upscale", m, records[0].env.host ?? records[0].env.os].join("|");
+  const entry = (median, sigma) => ({ unit: "db", better: "higher", n: 5, median, sigma, rel_sigma: sigma / median });
+  const table = { v: 1, min_repeats: 5, entries: { [key("psnr_gain_db.text")]: entry(1.16, 0), [key("psnr_gain_db.shapes")]: entry(1.18, 0) } };
   const [r] = freshCheck(records, table);
   assert.equal(r.completed, true);
-  assert.deepEqual(r.failed, ["line_f.soft fail"]);
-  assert.ok(r.unseeded.includes("line_f.soft") && !r.unseeded.includes("line_f.plain"));
+  assert.deepEqual(r.failed, ["psnr_gain_db.shapes fail"]);
+  assert.ok(r.unseeded.includes("psnr_gain_db.shapes") && !r.unseeded.includes("psnr_gain_db.text"));
   assert.equal(r.compared, 2);
-  assert.deepEqual(r.outside, ["line_f.soft 0.5 (stored 0.97)"]);
+  assert.deepEqual(r.outside, ["psnr_gain_db.shapes 0.5 (stored 1.18)"]);
 });
 
 test("fresh values match exact stored keys at the table's 6-digit precision", () => {
   const git = { commit: "abcdef0", dirty: false };
   // Full-precision values as the bench writes them; noise.json keeps 6 significant digits.
-  const row = { task: "attention", id: "unisal", firstMs: 1, medianMs: 1, coldBytes: 1,
-    scores: [{ name: "competing", seed: 1, auc: 0.98400912345, hitRate: 0.5, placeRate: 1 / 3, nss: 1.3184712 }] };
+  const row = { task: "cutout-hard", id: "ormbg", firstMs: 1, medianMs: 1, coldBytes: 1,
+    scores: [{ name: "hair", seed: 1, iou: 0.98400912345, alphaMAE: 0.0123456, boundaryF: 1 / 3, falseHoles: 0 }] };
   const records = benchScores(row, { git });
   const host = records[0].env.host ?? records[0].env.os;
-  const key = (m) => ["bench.attention", "attention", m, host].join("|");
+  const key = (m) => ["bench.cutout-hard", "cutout", m, host].join("|");
   const exact = (median) => ({ unit: "ratio", better: "higher", n: 5, median, sigma: 0, rel_sigma: 0, exact: true });
-  const entries = { [key("auc.competing")]: exact(0.984009), [key("hit_rate.competing")]: exact(0.5),
-    [key("place_rate.competing")]: exact(0.333333), [key("nss.competing")]: exact(1.31847) };
+  const entries = { [key("iou.hair")]: exact(0.984009), [key("alpha_mae.hair")]: exact(0.0123456),
+    [key("boundary_f.hair")]: exact(0.333333), [key("false_holes.hair")]: exact(0) };
   const [r] = freshCheck(records, { v: 1, min_repeats: 5, entries });
   assert.equal(r.compared, 4);
   assert.deepEqual(r.outside, []);
   // A real move in the 5th digit is still caught.
-  const moved = freshCheck(records, { v: 1, min_repeats: 5, entries: { ...entries, [key("auc.competing")]: exact(0.98402) } })[0];
-  assert.deepEqual(moved.outside, ["auc.competing 0.98400912345 (stored 0.98402)"]);
+  const moved = freshCheck(records, { v: 1, min_repeats: 5, entries: { ...entries, [key("iou.hair")]: exact(0.98402) } })[0];
+  assert.deepEqual(moved.outside, ["iou.hair 0.98400912345 (stored 0.98402)"]);
   // Half a unit of the 6th significant digit: 13952500 is stored to the hundred, 0.984009 to 1e-6.
   assert.ok(Math.abs(storedRounding(13952500) - 50) < 1e-9);
   assert.ok(Math.abs(storedRounding(0.984009) - 5e-7) < 1e-11);

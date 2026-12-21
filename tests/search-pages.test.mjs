@@ -6,7 +6,7 @@ import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
 import { renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
 
-const legacyApps = { ...websiteApps, youtube: "YouTube Transcript" };
+const legacyApps = { ...websiteApps };
 const origin = "https://tooldrawer.app";
 const get = (path, init) => worker.fetch(new Request(origin + path, init), {});
 const attr = (html, re) => html.match(re)?.[1];
@@ -118,12 +118,11 @@ test("only machine-readable guides advertise legacy task pages", async () => {
     assert.ok(entry.taskPages.some(task => task.url === origin + page.path && task.title === page.h1 && task.guideUrl === origin + page.path + ".md"), page.path);
     assert.ok(!tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
   }
-  assert.equal(directory.tools.find(tool => tool.id === "redact")?.taskPages, undefined);
+  assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
 });
 
 test("tool guides do not repeat alternate marketing links", () => {
   for (const page of SEARCH_PAGES) assert.ok(!renderGuide(page.tool).includes(`<a href="${page.path}">`), page.path);
-  assert.ok(!renderGuide("redact").includes('href="/free-'));
 });
 
 test("the small image page explains all three limits before the picker", async () => {
@@ -218,7 +217,6 @@ test("task Markdown uses the request origin for samples, links and constraints",
     ["/remove-background", "4,096 pixels"],
     ["/free-text-to-speech", "English"],
     ["/ai-voiceover", "English"],
-    ["/youtube-transcript", "500,000 characters"],
   ]) {
     const response = await worker.fetch(new Request(site + path + ".md?source=test"), {});
     const md = await response.text();

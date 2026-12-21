@@ -77,7 +77,7 @@ function getToolRouteMeta(tool) {
   const escPath = escapeHtml("/" + tool.id);
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
   const [j0, j1, j2, j3, j4] = JSON.stringify(schema).replaceAll("<", "\\u003c").split(ORIGIN_TOKEN);
-  const kind = tool.id === "voice" ? "voice" : (tool.id === "transcribe" || tool.id === "youtube") ? "transcribe" : "studio";
+  const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   const chunkMap = build.SITE_TOOL_CHUNKS;
   const preloads = chunkMap
     ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
@@ -717,7 +717,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
-    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
     ${DOCS_AGENT_HTML}
     <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
     </details>
@@ -891,13 +891,10 @@ export const renderSupportPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary>2. Local processing</summary>
     <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>
-    <p>Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
     </details>
     <details class="topic"><summary>3. Remote MCP requests</summary>
     <p>When your assistant calls a tool, it sends the tool name and arguments to <code>`,
-    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code>, <code>audiobook</code>, <code>compare</code>, <code>client_check</code>, <code>cluster</code> or <code>fit_thread</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
-
-    <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
+    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
 
     <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, the client family (a recognized name, or only the fact that an unrecognized name was sent, never the name itself), the HTTP library family and protocol version, advertised tools, recognized argument names, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections. If you opt in inside a panel, a random call ID can link a chat request to the first run you start. Read Aloud keeps that ID in memory while you decide. The link expires after 30 minutes. If you edit the draft, start a run before opting in or turn reporting off, the panel drops the link. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
     </details>

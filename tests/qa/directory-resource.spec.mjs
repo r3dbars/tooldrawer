@@ -1,4 +1,3 @@
-import { workflows } from "../../src/tools/workflow-list.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { directoryIds } from "../../src/edition.js";
 import { test, expect, localMedia } from "./fixture.mjs";
@@ -59,13 +58,12 @@ test("@directory @embedded every directory tool opens from its own call without 
   const panel = app.getByRole("main");
   for (const id of directoryIds) {
     const tool = TOOL_REGISTRY.find(t => t.id === id);
-    const flow = workflows.find(t => t.id === id);
     await test.step(id, async () => {
-      const args = ["compare", "client-check", "fit-thread", "redact", "cluster"].includes(id) ? { text: "Sample draft for alex@example.org." } : {};
+      const args = id === "voice" ? { text: "Sample script." } : {};
       await post(page, "ui/notifications/tool-input", { arguments: args });
       await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: tool.mcpToolName, arguments: args }));
       await expect(panel).toHaveAttribute("data-panel", id);
-      await expect(app.getByRole("button", { name: "Switch tool. " + (flow?.name ?? tool.label) + " is open." })).toBeVisible();
+      await expect(app.getByRole("button", { name: "Switch tool. " + tool.label + " is open." })).toBeVisible();
       if (args.text) await expect(panel.getByRole("textbox").first()).toHaveValue(args.text);
     });
   }

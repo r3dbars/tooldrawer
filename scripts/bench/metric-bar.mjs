@@ -44,61 +44,11 @@ export const INFO_REASONS = {};
 const P = (module, panel, test) => ({ module, panel, test });
 const LEGACY = "tests/tool-quality-legacy.test.mjs";
 export const SHARED = {
-  // Earlier tools (tests/tool-quality.test.mjs and this audit's own assertions).
-  caption: [P("src/tools/inference.js", "src/tools/sound.js", "tests/word-times.test.mjs")],
-  spreadsheet: [P("src/tools/formats.js", "src/tools/documents.js", "tests/metric-bar.test.mjs")],
-  "missing-receipts": [P("src/tools/formats.js", "src/tools/documents.js", "tests/metric-bar.test.mjs")],
-  "blur-faces": [P("src/tools/face-tiles.js", "src/tools/workflow-images.js", "tests/metric-bar.test.mjs")],
   "clean-audio": [P("src/tools/voice-mix.js", "src/tools/sound.js", "tests/metric-bar.test.mjs")],
   upscale: [P("src/tools/photo-detail.js", "src/tools/photos.js", "tests/tool-quality.test.mjs")],
-  trace: [P("src/tools/photo-detail.js", "src/tools/photos.js", "tests/tool-quality.test.mjs")],
-  "speaker-turns": [P("src/tools/speaker-labels.js", "src/tools/workflow-audio.js", "tests/tool-quality.test.mjs")],
-  "clean-contacts": [P("src/tools/contact-match.js", "src/tools/workflow-tables.js", "tests/tool-quality.test.mjs")],
-  "find-screenshot": [P("src/tools/passage-search.js", "src/tools/workflow-text.js", "tests/tool-quality.test.mjs")],
-  // Text tools (tests/tool-quality-text.test.mjs).
-  compare: [P("src/tools/review-rules.js", "src/tools/review.js", "tests/tool-quality-text.test.mjs")],
-  "client-check": [P("src/tools/review-rules.js", "src/tools/review.js", "tests/tool-quality-text.test.mjs")],
-  "fit-thread": [P("src/tools/review-rules.js", "src/tools/review.js", "tests/tool-quality-text.test.mjs")],
-  "private-copy": [P("src/tools/private-names.js", "src/tools/workflow-text.js", "tests/tool-quality-text.test.mjs")],
-  cluster: [P("src/tools/note-groups.js", "src/tools/notes.js", "tests/tool-quality-text.test.mjs")],
-  feedback: [P("src/tools/note-groups.js", "src/tools/workflow-text.js", "tests/tool-quality-text.test.mjs"),
-    P("src/tools/csv-rows.js", "src/tools/workflow-text.js", "tests/tool-quality-text.test.mjs")],
-  "find-source": [P("src/tools/passage-search.js", "src/tools/local-vision.js", "tests/tool-quality-text.test.mjs")],
-  // Image tools (tests/tool-quality-images.test.mjs).
-  "depth-pop": [P("src/tools/depth-map.js", "src/tools/depth-pop.js", "tests/tool-quality-depth.test.mjs")],
-  erase: [P("src/tools/erase-mask.js", "src/tools/photos.js", "tests/tool-quality-images.test.mjs")],
-  "product-photos": [P("src/tools/product-layout.js", "src/tools/workflow-images.js", "tests/tool-quality-images.test.mjs")],
-  dumpling: [P("src/tools/sticker-face.js", "src/tools/sticker.js", "tests/tool-quality-images.test.mjs")],
-  attention: [P("src/tools/visual-post.js", "src/tools/visual.js", "tests/tool-quality-images.test.mjs")],
-  grab: [P("src/tools/visual-post.js", "src/tools/visual.js", "tests/tool-quality-images.test.mjs")],
-  takes: [P("src/tools/visual-post.js", "src/tools/visual.js", "tests/tool-quality-images.test.mjs")],
-  whiteboard: [P("src/tools/board-geometry.js", "src/tools/visual.js", "tests/tool-quality-images.test.mjs")],
-  // Document, OCR and data tools (tests/tool-quality-docs.test.mjs).
-  "searchable-pdf": [P("src/tools/searchable-pdf.js", "src/tools/workflow-images.js", "tests/tool-quality-docs.test.mjs")],
-  "fill-forms": [P("src/tools/form-fill.js", "src/tools/workflow-images.js", "tests/tool-quality-docs.test.mjs")],
-  "support-ticket": [P("src/tools/ticket-report.js", "src/tools/workflow-text.js", "tests/tool-quality-docs.test.mjs")],
-  "compare-estimates": [P("src/tools/estimate-compare.js", "src/tools/workflow-text.js", "tests/tool-quality-docs.test.mjs")],
-  charts: [P("src/tools/figure-crops.js", "src/tools/visual.js", "tests/tool-quality-docs.test.mjs")],
-  redact: [P("src/tools/redact-masks.js", "src/tools/documents.js", "tests/tool-quality-docs.test.mjs")],
-  handwriting: [P("src/tools/inference.js", "src/tools/workflow-images.js", "tests/tool-quality-docs.test.mjs")],
-  // The first five tools (tests/tool-quality-legacy.test.mjs, scripts/bench/tasks/legacy.mjs).
   voice: [P("src/tools/engine-runtime.js", "src/tools/engine.js", LEGACY), P("src/tools/voice-sentences.js", "src/tools/voice.js", LEGACY)],
   transcribe: [P("src/tools/engine-runtime.js", "src/tools/engine.js", LEGACY), P("src/tools/transcribe-chunks.js", "src/tools/transcribe.js", LEGACY)],
   cutout: [P("src/tools/inference.js", "src/tools/local-vision.js", LEGACY)],
-  extract: [P("src/tools/ocr-setup.js", "src/tools/local-vision.js", LEGACY), P("src/tools/ocr-setup.js", "src/tools/documents.js", LEGACY)],
-  "translate-subtitles": [P("src/tools/subtitle-cues.js", "src/tools/workflow-audio.js", LEGACY),
-    P("src/tools/workflow-models.js", "src/tools/inference.js", LEGACY)],
-  youtube: [P("src/tools/pasted-captions.js", "src/tools/transcribe.js", "tests/tool-quality-docs.test.mjs"),
-    P("src/tools/caption-transcript.js", "src/tools/transcribe.js", "tests/tool-quality-docs.test.mjs")],
-  "split-song": [P("src/tools/split-song.js", "src/tools/studio.js", "tests/tool-quality-split-song.test.mjs")],
-  // Audio tools (tests/tool-quality-audio.test.mjs).
-  clip: [P("src/tools/quote-search.js", "src/tools/sound.js", "tests/tool-quality-audio.test.mjs")],
-  "clip-proof": [P("src/tools/quote-search.js", "src/tools/workflow-audio.js", "tests/tool-quality-audio.test.mjs")],
-  bleep: [P("src/tools/word-edit.js", "src/tools/workflow-audio.js", "tests/tool-quality-audio.test.mjs")],
-  "edit-audio": [P("src/tools/word-edit.js", "src/tools/workflow-audio.js", "tests/tool-quality-audio.test.mjs")],
-  "find-sound": [P("src/tools/sound-labels.js", "src/tools/workflow-audio.js", "tests/tool-quality-audio.test.mjs")],
-  audiobook: [P("src/tools/book-chapters.js", "src/tools/sound.js", "tests/tool-quality-audio.test.mjs")],
-  "listening-queue": [P("src/tools/book-chapters.js", "src/tools/workflow-text.js", "tests/tool-quality-audio.test.mjs")],
 };
 
 // Tools that do not meet the bar yet, with exactly the points they miss and why. The test fails

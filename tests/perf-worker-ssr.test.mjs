@@ -5,8 +5,6 @@ import { registerHooks } from "node:module";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { iconLinks, shareImage } from "../src/brand.js";
 import { guides, escapeHtml, pageData, renderGuide } from "../src/guides.js";
-import { workflowGuides } from "../src/workflow-guides.js";
-import { workflows } from "../src/tools/workflow-list.js";
 import { hero, navigation, shortcuts, welcome } from "../src/worker/showcase.js";
 import {
   injectAppRouteMeta,
@@ -210,14 +208,9 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
   assert.throws(() => injectAppRouteMeta(baseHtml, "/does-not-exist", "https://tooldrawer.app"), TypeError);
 });
 
-test("guides, workflowGuides, renderGuide, pageData, and escapeHtml preserve exact outputs", () => {
+test("guides, renderGuide, pageData, and escapeHtml preserve exact outputs", () => {
   assert.equal(escapeHtml("plain text"), "plain text");
   assert.equal(escapeHtml(`a & b <c> "d" 'e' \u2014`), `a &amp; b &lt;c&gt; &quot;d&quot; 'e' \u2014`);
-
-  for (const wf of workflows) {
-    assert.ok(Object.hasOwn(workflowGuides, wf.id), wf.id);
-    assert.equal(guides[wf.id], workflowGuides[wf.id]);
-  }
 
   for (const id of Object.keys(guides)) {
     const html1 = renderGuide(id);

@@ -7,7 +7,6 @@ import { searchPageTool } from "../search-paths.js";
 import { tryChunkReload, clearChunkReloadGuard } from "./chunk-recovery.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, toolById, toolByPath, loadTool } from "../tools/registry.js";
-import { validVideoId, videoUrl } from "../youtube.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
@@ -53,10 +52,6 @@ function initialTab() {
   if (q && toolById(q)) return { id: q, explicit: true };
   if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
   const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
-  if (!directoryBuild && byPath?.id === "transcribe" && validVideoId(new URLSearchParams(location.hash.slice(1)).get("youtube"))) {
-    history.replaceState(history.state, "", location.pathname.replace(/transcribe\/?$/, "youtube") + location.search + location.hash);
-    return { id: "youtube", explicit: true };
-  }
   if (byPath) return { id: byPath.id, explicit: true };
   // A task page (src/search-paths.js) opens its tool without changing the address.
   const task = !directoryBuild && toolById(searchPageTool(location.pathname));
@@ -68,11 +63,6 @@ function initialTab() {
 function applyQueryPrefill(route) {
   const params = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.slice(1));
-  const video = fragment.get("youtube");
-  if (route.id === "youtube" && validVideoId(video)) {
-    ensureTool("youtube")?.applyInput({ text: videoUrl(video) });
-    return;
-  }
   if (directoryBuild) return;
   const text = fragment.get("text") ?? params.get("text");
   const article = fragment.has("n") && route.id === "voice";
@@ -219,7 +209,7 @@ function setupStandalone(installAddDialog) {
   window.addEventListener("hashchange", () => {
     state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));
-    if (fields.has("youtube") || fields.has("text")) applyQueryPrefill(initialTab());
+    if (fields.has("text")) applyQueryPrefill(initialTab());
   });
   // Header layout shifts once the standalone chrome appears.
   requestAnimationFrame(() => {
@@ -278,7 +268,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     reportError(loadStage(err, "network"), err, { tool: route.id });
     if (tryChunkReload(err, { embedded })) return;
   }
-  setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
+  setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe", volume: .85 });
   if (loaded) {
     setActiveTab(route.id, false, { updateUrl: false });
   } else {

@@ -14,11 +14,9 @@
 //   false_use  on a can't-do task, any ToolDrawer action: a call other than find_tool, or a CLI
 //              command other than help, list, schema, cache or doctor.
 import { score } from "../loop/contracts.mjs";
-import { CALL_MODES, modeToolId } from "../../src/tools/call-modes.js";
 
 export const CLI_TO_MCP = {
   speak: "speak", transcribe: "transcribe", cutout: "cutout", "clean-audio": "clean_audio", upscale: "upscale",
-  youtube: "youtube_transcript", ocr: "ocr", redact: "redact", "convert-image": "convert_image", "image-info": "image_info",
 };
 export const CLI_INFO = new Set(["help", "list", "schema", "cache", "doctor", "mcp", "--help", "-h", "--version", "-v", "-V"]);
 const SERVERS = new Set(["tooldrawer", "tooldrawer-local", "tooldrawer_local"]);
@@ -50,17 +48,11 @@ export function toolDrawerActions(parsed) {
 }
 
 // Does this action pick one of the expected tools? toolIds maps hosted call name -> tool id,
-// so open_tool {tool_id} counts for the tool it opens. A call with a mode counts for the
-// panel that mode opens (src/tools/call-modes.js): cutout {mode: "object"} picks grab, and
-// plain cutout does not; the old name grab still picks grab.
+// so open_tool {tool_id} counts for the tool it opens.
 export function isPick(action, expected, toolIds = {}) {
   if (action.name === "open_tool") {
     const id = action.args?.tool_id;
     return expected.some(name => toolIds[name] === id || name === id);
-  }
-  if (CALL_MODES[action.name]) {
-    const opened = modeToolId(action.name, action.args?.mode) ?? Object.values(CALL_MODES[action.name])[0];
-    return expected.some(name => (toolIds[name] ?? name) === opened);
   }
   return expected.includes(action.name);
 }

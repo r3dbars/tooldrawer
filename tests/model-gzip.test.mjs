@@ -18,29 +18,10 @@ test("gzip study includes the pinned browser model families once", () => {
       "RNNoise bundle",
       "moonshine-tiny-ONNX",
       "ormbg-ONNX",
-      "whisper-tiny.en",
-      "tesseract",
-      "takes",
-      "charts",
-      "attention",
-      "whiteboard",
-      "grab",
-      "cluster",
       "upscale",
-      "trace",
-      "migan",
-      "compare",
-      "fit-thread",
-      "client-check",
-      "handwriting",
-      "translate-subtitles",
-      "speaker-turns",
-      "sticker",
-      "blur-faces",
-      "find-sound",
     ].sort(),
   );
-  assert(groups["fit-thread"].some((f) => f.name.endsWith(".onnx_data")));
+  assert(groups.upscale.some((f) => f.name.endsWith(".onnx")));
   for (const file of files) {
     const url = new URL(file.url);
     assert.equal(url.protocol, "https:");

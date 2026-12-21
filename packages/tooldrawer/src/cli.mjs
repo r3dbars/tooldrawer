@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
-import { EXIT_CODES, inputError, networkError, serializeError } from "./core/errors.mjs";
+import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
@@ -11,9 +11,6 @@ import { suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
-  ["youtube_transcript", "youtube"],
-  ["convert_image", "convert-image"],
-  ["image_info", "image-info"],
 ]);
 
 function unknownCommandError(name) {
@@ -122,18 +119,6 @@ function inferFormatFromPath(filePath) {
   return undefined;
 }
 
-function parseTerms(rawList) {
-  if (!rawList || rawList.length === 0) return undefined;
-  const terms = [];
-  for (const entry of rawList) {
-    for (const part of String(entry).split(",")) {
-      const cleaned = part.trim();
-      if (cleaned) terms.push(cleaned);
-    }
-  }
-  return terms.length > 0 ? terms : undefined;
-}
-
 async function readStreamText(stream) {
   const chunks = [];
   for await (const chunk of stream) {
@@ -226,11 +211,6 @@ function mainHelpText() {
     "  tooldrawer upscale photo.jpg -o enlarged.png --json",
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
-    "  tooldrawer ocr scan.png --json",
-    '  tooldrawer redact invoice.png --terms "Acme Corp" -o safe.png --json',
-    "  tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format text --json",
-    "  tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json",
-    "  tooldrawer image-info photo.jpg --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -323,95 +303,6 @@ const COMMAND_HELP = {
     "  -h, --help           Show this help",
   ].join("\n"),
 
-  ocr: [
-    "Usage: tooldrawer ocr <file> [options]",
-    "",
-    "Extract printed English text and bounding boxes from a local image or PDF.",
-    "",
-    "Options:",
-    "  -o, --out <path>     Write extracted text/JSON to a file",
-    "  --overwrite          Replace the output file if it already exists",
-    "  --offline            Fail instead of downloading missing Tesseract data",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
-  ].join("\n"),
-
-  redact: [
-    "Usage: tooldrawer redact [file] [options]",
-    "",
-    "Detect and mask PII (emails, phones, SSNs, card numbers, labeled fields) and custom terms.",
-    "For images/PDFs, exports a flattened copy with solid mask boxes (no hidden text layer).",
-    "Reads stdin as plain text when no file or --text is provided.",
-    "",
-    "Options:",
-    "  --text <str>         Raw text string to redact locally",
-    "  -o, --out <path>     Output path (flattened PNG/PDF or redacted text file)",
-    "  --overwrite          Replace the output file if it already exists",
-    "  --terms <a,b>        Comma-separated custom terms to mask (repeatable)",
-    "  --color <#hex>       Solid mask box hex color (default: #000000)",
-    "  --pad <px>           Padding pixels around redacted boxes (default: 4)",
-    "  --offline            Fail instead of downloading missing Tesseract data",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
-  ].join("\n"),
-
-  youtube: [
-    "Usage: tooldrawer youtube [url-or-id] [options]",
-    "",
-    "Fetch public captions for a YouTube URL/video ID, or parse pasted transcripts offline.",
-    "",
-    "Options:",
-    "  --paste <str>        Pasted YouTube transcript text (offline)",
-    "  --paste-file <path>  Local file containing pasted transcript text (offline)",
-    "  -o, --out <path>     Write transcript to a file",
-    "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
-    "  --no-timestamps      Omit timestamps in text format",
-    "  --offline            Refuse URL lookups; pasted transcripts still work",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
-  ].join("\n"),
-
-  "convert-image": [
-    "Usage: tooldrawer convert-image <file> [options]",
-    "",
-    "Convert, resize and remove private metadata from an image. Writes a new file;",
-    "the original is never changed. EXIF rotation is applied to the pixels.",
-    "Metadata (EXIF incl. GPS location, XMP, IPTC, color profile) is removed by default.",
-    "",
-    "Options:",
-    "  -o, --out <path>     Output path; its extension sets the format (default: <name>-converted.<ext>)",
-    "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       jpeg | png | webp | avif | tiff | gif (default: from --out, else input format)",
-    "  --width <px>         Target width (1–16384)",
-    "  --height <px>        Target height (1–16384)",
-    "  --fit <mode>         inside | cover | contain | fill (default: inside)",
-    "  --enlarge            Allow upscaling past the original size",
-    "  --quality <1-100>    jpeg (default 85), webp (82), avif (55) or tiff",
-    "  --bg <color>         Fill for transparency in JPEG and contain borders (default: white)",
-    "  --keep-metadata      Keep EXIF, XMP, IPTC and the color profile",
-    "  --offline            Accepted; image conversion never downloads",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
-  ].join("\n"),
-
-  "image-info": [
-    "Usage: tooldrawer image-info <file> [options]",
-    "",
-    "Show an image's format, size as displayed, orientation and frames, and which",
-    "private metadata it carries (GPS, camera, dates, author). Values are not printed.",
-    "",
-    "Options:",
-    "  --offline            Accepted; image inspection never downloads",
-    "  --json               Emit JSON result only to stdout",
-    "  -q, --quiet          Suppress stderr progress logs",
-    "  -h, --help           Show this help",
-  ].join("\n"),
-
   mcp: [
     "Usage: tooldrawer mcp",
     "",
@@ -435,8 +326,7 @@ const COMMAND_HELP = {
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, ocr or redact.",
-    "convert-image and image-info need no download.",
+    "Prepare one of speak, transcribe, cutout, upscale or clean-audio.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -1126,327 +1016,6 @@ async function executeCli(argv, io) {
             const meta = [dur, cuts, size].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
-        }
-        return EXIT_CODES.OK;
-      }
-
-      case "ocr": {
-        const { values, positionals } = parseArgs({
-          args: rest,
-          strict: true,
-          allowPositionals: true,
-          options: {
-            out: { type: "string", short: "o" },
-            overwrite: { type: "boolean" },
-            offline: { type: "boolean" },
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" },
-            help: { type: "boolean", short: "h" },
-          },
-        });
-        if (values.help) {
-          writeOut(COMMAND_HELP.ocr);
-          return EXIT_CODES.OK;
-        }
-        jsonMode = Boolean(values.json);
-        const quiet = Boolean(values.quiet);
-
-        if (positionals.length === 0) {
-          throw inputError("Missing image or PDF file path.", "Usage: tooldrawer ocr <file>");
-        }
-        if (positionals.length > 1) {
-          throw inputError("Expected a single input file path.", "Quote paths that contain spaces.");
-        }
-
-        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
-        const { extractText } = await import("./tools/ocr-redact.mjs");
-        const result = await extractText({
-          inputPath: positionals[0],
-          outputPath: values.out,
-          overwrite: Boolean(values.overwrite),
-          offline: Boolean(values.offline),
-          signal,
-          onProgress,
-        });
-
-        const cleaned = sanitizeJson(result);
-        if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
-        } else if (values.out) {
-          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
-        } else {
-          writeOut(cleaned.text ?? "");
-        }
-        return EXIT_CODES.OK;
-      }
-
-      case "redact": {
-        const { values, positionals } = parseArgs({
-          args: rest,
-          strict: true,
-          allowPositionals: true,
-          options: {
-            text: { type: "string" },
-            out: { type: "string", short: "o" },
-            overwrite: { type: "boolean" },
-            terms: { type: "string", multiple: true },
-            color: { type: "string" },
-            pad: { type: "string" },
-            offline: { type: "boolean" },
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" },
-            help: { type: "boolean", short: "h" },
-          },
-        });
-        if (values.help) {
-          writeOut(COMMAND_HELP.redact);
-          return EXIT_CODES.OK;
-        }
-        jsonMode = Boolean(values.json);
-        const quiet = Boolean(values.quiet);
-
-        if (positionals.length > 1) {
-          throw inputError("Expected at most one input file path.", "Quote paths that contain spaces.");
-        }
-        if (positionals.length === 1 && values.text !== undefined) {
-          throw inputError("Provide either an input file path or --text, not both.");
-        }
-
-        let inputPath;
-        let text;
-        if (positionals.length === 1) {
-          inputPath = positionals[0];
-        } else if (values.text !== undefined) {
-          text = values.text;
-        } else if (!stdin.isTTY) {
-          text = await readStreamText(stdin);
-        } else {
-          throw inputError(
-            "Missing input to redact.",
-            "Pass an image/PDF file path, --text <string>, or pipe text via stdin.",
-          );
-        }
-
-        const pad = parseFiniteNumber(values.pad, "--pad", { min: 0, max: 200 });
-        const terms = parseTerms(values.terms);
-        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
-
-        const { redact } = await import("./tools/ocr-redact.mjs");
-        const result = await redact({
-          inputPath,
-          text,
-          outputPath: values.out,
-          overwrite: Boolean(values.overwrite),
-          terms,
-          color: values.color,
-          pad,
-          offline: Boolean(values.offline),
-          signal,
-          onProgress,
-        });
-
-        const cleaned = sanitizeJson(result);
-        if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
-        } else if (cleaned.path || cleaned.outputPath) {
-          writeOut(cleaned.path ?? cleaned.outputPath);
-        } else {
-          writeOut(cleaned.redactedText ?? cleaned.text ?? "");
-        }
-        return EXIT_CODES.OK;
-      }
-
-      case "youtube": {
-        const { values, positionals } = parseArgs({
-          args: rest,
-          strict: true,
-          allowPositionals: true,
-          options: {
-            paste: { type: "string" },
-            "paste-file": { type: "string" },
-            out: { type: "string", short: "o" },
-            overwrite: { type: "boolean" },
-            format: { type: "string" },
-            timestamps: { type: "boolean" },
-            "no-timestamps": { type: "boolean" },
-            offline: { type: "boolean" },
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" },
-            help: { type: "boolean", short: "h" },
-          },
-        });
-        if (values.help) {
-          writeOut(COMMAND_HELP.youtube);
-          return EXIT_CODES.OK;
-        }
-        jsonMode = Boolean(values.json);
-
-        if (positionals.length > 1) {
-          throw inputError("Expected at most one YouTube URL or video ID.");
-        }
-
-        const url = positionals[0];
-        let paste = values.paste;
-        const pasteFile = values["paste-file"];
-
-        if (!url && paste === undefined && !pasteFile) {
-          if (!stdin.isTTY) {
-            paste = await readStreamText(stdin);
-          } else {
-            throw inputError(
-              "Missing YouTube URL/ID or pasted transcript.",
-              "Pass <url-or-id>, --paste <text>, --paste-file <path>, or pipe pasted captions via stdin.",
-            );
-          }
-        }
-
-        if (values.offline && url && paste === undefined && !pasteFile) {
-          throw networkError(
-            "Fetching YouTube captions needs a connection, and --offline is set.",
-            "Drop --offline, or paste the transcript with --paste-file <path>.",
-          );
-        }
-
-        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
-        const timestamps = values["no-timestamps"] ? false : (values.timestamps ?? true);
-
-        const { youtubeTranscript } = await import("./tools/youtube.mjs");
-        const result = await youtubeTranscript({
-          url,
-          paste,
-          pasteFile,
-          outputPath: values.out,
-          overwrite: Boolean(values.overwrite),
-          format,
-          timestamps,
-          signal,
-        });
-
-        const cleaned = sanitizeJson(result);
-        if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
-        } else if (values.out) {
-          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
-        } else if (format === "json") {
-          writeOut(JSON.stringify(cleaned, null, 2));
-        } else if (format === "srt" || format === "vtt") {
-          writeOut(cleaned.formatted ?? cleaned[format] ?? cleaned.text ?? "");
-        } else {
-          writeOut(cleaned.formatted ?? cleaned.text ?? "");
-        }
-        return EXIT_CODES.OK;
-      }
-
-      case "convert-image": {
-        const { values, positionals } = parseArgs({
-          args: rest,
-          strict: true,
-          allowPositionals: true,
-          options: {
-            out: { type: "string", short: "o" },
-            overwrite: { type: "boolean" },
-            format: { type: "string" },
-            width: { type: "string" },
-            height: { type: "string" },
-            fit: { type: "string" },
-            enlarge: { type: "boolean" },
-            quality: { type: "string" },
-            bg: { type: "string" },
-            background: { type: "string" },
-            "keep-metadata": { type: "boolean" },
-            offline: { type: "boolean" }, // accepted for scripts; runs locally
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" },
-            help: { type: "boolean", short: "h" },
-          },
-        });
-        if (values.help) {
-          writeOut(COMMAND_HELP["convert-image"]);
-          return EXIT_CODES.OK;
-        }
-        jsonMode = Boolean(values.json);
-        const quiet = Boolean(values.quiet);
-        if (positionals.length !== 1) {
-          throw inputError(
-            positionals.length ? "Expected a single image file path." : "Missing image file path.",
-            positionals.length ? "Quote paths that contain spaces." : "Usage: tooldrawer convert-image <file>",
-          );
-        }
-        const { convertImage, MAX_IMAGE_SIDE } = await import("./tools/image.mjs");
-        const side = { min: 1, max: MAX_IMAGE_SIDE, integer: true };
-        const result = await convertImage({
-          inputPath: positionals[0],
-          outputPath: values.out,
-          overwrite: Boolean(values.overwrite),
-          format: values.format,
-          width: parseFiniteNumber(values.width, "--width", side),
-          height: parseFiniteNumber(values.height, "--height", side),
-          fit: values.fit === undefined ? undefined : values.fit.trim().toLowerCase(),
-          enlarge: Boolean(values.enlarge),
-          quality: parseFiniteNumber(values.quality, "--quality", { min: 1, max: 100, integer: true }),
-          background: values.bg ?? values.background,
-          keepMetadata: Boolean(values["keep-metadata"]),
-          signal,
-          onProgress: createProgressLogger((msg) => writeErr(msg, quiet), quiet),
-        });
-        const cleaned = sanitizeJson(result);
-        if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
-        } else if (quiet) {
-          writeOut(cleaned.path);
-        } else {
-          const removed = cleaned.metadataStripped
-            ? cleaned.removedMetadata.length
-              ? `removed ${cleaned.removedMetadata.join(", ")}${cleaned.removedGps ? " (incl. GPS)" : ""}`
-              : "no metadata found"
-            : "metadata kept";
-          const meta = [
-            `${cleaned.width}x${cleaned.height}`,
-            cleaned.format,
-            removed,
-            `${formatBytes(cleaned.originalBytes)} → ${formatBytes(cleaned.bytes)}`,
-          ];
-          if (cleaned.framesDropped > 0) meta.push(`kept first of ${cleaned.framesDropped + 1} frames`);
-          writeOut(`${cleaned.path}\n${meta.join(" · ")}`);
-        }
-        return EXIT_CODES.OK;
-      }
-
-      case "image-info": {
-        const { values, positionals } = parseArgs({
-          args: rest,
-          strict: true,
-          allowPositionals: true,
-          options: {
-            offline: { type: "boolean" }, // accepted for scripts; runs locally
-            json: { type: "boolean" },
-            quiet: { type: "boolean", short: "q" },
-            help: { type: "boolean", short: "h" },
-          },
-        });
-        if (values.help) {
-          writeOut(COMMAND_HELP["image-info"]);
-          return EXIT_CODES.OK;
-        }
-        jsonMode = Boolean(values.json);
-        if (positionals.length !== 1) {
-          throw inputError(
-            positionals.length ? "Expected a single image file path." : "Missing image file path.",
-            positionals.length ? "Quote paths that contain spaces." : "Usage: tooldrawer image-info <file>",
-          );
-        }
-        const { imageInfo } = await import("./tools/image.mjs");
-        const cleaned = sanitizeJson(await imageInfo({ inputPath: positionals[0], signal }));
-        if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
-        } else {
-          const lines = [
-            `${cleaned.format} · ${cleaned.width}x${cleaned.height}${cleaned.pages > 1 ? ` · ${cleaned.pages} frames` : ""} · ${formatBytes(cleaned.bytes)}`,
-            `Metadata: ${cleaned.metadata.length ? cleaned.metadata.join(", ") : "none"}`,
-          ];
-          if (cleaned.exifDetails.length) lines.push(`EXIF holds: ${cleaned.exifDetails.join(", ")}`);
-          if (cleaned.hasGps) lines.push("GPS location present. Remove it with: tooldrawer convert-image <file>");
-          writeOut(lines.join("\n"));
         }
         return EXIT_CODES.OK;
       }

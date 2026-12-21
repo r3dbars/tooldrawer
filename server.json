@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.r3dbars/tooldrawer",
   "title": "ToolDrawer",
-  "description": "On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs.",
+  "description": "On-device AI tools for voiceovers, transcripts, audio cleanup, background removal and upscaling.",
   "version": "0.6.0",
   "repository": {
     "url": "https://github.com/r3dbars/tooldrawer",

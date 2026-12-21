@@ -290,12 +290,12 @@ test("backend choices are recorded once per tool, model and backend", async t =>
   t.after(resetCapabilities);
   for (let i = 0; i < 3; i++) noteBackend({ tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "low_ram" });
   noteBackend({ tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "Avery's laptop" });
-  noteBackend({ tool: "caption", model_id: "whisper", backend: "wasm" });
+  noteBackend({ tool: "clean-audio", model_id: "denoise", backend: "wasm" });
   noteBackend({ tool: "voice", model_id: "made-up", backend: "quantum" });
   // gpu_vendor is page-wide device context, set by earlier tests in this file.
   assert.deepEqual(log.capability("backend").map(({ gpu_vendor, ...rest }) => rest), [
     { tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "low_ram" },
-    { tool: "caption", model_id: "whisper", backend: "wasm", cpu_reason: "policy_other" },
+    { tool: "clean-audio", model_id: "denoise", backend: "wasm", cpu_reason: "policy_other" },
     { tool: "voice", backend: "other", cpu_reason: "policy_other" },
   ]);
 });
@@ -365,7 +365,7 @@ test("basic website reporting: a reported tool open sends one snapshot the colle
   startMetrics("app");
   watchCapabilities();
   opened("voice", "route");
-  opened("caption", "switch");
+  opened("clean-audio", "switch");
   for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
   window.dispatchEvent(new Event("pagehide"));
   const snaps = posts.filter(e => e.event === "capability");

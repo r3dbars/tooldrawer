@@ -122,20 +122,20 @@ test("a report names the model and library of the largest model file the command
     await assetLookup(found("cache"), [], {key:"Kokoro-82M-v1.0-ONNX", file:"tokenizer.json"});
     return 0;
   });
-  await measure("ocr","0.6.0",null,false,async () => {
-    await assetLookup(found("cache"), [], {key:"tesseract", file:"eng.traineddata.gz"});
+  await measure("cutout","0.6.0",null,false,async () => {
+    await assetLookup(found("cache"), [], {key:"ormbg-ONNX", file:"onnx/model_quantized.onnx"});
     return 0;
   });
   await measure("clean-audio","0.6.0",null,false,async () => { noteModel(bundledRnnoise()); return 0; });
-  await measure("image-info","0.6.0",null,false,async () => 0);
+  await measure("transcribe","0.6.0",null,false,async () => 0);
   const by = tool => events.find(e => e.tool === tool);
   assert.deepEqual([by("speak").model_rev, by("speak").model_variant, by("speak").runtime],
     ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-24-3"]);
-  assert.deepEqual([by("ocr").model_variant, by("ocr").runtime], ["q8", "tesseract-6-0-1"]);
-  assert.match(by("ocr").model_rev, /^tesseract-[0-9a-f]{7}$/);
+  assert.deepEqual([by("cutout").model_variant, by("cutout").runtime], ["q8", "ort-node-1-24-3"]);
+  assert.match(by("cutout").model_rev, /^ormbg-onnx-[0-9a-f]{7}$/);
   assert.deepEqual([by("clean-audio").model_rev, by("clean-audio").model_variant, by("clean-audio").runtime],
     ["rnnoise-weights-2025-1-5", "bundled", "rnnoise-2025-1-5"]);
-  for (const k of ["model_rev", "model_variant", "runtime"]) assert.equal(k in by("image-info"), false, k);
+  for (const k of ["model_rev", "model_variant", "runtime"]) assert.equal(k in by("transcribe"), false, k);
   for (const e of events) for (const [k, v] of Object.entries(e))
     if (typeof v === "string") assert.ok(k === "version" ? /^\d+\.\d+\.\d+$/.test(v) : LABEL.test(v), k);
   delete process.env.TOOLDRAWER_DIAGNOSTICS;

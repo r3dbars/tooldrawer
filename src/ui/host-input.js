@@ -1,9 +1,7 @@
 import { metric, connected, bindCall, unlinkCall, acceptPanelTicket, reportError, control, hostClosing } from "./metrics.js";
-import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { modeToolId } from "../tools/call-modes.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -100,18 +98,15 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       }
       return true;
     }
-    const requested = typeof hint === "string" && resolveTool(hint)?.id;
-    // Neither chat resource takes a video link (src/edition.js hostedMcpOmits).
-    const id = typeof __CHAT_RESOURCE__ === "undefined" && requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
+    const id = typeof hint === "string" && resolveTool(hint)?.id;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
       return false;
     }
 
-    const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
+    const acceptsText = id === "voice";
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-    const video = typeof __CHAT_RESOURCE__ === "undefined" && id === "youtube" && youtubeId(payload.youtube_url);
-    const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
+    const text = id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     // Only the size of the supplied text, never the text.
     if (source) metric("host", source, {tool:id, call_id, ...(text ? { chars: text.length } : {})});
@@ -195,9 +190,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // Several tools accept text. Wait for the result when the target is ambiguous.
     // toolInfo can still describe the previous invocation on a reused frame.
     const called = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
-    // A call such as cutout with mode object opens another tool's panel (src/tools/call-modes.js).
-    const initialTool = modeToolId(called, args.mode) ?? called;
-    return applyToolPayload(args, typeof __CHAT_RESOURCE__ === "undefined" && args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
+    return applyToolPayload(args, typeof args.voice === "string" ? "voice" : called, "input");
   }
 
   // A bridge result links its call once. ChatGPT can leave the reference only

@@ -97,14 +97,14 @@ test("observeRpc and observeDiscovery fast-exit cleanly when disabled, smoked, o
   const points = [];
   const env = { MCP_METRICS: "on", RELEASE_SHA: "sha1", MCP_USAGE: { writeDataPoint: (p) => points.push(p) } };
   observeDiscovery(env, "/llms.txt", "GET", "openai");
-  observeDiscovery(env, "/redact", "HEAD", null, "redact");
+  observeDiscovery(env, "/cutout", "HEAD", null, "cutout");
   observeDiscovery(env, "/unknown", "GET", "claude", "not_a_tool");
   observeDiscovery(env, "/not-a-discovery-route", "GET", "claude");
   assert.equal(points.length, 3);
   assert.equal(points[0].blobs[1], "index");
   assert.equal(points[0].blobs[2], "none");
   assert.equal(points[1].blobs[1], "markdown");
-  assert.equal(points[1].blobs[2], "redact");
+  assert.equal(points[1].blobs[2], "cutout");
   assert.equal(points[2].blobs[2], "none");
 });
 
@@ -149,22 +149,24 @@ test("validEvent enforces UUIDv4, app_build, prototype safety, undefined own key
   }
 
   // Quality with zero items and zero issues is valid
-  assert.equal(
-    validEvent({
-      event: "quality",
-      action: "checked",
-      tool: "spreadsheet",
-      surface: "web",
-      edition: "full",
-      visit: U1,
-      id: U2,
-      run: U3,
-      check: "sheet_rows",
-      items: 0,
-      issues: 0,
-    }),
-    true,
-  );
+  if (eventSchema.options.check.length > 0) {
+    assert.equal(
+      validEvent({
+        event: "quality",
+        action: "checked",
+        tool: "cutout",
+        surface: "web",
+        edition: "full",
+        visit: U1,
+        id: U2,
+        run: U3,
+        check: eventSchema.options.check[0],
+        items: 0,
+        issues: 0,
+      }),
+      true,
+    );
+  }
 });
 
 test("collect handles APP_METRICS off, origin variations, PANEL_ORIGINS updates, and multi-chunk UTF-8 bodies", async () => {
@@ -419,9 +421,9 @@ test("rpcSummary resolves direct, open_tool, find_tool, and rejected calls accur
   assert.equal(s2.mode, "browse");
   assert.equal(s2.outcome, "no_matches");
 
-  const s3 = rpcSummary({ method: "tools/call", params: { name: "find_tool", arguments: { query: "  \u00a0pdf" } } }, tagReply(new Response("{}"), { structuredContent: { readyNow: [{ id: "redact" }] } }));
+  const s3 = rpcSummary({ method: "tools/call", params: { name: "find_tool", arguments: { query: "  \u00a0photo" } } }, tagReply(new Response("{}"), { structuredContent: { readyNow: [{ id: "cutout" }] } }));
   assert.equal(s3.mode, "search");
-  assert.equal(s3.first, "redact");
+  assert.equal(s3.first, "cutout");
   assert.equal(s3.count, 1);
 
   const s4 = rpcSummary({ method: "initialize" }, tagReply(new Response("{}"), null, -32602, "unknown_tool"));

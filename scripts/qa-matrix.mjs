@@ -98,9 +98,7 @@ export function stdioMatrix(log) {
   const checks={
     speak:"runs speak and supports takeId revision",transcribe:"runs transcribe on the generated WAV",
     clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
-    ocr:"runs ocr and redact on a synthetic PII PNG",redact:"runs ocr and redact on a synthetic PII PNG",
-    youtube_transcript:"runs youtube_transcript with pasted captions",
-    convert_image:"serves both tools over stdio MCP",image_info:"serves both tools over stdio MCP",
+    upscale:"runs upscale on a synthetic PNG",
   };
   const lines=log.split("\n").map(line=>line.trim());
   const rows=Object.entries(checks).map(([tool,name])=>{
@@ -112,8 +110,8 @@ export function stdioMatrix(log) {
   return {rows};
 }
 export function hourlyMatrix(report) {
-  const cases={cli:["redact","cli"],mcp:["redact","stdio"],speech:["voice","cli"],
-    transcribe:["transcribe","cli"],png:["image","local"],diagnostics:["redact","local"],hostedAudit:["cutout","hosted"]};
+  const cases={cli:["cutout","cli"],mcp:["cutout","stdio"],speech:["voice","cli"],
+    transcribe:["transcribe","cli"],png:["image","local"],diagnostics:["cutout","local"],hostedAudit:["cutout","hosted"]};
   const rows=Object.entries(cases).map(([qa_case,[tool,qa_surface]])=>{
     const r=report.hourly?.checks?.[qa_case];
     return {qa_case,tool,qa_surface,qa_status:r?.ok===true?"passed":r?"failed":"blocked",...duration(r?.ms),

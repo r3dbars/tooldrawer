@@ -116,33 +116,6 @@ test("a 5xx a route returns is recorded in every sink as err_name none, and the 
   assert.equal(sent.length, before);
 });
 
-test("a blocked YouTube lookup is a known outcome and is not counted twice", async (t) => {
-  withClock(t, 3_000_000_000);
-  const { default: worker } = await import("../src/worker/index.js");
-  const ae = usage();
-  const c = ctx();
-
-  // YouTube blocks the lookup: 503 to the page, but no server failure.
-  const { sent } = network(t, () => new Response("", { status: 429 }));
-  const blocked = await worker.fetch(new Request(SITE + "/api/youtube/dQw4w9WgXcQ"), releaseEnv({ MCP_USAGE: ae }), c);
-  await c.settle();
-  assert.equal(blocked.status, 503);
-  assert.equal(ae.points.filter((p) => p.blobs[0] === "server_error").length, 0);
-  assert.equal(sent.filter(isSentry).length, 0);
-
-  // An unexpected upstream failure is recorded once, by the YouTube hook.
-  t.mock.restoreAll();
-  withClock(t, 3_000_100_000);
-  const net = network(t, (url) => (url.includes("youtube") ? new Response("bad gateway", { status: 502 }) : new Response("{}")));
-  const failed = await worker.fetch(new Request(SITE + "/api/youtube/dQw4w9WgXcQ"), releaseEnv({ MCP_USAGE: ae }), c);
-  await c.settle();
-  assert.equal(failed.status, 503);
-  const points = ae.points.filter((p) => p.blobs[0] === "server_error");
-  assert.equal(points.length, 1);
-  assert.equal(points[0].blobs[3], "http_502");
-  assert.equal(net.sent.filter(isSentry).length, 1);
-});
-
 test("an MCP request from the audit connector reports a failure in the Sentry audit environment", async (t) => {
   withClock(t, 3_500_000_000);
   const { sent } = network(t);

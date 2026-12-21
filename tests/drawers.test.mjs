@@ -21,14 +21,9 @@ test("all file tools are discoverable with outcome keywords and open from the sa
     assert.equal(toolByPath(tool.path).mount instanceof Function, true);
   }
   for (const [query, id] of [
-    ["receipts", "spreadsheet"],
-    ["subtitles", "caption"],
-    ["ocr", "extract"],
     ["remove background", "cutout"],
-    ["quote", "clip"],
     ["denoise", "clean-audio"],
-    ["privacy", "redact"],
-    ["narrate my book", "audiobook"],
+    ["upscale image", "upscale"],
   ]) {
     assert.equal(searchCatalog(query).liveMatches[0]?.id, id, query);
   }

@@ -15,7 +15,7 @@ let seq = 0;
 const ev = (event, action, extra = {}) => ({ event, action, tool: "transcribe", surface: "web", edition: "full", basic: true,
   visit, view_id, id: randomUUID(), seq: ++seq, elapsed_ms: 10 * seq, ...extra });
 const transcribe = TOOLS_CATALOG.find(t => t.id === "transcribe");
-const youtube = TOOLS_CATALOG.find(t => t.id === "youtube");
+const noModelTool = { ...transcribe, noModel: true };
 
 function complete() {
   const run = randomUUID(), load = randomUUID();
@@ -116,9 +116,9 @@ test("a model load that names another tool is invalid", () => {
 });
 
 test("model-free tools come from the catalog and skip only the model items", () => {
-  assert.deepEqual(liveTools().filter(t => !usesModel(t)).map(t => t.id).sort(), ["clean-contacts", "fill-forms", "youtube"]);
-  const events = complete().filter(e => e.event !== "model_load").map(e => ({ ...e, tool: "youtube" }));
-  const row = judgeWeb(youtube, events);
+  assert.deepEqual(liveTools().filter(t => !usesModel(t)).map(t => t.id), []);
+  const events = complete().filter(e => e.event !== "model_load");
+  const row = judgeWeb(noModelTool, events);
   assert.deepEqual(row.gaps, []);
   for (const item of MODEL_ITEMS) assert.equal(row.items[item], "exempt");
 });
@@ -143,17 +143,17 @@ test("there is no allowlist: a missing identity label is a gap for every model t
     const { [item]: _, ...unnamed } = cli;
     assert.deepEqual(judgeCli("clean-audio", { rows: [unnamed], valid: true, status: 204, exit: 0, model: true }).gaps, [item]);
   }
-  for (const verdicts of [judgeWeb(transcribe, complete()), judgeWeb(youtube, complete())])
+  for (const verdicts of [judgeWeb(transcribe, complete()), judgeWeb(noModelTool, complete())])
     for (const v of Object.values(verdicts.items)) assert.ok(["ok", "missing", "invalid", "exempt"].includes(v), v);
 });
 
 test("--tools picks live tools and refuses unknown ids", () => {
-  assert.deepEqual(pickTools("voice,clip").map(t => t.id), ["voice", "clip"]);
+  assert.deepEqual(pickTools("voice,cutout").map(t => t.id), ["voice", "cutout"]);
   assert.equal(pickTools().length, liveTools().length);
   assert.throws(() => pickTools("voice,nope"), /nope/);
-  assert.equal(pickTools("youtube")[0].id, "youtube");
-  assert.throws(() => pickTools("voice,youtube", coverage.cardTools()), /youtube/);
-  assert.ok(coverage.cardTools().some(t => t.id === "redact"));
+  assert.equal(pickTools("clean-audio")[0].id, "clean-audio");
+  assert.throws(() => pickTools("voice,nope", coverage.cardTools()), /nope/);
+  assert.ok(coverage.cardTools().some(t => t.id === "cutout"));
 });
 
 test("a CLI row needs one accepted report with command, outcome, durations, delivery and model labels", () => {

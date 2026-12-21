@@ -14,14 +14,20 @@ const boundaryVideo = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|film|movie|reel
 
 // What a tool in a rule's `instead` list makes, said so an agent reads it as a
 // different result, not a way to do the request. find_tool shows it as `makes`.
-export const relatedResults = {
-  extract: "Plain text copied from a PDF, scan, photo or screenshot. It makes no Word, DOCX or other document file.",
-  "translate-subtitles": "An English SRT or WebVTT file translated from Spanish subtitles. It translates no other text, document or language.",
-};
+export const relatedResults = {};
 
 const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
 
 export const moreBoundaryRules = [
+  {
+    id: "youtube",
+    message: "ToolDrawer can't fetch transcripts or videos from YouTube.",
+    instead: [],
+    test: (q) =>
+      /\b(?:youtube|youtu ?be)\b/.test(q) &&
+      /\b(?:transcript|transcrib\w*|captions?|subtitles?|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) &&
+      !/\b(?:voice ?over|narrat\w*|read aloud|speak|tts)\b/.test(q),
+  },
   {
     id: "duplicate-files",
     message: "ToolDrawer can't find or delete duplicate files or photos.",

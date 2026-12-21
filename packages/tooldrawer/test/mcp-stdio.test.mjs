@@ -18,15 +18,10 @@ const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 const EXPECTED_TOOLS = [
   "clean_audio",
-  "convert_image",
   "cutout",
-  "image_info",
-  "ocr",
-  "redact",
   "speak",
   "transcribe",
   "upscale",
-  "youtube_transcript",
 ];
 
 function sha256Hex(buffer) {
@@ -217,7 +212,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 10 expected MCP tools with valid input schemas", async () => {
+  it("lists all 5 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
     const names = tools.map((t) => t.name).sort();
@@ -403,63 +398,5 @@ describe("tooldrawer stdio MCP server", () => {
     assert.equal(data.bytes, cleanBytes.length);
     assert.equal(data.sha256, sha256Hex(cleanBytes));
     assertValidWav(cleanBytes, 48000);
-  });
-
-  it("runs ocr and redact on a synthetic PII PNG", async () => {
-    const piiPath = path.join(tmpDir, "mcp-pii.png");
-    const redactedPath = path.join(tmpDir, "mcp-pii-redacted.png");
-    await createPiiPng(piiPath);
-
-    const { data: ocrData } = await callToolOk(client, "ocr", {
-      inputPath: piiPath,
-    });
-    assert.equal(ocrData.tool, "ocr");
-    assert.match(ocrData.text, /alex@example\.com/i);
-    assert.match(ocrData.text, /SecretProject/i);
-    assert.ok(ocrData.lineCount >= 3);
-
-    const { data: redactData } = await callToolOk(client, "redact", {
-      inputPath: piiPath,
-      outputPath: redactedPath,
-      terms: ["SecretProject"],
-    });
-    assert.equal(redactData.tool, "redact");
-    assert.equal(redactData.mode, "image");
-    assert.equal(path.resolve(redactData.path), path.resolve(redactedPath));
-    assert.equal(redactData.metadataStripped, true);
-    assert.ok(redactData.maskCount >= 2);
-
-    const redBytes = await readFile(redactedPath);
-    assert.equal(redactData.bytes, redBytes.length);
-    assert.equal(redactData.sha256, sha256Hex(redBytes));
-
-    const { data: postOcr } = await callToolOk(client, "ocr", {
-      inputPath: redactedPath,
-    });
-    assert.ok(
-      !/alex@example\.com/i.test(postOcr.text),
-      `Redacted image should not reveal email on re-OCR:\n${postOcr.text}`,
-    );
-  });
-
-  it("runs youtube_transcript with pasted captions", async () => {
-    const srtPath = path.join(tmpDir, "mcp-youtube.srt");
-    const { data } = await callToolOk(client, "youtube_transcript", {
-      paste: [
-        "0:00 Welcome to MCP local captions.",
-        "0:05 Everything runs offline without uploads.",
-      ].join("\n"),
-      format: "srt",
-      outputPath: srtPath,
-    });
-
-    assert.equal(data.tool, "youtube");
-    assert.equal(data.cueCount, 2);
-    assert.match(data.text, /MCP local captions/i);
-    assert.match(data.srt, /00:00:00,000\s+-->\s+00:00:05,000/);
-    assert.match(data.vtt, /^WEBVTT/);
-
-    const saved = await readFile(srtPath, "utf8");
-    assert.match(saved, /Welcome to MCP local captions/);
   });
 });
