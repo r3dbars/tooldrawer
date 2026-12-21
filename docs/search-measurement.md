@@ -18,6 +18,10 @@ Plain sets (`holdout*`) are requests from people, of varying length. Agent-style
 
 `npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
 
+### Homepage tool regressions
+
+Run `node --test tests/launch-discovery.test.mjs` to check each tool in `websiteApps` separately. The test pools that tool’s requests across the word model’s training sets and ranks them against the full catalog. Each homepage tool must rank first at least 98% of the time and in the first three at least 99%. This check runs in `npm run check` alongside the per-set checks. Training results measure regressions. Report independent evaluation results separately.
+
 ### How the sets were written
 
 A separate `claude -p` process wrote each new set from the public MCP description of every tool and a short brief, without the ranker or the older fixtures in view. From the third round on, [scripts/write-discovery-set.mjs](../scripts/write-discovery-set.mjs) does this with separate `claude -p` and `codex exec` processes, each with no tools and no MCP servers, and `--assemble` takes requests from each writer in turn and drops any phrase already in another set. Every label was reviewed by hand against the tool descriptions. Exact duplicates of another set were rewritten in the first round and dropped in later sets, so no phrase appears twice. The sets were committed, with their baseline scores in the commit message, before any ranker change.
