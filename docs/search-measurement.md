@@ -18,6 +18,20 @@ Plain sets (`holdout*`) are requests from people, of varying length. Agent-style
 
 `npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
 
+## Score every search surface
+
+`node tests/search-surfaces.mjs` scores one labelled set on hosted `find_tool`, the website switcher, the chat panel's switcher and library, and the CLI's "did you mean" hint. `tests/fixtures/fresh-queries.json` holds 229 requests written on December 21, 2026 without sight of the ranking code or the older sets: plain, short, misspelled and indirect requests, 25 in other languages and 64 no tool can do. **Refused** counts doable requests that got no tool. **Wrong offers** counts impossible requests that got one. `--verbose=<surface>` lists misses from the tune half only.
+
+Baseline at `d0c37bb8`, before any change this set informed (204 English requests):
+
+| Surface | Top-1 | Top-3 | Refused | Wrong offers |
+| --- | ---: | ---: | ---: | ---: |
+| Hosted `find_tool` | 78.6% (110/140) | 80.0% | 26 | 7/64 |
+| Website switcher | 71.4% (100/140) | 79.3% | 18 | 23/64 |
+| Panel switcher | 67.9% (95/140) | 82.9% | 16 | 28/64 |
+| Panel library | 32.9% (46/140) | 32.9% | 91 | 3/64 |
+| CLI hint | 17.9% (25/140) | 17.9% | 115 | 0/64 |
+
 ### Homepage tool regressions
 
 Run `node --test tests/launch-discovery.test.mjs` to check each tool in `websiteApps` separately. The test pools that tool’s requests across the word model’s training sets and ranks them against the full catalog. Each homepage tool must rank first at least 98% of the time and in the first three at least 99%. This check runs in `npm run check` alongside the per-set checks. Training results measure regressions. Report independent evaluation results separately.
