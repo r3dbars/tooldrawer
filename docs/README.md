@@ -1,6 +1,23 @@
-# ToolDrawer docs
+# ToolDrawer guides
 
-Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. This page lists every guide in `docs/`.
+[Try a tool](https://tooldrawer.app/) · [Get help](../SUPPORT.md) · [Make your first change](../CONTRIBUTING.md)
+
+## Where should I start?
+
+| I want to… | Read this first |
+| --- | --- |
+| Check what I saved | [Five sample walkthroughs](sample-checks.md) |
+| Give my assistant access | [Choose a server](../llms-install.md) and [copy the setup for my client](listings/install-links.md#links-by-client) |
+| Work with files in a script | [Commands, schemas and exit codes](agent-cli.md) |
+| Understand what stays local | [Follow a voice memo through the code](architecture.md) |
+| Try a change on my computer | [Fork and run the app](../CONTRIBUTING.md#make-a-change) |
+| Suggest a model | [Describe the job](https://github.com/r3dbars/tooldrawer/issues/new?template=idea.yml) and [read the design philosophy](app-design.md) |
+
+## Find the code
+
+The [Worker](../src/worker/index.js) handles web and MCP requests. The [browser tools](../src/tools/) share [interface components](../src/ui/). The [Node package](../packages/tooldrawer/) ships separately. The [test suite](../tests/) includes [browser scenarios](../tests/qa/).
+
+The [live catalog](https://tooldrawer.app/health) shows what ships today. Older experiments, submission drafts and benchmark tables include tools that have since left the catalog.
 
 ## Build a tool
 
@@ -43,7 +60,7 @@ Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. Th
 | [Telemetry](telemetry.md) | Rules for reports, reporting levels and switches |
 | [Telemetry reference](telemetry-reference.md) | Event catalog, error vocabulary, dashboards and runbooks |
 
-## Distribution
+## Maintainer references and listing drafts
 
 | Doc | Use it for |
 | --- | --- |
@@ -51,9 +68,18 @@ Start with [AGENTS.md](../AGENTS.md) for the rules and the most common tasks. Th
 | [Distribution](distribution.md) | Registry, npm, GitHub and other directories |
 | [Listing drafts](listings/README.md) | Copy and install links for MCP directories |
 | [Demos and onboarding](demos/README.md) | Storyboards, walkthrough scripts and listing copy |
-| [Private YouTube caption origin](caption-origin.md) | Running a dedicated caption reader for YouTube Transcript |
+| [Release and acceptance proofs](proofs.md) | What an end-to-end check covers |
 
-## Product research
+## Working on tests and discovery
+
+[Agent trials](agent-trials.md) · [Tool grading](tool-grading.md) · [Reproduce a finding](agent-loop.md) · [Host visibility](host-visibility.md)
+
+## Product research and earlier experiments
+
+These notes record proposals and past tests. Check the live catalog before following an older walkthrough.
+
+[Caption reader](caption-origin.md) · [Distribution experiments](organic-distribution.md) · [Installation study](installed-100.md)
+
 
 | Doc | Use it for |
 | --- | --- |

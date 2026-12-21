@@ -1,0 +1,23 @@
+name: Suggest a tool or improvement
+description: Describe a job you wish you could do on your device.
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: What do you have, and what do you want to keep?
+      placeholder: I have a voice memo. I want a text file with a timestamp beside each speaker.
+      description: Use a made-up example. This issue is public.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: How would you check the result?
+      placeholder: I’d tap a speaker’s name and listen to the original recording.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Have a model in mind?
+      description: A public model card is helpful if you have one.

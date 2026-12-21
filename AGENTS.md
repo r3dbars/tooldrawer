@@ -2,6 +2,10 @@
 
 ToolDrawer turns local AI models into small tools that run on the person's own device. The goal is scaffolding that makes the next tool fast: one model, shrunk for download, running on GPU or CPU, served as a web app, an MCP tool with a chat panel and a CLI command. Start any new tool with the [new tool playbook](docs/new-tool-playbook.md).
 
+## Public forks
+
+If you cloned the public repository or a fork of it, start with [Contributing](CONTRIBUTING.md). Branch from public `main` in your fork. The `dev` branch, development pushes and release steps below apply only to the private maintainer checkout.
+
 ## How we build
 
 **One clear job per tool. Every control should help someone produce, check or keep the result.** Keep the first action obvious, the controls steady under a thumb and the technical choices out of the way.
@@ -43,12 +47,12 @@ When delegating product work, include the user outcome and these guide paths in 
 
 - Work on `dev`. Check the branch and working tree before edits. Keep other people's changes intact. For concurrent work use a short-lived branch off `dev` and integrate it into `dev`.
 - Run `npm run dev` for a local preview. Run `npm run check` before handing off; while iterating, `npm run check:fast` runs only the tests and checks that cover your changes. For inference changes also run the browser benchmark ([model benchmarks](docs/model-benchmarks.md)) and verify real output by ear, eye or reading.
-- `npm run check` does not test `packages/tooldrawer`. When you touch it or a file it shares, also run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`.
+- `npm run check` includes package tests in this checkout. When you touch it or a file it shares, also run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`.
 - Give each concurrent browser QA run its own `QA_PORT`. Never stop another run that holds the default port.
 - "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
 - Production requires Justin's explicit request to release or go live. Use `npm run release` on a clean, pushed `dev` that contains `origin/main`, and use its exact command for the approved commit. Recheck if the candidate changed. Do not deploy with raw Wrangler or push directly to main. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
 - After publishing, verify the public site and report the release tag and remaining test gaps, including signed-in hosts (`npm run verify:connectors -- --status`). Keep the local checkout on `dev`.
-- This checkout's remote is the private `r3dbars/tooldrawer-dev`. The public `r3dbars/tooldrawer` is a release mirror with its own history. Never add it as a remote here or push this history, a branch or a tag to it. Update it only when Justin asks, following [the mirror steps](docs/distribution.md#github).
+- The development remote is the private `r3dbars/tooldrawer-dev`. The public `r3dbars/tooldrawer` is a release mirror with its own history. Never add it as a remote here or push this history, a branch or a tag to it. Update it only when Justin asks, following [the mirror steps](docs/distribution.md#github).
 - Keep model execution local, except for Pro tools (below). Preserve the no-account flow and avoid adding hosted infrastructure without discussing it with Justin.
 
 ## Pro: hosted large models

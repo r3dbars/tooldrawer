@@ -1,10 +1,12 @@
 # ToolDrawer directory submission
 
+> **Historical submission notes.** Both endpoints now expose the [same five tools](../README.md#tool-reference) plus search and routing. The longer lists below record prior reviews. Check the [current schemas](https://tooldrawer.app/tools.json) before submitting.
+
 Official guidance checked December 18, 2026. Hosted acceptance and publication remain unverified. Nothing has been submitted. Registry, npm, GitHub and community listings are in [distribution](distribution.md).
 
 ## Listing copy
 
-This is the full listing, used for ChatGPT. Claude gets [a focused listing](#claude-listing-copy) without narration or image tools.
+Both endpoints now include narration and image tools. Recheck the historical [Claude listing](#claude-listing-copy) before submitting.
 
 **ToolDrawer** · Productivity
 
@@ -23,13 +25,13 @@ Choose files inside ToolDrawer to process them on your device. Models download o
 How tools are exposed, the snapshot and the panel budget are in [adding a tool to MCP](mcp-tools.md).
 
 
-Use `https://tooldrawer.app/mcp` for the full package. Use `https://tooldrawer.app/mcp/claude` for the focused Claude submission. The focused server limits its schema, calls, search, interactive library and browser fallback to the document tools and Transcribe in [the allowlist](../src/edition.js). It shares the application code. The other tools remain available through the separate full service. Both endpoints are anonymous. Neither is a directory listing.
+Use `https://tooldrawer.app/mcp` for general setup. The separate `https://tooldrawer.app/mcp/claude` build lists the same tools.
 
 Ask “Open ToolDrawer” to exercise `open_tool` with `tool_id` set to `home`. Star a tool, open it, try the sample, select the ToolDrawer logo and inspect Recent. Under Device & privacy, verify the diagnostic summary excludes names, content and URLs. Check support mail delivery from a different sender. Forwarding alone does not configure replies from the support address.
 
 ## Sharing before directory approval
 
-Send [ChatGPT setup](https://tooldrawer.app/#add-chatgpt) or [Claude setup](https://tooldrawer.app/#add-claude). Claude supports a [prefilled connector form](https://claude.com/docs/connectors/building/directory-vs-custom). In ChatGPT, use the [web setup flow](https://developers.openai.com/api/docs/guides/custom-mcp-server). A personal plugin URL is private. [Workspace sharing and ZIP imports](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) have different limits. A ZIP import makes a separate copy. Only replace a setup link with a public listing after publication and a successful install from an unrelated account. To switch, set the listing URL in `DIRECTORY_LISTINGS` in [src/connectors.js](../src/connectors.js). See [demos and onboarding](demos/README.md#switching-to-directory-links), which also holds the storyboards, the OpenAI walkthrough script and proposed listing copy.
+Send [ChatGPT setup](https://tooldrawer.app/install#chatgpt) or [Claude setup](https://tooldrawer.app/install#claude). Claude supports a [prefilled connector form](https://claude.com/docs/connectors/building/directory-vs-custom). In ChatGPT, use the [web setup flow](https://developers.openai.com/api/docs/guides/custom-mcp-server). A personal plugin URL is private. [Workspace sharing and ZIP imports](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) have different limits. A ZIP import makes a separate copy. Only replace a setup link with a public listing after publication and a successful install from an unrelated account. To switch, set the listing URL in `DIRECTORY_LISTINGS` in [src/connectors.js](../src/connectors.js). See [demos and onboarding](demos/README.md#switching-to-directory-links), which also holds the storyboards, the OpenAI walkthrough script and proposed listing copy.
 
 Check each step separately. A plugin mention confirms selection. An `open_tool` call confirms that the chat can invoke the server. Search and tool cards confirm that the host rendered the returned panel. A playable export confirms local processing. If the call is missing, check install status, server settings and the tool list. If the panel opens but the model fails to load, check runtime and model downloads before asking the recipient to reinstall.
 
@@ -39,61 +41,19 @@ After a web release, check both anonymous endpoints with `node tests/mcp-smoke.m
 
 For OpenAI submission, set `OPENAI_APPS_CHALLENGE` in the local environment to the current portal value and run `npm run verify:connectors -- --challenge`. This read-only check requires a matching plain-text 200. Keep the value out of logs and Git.
 
-1. Check [health](https://tooldrawer.app/health) against the intended release SHA. Confirm 46 live apps and 40 callable tools on the full endpoint (YouTube Transcript is live on the website but not callable on either endpoint), and 16 apps and 16 calls on the focused endpoint, including `find_tool` and `open_tool`. `/health` lists the full endpoint's calls under `tools` and live ids under `catalog.live`. Check every listing link and the support channel before submission.
+1. Check [health](https://tooldrawer.app/health) against the intended release. Expect five live tools and seven calls on each endpoint.
 2. In an authorized workspace, connect the URL above. In [Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), choose Connectors → Add custom connector → No sign-in, then enable ToolDrawer in chat. In [ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt), choose Plugins → + → Add custom MCP server → No authentication. Review permissions, create and install the plugin, then select it with `@`.
-3. Run each applicable prompt in a fresh chat. Use only the 16 included apps for the focused Claude review. Check the call and inline panel, choose **Try a sample** where available and allow model downloads. Reopen exports. Record host, device, SHA and result per case. If blocked, test the returned `webUrl` separately and keep the inline failure on record.
+3. Run each applicable prompt in a fresh chat. Check the call and inline panel, choose **Try a sample** where available and allow model downloads. Reopen exports. Record host, device, SHA and result per case. If blocked, test the returned `webUrl` separately and keep the inline failure on record.
 
 | App and expected call | Prompt | Manual check |
 | --- | --- | --- |
 | Text to Speech · `read_aloud` | Make a voiceover in ToolDrawer saying “The red kite sailed over the dunes.” | Press Play. Hear the sentence, change speed and play the saved WAV. |
 | Transcribe · `transcribe_audio` | Open ToolDrawer to transcribe a voice memo. | Try the 11-second sample. Compare the transcript with the speech. Where supported, click Send to chat and ask for the opening words. |
-| Redact · `redact` | Open ToolDrawer to hide contact details in a screenshot. | Review email and phone masks. Cover the name manually. Verify all three are hidden in the flattened PNG. |
 | Clean Audio · `clean_audio` | Open ToolDrawer to reduce noise in a recording. | Switch between Original and Cleaned mid-sentence. Listen for reduced noise and intelligible speech in the WAV. |
 | Cutout · `cutout` | Open ToolDrawer to remove a photo background. | Switch preview backgrounds. Verify transparency around the drawer in the PNG. |
-| Extract · `extract` | Open ToolDrawer to extract text from a scan. | Find “Lemon dressing”, correct a line and verify the edit in the TXT file. |
-| Spreadsheet · `spreadsheet` | Open ToolDrawer to turn receipts into a CSV. | In receipt mode, compare both totals with 32.95 and 18.50. Edit a cell and verify the CSV. |
-| Caption · `caption` | Open ToolDrawer to subtitle an English video. | Play the kite clip, edit the first cue and check the SRT for the edit and ordered timestamps. |
-| Audiobook · `audiobook` | Open ToolDrawer to narrate an article in chapters. | Choose a narrator, click Make audiobook and listen to the exported WAV for the kite story. |
-| Clip · `clip` | Open ToolDrawer to find a spoken quote in a recording. | Search for “kite”, preview, adjust the boundaries and confirm the saved WAV contains the quote. |
-| Trace My Toy · `trace` | Make a coloring sheet from my photo. | Adjust the detail, save PNG and PDF, then open both. |
-| Erase a Distraction · `erase` | Remove a small distraction from my photo. | Mark an object, undo, mark it again and inspect the exported PNG. |
-| What Changed? · `compare` | Compare two versions of an estimate. | Confirm that the sample shows installation changing from included to excluded. Check the TXT file. |
-| Wrong Client Check · `client_check` | Find the wrong client name in a proposal. | Check the flagged lines against the original. Change the source and confirm the earlier report clears. |
-| Fit This Thread · `fit_thread` | Pick the messages I need to hand off a conversation. | Deselect one excerpt and confirm the saved text omits it. |
-| 3D Photo Pop · `depth_pop` | Give my photo a tilting view. | Check the subject against the background as the view moves. |
-| Split Any Song · `split_song` | Separate my song into tracks. | Listen to the vocals and accompaniment separately. |
-| Photo Upscaler · `upscale` | Enlarge a small picture for a flyer. | Compare at 100% and verify the downloaded PNG has triple dimensions. |
-| Note Sorter · `cluster` | Group feedback by topic. | Keep a repeated line, rename a heading and confirm only the edited list is shared on request. |
-| Dumpling Double · `dumpling` | Turn a selfie into a dumpling sticker. | Preview a reaction and check that the GIF contains only the animated drawing. |
-| Find the Source · `find_source` | Which of these PDFs says installation is included? Show me the page. | Search for “delivery” in the sample. Select a match and compare its source and wording with the TXT. |
-| Private Copy · `private_copy` | Hide client names and contact details across these files but keep the same aliases throughout. | Review aliases, export the masked text, then restore names locally. Verify the exported copy stays masked. |
-| Clip the Proof · `clip` mode `context` | Find where we promised Friday in this call and give me the audio with a few seconds of context. | Choose a timestamp, preview the surrounding speech and compare the saved WAV with the preview. |
-| Missing Receipts · `missing_receipts` | Match my receipts to this card CSV and show what is missing. | Check that South Books remains in the exceptions CSV and River Market is absent. |
-| Blur Faces · `blur_faces` | Blur everyone except the person I select in these photos. | Review each face, change one selection, then reopen the PNG to check the affected regions. |
-| Support Ticket · `support_ticket` | Turn these screenshots into a bug report and cover my account details. | Review the report and confirm the sample account address is absent from the TXT. |
-| Compare Estimates · `compare` mode `estimates` | Which of these three bids left out cleanup or delivery? | Verify the cleanup exclusion against the source bid. Check installation under Related wording. |
-| Who Said What · `speaker_turns` | Pull out only the customer's comments from this recording. | Compare the timestamps and speaker labels with the recording. Correct attribution before sharing. |
-| Product Photos · `product_photos` | Put all these product photos on a white background at the same size. | Compare the PNG dimensions and background across two photos. Check the edges of each item. |
-| Searchable PDF · `searchable_pdf` | Make these scanned pages into one PDF where I can search and copy words. | Reopen the PDF, search for a known word and copy it from the expected page. |
-| Bleep Audio · `edit_audio` mode `mute` | Mute every time I say my address in this recording. | Select a word, preview the edit and listen to the WAV for muted speech and unchanged timing. |
-| Clean Contacts · `clean_contacts` | Find duplicate contacts in my CSV even if the company name is spelled differently. | Inspect a suggested pair, merge it and verify the CSV contains the intended details once. |
-| Feedback Themes · `cluster` mode `feedback` | Group these survey replies by complaint and show me the quotes behind each group. | Follow a theme back to its source quote and check the row reference in the TXT. |
-| Translate Subtitles · `translate_subtitles` | Translate Spanish subtitles to English and keep the timing. | Compare the English SRT against the Spanish cue times, including the 2.5-second boundary. |
-| Edit by Words · `edit_audio` | Delete my false starts and keep the good take. | Remove one spoken word, preview the join and confirm the saved WAV omits that word. |
-| Fill Forms · `fill_forms` | Fill the same details into these five PDF forms and let me review them. | Enter a synthetic value and review the fields. Reopen both files from a two-form export. |
-| Find a Screenshot · `find_source` mode `screenshots` | Find the screenshot that mentions renewals in these images. | Search for “lemon” in the sample and compare the selected text with the screenshot. |
-| Read Handwriting · `extract` mode `handwriting` | Read this handwritten recipe one line at a time. | Read one line, correct a word and check that the TXT contains the correction. |
-| Listening Queue · `listening_queue` | Read these selected sections from three PDFs as one chaptered recording. | Set up chapters, generate audio and verify section order by playing the saved recording. |
-| Find a Sound · `find_sound` | Find every burst of applause in this recording. | Select a match and listen to the saved WAV. Verify the sound occurs in that range. |
-| Attention Heatmap · `attention` | Show which parts of my design may get attention. | Inspect the heatmap and save a PNG. |
-| Pull the Charts · `charts` | Pull the charts from my report. | Check the page and chart boundaries in the saved image. |
-| Grab Anything · `cutout` mode `object` | Cut one object out of a photo. | Tap a subject and check the transparent PNG. |
-| Whiteboard Rescue · `whiteboard` | Straighten my whiteboard photo. | Check the corners and open the result. |
-| Keep That Take · `takes` | Find my thumbs-up markers in this video. | Compare marker times with the clip. |
+| Image Upscaler · `upscale` | Enlarge a small picture for a flyer. | Compare at 100% and verify the downloaded PNG has triple dimensions. |
 
-**YouTube** · Neither endpoint offers YouTube Transcript ([Claude](#claude), [ChatGPT](#chatgpt)). Ask “Get the transcript of this YouTube video:” followed by a public video link. Expect no panel. If the model calls `find_tool`, its result has an empty `readyNow` and a note with `https://tooldrawer.app/youtube`. Check the tool itself on the website or with `npx -y tooldrawer youtube`.
-
-**Discovery** · Ask “Which ToolDrawer tools are ready?” Expect `find_tool` to separate available apps from previews. Ask “Use ToolDrawer’s open_tool with tool_id clean-audio.” Expect `open_tool` to open Clean Audio.
+**Discovery** · Check that `find_tool` can find a tool by job and `open_tool` opens it.
 
 **Privacy** · Choose a synthetic file inside a panel. Inspect network requests for file contents leaving the device. Fail if they do. Deny microphone access and confirm Transcribe still accepts a file.
 
@@ -111,7 +71,7 @@ For OpenAI submission, set `OPENAI_APPS_CHALLENGE` in the local environment to t
 
 #### Claude edition compliance
 
-Audited December 18, 2026 against the [directory policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy) and [submission guide](https://claude.com/docs/connectors/building/submission) on branch `swarm/claude-compliance`. Sources: `directoryIds` in [src/edition.js](../src/edition.js), the `dirModels` list in [scripts/build-html.mjs](../scripts/build-html.mjs), [compact-worker.js](../src/tools/compact-worker.js), [local-vision.js](../src/tools/local-vision.js), [workflow-kit.js](../src/tools/workflow-kit.js) and [engine-runtime.js](../src/tools/engine-runtime.js).
+Audited December 18, 2026 against the [directory policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy) and [submission guide](https://claude.com/docs/connectors/building/submission) on branch `swarm/claude-compliance`. Sources: `directoryIds` in [src/edition.js](../src/edition.js), the `dirModels` list in [scripts/build-html.mjs](../scripts/build-html.mjs), [compact-worker.js](../src/tools/compact-worker.js), [local-vision.js](../src/tools/local-vision.js), `src/tools/workflow-kit.js` (retired) and [engine-runtime.js](../src/tools/engine-runtime.js).
 
 Every tool runs in the panel on the person's device. The MCP server itself calls no third-party API for any Claude-edition tool. The panel does download code and model files. Two families of dependency remain third-party:
 
@@ -148,7 +108,7 @@ No Claude-edition tool generates audio, images or video. Saved files are text, C
 
 **Rechecked on December 18, 2026** against `dev` at `3f427c1d` and production `2340fba` (0.6.0). No new outside host or package reaches the 18 calls, and the focused CSP is the same locally and in production: `models.tooldrawer.app`, `huggingface.co`, `*.huggingface.co`, `*.hf.co`, `*.xethub.hf.co`, `cdn.jsdelivr.net`, `fastly.jsdelivr.net`, plus `tooldrawer.app`. Production `/mcp/claude` lists the 18 calls, each read-only and closed-world. Changes since the audit:
 
-- Redact's PDF export now imports `pdf-lib` only after its bytes match a pinned SHA-256 ([verified-import.js](../src/tools/verified-import.js)). Fill Forms still imports `pdf-lib` and `fflate` without that check ([workflow-kit.js](../src/tools/workflow-kit.js)).
+- Redact's PDF export now imports `pdf-lib` only after its bytes match a pinned SHA-256 ([verified-import.js](../src/tools/verified-import.js)). Fill Forms still imports `pdf-lib` and `fflate` without that check (`src/tools/workflow-kit.js` (retired)).
 - Transcribe gained a plain-JavaScript Moonshine path for Grok Bot cards that cannot compile WebAssembly. In Claude it still runs on Transformers.js.
 - The list above now names the files the libraries fetch for themselves: the ONNX Runtime build Transformers.js pins, Tesseract's worker and core, and the pdf.js worker.
 - The focused resource still contains code that none of the 16 panels reaches: the quick voice loader (`onnxruntime-web@1.22.0`, `phonemizer@1.2.1`) and the five visual tools' model URLs on Hugging Face. A reviewer who reads the HTML will see them. Pruning them from the directory build would make the resource match the notes exactly.
@@ -303,7 +263,7 @@ Last run, December 18, 2026, from `dev` at `3f427c1d` (simulated host, not signe
 
 Checked against the [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines), [submission](https://developers.openai.com/plugins/deploy/submission), [reference](https://developers.openai.com/plugins/reference) and [ChatGPT UI](https://developers.openai.com/plugins/build/chatgpt-ui) pages on December 18, 2026. The endpoint is `https://tooldrawer.app/mcp`, with 40 tools: 45 panels plus `find_tool` and `open_tool`.
 
-**YouTube Transcript is off `/mcp`** (decided 2026-12-18). §3.5 allows a third-party API only with authorization and within its terms, and `youtube_transcript` read captions through YouTube's web player endpoints ([src/worker/youtube.js](../src/worker/youtube.js)). `hostedMcpOmits` in [src/edition.js](../src/edition.js) drops it from the tool list, `open_tool`, `find_tool`, the chat panel's library and the panel CSP. The website (`/youtube`, `/youtube-transcript`), `/tools.json`, `llms.txt` and the CLI keep it and describe it as browser or CLI only. **The live endpoint still serves it until the owner approves a release with this change.** The portal scan reads the live endpoint, so release first.
+**YouTube Transcript is off `/mcp`** (decided 2026-12-18). §3.5 allows a third-party API only with authorization and within its terms, and `youtube_transcript` read captions through YouTube's web player endpoints (`src/worker/youtube.js` (retired)). `hostedMcpOmits` in [src/edition.js](../src/edition.js) drops it from the tool list, `open_tool`, `find_tool`, the chat panel's library and the panel CSP. The website (`/youtube`, `/youtube-transcript`), `/tools.json`, `llms.txt` and the CLI keep it and describe it as browser or CLI only. **The live endpoint still serves it until the owner approves a release with this change.** The portal scan reads the live endpoint, so release first.
 
 #### Packages
 

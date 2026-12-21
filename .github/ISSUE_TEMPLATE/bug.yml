@@ -1,0 +1,27 @@
+name: Report a bug
+description: Tell us where the tool stopped doing what you expected.
+body:
+  - type: markdown
+    attributes:
+      value: This report is public. Use a sample or made-up input. Leave out private files, links, chat history and logs. Email hello@tooldrawer.app for privacy or security problems.
+  - type: input
+    id: where
+    attributes:
+      label: Which tool and device did you use?
+      placeholder: Speech to Text in Safari on an iPhone
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we repeat it?
+      description: Include the buttons or command you used, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened?
+      description: If you saved a file, did it match the preview?
+    validations:
+      required: true
