@@ -2,13 +2,14 @@
 
 Drafts for directories other than Claude and ChatGPT, checked December 18, 2026. The order and status are in [distribution](../distribution.md#additional-directories). MCPServers.org and MCP.Directory confirmed receipt on December 20. See the [publish packet](publish-packet.md) before taking further action. Submitting, opening a pull request elsewhere or creating an account needs the owner.
 
+- [Release order](release-order.md): the owner's steps for the next npm, site and registry release
 - [Install links](install-links.md) for Cursor, VS Code, LM Studio and Goose
 - [Publish packet](publish-packet.md): status, ranked plan and the owner's steps for every channel
 - [Docker MCP Catalog entry](docker-mcp-registry/servers/tooldrawer/), validated with the catalog's own validator and pushed to a fork branch; [test steps and pull request text](#docker-mcp-catalog)
 
 ## Shared copy
 
-Use the [current listing copy](../distribution.md#listing-copy) and [tool names](../../README.md#tool-reference). The directory examples below are historical drafts. Recheck their tool lists, names and URLs before using them.
+Use the [current listing copy](../distribution.md#listing-copy) and [tool names](../../README.md#tool-reference). The directory examples below name today's five tools. The test results and status notes around them are from December 2026. Recheck both before using them.
 
 ## Glama
 
@@ -34,21 +35,21 @@ Entry, alphabetical under **Multimedia**:
 ```markdown
 - [ToolDrawer](https://tooldrawer.app) `https://tooldrawer.app/mcp`
   [![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
-  🔓 - Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device.
+  🔓 - Voiceovers, transcripts, cleaner audio, background removal and image upscaling that run on your device.
 ```
 
 Pull request title · Add ToolDrawer to Multimedia
 
 Pull request body:
 
-> Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
+> Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and image upscaling. Files chosen in a tool are processed on the user's device.
 >
 > Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
 > Page on our site linking to it: https://tooldrawer.app/docs#listings
 
 ## Docker MCP Catalog
 
-Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. The description and tags lead with the six tools. The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
+Remote entry in [docker-mcp-registry/servers/tooldrawer](docker-mcp-registry/servers/tooldrawer/): `server.yaml`, `tools.json` (`[]`, as the catalog requires for remote servers) and `readme.md`. The description and tags name the five tools. The catalog accepts remote servers without a public repository or license. A local container entry would need a public repository with a Dockerfile, so skip it.
 
 **Refresh before testing.** The local entry removes YouTube Transcript from hosted discovery. Copy the revised entry to the fork and repeat validation before the Desktop test. The recorded result below covers the earlier entry. The entry is committed on the fork branch [r3dbars/mcp-registry `add-tooldrawer`](https://github.com/r3dbars/mcp-registry/tree/add-tooldrawer) (commit `6bbb032`, on top of `docker/mcp-registry` `main` at `7acac06`). No pull request is open.
 
@@ -103,7 +104,7 @@ Adds ToolDrawer as a remote server.
 - Auth: none. No account or API key.
 - Docs: https://tooldrawer.app/docs
 
-ToolDrawer opens small tools in the chat: Text to Speech, Speech to Text, Background Remover, Audio Enhancer and Image Upscaler, plus tools for documents, audio and images. `find_tool` picks the right tool for a job. Files a person chooses in a tool are processed on their own device, not uploaded.
+ToolDrawer opens small tools in the chat: Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler. `find_tool` picks the right tool for a job. Files a person chooses in a tool are processed on their own device, not uploaded.
 
 `tools.json` is `[]`, as for other remote servers; the server answers `tools/list` without auth.
 
@@ -132,7 +133,7 @@ Mirrors official registry entries. Its site blocked automated access, so check b
 
 GitHub issue on `cline/mcp-marketplace`, using its server submission form: the repository URL, a 400 × 400 PNG and a reason. The form requires two confirmations: that Cline set the server up using only the README or `llms-install.md`, and that the server is stable. Nobody has run that test in Cline yet, so do not file until the owner has. The repository root has an [llms-install.md](../../llms-install.md) for it, in the mirror from the next release. On December 18, 2026 the published package installed into an empty npm cache and listed its nine tools over stdio. Reason:
 
-> Coding agents often need to produce or check media: narrate a release note, transcribe a recording, cut out a product photo, OCR a screenshot or redact contact details before sharing. ToolDrawer runs these on local files with `npx -y tooldrawer mcp`, with no account or API key.
+> Coding agents often need to produce or check media: narrate a release note, transcribe a recording, clean up a voice memo, cut out a product photo or enlarge a small image. ToolDrawer runs these on local files as a local MCP server, with no account or API key.
 
 ## awesome-mcp-servers
 
