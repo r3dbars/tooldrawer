@@ -78,17 +78,21 @@ The [250-query discovery audit](search-audit.md) records a separate test of long
 
 ## Task pages
 
-Task pages answer one common search with the working tool on the page: `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise`, `/upscale-small-image` and `/youtube-transcript`. Each opens one of the six website tools under its own title, description, headline and self-canonical URL. The tool sits under the headline. Below it come short notes on how the tool runs on the device, what the person keeps and its limits, then questions with FAQPage JSON-LD. The sitemap, `llms.txt`, `/tools.json` (`taskPages`), `/tools` and the matching tool guides link to them.
+Task pages answer one common search with the working tool on the page: `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise` and `/upscale-small-image`. Each opens one of the five website tools under its own title, description, headline and self-canonical URL. The tool sits under the headline. Below it come short notes on how the tool runs on the device, what the person keeps and its limits, then questions with FAQPage JSON-LD. The sitemap, `llms.txt`, `/tools.json` (`taskPages`) and the matching tool page link to them. Twenty-five narrower guides follow the same format, one job each.
 
 - Paths and link text live in [`src/search-paths.js`](../src/search-paths.js), which the app reads to open the right tool. The copy lives in [`src/search-pages.js`](../src/search-pages.js). [`tests/search-pages.test.mjs`](../tests/search-pages.test.mjs) checks routes, canonicals, order, JSON-LD and cross-links.
 - Add a page only for a website tool, and only when the page can do the job the search asks for. Image Upscaler targets small images only. The page states all three input limits before the file picker so people with larger photos can crop first.
-- Every claim must stay true of the tool: model sizes from the catalog and entry screens, formats from the guides, privacy from `/privacy`. Describe other products by behavior only. Answer only questions with real answers.
+- Every claim must stay true of the tool: model sizes from `DOWNLOAD_SIZE` in `src/tools/drawers.js`, formats from the guides, privacy from `/privacy`. Describe other products by behavior only. Answer only questions with real answers.
 - In Search Console, inspect the task pages alongside the four launch URLs and record their queries separately.
+
+Every page in the sitemap is linked from the site. Each tool page lists its own guides and the benchmark page under **Guides** in How it works. `/tools` is noindex and lists no guides.
+
+Each guide needs its own facts: a command we ran, a limit from the code or a result we measured on synthetic input. `node --test tests/search-pages.test.mjs` follows links from `/` and fails on a page nothing links to, on JSON-LD that does not parse, and on a guide with under 80% of its text to itself (counted as 5-word sequences found in no other guide).
 
 ## Launch day
 
 1. Confirm ownership of `tooldrawer.app` in Google Search Console and Bing Webmaster Tools. Check that both can read the [sitemap](https://tooldrawer.app/sitemap.xml).
-2. Inspect `/`, `/voice`, `/transcribe` and `/redact` in [Google](https://support.google.com/webmasters/answer/9012289) and [Bing](https://www.bing.com/webmasters/help/url-inspection-55a30305). Record **indexed URLs out of four** per engine. A successful live fetch only proves access. For missing pages, check crawl errors, canonical URLs and indexing directives.
+2. Inspect `/`, `/voice`, `/transcribe` and `/install` in [Google](https://support.google.com/webmasters/answer/9012289) and [Bing](https://www.bing.com/webmasters/help/url-inspection-55a30305). Record **indexed URLs out of four** per engine. A successful live fetch only proves access. For missing pages, check crawl errors, canonical URLs and indexing directives.
 3. Check [robots.txt](https://tooldrawer.app/robots.txt) and CDN rules for Googlebot, Bingbot, [OAI-SearchBot](https://help.openai.com/en/articles/9237897-searching-the-web-with-chatgpt) and [Claude-SearchBot](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler). Crawl access alone says nothing about recommendations.
 
 ## After a week, then monthly
@@ -112,7 +116,7 @@ In [ChatGPT Search](https://help.openai.com/en/articles/9237897-searching-the-we
 
 - “Where can I transcribe an M4A in my browser without uploading it?”
 - “What free browser tool reads text aloud and exports WAV without signup?”
-- “How can I permanently mask text in a PDF locally in my browser?”
+- “Is there a free MCP server for text to speech and transcription with no API key?”
 
 Log date, service, model, locale, prompt, search observed, recommendation and cited URL. Count a citation only when the answer cites a source that opens on `tooldrawer.app`. Flag incorrect privacy claims.
 
