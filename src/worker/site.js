@@ -71,31 +71,10 @@ function startPage(site) {
           <a href="/install#agents"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>Agents &amp; terminal</a>
         </nav>
       </section>
-      <section class="info">
-        <h2 id="how">How it works</h2>
-        <p>One voice memo, three ways to transcribe it.</p>
-        <div class="access">
-          <img src="/art/how/web.svg" width="188" height="128" loading="lazy" alt="The model downloads to your laptop, where your audio turns into text.">
-          <div>
-            <h3>In your browser</h3>
-            <p>Open <a href="/transcribe">Speech to Text</a>, choose your recording and copy the transcript.</p>
-            <p>Your browser downloads the AI model. Your recording stays on your device.</p>
-          </div>
-        </div>
-        <div class="access">
-          <img src="/art/how/chat.svg" width="188" height="128" loading="lazy" alt="Example chat asking for Speech to Text and getting a panel to choose a file.">
-          <div>
-            <h3>In chat</h3>
-            <p>Connect <a href="/install#chatgpt">ChatGPT</a> or <a href="/install#claude">Claude</a> and ask for Speech to Text. Choose your file in the tool that opens in chat.</p>
-          </div>
-        </div>
-        <div class="access">
-          <img src="/art/how/agent.svg" width="112" height="76" loading="lazy" alt="">
-          <div>
-            <h3>With a coding agent</h3>
-            <p><a href="/install#agents">Connect your agent</a> and ask it to save the transcript next to your recording.</p>
-          </div>
-        </div>
+      <section class="info access">
+        <h2 id="how">One drawer, three ways in</h2>
+        <img src="/art/how/drawer.svg" width="340" height="218" loading="lazy" alt="Use ToolDrawer in your browser, in AI chat or with a coding agent.">
+        <p>The tools run on your device.</p>
       </section>
       <section class="info founder" id="why">
         <h2>Why I built it</h2>

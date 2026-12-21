@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 70 340 218" font-family="system-ui,sans-serif" stroke-linejoin="round" stroke-linecap="round">
+  <g transform="translate(57 119) scale(1)">
+    <path d="M0 0L22 -28H204L226 0Z" fill="#19191c" stroke="#919198" stroke-width="1.5"/>
+    <g transform="translate(64 -13) rotate(-10)">
+      <rect x="-20" y="-24" width="40" height="48" rx="6" fill="#252529" stroke="#919198" stroke-width="1.6"/>
+      <g transform="translate(0 -6) scale(1)">
+        <path d="M-11 0v3m5-8v13m6-17v20m6-15V7m5-7v3" fill="none" stroke="#f3c443" stroke-width="2.6"/>
+      </g>
+    </g>
+    <g transform="translate(113 -13) rotate(0)">
+      <rect x="-20" y="-24" width="40" height="48" rx="6" fill="#252529" stroke="#919198" stroke-width="1.6"/>
+      <g transform="translate(0 -6) scale(1)">
+        <path d="M-10 -6h20m-20 6h20m-20 6H3" fill="none" stroke="#f3c443" stroke-width="2.4"/>
+      </g>
+    </g>
+    <g transform="translate(162 -13) rotate(10)">
+      <rect x="-20" y="-24" width="40" height="48" rx="6" fill="#252529" stroke="#919198" stroke-width="1.6"/>
+      <g transform="translate(0 -6) scale(1)">
+        <path d="M-11 7l8-11 6 7 4-4 5 8Z" fill="none" stroke="#f3c443" stroke-width="1.8"/>
+        <path d="M7 -7h.1" fill="none" stroke="#f3c443" stroke-width="3.6"/>
+      </g>
+    </g>
+    <rect x="0" y="0" width="226" height="43" rx="7" fill="#222225" stroke="#919198" stroke-width="1.6"/>
+    <rect x="87" y="15" width="52" height="8" rx="4" fill="#372e1a" stroke="#f3c443" stroke-width="1.6"/>
+  </g>
+  <path d="M170 173v15M48 202v-5q0-9 9-9h226q9 0 9 9v5M170 188v14" fill="none" stroke="#626268" stroke-width="1.4"/>
+  <g transform="translate(48 237) scale(0.92)">
+    <rect x="-23" y="-16" width="46" height="32" rx="5" fill="#19191c" stroke="#919198" stroke-width="1.6"/>
+    <path d="M-23 -7h46" fill="none" stroke="#919198" stroke-width="1.6"/>
+    <path d="M-17 -11.5h.1m5 0h.1" fill="none" stroke="#f3c443" stroke-width="2.3"/>
+    <path d="M-6 -2L6 4 1 6l-2 5Z" fill="#f3c443" stroke="#f3c443" stroke-width="1"/>
+  </g>
+  <g transform="translate(170 237) scale(0.92)">
+    <path d="M-15 -16h30q7 0 7 7V5q0 7-7 7H-5l-10 7v-7q-7 0-7-7V-9q0-7 7-7Z" fill="#19191c" stroke="#919198" stroke-width="1.6"/>
+    <path d="M-8 -2h.2m8 0h.2m8 0h.2" fill="none" stroke="#f3c443" stroke-width="3.8"/>
+  </g>
+  <g transform="translate(292 237) scale(0.92)">
+    <rect x="-23" y="-16" width="46" height="32" rx="5" fill="#19191c" stroke="#919198" stroke-width="1.6"/>
+    <path d="M-12 -6l7 6-7 6M1 6h10" fill="none" stroke="#f3c443" stroke-width="2.6"/>
+  </g>
+  <text x="48" y="280" text-anchor="middle" font-size="14" font-weight="520" fill="#f5f4f0">Browser</text>
+  <text x="170" y="280" text-anchor="middle" font-size="14" font-weight="520" fill="#f5f4f0">AI chat</text>
+  <text x="292" y="280" text-anchor="middle" font-size="14" font-weight="520" fill="#f5f4f0">Coding agent</text>
+</svg>

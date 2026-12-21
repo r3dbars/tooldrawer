@@ -37,17 +37,13 @@ for (const width of [320, 390, 1280]) {
   test(`@site setup links point to each app at ${width}px`, async ({ page }) => {
     await page.setViewportSize({width, height: 760});
     await page.goto("/");
-    await expect(page.locator("main > h2, main > section > h2")).toHaveText([
-      "Add ToolDrawer to your AI", "How it works", "Why I built it",
+    await expect(page.locator("main h2")).toHaveText([
+      "Add ToolDrawer to your AI", "One drawer, three ways in", "Why I built it",
     ]);
-    const how = page.locator(".info").filter({ hasText: "How it works" });
-    await expect(how).toContainText("Your recording stays on your device.");
-    await expect(how.locator("h3")).toHaveText(["In your browser", "In chat", "With a coding agent"]);
-    await expect(how).not.toContainText(/hosted MCP|WebGPU/);
-    await expect(how.locator(".access img")).toHaveCount(3);
-    await how.locator(".access img").evaluateAll(images => Promise.all(images.map(img => { img.loading = "eager"; return img.decode(); })));
-    expect(await how.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))))
-      .toEqual(["/transcribe", "/install#chatgpt", "/install#claude", "/install#agents"]);
+    const how = page.locator(".info").filter({ hasText: "One drawer, three ways in" });
+    await expect(how).toContainText("The tools run on your device.");
+    await expect(how.getByRole("img")).toHaveAccessibleName(/browser.*AI chat.*coding agent/);
+    await how.locator("img").evaluate(img => { img.loading = "eager"; return img.decode(); });
     const note = page.locator(".founder");
     await expect(note).toContainText("Hugging Face");
     await expect(note).toContainText("Ollama");

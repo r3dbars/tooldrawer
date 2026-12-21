@@ -48,17 +48,8 @@ h2{font-size:22px;line-height:1.2;font-weight:570;letter-spacing:-.04em;margin:0
 .info h2{margin-bottom:12px}
 .info p{color:#bdbdc4;line-height:1.55;margin:0;text-wrap:pretty}
 .info p+p{margin-top:10px}
-.access{display:grid;grid-template-columns:188px minmax(0,1fr);gap:28px;align-items:center;margin-top:36px}
-.access img{width:100%;height:auto}
-.access img[src$="agent.svg"]{width:76%;justify-self:center}
-.access h3{margin:0 0 6px;font-size:18px;font-weight:580;letter-spacing:-.025em}
-@media(max-width:550px){
- .access{display:flex;flex-direction:column;gap:18px;margin-top:36px;text-align:center}
- .access img{width:194px}
- .access img[src$="agent.svg"]{width:136px}
- .info .access p+p{margin-top:8px}
- .info:has(#how){text-align:center}
-}
+.access{text-align:center}
+.access img{display:block;width:min(100%,380px);height:auto;margin:36px auto 24px}
 .info p a{display:inline;color:var(--gold);text-underline-offset:3px}
 .info p a:is(:hover,:focus-visible){text-decoration:underline}
 .portrait{display:block;float:right;width:222px;max-width:100%;height:auto;margin:0 0 14px 24px}
