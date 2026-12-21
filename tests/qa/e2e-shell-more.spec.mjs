@@ -8,7 +8,7 @@ async function open(page, path, width = 1280) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width, height: 860 });
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
   await page.goto(path);
   return async (...ids) => {
