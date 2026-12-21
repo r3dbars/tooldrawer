@@ -4,7 +4,7 @@ async function follow(page, link, path) {
   const destination = new URL(path, page.url());
   await expect(link).toHaveAttribute("href", path);
   const [response] = await Promise.all([
-    page.waitForResponse(r => r.request().isNavigationRequest() && r.url() === destination.href),
+    page.waitForResponse(r => r.request().isNavigationRequest() && r.url() === destination.href.split("#")[0]),
     link.click(),
   ]);
   expect(response.status(), path).toBe(200);
@@ -15,7 +15,7 @@ async function checkReadingLayout(page) {
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { level: 1 })).toHaveText(/\S/);
   await expect(main.locator("h2, summary").first()).toBeVisible();
-  await expect(main.locator("p.lead")).toBeVisible();
+  await expect(main.locator("p.lead").first()).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
   const problems = await page.evaluate(() => {
     const root = document.documentElement;
@@ -26,6 +26,7 @@ async function checkReadingLayout(page) {
       const rect = node.getBoundingClientRect();
       const style = getComputedStyle(node);
       const text = node.textContent.trim().slice(0, 60);
+      if (node.closest("details:not([open])") && !node.matches("summary")) continue;
       if (!text || (node.closest("nav") && style.display === "none")) continue;
       if (!rect.width || !rect.height || style.visibility !== "visible" || style.opacity === "0")
         issues.push("Hidden: " + text);
@@ -47,29 +48,29 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
   test.describe(`@design @site @${device} public pages at ${width}px`, () => {
     test.use({ viewport: { width, height }, hasTouch: device === "mobile" });
 
-    for (const [label, path, title] of [
-      ["Docs", "/docs", /Documentation/i],
-      ["Terms", "/terms", /Terms of Use/i],
-      ["Privacy", "/privacy", /Privacy Policy/i],
+    for (const [label, path] of [
+      ["Help", "/support"], ["Terms", "/support#terms"], ["Privacy", "/support#privacy"],
     ]) {
       test(`${label} is readable from the landing footer and links home`, async ({ page }) => {
-        await page.goto(path === "/terms" ? "/privacy" : "/");
+        await page.goto("/");
         await follow(page, page.locator("footer").getByRole("link", { name: label, exact: true }), path);
-        await expect(page).toHaveTitle(title);
-        const nav = page.locator("header, footer");
-        await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", path);
+        await expect(page).toHaveTitle(/Help, Privacy and Terms/);
+        await expect(page.locator("#" + label.toLowerCase())).toBeInViewport();
         await checkReadingLayout(page);
         await follow(page, page.getByRole("link", { name: "ToolDrawer home" }), "/");
-        await expect(page.getByRole("navigation", {name:"Choose a tool"})).toBeVisible();
+        await expect(page.getByRole("link", {name:"Browse all tools"})).toBeVisible();
       });
     }
 
     test("Docs links to sharing details, terms and working tools", async ({ page }) => {
       await page.goto("/docs");
       await page.locator("#connect").click();
-      await follow(page, page.locator('main a[href="/privacy"]'), "/privacy");
-      await follow(page, page.locator('footer a[href="/terms"]'), "/terms");
-      await follow(page, page.locator('footer a[href="/docs"]'), "/docs");
+      await expect(page).toHaveTitle(/Documentation/i);
+      await checkReadingLayout(page);
+      await follow(page, page.locator('main a[href="/support#privacy"]'), "/support#privacy");
+      await page.locator('footer a[href="/support#terms"]').click();
+      await expect(page.locator("#terms")).toBeInViewport();
+      await page.goto("/docs");
       for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Speech to Text"]]) {
         if (!await page.locator("#tools").evaluate(el => el.parentElement.open)) await page.locator("#tools").click();
         await follow(page, page.locator(`.grid a[href="${path}"]`), path);

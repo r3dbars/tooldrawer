@@ -5,17 +5,19 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   test(`@site clean homepage and setup at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
+    await page.locator(".browse").click();
     const list = page.getByRole("navigation", { name: "Choose a tool" });
     await expect(list.getByRole("link")).toHaveCount(5);
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
       await expect(link).toBeVisible();
-      await link.locator("img").evaluate(image => image.decode());
+      await expect(link.locator("svg").first()).toBeVisible();
     }
-    await expect(page.getByRole("link", {name:"Text to Speech"})).toBeInViewport();
-    await expect(page.locator("main")).not.toContainText(/\b(?:WAV|TXT|PNG)\b/);
-    await expect(page.locator("iframe, #chat-story, .outcomes, [aria-roledescription=carousel], .card-preview")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".browse")).toBeFocused();
+    await expect(page.locator(".sequence button")).toHaveCount(5);
+    await expect(page.locator("iframe, #chat-story, .card-preview")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const header = page.getByRole("banner");
     const source = header.getByRole("link", { name: "ToolDrawer on GitHub" });
@@ -42,20 +44,19 @@ for (const width of [320, 390, 1280]) {
     ]);
     const how = page.locator(".info").filter({ hasText: "One drawer, three ways in" });
     await expect(how).toContainText("The tools run on your device.");
-    await expect(how.getByRole("img")).toHaveAccessibleName(/browser.*AI chat.*coding agent/);
-    await how.locator("img").evaluate(img => { img.loading = "eager"; return img.decode(); });
+    for (const [name, scene] of [["AI chat", "chat"], ["Coding agent", "agent"], ["Browser", "web"]]) {
+      const tab = how.getByRole("tab", { name });
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(how.locator(".scene:visible")).toHaveAttribute("data-scene", scene);
+      await expect(how.locator(".output")).toContainText("clean.wav");
+    }
     const note = page.locator(".founder");
     await expect(note).toContainText("Hugging Face");
     await expect(note).toContainText("Ollama");
     await expect(note).toContainText("MCP server");
     await expect(note).toContainText("the little apps I wish came with these models");
-    const portrait = note.locator("img");
-    await portrait.scrollIntoViewIfNeeded();
-    await portrait.evaluate(image => image.decode());
-    await expect(portrait).toHaveAccessibleName(/Hi, I’m Justin/);
-    const size = await portrait.boundingBox();
-    expect(size.width).toBeGreaterThanOrEqual(200);
-    expect(size.width / size.height).toBeCloseTo(1.5);
+    await expect(note.locator(".byline")).toContainText("Hi, I’m Justin");
     const profiles = page.locator('main a[rel="me"]');
     await expect(profiles).toHaveCount(2);
     for (const profile of await profiles.all()) {
@@ -102,6 +103,7 @@ test("@site @mobile all five tool links open their own panel directly", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [id, name] of Object.entries(websiteApps)) {
     await page.goto("/");
+    await page.locator(".browse").click();
     const link = page.locator(".tool-shortcuts").getByRole("link", { name, exact: true });
     await expect(link).toBeInViewport({ ratio: 1 });
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(48);
@@ -132,22 +134,35 @@ test("@site result examples load before a job and only one clip plays at a time"
   }
 });
 
-test("@site All tools matches the five homepage tools and their illustrations", async ({ page }) => {
-  await page.setViewportSize({width: 390, height: 844});
+test("@site the drawer and directory offer the same five destinations", async ({ page }) => {
   await page.goto("/");
-  const all = page.locator("#drawer + a");
-  await expect(all).toHaveAccessibleName("All tools");
-  await expect(all).toBeInViewport({ratio: 1});
-  const illustrations = selector => page.locator(selector).evaluateAll(links => links.map(link => {
-    const img = link.querySelector("img");
-    return [link.pathname, img.src, img.getBoundingClientRect().width];
-  }));
-  const home = await illustrations("#drawer a");
+  const all = page.getByRole("link", { name: "Browse all tools" });
+  await expect(all).toHaveAttribute("href", "/tools");
   await all.click();
-  await expect(page).toHaveURL(/\/tools$/);
-  await expect(page.locator("#tools .tool")).toHaveCount(5);
-  expect(await illustrations("#tools .tool")).toEqual(home);
+  const paths = selector => page.locator(selector).evaluateAll(links => links.map(a => a.pathname));
+  const home = await paths("#drawer a");
+  await page.goto("/tools");
+  expect(await paths("#tools .tool")).toEqual(home);
   await expect(page.getByRole("searchbox")).toHaveCount(0);
+});
+
+test("@site audio comparison keeps position through switches and scrubbing", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Preview Clean Up Audio" }).click();
+  const seek = page.locator(".sound input");
+  await page.locator(".listen").click();
+  await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(.3);
+  await page.getByRole("button", { name: "Original" }).click();
+  await expect(page.locator(".listen")).toHaveAccessibleName(/Pause/);
+  await page.locator(".listen").click();
+  await seek.press("Home");
+  await seek.press("ArrowRight");
+  const position = await seek.inputValue();
+  expect(Number(position)).toBeCloseTo(.1);
+  await page.getByRole("button", { name: "Cleaned", exact: true }).click();
+  await expect(seek).toHaveValue(position);
+  await expect(page.locator(".listen")).toHaveAccessibleName(/Play/);
 });
 
 for (const width of [320, 390, 1280]) {
