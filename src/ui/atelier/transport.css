@@ -29,6 +29,9 @@
     --face: var(--key);
     color: var(--ink);
   }
+  .standalone .recording .tx .td-keys #tx-cancel {
+    color: var(--ink);
+  }
   .standalone .td-keys button:is([data-key=primary],[data-key=play],[data-key=file]),
   .standalone .recording .td-keys button[data-key=record],
   .standalone .td-review .td-listen {

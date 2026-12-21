@@ -1,4 +1,5 @@
 import { mixMono } from "./mono.js";
+import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { el, line, button, save } from "./controls.js";
@@ -31,13 +32,20 @@ function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
     target.click();
   };
 }
-function seekTo(media, time) {
+function seekTo(media, time, afterLoad = false) {
   // Some mobile players discard seeks made before metadata loads.
-  media.onloadedmetadata = media.readyState ? null : () => {
+  // When swapping src, readyState can still reflect the previous source until
+  // the async load starts, so attach loadedmetadata before swapping src.
+  if (afterLoad || media.readyState < 1) {
+    media.onloadedmetadata = () => {
+      media.onloadedmetadata = null;
+      media.currentTime = time;
+    };
+    if (!afterLoad) media.currentTime = time;
+  } else {
     media.onloadedmetadata = null;
     media.currentTime = time;
-  };
-  media.currentTime = time;
+  }
 }
 function play(media) {
   media.play().catch((e) => {
@@ -58,11 +66,49 @@ export function wav(samples, rate) {
   return encodeWav([out], rate);
 }
 
+// Match Original preview loudness to Cleaned across voiced speech frames so A/B
+// comparison does not jump louder on noisy Original. Clamped to [0.25, 2.5]
+// with a soft peak ceiling so previews never clip; exported WAVs stay untouched.
+export function compareGain(clean, original, voice, frameSize) {
+  if (!clean?.length || !original?.length || !voice?.length || !frameSize) return 1;
+  const n = Math.min(clean.length, original.length);
+  let cleanPower = 0, origPower = 0, count = 0;
+  for (let k = 0; k < voice.length; k++) {
+    if (voice[k] <= 0.5) continue;
+    const start = k * frameSize;
+    const end = Math.min(start + frameSize, n);
+    if (end <= start) break;
+    let frameClean = 0, frameOrig = 0;
+    for (let i = start; i < end; i++) {
+      const c = clean[i], o = original[i];
+      if (!Number.isFinite(c) || !Number.isFinite(o)) continue;
+      frameClean += c * c;
+      frameOrig += o * o;
+    }
+    const len = end - start;
+    // Skip frames RNNoise silenced so pauses do not skew speech loudness.
+    if (Math.sqrt(frameClean / len) < 0.002) continue;
+    cleanPower += frameClean;
+    origPower += frameOrig;
+    count += len;
+  }
+  if (!count || origPower <= 0 || cleanPower <= 0) return 1;
+  const ratio = Math.sqrt(cleanPower / origPower);
+  const clamped = Math.max(0.25, Math.min(2.5, ratio));
+  let origPeak = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(original[i]);
+    if (Number.isFinite(a) && a > origPeak) origPeak = a;
+  }
+  const peakCeiling = origPeak > 0 ? (clamped > 1 || origPeak > 1 ? 0.99 / origPeak : 1) : 2.5;
+  return Math.min(clamped, peakCeiling);
+}
+
 // Hosts whose CSP blocks blob: media (ChatGPT, Grok) cannot play <audio src="blob:...">
 // and emit MEDIA_ERR_SRC_NOT_SUPPORTED (4) on load or NotSupportedError on play().
 // Fall back to direct Web Audio PCM playback using the 48 kHz samples already in memory,
 // keeping Original/Cleaned mid-word switching and Shortened playback intact.
-function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
+function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, originalGain = 1) {
   const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
   const hasWebAudio = () => typeof AudioCtx() === "function";
   let active = false, mediaReady = false, clearing = false;
@@ -111,7 +157,15 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
     if (!pairBuf) {
       pairBuf = audioCtx.createBuffer(2, cleanSamples.length, rate);
       pairBuf.copyToChannel(cleanSamples, 0);
-      pairBuf.copyToChannel(originalSamples, 1);
+      if (originalGain === 1) {
+        pairBuf.copyToChannel(originalSamples, 1);
+      } else {
+        const matched = new Float32Array(originalSamples.length);
+        for (let i = 0; i < originalSamples.length; i++) {
+          matched[i] = Math.max(-1, Math.min(1, originalSamples[i] * originalGain));
+        }
+        pairBuf.copyToChannel(matched, 1);
+      }
     }
     if (mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
       shortBuf = audioCtx.createBuffer(1, shortSamples.length, rate);
@@ -303,11 +357,12 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
 
 // Both versions travel through the same decoder and clock. Split the preview
 // into two mono signals so a comparison changes only the mix, even mid-word.
-function comparison(ctx, player, clean, original) {
+function comparison(ctx, player, clean, original, originalGain = 1) {
   let audio;
   try {
     audio = new AudioContext();
     const splitter = audio.createChannelSplitter(2);
+    const active = [1, originalGain];
     const levels = [1, 0].map((value, channel) => {
       const node = audio.createGain();
       node.gain.value = value;
@@ -341,7 +396,7 @@ function comparison(ctx, player, clean, original) {
         // Complementary gains avoid a volume bump on correlated speech.
         const now = audio.currentTime;
         levels.forEach((gain, i) => {
-          const target = Number(channel === i);
+          const target = channel === i ? active[i] : 0;
           if (player.paused) gain.setValueAtTime(target, now);
           else gain.setTargetAtTime(target, now, 0.003);
         });
@@ -353,14 +408,28 @@ function comparison(ctx, player, clean, original) {
     audio?.close();
   }
 }
+export const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
 // A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
 // holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
 export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
+  if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
+    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+  }
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer, data;
   try {
     data = await file.arrayBuffer();
-    buffer = await decoder.decodeAudioData(data);
+    try {
+      buffer = await decoder.decodeAudioData(data);
+    } catch (decodeError) {
+      // WebKit rejects some iPhone .mov/.mp4 containers in decodeAudioData but
+      // decodes their AAC track as standalone ADTS. Re-read only on failure so
+      // normal decoding never doubles the file buffer in memory.
+      const retry = await file.arrayBuffer().catch(() => null);
+      const adts = retry ? mp4AudioToAdts(retry) : null;
+      if (!adts) throw decodeError;
+      buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(adts);
+    }
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
@@ -459,6 +528,7 @@ async function denoise(ctx, pcm, model) {
     state.destroy();
   }
   keepVoice(out, pcm, voice, size);
+  const originalGain = compareGain(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
@@ -491,7 +561,7 @@ async function denoise(ctx, pcm, model) {
   player.playsInline = true;
   // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
   // load switches cleanly without emitting a spurious unsupported_format error.
-  const fallback = pcmFallback(ctx, player, out, pcm, 48000);
+  const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain);
   // The interleaved comparison doubles the preview's memory. Build it the first time
   // someone asks for Original, so a listen-and-save run never holds it.
   let mix, mixed = false;
@@ -520,15 +590,27 @@ async function denoise(ctx, pcm, model) {
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
+  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
+  const result = el("span", "note", hint);
+  result.setAttribute("aria-live", "polite");
+  function syncResult(next) {
+    if (next === shortened && shortened?.summary) {
+      result.textContent = hint ? `${shortened.summary}. ${hint}` : shortened.summary;
+    } else {
+      result.textContent = hint;
+    }
+  }
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
     if (!fallback.select(next.name, next.samples)) {
       const playing = selected.src;
+      let staleSrc = null;
       if (next === original && !mixed) {
         mixed = true;
-        mix = comparison(ctx, player, out, pcm);
+        mix = comparison(ctx, player, out, pcm, originalGain);
         if (mix) {
+          if (clean.src && clean.src !== mix.src) staleSrc = clean.src;
           original.src = clean.src = mix.src;
           // Safari needs resume inside the tap, before the asynchronous play event.
           if (!player.paused) mix.resume();
@@ -539,11 +621,16 @@ async function denoise(ctx, pcm, model) {
       if (next.src !== playing) {
         const from = pending ?? { time: player.currentTime, playing: !player.paused };
         const time = selected === shortened || next === shortened ? 0 : from.time;
-        player.src = next.src ??= ctx.url(next.file);
+        const nextSrc = next.src ??= ctx.url(next.file);
         pending = { time, playing: from.playing };
-        if (time) seekTo(player, time);
+        // Attach loadedmetadata before swapping src so readyState from the old
+        // source cannot skip the pending seek.
+        if (time) seekTo(player, time, true);
+        else player.onloadedmetadata = null;
+        player.src = nextSrc;
         if (from.playing) play(player);
       }
+      if (staleSrc?.startsWith("blob:")) URL.revokeObjectURL?.(staleSrc);
       mix?.select(next === original ? 1 : 0);
     }
     selected = next;
@@ -553,17 +640,15 @@ async function denoise(ctx, pcm, model) {
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
+    syncResult(next);
   }
-  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
-  const result = el("span", "note", hint);
-  result.setAttribute("aria-live", "polite");
   const edit = button("Shorten pauses", () => {
     if (shorter.parentNode) {
       report("undo_shorten");
       choose(clean);
       shorter.remove();
       edit.textContent = "Shorten pauses";
-      result.textContent = hint;
+      syncResult(clean);
       return;
     }
     if (!shortened) {
@@ -578,7 +663,7 @@ async function denoise(ctx, pcm, model) {
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
-        result.textContent = "No long pauses found.";
+        result.textContent = hint ? `${hint} No long pauses found.` : "No long pauses found.";
         edit.disabled = true;
         return;
       }
@@ -588,7 +673,7 @@ async function denoise(ctx, pcm, model) {
     compare.append(shorter);
     choose(shortened);
     edit.textContent = "Undo";
-    result.textContent = shortened.summary;
+    syncResult(shortened);
   });
   const plot = el("div", "plot");
   plot.append(display);

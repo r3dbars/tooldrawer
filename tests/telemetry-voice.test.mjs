@@ -78,7 +78,7 @@ test("press() call sites never pass the script, only its length", () => {
 
 test("the original error is reported before modelError() rewrites it", () => {
   const report = source.indexOf("failed(voiceFailStage(err");
-  const message = source.indexOf("showError(modelError(err))");
+  const message = source.indexOf("showError(modelError(err");
   assert.ok(report > 0 && message > report);
   // No other path words an engine error before reporting it.
   assert.equal(source.match(/modelError\(\w/g).length, 1);

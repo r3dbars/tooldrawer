@@ -509,10 +509,11 @@ export function renderSearchPage(html, pathname, origin) {
   if (intro !== -1) out = out.slice(0, intro) + hero + out.slice(intro);
   const guide = out.indexOf(meta.guideBlock);
   if (guide !== -1) {
-    // The tool guide links to every task page for its tool. Drop the link to this one.
-    const self = `<a href="${page.path}">${escapeHtml(SEARCH_PATHS[page.path][1])}</a>`;
+    // Render a single hidden #tool-guide mount for client hydration without
+    // duplicating the full tool guide above the task article.
     const end = guide + meta.guideBlock.length;
-    out = out.slice(0, guide) + meta.guideBlock.replace(self, "") + article + out.slice(end);
+    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
+    out = out.slice(0, guide) + mount + article + out.slice(end);
   }
   return out;
 }
@@ -757,27 +758,97 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "ToolDrawer runs free on your device. Pro is a planned paid option for models that need a larger GPU.",
+  description: "ToolDrawer runs free on your device. Pro is paused right now while I focus on the free on-device tools.",
   pathname: "/pro",
   bodyParts: [
-    `<p class="eyebrow">ToolDrawer Pro</p>
+    `<style>
+      .pro-demand{margin-top:34px;padding-top:24px;border-top:1px solid var(--line)}
+      .pro-demand h2{margin-top:0;padding-top:0;border-top:0}
+      .pro-picks{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
+      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel,var(--surface));color:var(--ink);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .content .pro-pick[aria-pressed="true"]{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 14%,var(--panel,#1c1c1e));color:var(--ink)}
+      .pro-mark{flex:none;width:14px;height:14px;border-radius:999px;border:1.5px solid var(--mid,var(--line-strong));background:transparent;display:inline-block;transition:border-color .15s,background .15s}
+      .pro-pick[aria-pressed="true"] .pro-mark{border-color:var(--gold,var(--signal));background:var(--gold,var(--signal));box-shadow:inset 0 0 0 3px var(--panel,var(--pill))}
+      .pro-actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+      .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim,var(--mute));min-height:1.5em;max-width:60ch}
+      .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+      @media (hover:hover){.content .pro-pick:hover{background:var(--hover,var(--well));border-color:var(--mid,var(--line-strong));text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 20%,var(--panel,#1c1c1e))}}
+    </style>
+    <p class="eyebrow">ToolDrawer Pro</p>
     <h1>ToolDrawer Pro is coming soon.</h1>
-    <p class="lead">I’m working on a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
+    <p class="lead">Pro is paused right now while I focus on the free on-device tools. When I pick it back up, it would be a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
 
     <h2 id="free-commitment">What stays free?</h2>
     <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
 
     <h2 id="how-pro-works">Where would my file go?</h2>
-    <p>With Pro, you’d pay to run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends.</p>
+    <p>With Pro, you’d run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends.</p>
 
     <h2 id="why-open">Why open weights?</h2>
     <p>When someone publishes a model’s weights, I can try running it on a phone. I can make the download smaller and check what that costs in quality. For a speech model, that means listening to the same lines before and after.</p>
     <p>If I can get the same job done well on your device, I’ll move it to the free tools.</p>
 
-    <div class="cta-row">
+    <section class="pro-demand" id="what-next" aria-labelledby="what-next-heading">
+      <h2 id="what-next-heading">What would you want here?</h2>
+      <p>Before I rent GPUs for larger models, I want to know which jobs you actually miss in ToolDrawer. Pick any below to start an email draft to me, or write in with your own idea.</p>
+      <div class="pro-picks" role="group" aria-label="Heavy model ideas">
+        <a class="pro-pick" data-pro-pick="Voice cloning" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Voice%20cloning&amp;body=I%27d%20use%20ToolDrawer%20for%20Voice%20cloning."><span class="pro-mark" aria-hidden="true"></span>Voice cloning</a>
+        <a class="pro-pick" data-pro-pick="Long-form music" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Long-form%20music&amp;body=I%27d%20use%20ToolDrawer%20for%20Long-form%20music."><span class="pro-mark" aria-hidden="true"></span>Long-form music</a>
+        <a class="pro-pick" data-pro-pick="Short video clips" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Short%20video%20clips&amp;body=I%27d%20use%20ToolDrawer%20for%20Short%20video%20clips."><span class="pro-mark" aria-hidden="true"></span>Short video clips</a>
+        <a class="pro-pick" data-pro-pick="4K image upscaling" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%204K%20image%20upscaling&amp;body=I%27d%20use%20ToolDrawer%20for%204K%20image%20upscaling."><span class="pro-mark" aria-hidden="true"></span>4K image upscaling</a>
+        <a class="pro-pick" data-pro-pick="3D from photo" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%203D%20from%20photo&amp;body=I%27d%20use%20ToolDrawer%20for%203D%20from%20photo."><span class="pro-mark" aria-hidden="true"></span>3D from photo</a>
+      </div>
+      <div class="pro-actions">
+        <a class="btn secondary" id="proEmail" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea">Email an idea</a>
+        <p class="pro-note" id="proStatus" role="status">Nothing is tracked or saved here. Picking above only fills a draft to hello@tooldrawer.app when you click Email.</p>
+      </div>
+    </section>
+
+    <div class="cta-row pro-foot-cta">
       <a class="btn" href="/#drawer">Explore the free tools</a>
       <a class="btn secondary" href="/support#privacy">How ToolDrawer handles files</a>
-    </div>`,
+    </div>
+    <script>
+      (() => {
+        const email = document.getElementById("proEmail");
+        const status = document.getElementById("proStatus");
+        const links = [...document.querySelectorAll(".pro-pick[data-pro-pick]")];
+        if (!email || !status || !links.length) return;
+        const picks = [];
+        const sync = () => {
+          const chosen = picks.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.proPick);
+          if (!chosen.length) {
+            email.href = "mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea";
+            email.textContent = "Email an idea";
+            email.classList.add("secondary");
+            status.textContent = "Nothing is tracked or saved here. Picking above only fills a draft to hello@tooldrawer.app when you click Email.";
+            return;
+          }
+          const list = chosen.join(", ");
+          const subject = "ToolDrawer Pro " + (chosen.length === 1 ? "idea: " : "ideas: ") + list;
+          const body = "I'd use ToolDrawer for:\\n- " + chosen.join("\\n- ") + "\\n\\nWhat I'd make with it:\\n";
+          email.href = "mailto:hello@tooldrawer.app?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+          email.textContent = chosen.length === 1 ? "Email my pick (1)" : "Email my picks (" + chosen.length + ")";
+          email.classList.remove("secondary");
+          status.textContent = "Selected: " + list + ". Opens a draft to hello@tooldrawer.app only when you click above.";
+        };
+        for (const link of links) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = link.className;
+          button.dataset.proPick = link.dataset.proPick;
+          button.setAttribute("aria-pressed", "false");
+          button.append(...link.childNodes);
+          button.addEventListener("click", () => {
+            button.setAttribute("aria-pressed", button.getAttribute("aria-pressed") === "true" ? "false" : "true");
+            sync();
+          });
+          link.replaceWith(button);
+          picks.push(button);
+        }
+        sync();
+      })();
+    </script>`,
   ],
 });
 

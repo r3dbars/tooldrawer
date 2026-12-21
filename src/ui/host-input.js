@@ -49,9 +49,19 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
   // Allow the local drop target to handle accepted files first. Never let a
   // drop elsewhere navigate the iframe away from a draft or consent dialog.
-  for (const name of ["dragover", "drop"]) window.addEventListener(name, event => {
-    if (Array.from(event.dataTransfer?.types || []).includes("Files")) event.preventDefault();
-  });
+  const onWindowDrag = (event) => {
+    if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+    const handled = event.defaultPrevented;
+    event.preventDefault();
+    if (event.type === "dragover") {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      return;
+    }
+    if (handled || state.drawerOpen || document.querySelector?.("dialog[open]")) return;
+    const files = event.dataTransfer?.files;
+    if (files?.length) state.mountedTools.get(state.activeTab)?.acceptFiles?.([...files], false, false, false, "drop");
+  };
+  for (const name of ["dragover", "drop"]) window.addEventListener(name, onWindowDrag);
 
   // Compare only the last host prefill, never the user's current edits. Hosts can
   // replay the same invocation as input, structured output and legacy JSON.
@@ -352,6 +362,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // Before the tools stop: a run the host cut off ends as run_closed.
     hostClosing();
     app.removeEventListener("toolcancelled", cancel);
+    for (const name of ["dragover", "drop"]) window.removeEventListener(name, onWindowDrag);
     app.ontoolinput = app.ontoolresult = app.onhostcontextchanged = undefined;
     pending.length = 0;
     lastPrefill = null;

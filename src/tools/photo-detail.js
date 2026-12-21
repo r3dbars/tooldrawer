@@ -6,7 +6,7 @@
 // edges get no dark fringe. base is RGBA at 3x, luma one value per pixel.
 export const UPSCALE_DETAIL = 50;
 export function lumaDiff(base, luma) {
-  const n = base.length >>> 2, diff = new Float64Array(n);
+  const n = base.length >>> 2, diff = new Float32Array(n);
   for (let i = 0, k = 0; i < n; i++, k += 4)
     diff[i] = ((luma[i] - (0.299 * base[k] + 0.587 * base[k + 1] + 0.114 * base[k + 2])) * base[k + 3]) / 255;
   return diff;

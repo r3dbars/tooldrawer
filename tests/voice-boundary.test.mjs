@@ -20,6 +20,9 @@ test("titles, initials and abbreviations continue the sentence", () => {
   assert.equal(at("Fruit, e.g. apples, is sweet.", 1), true);
   assert.equal(at("(i.e. later) we go.", 1), true);
   assert.equal(at("The U.S. economy grew.", 1), true);
+  for (const abbr of ["Jan", "Feb", "Mar", "Apr", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    assert.equal(at(`Move the review to ${abbr}. 12.`), true, abbr);
+  }
 });
 
 test("dots inside a token continue the sentence", () => {
@@ -74,6 +77,11 @@ test("the shipped splitter handles titles and retains every spoken word in the c
   assert.deepEqual(splitSentences("Take vitamin C. Where is it?"), ["Take vitamin C.", "Where is it?"]);
   assert.deepEqual(splitSentences("John F. Kennedy spoke. Then E. B. White wrote."), ["John F. Kennedy spoke.", "Then E. B. White wrote."]);
   assert.deepEqual(splitSentences("Ask Mr. A. Whitney. It works."), ["Ask Mr. A. Whitney.", "It works."]);
+  assert.deepEqual(splitSentences("Move the review to Oct. 12."), ["Move the review to Oct. 12."]);
+  assert.deepEqual(splitSentences("Ship on Mon. Oct. 12. Then celebrate."), ["Ship on Mon. Oct. 12.", "Then celebrate."]);
+  for (const abbr of ["Jan", "Feb", "Mar", "Apr", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    assert.deepEqual(splitSentences(`Meet on ${abbr}. 14.`), [`Meet on ${abbr}. 14.`], abbr);
+  }
   for (const {text} of corpus) {
     const parts = splitSentences(text);
     assert.equal(parts.join(" "), text.replace(/\s+/g," ").trim());

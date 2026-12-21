@@ -101,13 +101,13 @@ async function discovery(path, type) {
 
 const robots = await discovery("/robots.txt", "text/plain");
 assert.ok(robots.includes("Sitemap: " + new URL("/sitemap.xml", base)));
-for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", "Claude-User", "ChatGPT-User"]) {
+for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", "Claude-User", "ChatGPT-User", "PerplexityBot", "Perplexity-User", "Applebot"]) {
   assert.ok(robots.includes("User-agent: " + bot + "\n"), bot);
 }
 const xml = await discovery("/sitemap.xml", "application/xml");
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
 const tasks = Object.keys(SEARCH_PATHS);
-const pages = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/install", "/support"];
+const pages = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...tasks, "/install", "/support"];
 assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort());
 const home = await discovery("/", "text/html");
 const graph = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)?.[1]);

@@ -1,18 +1,22 @@
 // Conditional GETs for pages and files that change only with a build.
 
 // If-None-Match may list several tags, weak or strong, or "*".
+// RFC 9110 weak comparison matches W/"x" and "x" interchangeably.
 export function etagMatches(header, etag) {
-  if (!header) return false;
+  if (!header || !etag) return false;
+  const strong = etag.startsWith("W/") ? etag.slice(2) : etag;
+  const weak = "W/" + strong;
   for (const raw of header.split(",")) {
     const tag = raw.trim();
-    if (tag === "*" || tag === etag || tag === "W/" + etag) return true;
+    if (tag === "*" || tag === strong || tag === weak) return true;
   }
   return false;
 }
 
 const tags = new WeakMap();
 
-// A strong tag from the bytes themselves, so any change to the page changes it.
+// A weak tag from the bytes themselves, so any change to the page changes it
+// and Cloudflare preserves it across edge gzip/Brotli compression.
 // Cached per body: the Worker reuses one encoded page per site and path.
 export async function bytesEtag(bytes) {
   let tag = tags.get(bytes);
@@ -20,7 +24,7 @@ export async function bytesEtag(bytes) {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     let hex = "";
     for (let i = 0; i < 8; i++) hex += digest[i].toString(16).padStart(2, "0");
-    tag = '"' + hex + '"';
+    tag = 'W/"' + hex + '"';
     tags.set(bytes, tag);
   }
   return tag;

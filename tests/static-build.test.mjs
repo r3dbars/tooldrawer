@@ -56,7 +56,7 @@ test("ETag helpers answer conditional requests", async () => {
 
   const bytes = new TextEncoder().encode("<!doctype html><p>One</p>");
   const tag = await bytesEtag(bytes);
-  assert.match(tag, /^"[0-9a-f]{16}"$/);
+  assert.match(tag, /^W\/"[0-9a-f]{16}"$/);
   assert.equal(await bytesEtag(bytes), tag);
   assert.notEqual(await bytesEtag(new TextEncoder().encode("<!doctype html><p>Two</p>")), tag);
 
