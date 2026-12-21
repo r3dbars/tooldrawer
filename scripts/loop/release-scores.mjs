@@ -56,9 +56,9 @@ export function missingRequired(head, { load = commit => loadScores(commit), met
 // The one command that fills in whatever is missing (scripts/loop/candidate-scores.mjs).
 export const CANDIDATE_COMMAND = "npm run score:candidate";
 
-export function parseReason(reason) {
-  if (typeof reason !== "string" || !reason.trim()) throw Error("--allow-regression needs a reason in quotes.");
-  if (reason.length > 300 || /[\r\n]/.test(reason)) throw Error("Keep the --allow-regression reason to one line under 300 characters.");
+export function parseReason(reason, flag = "--allow-regression") {
+  if (typeof reason !== "string" || !reason.trim()) throw Error(flag + " needs a reason in quotes.");
+  if (reason.length > 300 || /[\r\n]/.test(reason)) throw Error("Keep the " + flag + " reason to one line under 300 characters.");
   return reason.trim();
 }
 

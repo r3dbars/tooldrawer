@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { packageVersion, publishRelease, requirePublishedPackage } from "../scripts/release.mjs";
+import { fileURLToPath } from "node:url";
+import { packageVersion, packedFiles, publishRelease, requirePublishedPackage, requireSamePackage } from "../scripts/release.mjs";
 
 const files = (pkg, server, listed = server) => path => JSON.stringify(path === "server.json"
   ? { version: server, packages: [{ registryType: "npm", identifier: "tooldrawer", version: listed }] }
@@ -27,6 +29,37 @@ test("release stops until npm has the advertised version", () => {
     /npm view tooldrawer@1\.2\.3 found E404\. .*Publish the package from packages\/tooldrawer first/);
   assert.throws(() => requirePublishedPackage("tooldrawer@1.2.3", () => ""), /found nothing/);
   assert.throws(() => requirePublishedPackage("tooldrawer@1.2.3", () => "1.2.2"), /found version 1\.2\.2/);
+});
+
+const PUBLISHED = { "package.json": "1", "src/cli.mjs": "2", "src/redact.mjs": "3" };
+const LOCAL = { "package.json": "1", "src/cli.mjs": "changed", "src/install.mjs": "4" };
+const packs = (published, local) => spec => new Map(Object.entries(spec === "tooldrawer@1.2.3" ? published : local));
+
+test("release stops when npm has the same version with different files", () => {
+  assert.deepEqual(requireSamePackage("tooldrawer@1.2.3", { files: packs(PUBLISHED, PUBLISHED) }), []);
+  assert.throws(() => requireSamePackage("tooldrawer@1.2.3", { files: packs(PUBLISHED, LOCAL) }),
+    /differs from packages\/tooldrawer in 3 files:\n  src\/cli\.mjs\n  src\/install\.mjs\n  src\/redact\.mjs\n.*--allow-package-drift/s);
+});
+
+test("the owner can accept a package difference, and the release tag keeps the reason", async () => {
+  const logged = [];
+  const changed = requireSamePackage("tooldrawer@1.2.3", { allow: "readme only", files: packs(PUBLISHED, LOCAL), log: line => logged.push(line) });
+  assert.equal(changed.length, 3);
+  assert.match(logged.join("\n"), /src\/cli\.mjs[^]*Allowed by --allow-package-drift: readme only/);
+  const { io } = fakeRelease();
+  const run = io.run;
+  let message;
+  io.run = (...args) => { if (args[1] === "tag") message = args.at(-1); return run(...args); };
+  await publishRelease(sha, tag, { ...io, allowDrift: "readme only" });
+  assert.match(message, /npm package differs from this commit, allowed by the owner: readme only/);
+});
+
+test("the comparison hashes what npm would pack", () => {
+  const files = packedFiles(fileURLToPath(new URL("../packages/tooldrawer", import.meta.url)));
+  const raw = readFileSync(new URL("../packages/tooldrawer/src/cli.mjs", import.meta.url));
+  assert.equal(files.get("src/cli.mjs"), createHash("sha256").update(raw).digest("hex"));
+  assert.ok(files.has("package.json") && files.has("README.md"));
+  assert.ok(![...files.keys()].some(file => file.startsWith("test/")));
 });
 
 const sha = "a".repeat(40), tag = "live-20260101-aaaaaaa";
