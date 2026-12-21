@@ -52,7 +52,7 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
   // The shipped adapters of these tasks go to tasks/legacy.mjs; the page loaders that stay in
   // models.mjs serve only the audio tasks' fixtures and grader.
   has("scripts/bench/models.mjs", "if (legacy.ADAPTERS.has(id) && legacy.TASKS.has(task)) return legacy.load(id);");
-  has(bench, 'export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "ocr", "cutout", "cutout-hard", "translate-subtitles"]);');
+  has(bench, 'export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"]);');
   for (const task of ["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"])
     assert.ok(read(bench).includes('"' + SHIPPED[task] + '"'), task + ": its shipped adapter is one of tasks/legacy.mjs ADAPTERS");
 });
