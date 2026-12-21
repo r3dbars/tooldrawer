@@ -69,10 +69,10 @@ export function wav(samples, rate) {
 // Match Original preview loudness to Cleaned across voiced speech frames so A/B
 // comparison does not jump louder on noisy Original. Clamped to [0.25, 2.5]
 // with a soft peak ceiling so previews never clip; exported WAVs stay untouched.
-export function compareGain(clean, original, voice, frameSize) {
+export function compareGain(clean, original, voice, frameSize, totals = {}) {
   if (!clean?.length || !original?.length || !voice?.length || !frameSize) return 1;
   const n = Math.min(clean.length, original.length);
-  let cleanPower = 0, origPower = 0, count = 0;
+  let { cleanPower = 0, origPower = 0, count = 0, origPeak = 0 } = totals;
   for (let k = 0; k < voice.length; k++) {
     if (voice[k] <= 0.5) continue;
     const start = k * frameSize;
@@ -92,23 +92,24 @@ export function compareGain(clean, original, voice, frameSize) {
     origPower += frameOrig;
     count += len;
   }
-  if (!count || origPower <= 0 || cleanPower <= 0) return 1;
-  const ratio = Math.sqrt(cleanPower / origPower);
-  const clamped = Math.max(0.25, Math.min(2.5, ratio));
-  let origPeak = 0;
   for (let i = 0; i < n; i++) {
     const a = Math.abs(original[i]);
     if (Number.isFinite(a) && a > origPeak) origPeak = a;
   }
+  Object.assign(totals, { cleanPower, origPower, count, origPeak });
+  if (!count || origPower <= 0 || cleanPower <= 0) return 1;
+  const ratio = Math.sqrt(cleanPower / origPower);
+  const clamped = Math.max(0.25, Math.min(2.5, ratio));
   const peakCeiling = origPeak > 0 ? (clamped > 1 || origPeak > 1 ? 0.99 / origPeak : 1) : 2.5;
-  return Math.min(clamped, peakCeiling);
+  totals.gain = Math.min(clamped, peakCeiling);
+  return totals.gain;
 }
 
 // Hosts whose CSP blocks blob: media (ChatGPT, Grok) cannot play <audio src="blob:...">
 // and emit MEDIA_ERR_SRC_NOT_SUPPORTED (4) on load or NotSupportedError on play().
 // Fall back to direct Web Audio PCM playback using the 48 kHz samples already in memory,
 // keeping Original/Cleaned mid-word switching and Shortened playback intact.
-function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, originalGain = 1) {
+function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, originalGain = 1, stored) {
   const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
   const hasWebAudio = () => typeof AudioCtx() === "function";
   let active = false, mediaReady = false, clearing = false;
@@ -117,7 +118,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   let mode = "clean";
   let playing = false, ended = false, offset = 0, startCtxTime = 0, speed = 1, gen = 0;
 
-  const durationFor = (m) => (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
+  const durationFor = (m) => stored ? (stored.clean.file.size - 44) / (rate * 2) : (m === "shortened" && shortSamples ? shortSamples.length : cleanSamples.length) / rate;
   const currentTime = () => {
     const dur = durationFor(mode);
     if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
@@ -154,7 +155,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
         return g.gain;
       });
     }
-    if (!pairBuf) {
+    if (!stored && !pairBuf) {
       pairBuf = audioCtx.createBuffer(2, cleanSamples.length, rate);
       pairBuf.copyToChannel(cleanSamples, 0);
       if (originalGain === 1) {
@@ -182,6 +183,24 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     });
   };
   const startNode = (myGen) => {
+    if (stored) {
+      setGains(mode === "original" ? 1 : 0);
+      startCtxTime = audioCtx.currentTime;
+      source = stored.stream(audioCtx, splitter, offset, () => {
+        if (myGen !== gen || !playing) return;
+        offset = durationFor(mode);
+        playing = false;
+        ended = true;
+        fire("pause");
+        fire("ended");
+        audioCtx.suspend().catch(() => {});
+      }, error => {
+        if (myGen !== gen) return;
+        fbPause();
+        playFailed(error);
+      });
+      return;
+    }
     const buf = mode === "shortened" ? shortBuf : pairBuf;
     const node = audioCtx.createBufferSource();
     node.buffer = buf;
@@ -482,7 +501,7 @@ function nextTask() {
     port2.postMessage(null);
   });
 }
-async function denoise(ctx, pcm, model) {
+async function denoise(ctx, pcm, model, first) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
@@ -491,10 +510,6 @@ async function denoise(ctx, pcm, model) {
   // Work in slices of a few milliseconds and let the page run between them: the panel shares its
   // thread with the page around it (a scroll, a story), which must not stall while it works.
   let slice = performance.now();
-  // Time the first frame after a fresh load on its own, apart from decoding the file.
-  let first = firstDenoise ? modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS,
-    load: typeof firstDenoise === "string" ? firstDenoise : undefined }) : null;
-  firstDenoise = false;
   try {
     // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.
     // Process two padded frames so the final syllable survives at EOF.
@@ -530,10 +545,14 @@ async function denoise(ctx, pcm, model) {
   keepVoice(out, pcm, voice, size);
   const originalGain = compareGain(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
+  return showClean(ctx, out, pcm, originalGain, silent);
+}
+
+function showClean(ctx, out, pcm, originalGain, silent, stored) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
-    let file, encodeMs;
+    let file = stored?.[name]?.file, encodeMs;
     return {
       name, samples, plot: waveform(samples), label: "Save " + name + " WAV",
       get file() {
@@ -561,9 +580,9 @@ async function denoise(ctx, pcm, model) {
   player.playsInline = true;
   // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
   // load switches cleanly without emitting a spurious unsupported_format error.
-  const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain);
-  // The interleaved comparison doubles the preview's memory. Build it the first time
-  // someone asks for Original, so a listen-and-save run never holds it.
+  const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain, stored);
+  // The stereo comparison would add 1.38 GB at two hours. Switch between
+  // the existing mono files at the same position for streamed recordings.
   let mix, mixed = false;
   let shortened, selected = clean;
   // While a new source loads, the element can report 0 s and paused.
@@ -603,10 +622,10 @@ async function denoise(ctx, pcm, model) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
-    if (!fallback.select(next.name, next.samples)) {
+    if (!fallback?.select(next.name, next.samples)) {
       const playing = selected.src;
       let staleSrc = null;
-      if (next === original && !mixed) {
+      if (!stored && next === original && !mixed) {
         mixed = true;
         mix = comparison(ctx, player, out, pcm, originalGain);
         if (mix) {
@@ -627,6 +646,7 @@ async function denoise(ctx, pcm, model) {
         // source cannot skip the pending seek.
         if (time) seekTo(player, time, true);
         else player.onloadedmetadata = null;
+        if (stored) player.volume = next === original ? Math.min(1, originalGain) : Math.min(1, 1 / originalGain);
         player.src = nextSrc;
         if (from.playing) play(player);
       }
@@ -684,6 +704,7 @@ async function denoise(ctx, pcm, model) {
       report(action);
     },
   });
+  if (stored) player.volume = Math.min(1, 1 / originalGain);
   player.src = clean.src = ctx.url(clean.file);
   deck.append(result);
   const more = el("details", "more");
@@ -698,21 +719,79 @@ async function denoise(ctx, pcm, model) {
   );
   // Time to first value: the cleaned preview is ready to play.
   firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
-  ctx.show(compare, deck, keys, more);
+  ctx.show(compare, deck, keys, ...(stored ? [] : [more]));
 }
-// Cleaning keeps the original, the result and a comparison at 48 kHz in memory.
 export const CLEAN_MAX_SECONDS = 600;
+export const LONG_CLEAN_SECONDS = 7200;
+
+async function longDecoder() {
+  if (typeof __SITE_BUILD__ !== "undefined" && __SITE_BUILD__) return import("./long-clean.js");
+  const { verifiedImport } = await import("./verified-import.js");
+  return verifiedImport("https://tooldrawer.app__CLEAN_JS_PATH__", "__CLEAN_JS_HASH__");
+}
+
+// Probe without decoding the whole recording. A chat sandbox can block
+// media metadata even for a short file. Inspect the container in that case.
+async function needsStreaming(file, signal) {
+  if (file.size > MAX_AUDIO_FILE_BYTES) return true;
+  const media = document.createElement("audio");
+  const url = URL.createObjectURL(file);
+  try {
+    const duration = await new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", done);
+        resolve(media.error ? null : media.duration);
+      };
+      const timeout = setTimeout(done, 5000);
+      signal.addEventListener("abort", done, { once: true });
+      media.preload = "metadata";
+      media.onloadedmetadata = media.onerror = done;
+      media.src = url;
+    });
+    signal.throwIfAborted();
+    if (duration !== null) return !Number.isFinite(duration) || duration > CLEAN_MAX_SECONDS;
+    if (file.size <= 256 * 1024) return false;
+    const { fitsInMemory } = await longDecoder();
+    return !await fitsInMemory(file, CLEAN_MAX_SECONDS);
+  } finally {
+    media.onloadedmetadata = media.onerror = null;
+    media.removeAttribute("src");
+    media.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function soundTool(ctx, file) {
   // RNNoise runs in Wasm on every path, cold or with the model already loaded,
   // so the run names its backend either way.
   setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
-    mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean."),
-    noiseModel ??= loadNoiseModel().catch(error => {
-      noiseModel = null;
-      throw error;
-    }),
+    (async () => {
+      if (typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
+      ctx.signal.throwIfAborted();
+      try {
+        return await mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 2 hours long to clean.");
+      } catch (error) {
+        // Variable-rate files can report a duration shorter than the decoded track.
+        if (typeof HTMLMediaElement !== "undefined" && error.code === "too_large") return null;
+        throw error;
+      }
+    })(),
+    noiseModel ??= loadNoiseModel().catch(error => { noiseModel = null; throw error; }),
   ]);
   ctx.signal.throwIfAborted();
-  return denoise(ctx, pcm, model);
+  // Time the first frame after a fresh load on its own, apart from decoding the file.
+  const first = firstDenoise ? modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS,
+    load: typeof firstDenoise === "string" ? firstDenoise : undefined }) : null;
+  firstDenoise = false;
+  if (!pcm) {
+    const { longClean } = await longDecoder();
+    ctx.signal.throwIfAborted();
+    const stored = await longClean(ctx, file, model, LONG_CLEAN_SECONDS, nextTask,
+      () => first?.mark("first_infer", { tool: CLEAN }), compareGain);
+    ctx.signal.throwIfAborted();
+    return showClean(ctx, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
+  }
+  return denoise(ctx, pcm, model, first);
 }

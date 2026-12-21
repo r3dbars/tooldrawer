@@ -1,3 +1,4 @@
+import { writeFile, open } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 
 // Long recordings must end with a clear message, not a frozen or crashed tab.
@@ -79,10 +80,45 @@ test("@transcribe @mic a recording stops itself at the limit and transcribes the
   await expect(page.locator("#tx-err")).toHaveText(/^Recording stopped at 60 minutes/);
 });
 
-test("@clean-audio a recording past ten minutes is refused with a clear limit", async ({ page }) => {
+test("@clean-audio a recording past two hours is refused with a clear limit", async ({ page }, testInfo) => {
   await page.goto("/clean-audio");
   const studio = page.locator('main[data-panel="clean-audio"] .studio');
-  await studio.locator('input[type="file"]').setInputFiles({ name: "fictional-long-walk.wav", mimeType: "audio/wav", buffer: longWav(601) });
-  await expect(studio.getByText("Choose a recording up to 10 minutes long to clean.")).toBeVisible({ timeout: 60_000 });
+  const path = testInfo.outputPath("fictional-long-walk.wav");
+  await writeFile(path, longWav(7201, 4000));
+  await studio.locator('input[type="file"]').setInputFiles(path);
+  await expect(studio.getByText("Choose a recording up to 2 hours long to clean.")).toBeVisible({ timeout: 60_000 });
   await expect(studio.getByRole("button", { name: "Cleaned", exact: true })).toHaveCount(0);
+});
+
+test("@clean-audio long recordings compare and save at full length", async ({ page }, testInfo) => {
+  test.setTimeout(process.env.QA_LONG_WAV ? 900000 : 180000);
+  // QA_LONG_WAV accepts a synthetic 7,200-second file for the full boundary run.
+  const seconds = process.env.QA_LONG_WAV ? 7200 : 601;
+  const path = process.env.QA_LONG_WAV || testInfo.outputPath("fictional-talk.wav");
+  if (!process.env.QA_LONG_WAV) await writeFile(path, longWav(seconds));
+  await page.goto("/clean-audio");
+  const studio = page.locator('main[data-panel="clean-audio"] .studio');
+  await studio.locator('input[type="file"]').setInputFiles(path);
+  const original = studio.getByRole("button", { name: "Original", exact: true });
+  await expect(original).toBeVisible({ timeout: process.env.QA_LONG_WAV ? 800000 : 120000 });
+  const player = studio.locator(".playback audio").first();
+  await expect.poll(() => player.evaluate(a => a.duration)).toBe(seconds);
+  await player.evaluate(a => { a.currentTime = a.duration - 6; return a.play(); });
+  await original.click();
+  await expect.poll(() => player.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 6);
+  await studio.getByRole("button", { name: "Cleaned", exact: true }).click();
+  await expect.poll(() => player.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 6);
+  const saved = page.waitForEvent("download");
+  await studio.getByRole("button", { name: "Save clean WAV" }).click();
+  const file = await open(await (await saved).path());
+  try {
+    const size = 44 + seconds * 48000 * 2;
+    expect((await file.stat()).size).toBe(size);
+    const header = Buffer.alloc(44);
+    await file.read(header, 0, 44, 0);
+    expect(header.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(header.readUInt32LE(40)).toBe(size - 44);
+  } finally {
+    await file.close();
+  }
 });

@@ -1,3 +1,6 @@
+import { open, writeFile } from "node:fs/promises";
+import { wavFile } from "./helpers/audio.mjs";
+import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import plugin from "../../plugin/plugin.json" with { type: "json" };
@@ -180,6 +183,9 @@ async function pdfText(page, base64) {
 
 // One case per focused Claude tool, mirroring the review table in docs/connector-submission.md.
 const CLAUDE = {
+  async "clean-audio"(page, t) {
+    await REVIEW.clean_audio(page, t);
+  },
   async transcribe(page, t) {
     await t.panel.locator("#tx-sampleBtn").click();
     await expect(t.panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 240_000 });
@@ -460,3 +466,74 @@ test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
     });
   }
 });
+
+for (const host of Object.values(HOSTS)) {
+  test(`@clean-audio long panel ${host.name} compares and saves locally`, async ({ page, request }, testInfo) => {
+    test.skip(!!REMOTE, "The local decoder asset must match the locally built panel");
+    // Normal runs use a fast two-frame delay and a WAV just over the chat
+    // transfer limit. QA_LONG_WAV exercises real RNNoise on two hours of speech.
+    const full = process.env.QA_LONG_WAV;
+    const seconds = full ? 7200 : 2200;
+    test.setTimeout(full ? 600000 : 120000);
+    const path = full || testInfo.outputPath("fictional-talk.wav");
+    if (!full) {
+      const samples = new Int16Array(seconds * 8000);
+      for (let i = 0; i < samples.length; i += 7) samples[i] = 3000;
+      await writeFile(path, wavFile(samples, 8000));
+      await standInRnnoise(page, `export const Rnnoise = { load: async () => ({
+        frameSize: 480, createDenoiseState() {
+          let held = new Float32Array(480), delayed = held;
+          return { processFrame(frame) {
+            const next = frame.slice();
+            frame.set(delayed);
+            delayed = held;
+            held = next;
+          }, destroy() {} };
+        }
+      }) };`);
+    }
+    const { app, panel, click } = await launch(page, request, host, "clean_audio");
+    await page.route("https://tooldrawer.app/clean-local-*.js", async route => {
+      const path = new URL(route.request().url()).pathname;
+      const response = await request.get(path);
+      expect(response.headers()["access-control-allow-origin"]).toBe("*");
+      await route.fulfill({ response });
+    });
+    if (host === HOSTS.chatgpt) await panel.evaluate(node => {
+      const meta = node.ownerDocument.createElement("meta");
+      meta.httpEquiv = "Content-Security-Policy";
+      meta.content = "media-src 'none'";
+      node.ownerDocument.head.append(meta);
+    });
+    await panel.locator('input[type=file]').setInputFiles(path);
+    await expect(panel.getByRole("button", { name: "Cleaned", exact: true })).toBeVisible({ timeout: full ? 550000 : 60000 });
+    const audio = panel.locator(".playback audio");
+    await expect.poll(() => audio.evaluate(a => a.duration)).toBe(seconds);
+    if (host === HOSTS.chatgpt) await expect(audio).toHaveAttribute("data-stream", "1");
+    await audio.evaluate(a => { a.currentTime = a.duration - 9; });
+    await click("Play");
+    await click("Original");
+    await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 8);
+    await click("Cleaned");
+    await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 7);
+    await click("Save clean WAV");
+    await expect(app.getByRole("button", { name: "Save via chat app" })).toHaveCount(0);
+    const pending = page.waitForEvent("download");
+    await app.getByText("Download directly", {exact:true}).click();
+    const file = await open(await (await pending).path());
+    try {
+      const bytes = seconds * 48000 * 2;
+      expect((await file.stat()).size).toBe(44 + bytes);
+      const head = Buffer.alloc(44);
+      await file.read(head, 0, head.length, 0);
+      expect(head.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(head.readUInt32LE(40)).toBe(bytes);
+      const end = Buffer.alloc(96000);
+      await file.read(end, 0, end.length, bytes + 44 - end.length);
+      expect(end.some(Boolean)).toBe(true);
+    } finally {
+      await file.close();
+    }
+    expect(await page.evaluate(() => window.saves.length)).toBe(0);
+  });
+}

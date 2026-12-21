@@ -24,3 +24,4 @@ coverage/
 .vscode/
 .idea/
 packages/*/node_modules
+public/clean-local-*.js

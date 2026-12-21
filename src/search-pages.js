@@ -225,7 +225,7 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a recording up to 10 minutes long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
+    lede: "Choose a recording up to 2 hours long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
     sections: [
       {
         h: "How to check a voice recording for fan noise",
@@ -248,6 +248,7 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
+          "Over 10 minutes or 200 MB, use a browser that supports streaming audio decoding. Keep several GB free for playback and export. Shorten pauses and Transcribe are available for shorter files.",
           "Designed for speech. It works best on steady noise such as hum, fans and room tone.",
           "The export combines stereo channels into one. Keep the original if you need separate left and right channels.",
         ],
@@ -255,7 +256,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Do I need a separate noise sample?", a: "No. Clean Up Audio works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
-      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
+      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
       { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },

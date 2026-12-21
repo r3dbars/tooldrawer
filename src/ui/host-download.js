@@ -86,8 +86,11 @@ export function installHostDownloads(app) {
     // A native download needs a fresh user gesture. It never sends bytes to
     // the host or claims success when sandbox policy blocks the download.
     let local;
+    // The host requires one base64 string. A two-hour WAV would need
+    // 922 million characters, beyond browser string limits.
+    const directOnly = blob.type === "audio/wav" && blob.size > 200 * 1024 * 1024;
     function offerLocal() {
-      if (!/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
+      if (!directOnly && !/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
           globalThis.origin !== "https://tooldrawer-app.web-sandbox.oaiusercontent.com") return;
       if (!local) {
         local = el("a", "studio-btn");
@@ -131,7 +134,7 @@ export function installHostDownloads(app) {
         if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
-        message.append("Open the tool in a browser and run it there to save a copy.");
+        message.append(directOnly ? "If the download is blocked, open the tool in a browser and run it there to save a copy." : "Open the tool in a browser and run it there to save a copy.");
         const id = document.querySelector("main:not([hidden])").dataset.panel;
         const link = browserLink(app, id);
         link.className = "studio-btn primary";
@@ -187,7 +190,9 @@ export function installHostDownloads(app) {
       const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
       dialog.showModal();
       close.focus({ preventScroll: true });
-      if (app.getHostCapabilities()?.downloadFile) {
+      if (directOnly) {
+        await fallback("unsupported", "This WAV is too large to send through chat. Choose Download directly to keep it on this device.");
+      } else if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
         // The host protocol still requires a single base64 string. Warn
         // before allocating that copy and offer a low-memory alternative.

@@ -39,7 +39,7 @@ test("generated chunk names are the ones .gitignore and _headers cover", () => {
   const root = new URL("../", import.meta.url);
   const ignore = readFileSync(new URL(".gitignore", root), "utf8").split("\n");
   const headers = readFileSync(new URL("public/_headers", root), "utf8").split("\n");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local"]) {
     assert.ok(GENERATED_CHUNK.test(prefix + "-abc123.js"), prefix);
     assert.ok(ignore.includes(`public/${prefix}-*.js`), `.gitignore ${prefix}`);
     assert.ok(headers.includes(`/${prefix}-*`), `_headers ${prefix}`);
