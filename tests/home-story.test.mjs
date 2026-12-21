@@ -11,7 +11,8 @@ const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + 
 test("the homepage describes itself in its heading's and lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();
   const h1 = /<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-  const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
+  const lede = /<p class="lede-copy">(.*?)<\/p>/.exec(html)?.[1].replace("<br>", "");
+  assert.equal(lede, "Your files stay on your device. No account or installation needed.");
   assert.equal(h1, "Free AI tools that run on your device.");
   assert.ok(html.includes(`<title>ToolDrawer | ${h1.slice(0, -1)}</title>`));
   assert.equal(HOME_DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.");
@@ -32,7 +33,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
     ["/support", "Help"], ["/support#privacy", "Privacy"], ["/support#terms", "Terms"],
     ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
-  assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
+  assert.deepEqual([...html.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
     ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
   // The tour keeps its own description.

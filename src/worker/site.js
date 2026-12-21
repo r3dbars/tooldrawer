@@ -5,7 +5,7 @@ import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { hostedMcpOmits } from "../edition.js";
 import { websiteApps } from "../website.js";
-import { siteTools as tools, toolIllustration } from "./site-tools.js";
+import { siteTools as tools } from "./site-tools.js";
 import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
 
 const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
@@ -14,8 +14,6 @@ const cards = Object.keys(websiteApps).map(id =>
 ).join("");
 
 // The homepage keeps a crisp SERP description naming the five tools; the tour keeps DESCRIPTION.
-const headline = "Free AI tools that run on your device.";
-const intro = "Your files stay on your device. No account or installation needed.";
 export const HOME_DESCRIPTION =
   "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.";
 // Both sit in the meta tags and the JSON-LD unescaped.
@@ -25,9 +23,33 @@ const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPT
 // scene never covers content that has already flashed into view.
 const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
+const svg = (content,view='0 0 24 24')=>'<svg aria-hidden="true" focusable="false" viewBox="'+view+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+content+'</svg>'
+const arrow = svg('<path d="M5 19 19 5M6 5h13v13"/>')
+const play = svg('<path d="M7 5.8q0-1.4 1.3-.7l11 6.2q1.3.7 0 1.4l-11 6.2q-1.3.7-1.3-.7Z" fill="currentColor" stroke="none"/>')
+const pause = svg('<path stroke-width="3.6" d="M8.6 6.2v11.6m6.8-11.6v11.6"/>')
+const icons = '<span class="triangle">'+play+'</span><span class="bars">'+pause+'</span>'
+
+const track = '<svg viewBox="0 0 264 32" preserveAspectRatio="none" aria-hidden="true"><path stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>'
+
+const drawer = svg('<g class="upper"><path d="M3 10V4.7A1.7 1.7 0 0 1 4.7 3h14.6A1.7 1.7 0 0 1 21 4.7V10"/><path d="M10 6.5h4"/></g><g class="lower"><rect x="2" y="10.5" width="20" height="10.5" rx="2.6"/><path d="M9.6 14.6h4.8"/></g>')
+const cross=svg('<path d="m6 6 12 12M6 18 18 6"/>')
+const glyphs={
+  voice:'<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
+  transcribe:'<path d="M3 4h15a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 3V4Z"/><path d="M7 9h10M7 13h6"/>',
+  cutout:'<path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM12 1v22M3 16l5-5 4 4m3-8 4-4m-4 10 6-6m-6 12 6-6"/>',
+  "clean-audio":'<path d="M3 11v4m4-8v12m4-9v6m5-14q1 5 5 5-4 1-5 5-1-4-5-5 4 0 5-5Zm0 14v4m5-8v4"/>',
+  upscale:'<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M11 3h10v10m0-10-6 6M3 8V5q0-2 2-2h2m9 18h3q2 0 2-2v-2"/>'
+}
+const toolLinks=tools.map(t=>'<a href="'+t.path+'" data-tool-card data-tool="'+t.id+'">'+svg(glyphs[t.id] || glyphs.voice)+'<span>'+t.name+'</span>'+arrow+'</a>').join('')
+// The illustrated samples have a fixed order independent of the directory.
+const samples = Object.keys(glyphs).map(id => tools.find(tool => tool.id === id))
+const timers=samples.map(({id,name},i)=>'<button data-sample="'+id+'" data-index="'+i+'" aria-label="Preview '+name+'"><i><span></span></i></button>').join('')
+const split=svg('<path d="m9 8-4 4 4 4m6-8 4 4-4 4"/>')
+function compare(name,label){
+  return '<div class="picture '+name+'"><div class="compare" style="--split:43%"><canvas></canvas><div class="before"><canvas></canvas></div><span class="seam">'+split+'</span><input type="range" min="0" max="100" value="43" aria-label="'+label+'"></div></div>'
+}
+
 function startPage(site) {
-  const links = Object.entries(websiteApps).map(([id, label]) =>
-    `<a href="/${id}" data-tool-card data-tool="${id}">${toolIllustration(id)}${label}</a>`).join("");
   // Bookmarks into the original chat walkthrough keep their chapter.
   return homeHead(site) + `</script>
     <script>
@@ -44,25 +66,57 @@ function startPage(site) {
       chapter();
       addEventListener("hashchange", chapter);
     </script>
-    <style>${build.DESIGN.start}</style></head><body>
-    <header>
+    <style>${build.DESIGN.start}</style></head><body id="top" class="site">
+    <header class="wrap">
       <a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>
-      <nav aria-label="Project">
-        ${githubLink}
-        <a class="add-ai" href="#add-to-ai">Add to AI</a>
-      </nav>
+      <nav aria-label="Project">${githubLink}<a class="add add-ai" href="#add-to-ai">Add to AI</a></nav>
     </header>
-    <main id="main"><h1>${headline}</h1><p class="lede-copy">${intro}</p>
-      <nav class="tool-shortcuts" id="drawer" tabindex="-1" aria-label="Choose a tool">${links}</nav>
-      <a class="all-tools" href="/tools">All tools</a>
+    <main id="main"><div class="first"><div class="wrap">
+<div class="hero">
+<div class="message">
+<h1>Free AI tools<br> that run on<br> your device.</h1>
+<p class="lede-copy">Your files stay on your device.<br> No account or installation needed.</p>
+<a href="/tools" class="browse" aria-haspopup="dialog" aria-controls="chooser">${drawer}<span>Browse all tools</span></a>
+</div>
+<div id="stage" class="stage" role="region" aria-label="Tool samples" aria-roledescription="carousel">
+<div class="showcase" aria-label="Sample result">
+  <div class="picture current voice"><canvas aria-hidden="true"></canvas></div>
+  <div class="picture transcript">
+    <canvas aria-hidden="true"></canvas>
+    <p class="words">We started this podcast in a closet. Now we have a studio.</p>
+  </div>
+  ${compare('cutout','Compare the illustration with and without the background')}
+  <div class="picture sound">
+    <canvas aria-hidden="true"></canvas>
+    <span class="needle" aria-hidden="true"></span>
+    <input type="range" min="0" max="1" step="0.005" value="0" aria-label="Seek in Clean Up Audio sample">
+  </div>
+  ${compare('detail','Compare the illustration at original and three times the resolution')}
+</div>
+<div class="dock">
+<div class="audio-demo">
+<button class="listen" aria-label="Play sample">${icons}</button>
+<div class="details">
+<div class="caption"><a class="open" href="/voice"><span>Text to Speech</span>${arrow}</a><time>0:06</time></div>
+<div class="rail"><div class="wave">${track}<div class="elapsed">${track}</div></div><input type="range" aria-label="Seek in sample" min="0" max="6.475" step="0.01" value="0"></div>
+</div>
+</div>
+<div class="variants" hidden role="group" aria-label="Compare recordings">
+  <button data-sound="raw" aria-pressed="false">${svg('<path d="M2 10v5m3.3-9v12m3.4-9v6M12 3v18m3.3-14v9m3.4-7v7M22 10v4" stroke-width="1.9"/>')}Original</button>
+  <button data-sound="cleaned" aria-pressed="true">${svg('<path d="M2 12v2m4-6v10m4-14v17m4-9v6m4-5v2" stroke-width="2"/><path d="M18.5 1.2c.3 3.8 1 4.5 4.5 4.9-3.5.5-4.2 1.2-4.5 4.9-.5-3.7-1.2-4.4-4.6-4.9 3.4-.4 4.1-1.1 4.6-4.9" fill="currentColor" stroke-width=".65"/>')}Cleaned</button>
+</div>
+<div class="image-demo" hidden><a class="open"><span></span>${arrow}</a><small></small></div>
+</div>
+<div class="subtitle" aria-live="off"></div>
+<div class="autoplay">
+<div class="sequence" role="group" aria-label="Choose a sample">${timers}</div>
+<button class="rotate" aria-label="Pause automatic previews">${icons}</button>
+</div>
+</div>
+</div>
+</div></div>
+<div class="below"><div class="wrap">
       <section class="info" id="add-to-ai">
-        <svg class="chat-art" viewBox="0 0 150 106" fill="none" aria-hidden="true">
-          <path d="M23 8h69q14 0 14 14v30q0 14-14 14H38L19 80V66Q8 65 8 52V22Q8 8 23 8Z" fill="#212124" stroke="#96969e" stroke-width="2"/>
-          <path d="M24 34v6m8-13v20m8-27v34m8-26v18m8-23v28m8-20v12m8-18v16m8-12v10m8-6v5" stroke="#f3c443" stroke-width="4" stroke-linecap="round"/>
-          <path d="M69 45h57q14 0 14 14v16q0 13-12 14v12l-17-12H69q-14 0-14-14V59q0-14 14-14Z" fill="#f3c443" stroke="#211e15" stroke-width="3"/>
-          <path d="M72 61h50M72 73h32" stroke="#302715" stroke-width="4" stroke-linecap="round"/>
-          <path d="M126 6q1 13 13 14-12 1-13 14-1-13-13-14 12-1 13-14" fill="#ffda75"/>
-        </svg>
         <h2>Add ToolDrawer to your AI</h2>
         <p>Ask your AI to transcribe a voice memo or clean up a recording.</p>
         <nav class="apps" aria-label="Add ToolDrawer">
@@ -73,12 +127,63 @@ function startPage(site) {
       </section>
       <section class="info access">
         <h2 id="how">One drawer, three ways in</h2>
-        <img src="/art/how/drawer.svg" width="340" height="218" loading="lazy" alt="Use ToolDrawer in your browser, in AI chat or with a coding agent.">
+        <div class="ways" data-active="web" role="group" aria-labelledby="how">
+  <div class="window" id="example-window" role="tabpanel" aria-labelledby="way-web">
+    <div class="scene" data-scene="web">
+      <div class="chrome"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.65 7V5a3.35 3.35 0 0 1 6.7 0v2"/><rect x="3" y="7" width="10" height="7" rx="1.6"/></svg>tooldrawer.app</div>
+      <div class="request drop">
+        <svg class="app-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v3m4-7v10m4-13v16m4-8v6m4-5v2"/><path d="M18 1q.5 4.5 5 5-4.5.5-5 5-.5-4.5-5-5 4.5-.5 5-5Z" fill="currentColor" stroke-width=".6"/></svg>
+        <span>Clean Up Audio</span>
+        <span class="file">memo.wav</span>
+        <svg class="cursor" viewBox="0 0 24 25" aria-hidden="true"><path d="m3.5 2.2 17 10-7.8 1.9-3.3 7.5Z"/></svg>
+      </div>
+    </div>
+    <div class="scene" data-scene="chat" hidden>
+      <div class="chrome">AI chat</div>
+      <div class="request ask"><span>Clean up memo.wav</span></div>
+    </div>
+    <div class="scene" data-scene="agent" hidden>
+      <div class="chrome">Terminal</div>
+      <div class="request command"><code><b aria-hidden="true">❯</b>tooldrawer clean-audio<br>memo.wav -o clean.wav<i aria-hidden="true"></i></code></div>
+    </div>
+    <div class="output">
+      <svg class="success" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.25"/><path d="m7.2 11 2.55 2.7 5.3-5.4"/></svg>
+      <span>clean.wav</span>
+      <svg class="mini-wave" viewBox="0 0 126 32" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
+    </div>
+    <span class="sr-only" role="status">Choose a recording in your browser to clean it.</span>
+  </div>
+  <svg class="routes" viewBox="0 0 360 54" fill="none" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <path id="from-web" pathLength="100" d="M60 54V46C60 15 156 44 156 4V0"/>
+      <path id="from-chat" pathLength="100" d="M180 54V0"/>
+      <path id="from-agent" pathLength="100" d="M300 54V46C300 15 204 44 204 4V0"/>
+    </defs>
+    <g data-path="web"><use href="#from-web"/><use href="#from-web" class="pulse"/></g>
+    <g data-path="chat"><use href="#from-chat"/><use href="#from-chat" class="pulse"/></g>
+    <g data-path="agent"><use href="#from-agent"/><use href="#from-agent" class="pulse"/></g>
+  </svg>
+  <div class="paths" role="tablist" aria-label="How to clean up a recording">
+    <button id="way-web" role="tab" data-way="web" aria-controls="example-window" aria-selected="true">
+      <svg viewBox="0 0 36 32" aria-hidden="true"><rect x="2.7" y="3.4" width="30.6" height="25.2" rx="5"/><path d="M3.5 10.8h29M8.6 7.2h.1m3.8 0h.1"/><path d="m14 15 9.6 5.3-4.4 1.1-1.9 4.2Z" fill="currentColor" stroke-width=".8"/></svg>
+      Browser
+    </button>
+    <button id="way-chat" role="tab" data-way="chat" aria-controls="example-window" aria-selected="false" tabindex="-1">
+      <svg viewBox="0 0 36 32" aria-hidden="true"><path d="M17.3 24.7 9.1 30v-5.6Q3 24 3 17V11q0-8 8-8h14q8 0 8 8v5.7q0 8-8 8Z"/><path d="M11.5 13.8h.1m6.4 0h.1m6.4 0h.1" stroke-width="3.15"/></svg>
+      AI chat
+    </button>
+    <button id="way-agent" role="tab" data-way="agent" aria-controls="example-window" aria-selected="false" tabindex="-1">
+      <svg viewBox="0 0 36 32" aria-hidden="true"><rect x="2.7" y="3.4" width="30.6" height="25.2" rx="5"/><path d="m10.1 10.9 5.5 5.1-5.5 5.1M19 21.2h7" stroke-width="2.25"/></svg>
+      Coding agent
+    </button>
+  </div>
+</div>
+
         <p>The tools run on your device.</p>
       </section>
       <section class="info founder" id="why">
         <h2>Why I built it</h2>
-        <img class="portrait" src="/art/justin-gpu.webp" width="720" height="480" loading="lazy" decoding="async" alt="Justin holds a graphics card and says “Hi, I’m Justin”">
+        <div class="byline">Hi, I’m Justin.</div>
         <p>I think some of the most exciting work in AI right now is happening with open-weight models.</p>
         <p>Every week, I see something on Hugging Face and think, <em>Oh, that’s really cool. I know exactly what I’d use that for.</em></p>
         <p>Then I start figuring out how to actually use it.</p>
@@ -93,10 +198,18 @@ function startPage(site) {
           <a href="https://github.com/r3dbars" rel="me">GitHub @r3dbars</a>
         </nav>
       </section>
-    </main>
-    <footer>
+    </div></div></main>
+<dialog id="chooser" aria-labelledby="title">
+<div class="sheet">
+<div class="sheethead"><h2 id="title">All tools</h2><button aria-label="Close" autofocus>${cross}</button></div>
+<nav class="tool-shortcuts" id="drawer" aria-label="Choose a tool">${toolLinks}</nav>
+</div>
+</dialog>
+<audio preload="metadata" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
+<audio preload="metadata" id="transcribe" src="/examples/podcast.mp3"></audio>
+<div class="end"><div class="wrap"><footer>
       <nav aria-label="Help"><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a><a href="${feedbackHref}">Feedback</a></nav>
-    </footer><script type="module" src="/pages.js?v=${build.DESIGN.pagesJsVersion}"></script></body></html>`;
+    </footer></div></div><script type="module" src="/start.js?v=${build.DESIGN.startVersion}"></script></body></html>`;
 }
 
 export function homepage(site, year, atelier = false, demo = false) {
