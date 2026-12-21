@@ -479,7 +479,7 @@ const options = {
     "feedback_themes", "search_words", "search_related", "clean_audio_output", "clip_words", "caption_rows",
     "trace_blank_outline", "erase_unchanged_selection", "upscale_invalid_detail", "attention_flat_map", "grab_empty_mask",
     "board_default_corners", "charts_pages_without_figures", "takes_without_markers", "thread_excerpts", "compare_changes",
-    "client_name_flags", "ocr_pages", "cutout_images",
+    "client_name_flags", "ocr_pages", "cutout_images", "cutout_holes",
   ],
   error: ["no_captions", "lookup_blocked", "busy", "video_unavailable", "other", "bad_json"],
   experiment: ["voice_startup"],

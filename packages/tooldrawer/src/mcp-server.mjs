@@ -470,7 +470,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. It masks the original subject without generating a new one. " +
         "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
-        "The first call downloads a ~30 MB model once; the image is never uploaded. " +
+        "The first call downloads a ~30 MB model, plus ~39 MB once if a hole needs checking; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, background, transparentRatio, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z

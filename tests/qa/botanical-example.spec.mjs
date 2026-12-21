@@ -212,3 +212,140 @@ test("@cutout @upscale Upscale is offered only for a cutout up to 1,024 px", asy
     await expect(save).toHaveCount(0);
   }
 });
+
+// Background Remover's second opinion. A flat cartoon dog drawn at 1024 px on a
+// brown backdrop the colour of its eyes: OR-MBG alone cuts both eyes out
+// (scripts/bench/tool-fixtures.mjs, pet-dark). IS-Net is downloaded and run
+// only for a cutout with holes inside the subject.
+async function darkEyedDog(page) {
+  const base64 = await page.evaluate(async () => {
+    const size = 1024, s = 2, c = new OffscreenCanvas(size, size), g = c.getContext("2d");
+    const oval = (x, y, rx, ry, color, angle = 0) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.ellipse(x * s, y * s, rx * s, ry * s, angle, 0, Math.PI * 2);
+      g.fill();
+    };
+    g.fillStyle = "#2b1d12";
+    g.fillRect(0, 0, size, size);
+    oval(256, 330, 120, 130, "#d9a35c");
+    oval(256, 200, 105, 95, "#e0ad68");
+    oval(166, 215, 34, 70, "#b07a3c", 0.26);
+    oval(346, 215, 34, 70, "#b07a3c", -0.26);
+    oval(218, 190, 14, 14, "#2b1d12");
+    oval(294, 190, 14, 14, "#2b1d12");
+    oval(256, 238, 22, 15, "#120d0a");
+    const bytes = new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  });
+  return { name: "dark-eyed-dog.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
+}
+
+// Alpha at the two eye centres and a backdrop corner of the saved PNG.
+async function eyes(page, bytes) {
+  return page.evaluate(async base64 => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob(), { premultiplyAlpha: "none" });
+    const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    g.drawImage(bitmap, 0, 0);
+    const at = (x, y) => g.getImageData(x, y, 1, 1).data[3];
+    return { left: at(436, 380), right: at(588, 380), corner: at(20, 20) };
+  }, bytes.toString("base64"));
+}
+
+// Every request for IS-Net: its compact copy, its original file and config on the mirror, or the pinned source.
+const ISNET = /797754f392520ff30249f47f2989445adc752595bead1000100413951078435f|60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a|4b326ac565ffa74e85380de797764183b097032a9da6656d8da7d4d0a7096223|BritishWerewolf\/IS-Net/;
+function secondModelRequests(page) {
+  const seen = [];
+  page.context().on("request", request => { if (ISNET.test(request.url())) seen.push(request.url()); });
+  return seen;
+}
+// Status lines the drawer showed while it worked.
+async function watchStatus(page) {
+  await page.evaluate(() => {
+    window.statusLines = [];
+    new MutationObserver(() => {
+      for (const n of document.querySelectorAll("main .note")) {
+        const text = n.textContent.trim();
+        if (text && window.statusLines.at(-1) !== text) window.statusLines.push(text);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+test("@cutout holes inside the subject are double-checked by a second model and closed", async ({ page }) => {
+  test.setTimeout(600_000);
+  const requests = secondModelRequests(page);
+  await page.goto("/cutout");
+  const main = page.getByRole("main").filter({ visible: true });
+  await expect(main).toHaveAttribute("data-panel", "cutout");
+  const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
+  // A plain studio shot has no hole inside the subject: no second model.
+  await main.locator('input[type="file"]').setInputFiles(await studioShot(page, 640, 480));
+  await expect(save).toBeEnabled({ timeout: 200_000 });
+  expect(requests, "no second model for a cutout without holes").toEqual([]);
+
+  await main.getByRole("button", { name: "Start over", exact: true }).click();
+  await watchStatus(page);
+  await main.locator('input[type="file"]').setInputFiles(await darkEyedDog(page));
+  await expect(save).toBeEnabled({ timeout: 400_000 });
+  const lines = await page.evaluate(() => window.statusLines);
+  expect(lines.some(l => l.startsWith("Double-checking with a second model")), lines.join(" | ")).toBe(true);
+  expect(requests.length, "IS-Net was downloaded").toBeGreaterThan(0);
+  const weights = requests.filter(u => /797754f3|60920e99/.test(u));
+  expect(weights[0], "its compact copy first").toContain("797754f392520ff30249f47f2989445adc752595bead1000100413951078435f");
+  const bytes = await download(page, save, /^cutout\.png$/);
+  expect(png(bytes)).toEqual({ width: 1024, height: 1024 });
+  const a = await eyes(page, bytes);
+  expect(a.left, "left eye kept").toBeGreaterThanOrEqual(128);
+  expect(a.right, "right eye kept").toBeGreaterThanOrEqual(128);
+  expect(a.corner, "backdrop removed").toBe(0);
+});
+
+test("@cutout when the second model cannot load, the cutout keeps the first model's mask", async ({ page }) => {
+  test.setTimeout(400_000);
+  await page.context().route(ISNET, route => route.abort());
+  const requests = secondModelRequests(page);
+  await page.goto("/cutout");
+  const main = page.getByRole("main").filter({ visible: true });
+  const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
+  await main.locator('input[type="file"]').setInputFiles(await darkEyedDog(page));
+  await expect(save).toBeEnabled({ timeout: 300_000 });
+  expect(requests.length, "it tried").toBeGreaterThan(0);
+  await expect(main.getByText(/could not|try again/i)).toHaveCount(0);
+  const a = await eyes(page, await download(page, save, /^cutout\.png$/));
+  // OR-MBG's own result: both eyes cut out, the backdrop clear.
+  expect(a.left).toBeLessThan(128);
+  expect(a.right).toBeLessThan(128);
+  expect(a.corner).toBe(0);
+});
+
+test.describe("on a phone", () => {
+  test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
+  test("@cutout the second model stays off until a real phone has been tried", async ({ page }) => {
+    test.setTimeout(400_000);
+    const requests = secondModelRequests(page);
+    await page.goto("/cutout");
+    const main = page.getByRole("main").filter({ visible: true });
+    const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
+    await main.locator('input[type="file"]').setInputFiles(await darkEyedDog(page));
+    await expect(save).toBeEnabled({ timeout: 300_000 });
+    expect(requests).toEqual([]);
+    const a = await eyes(page, await download(page, save, /^cutout\.png$/));
+    expect(a.left).toBeLessThan(128);
+  });
+});
+
+test("@cutout the finished cutout takes keyboard focus and names itself", async ({ page }) => {
+  test.setTimeout(200_000);
+  await page.goto("/cutout");
+  const main = page.getByRole("main").filter({ visible: true });
+  await main.getByRole("button", { name: /^Try a sample|^Cut out the .* sample$/ }).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("button", { name: "Save transparent PNG", exact: true })).toBeEnabled({ timeout: 150_000 });
+  // The pressed button is gone; focus moves to the result, so a screen reader says what appeared.
+  const preview = main.getByRole("group", { name: "Cutout preview", exact: true });
+  await expect(preview).toBeFocused();
+  await expect(preview.getByRole("img", { name: "Transparent cutout" })).toBeVisible();
+});

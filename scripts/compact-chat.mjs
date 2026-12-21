@@ -1,6 +1,6 @@
 // Intern repeated string constants and dot-access member names in the final
 // inline script: `a.name` becomes `a[$k]` with `$k = "name"`, which reads and
-// calls the same property with the same receiver. Optional chains, private
+// calls the same property with the same receiver. Optional operators, private
 // fields and serialized worker functions keep their source text. No eval,
 // external scripts or changes to the MCP wire vocabulary.
 import { parse } from "acorn";
@@ -56,14 +56,16 @@ export function compactChat(source, options = {}) {
       if (!spans) candidates.set(value, spans = []);
       members.add(node.key.start);
       spans.push(node.key.start, node.key.end);
-    } else if (type === "MemberExpression" && !node.optional && !node.computed &&
+    } else if (type === "MemberExpression" && (!node.optional || options.optionalMembers) && !node.computed &&
         node.property.type === "Identifier" &&
         source[node.property.start - 1] === ".") {
       const value = node.property.name;
       let spans = candidates.get(value);
       if (!spans) candidates.set(value, spans = []);
-      members.add(node.property.start - 1);
-      spans.push(node.property.start - 1, node.end);
+      // Keep ?. in x?.[key] so a missing receiver still short-circuits.
+      const start = node.property.start - (node.optional ? 0 : 1);
+      members.add(start);
+      spans.push(start, node.end);
     } else if (type === "Literal") {
       if (typeof node.value === "string" &&
           parent.key !== node && parent.source !== node && !parent.directive && parent.type !== "ImportExpression") {

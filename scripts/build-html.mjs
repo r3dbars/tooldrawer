@@ -300,7 +300,8 @@ export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 function expandManifest(manifest) {
   const hex = digest => Array.from(atob(digest), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
   for (const {files} of Object.values(manifest)) {
-    for (const [name, [bytes, parts, digest, gzip, compact]] of Object.entries(files)) {
+    for (const [name, [bytes, hashes, digest, gzip, compact]] of Object.entries(files)) {
+      const parts = hashes ? hashes.split(" ") : [];
       files[name] = {bytes, parts, sha256: hex(digest || parts[0])};
       if (gzip) files[name].gzip = gzip;
       if (compact) {
@@ -420,7 +421,8 @@ async function runBuild() {
       for (const {files} of Object.values(packed)) {
         const b64 = sha256 => Buffer.from(sha256, "hex").toString("base64");
         for (const [name, {bytes, parts, sha256, gzip, compact}] of Object.entries(files)) {
-          files[name] = [bytes, parts];
+          // A space cannot occur in a base64 digest. The round trip below checks every part.
+          files[name] = [bytes, parts.join(" ")];
           if (parts.length !== 1) files[name].push(b64(sha256));
           if (gzip) files[name][3] = gzip;
           if (compact) files[name][4] = [compact.bytes, compact.parts, b64(compact.sha256), b64(compact.decoded)];
@@ -496,7 +498,11 @@ async function runBuild() {
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
-    if (dirSet.has("cutout")) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
+    if (dirSet.has("cutout")) {
+      dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
+      // The second opinion for holes inside the subject (src/tools/cutout-holes.js).
+      dirModels["IS-Net"] = modelFilesRaw["IS-Net"];
+    }
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     const dirManifest = manifestPlugin(dirModels, "directory");
 
@@ -799,8 +805,9 @@ async function runBuild() {
     // Run critical-path UI_HTML minification + constant interning on the main thread
     // concurrently with all worker batches.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
-      ...topOpts, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true });
+      // The embedded script is JSON encoded twice. Single quotes avoid escaped delimiters.
+      ...topOpts, format: { quote_style: 1 }, mangle: { properties: { regex: sdkFields } },
+    })).code, { minSavings: 1, dataKeys: true, optionalMembers: true });
 
     await Promise.all(workerPromises);
 

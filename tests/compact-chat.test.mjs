@@ -68,3 +68,16 @@ test("a large constant pool never hands out the same name twice", () => {
   assert.ok(out.length < src.length);
   assert.equal(runInNewContext(out), runInNewContext(src));
 });
+
+test("pooled optional members preserve the receiver and skip arguments on null", () => {
+  const source = `
+    let count = 0;
+    const target = { value: 3, readCurrentValue(n) { return this.value + n } };
+    const empty = null;
+    JSON.stringify([target?.readCurrentValue(++count), empty?.readCurrentValue(++count),
+      target?.readCurrentValue(++count), target?.readCurrentValue(++count), count])
+  `;
+  const packed = compactChat(source, { optionalMembers: true });
+  assert.ok(packed.includes("?.["));
+  assert.equal(runInNewContext(packed), "[4,null,5,6,3]");
+});

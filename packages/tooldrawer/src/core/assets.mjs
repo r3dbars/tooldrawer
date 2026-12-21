@@ -378,6 +378,12 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
       ]
     : [{ url: baseUrl, gzip: false }];
 
+  // Match the cutout worker when the second model is absent on the mirror.
+  // The source still has to satisfy the same pinned size and digest.
+  const pin = manifest[modelKey];
+  if (modelKey === "IS-Net" && pin.repo && pin.revision) {
+    candidates.push({ url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${fileName}`, gzip: false });
+  }
   let lastError = null;
   for (const candidate of candidates) {
     try {
@@ -429,7 +435,7 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
       if (signal?.aborted) throw err;
       lastError = err;
       if (candidate !== candidates.at(-1)) {
-        fallbacks.push({ from: candidate.gzip ? "mirror_gzip" : "mirror", to: "mirror", reason: fallbackReasonOf(err) });
+        fallbacks.push({ from: candidate.gzip ? "mirror_gzip" : "mirror", to: candidate.gzip ? "mirror" : "origin", reason: fallbackReasonOf(err) });
       }
     }
   }

@@ -43,7 +43,7 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/runtime.js": { loaders: 2, labels: "forward.js LABELS.kokoro (q8, tooldrawer-js)" },
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
-  "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
+  "src/tools/inference.js": { loaders: 2, labels: "LABELS_OF.cutout; IS-Net, the cutout's second opinion, LABELS_OF[\"cutout-second\"]" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
   "src/tools/sound.js": { loaders: 1, labels: "DENOISE_LABELS: RNNoise weights bundled in the package" },
 };
@@ -51,7 +51,7 @@ const LOAD_SITES = {
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
 const TIMERS = {
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 3,
+  "src/tools/inference.js": 4,
   "src/tools/sound.js": 2,
 };
 const SPREADS = /\.\.\.(?:modelLabels\(|LABELS_OF[[.]|WORKFLOW_LABELS\[|DENOISE_LABELS\b|labels\b)/;
@@ -190,7 +190,7 @@ test("every label set passes the collector, and the coverage table prints", () =
     assert.equal(validEvent(e), true, `${where} ${JSON.stringify(labels)}`);
     rows.push([where, model_id === "other" ? "-" : model_id, labels.model_rev, labels.model_variant, labels.runtime]);
   };
-  const INFER_IDS = { cutout: "segment", upscale: "upscale" };
+  const INFER_IDS = { cutout: "segment", upscale: "upscale", "cutout-second": "segment" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
   for (const [t, l] of Object.entries(FORWARD_LABELS)) add(`worker:${t}`, t, l);
   add("worker:kitten:0.8", "kitten", KITTEN_LABELS["0.8"]);

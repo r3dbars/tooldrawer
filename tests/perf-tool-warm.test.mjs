@@ -174,12 +174,20 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
   let built = 0, cachedWeights = false;
   const lib = {
     env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
-    RawImage: { read: async (input) => ({ input }) },
+    // The worker runs the pipeline's processor and model itself to keep the 1024 px mask.
+    RawImage: {
+      read: async (input) => ({ input, clone: () => ({ putAlpha: () => ({ toBlob: async () => "cutout of " + input }) }) }),
+      fromTensor: () => ({ resize: async () => ({}) }),
+    },
     pipeline: async () => {
       if (self.onlyCachedModels && !cachedWeights) throw Error("Skipped uncached model download");
       cachedWeights = true;
       built++;
-      return async ([image]) => [{ toBlob: async () => "cutout of " + image.input }];
+      const item = { data: new Float32Array(1), mul_() { return this; }, to: () => ({ dims: [1, 1, 1], data: new Uint8Array(1) }) };
+      return {
+        processor: async () => ({ pixel_values: {} }),
+        model: Object.assign(async () => ({ alphas: [item] }), { sessions: { model: { inputNames: ["pixel_values"], outputNames: ["alphas"] } } }),
+      };
     },
   };
   const results = (posted) => posted.filter((m) => "result" in m).map((m) => m.result);
