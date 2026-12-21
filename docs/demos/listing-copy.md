@@ -6,7 +6,7 @@ Proposed copy for both directories, written against the behavior checked on Dece
 
 - **Files, not everything, stay on the device.** Files chosen inside a panel are processed in the browser. The chat provider gets what is typed in chat and anything sent back with **Send to chat**. ToolDrawer's server gets tool arguments, such as text to read aloud. Every privacy line says this.
 - **No pricing in the ChatGPT listing.** OpenAI's [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) forbid advertising pricing, subscriptions or trials, comparisons with other products and unverifiable claims. The ChatGPT copy says "no ToolDrawer account or sign-in" and never says free, subscription, best, fastest or private by default.
-- **The Claude listing stays within the focused build.** The Claude endpoint `https://tooldrawer.app/mcp/claude` serves only the tools in `directoryIds` in [src/edition.js](../../src/edition.js). Its copy names no narration, audio cleanup or image editing.
+- **The Claude listing stays within the focused build.** The Claude endpoint `https://tooldrawer.app/mcp/claude` serves only the tools in `directoryIds` in [src/edition.js](../../src/edition.js). That is Speech to Text alone. Its copy names no narration, audio cleanup or image editing.
 - **Show the check.** Suggestions and transcripts can be wrong. The copy says the person reviews the result before saving.
 
 ## The pitch (website, social posts, README)
@@ -48,35 +48,7 @@ The current `shortDescription`, "Voiceovers and photo edits" (26), is also accep
 
 ## Claude (focused build, `https://tooldrawer.app/mcp/claude`)
 
-Field limits from [Claude submission](https://claude.com/docs/connectors/building/submission): server name 100, one-liner 200, description 2,000, one to five categories. The slug is permanent.
-
-**Server name** · ToolDrawer
-
-**One-liner** (172) · Transcribe recordings and pull text, tables and receipts from scans. Redact screenshots and PDFs, compare documents and sort feedback. Files you choose stay on your device.
-
-**Description** (1,071)
-
-> ToolDrawer opens a focused tool in the conversation for document and recording chores. Transcribe a voice memo and replay the original beside the text. Pull text from a scan, or turn receipts into an editable CSV. Cover names and contact details on a screenshot or PDF and save a flattened copy. List what changed between two versions of a document, check a proposal for the wrong client name, fill the same details into several PDF forms, or group survey replies by theme with the quotes behind each one.
->
-> Files you choose inside a ToolDrawer tool are processed in your browser on your device. They are not uploaded to ToolDrawer. Models download once on first use. Claude receives what you type in chat and anything you send back with Send to chat. ToolDrawer's server receives the tool arguments Claude passes, such as a search phrase.
->
-> No ToolDrawer account, API key or sign-in. Every tool has a sample, so you can try it before choosing a file. Automatic suggestions can miss details. Check the result before you save or share it.
-
-**Categories** · Productivity first, then the closest document or writing category the portal lists. The portal's list was not visible from here.
-
-**Use cases** · Transcribe a voice memo · Extract text from a scan · Redact contact details before sharing. Nothing is needed before connecting. Reads only: every tool opens a panel, and the person saves results.
-
-**Slug** · `tooldrawer`. Its listing URL becomes `https://claude.ai/directory/connectors/tooldrawer`. Put that URL in `DIRECTORY_LISTINGS.claude` only after the listing is public ([README](README.md#switching-to-directory-links)).
-
-**Screenshots** · Five PNGs from `scripts/listing-screenshots.mjs`, each with its prompt. All inputs are synthetic.
-
-| # | File | Prompt | What it shows |
-| --- | --- | --- | --- |
-| 1 | `1-transcribe.png` | Open ToolDrawer to transcribe a voice memo. | 34-second synthetic memo, timestamped transcript, play button, Copy and Download TXT |
-| 2 | `2-redact.png` | Open ToolDrawer to hide contact details in a PDF before I share it. | `tenant-letter.pdf` with suggested and hand-added masks, 13 masks, Save flattened PNG |
-| 3 | `3-compare.png` | Compare two versions of an estimate in ToolDrawer. | Six changes between the two estimates, including installation and deposit |
-| 4 | `4-spreadsheet.png` | Open ToolDrawer to turn receipts into a CSV. | Two receipt rows with totals 32.95 and 18.50 |
-| 5 | `5-extract.png` | Open ToolDrawer to extract text from a scan. | Recipe text in an editable box. OCR reads "3 thsp" for "3 tbsp", which shows why review matters. Retake if a cleaner run is preferred |
+The Claude edition offers only Speech to Text. Its copy, use cases and screenshots are in one place: [Claude listing copy](../connector-submission.md#claude-listing-copy).
 
 ## Privacy summary (both directories)
 

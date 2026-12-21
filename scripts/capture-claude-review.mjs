@@ -6,7 +6,7 @@
 //   QA_PORT=8965 node scripts/capture-claude-review.mjs [tool ...]
 //   npm run package:claude-review
 //
-// Writes dist/claude-review/<tool id>.png for every entry in
+// Writes dist/claude-review/<tool id>[-<view>].png for every entry in
 // plugin/claude-review/prompts.md. Set QA_REUSE=1 to use a Worker already running
 // on QA_PORT. Models download on first use, so a cold run takes a few minutes.
 // The voice memo is synthetic speech made by the local Text to Speech from
@@ -15,8 +15,8 @@ import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { shotTool } from "./claude-review-shots.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const port = Number(process.env.QA_PORT || 8965);
@@ -33,8 +33,6 @@ const prompts = readFileSync(root + "plugin/claude-review/prompts.md", "utf8");
 const listed = [...prompts.matchAll(/^- ([a-z-]+)\.png — (.+)$/gm)].map(([, id, prompt]) => ({ id, prompt }));
 const only = process.argv.slice(2);
 const shots = listed.filter(s => !only.length || only.includes(s.id));
-for (const { id } of shots) if (!directoryIds.includes(id)) throw Error(id + " is outside the Claude edition");
-
 const panelOf = page => page.frameLocator("iframe").getByRole("main");
 const button = (panel, name) => panel.getByRole("button", { name, exact: true }).first();
 // Same readiness rule as the directory acceptance spec: no progress bar, no pending note.
@@ -54,41 +52,22 @@ const STEPS = {
     await panel.locator("#tx-output").getByText(/Harbor Street/i).first().waitFor({ timeout: 300_000 });
     await ready(panel, 300_000);
   },
-  async extract(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    await panel.locator("textarea").first().evaluate(el => /Lemon dressing/i.test(el.value) || Promise.reject(Error("no recipe text")));
+  // The first screen, before anything is chosen.
+  async "transcribe-start"(panel) {
+    await button(panel, "Choose audio").waitFor();
   },
-  async spreadsheet(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    const cells = await panel.locator("table input").evaluateAll(c => c.map(x => x.value));
-    if (!cells.includes("32.95") || !cells.includes("18.50")) throw Error("receipt totals missing: " + cells.join(","));
-  },
-  async redact(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    // Email and phone are masked by default. Cover the name by hand, as a person would.
-    const word = panel.getByRole("combobox", { name: "Detected word" });
-    const masked = panel.getByRole("checkbox", { name: "Mask this word" });
-    for (const w of ["Riley", "Brooks"]) {
-      const label = (await word.locator("option").filter({ hasText: new RegExp("^\\d+\\. " + w + "$") }).first().textContent()).trim();
-      await word.selectOption({ label });
-      await masked.check();
-    }
-    for (const w of ["riley@example.com", "312-555-0144"]) {
-      await word.selectOption({ label: (await word.locator("option", { hasText: w }).first().textContent()).trim() });
-      if (!(await masked.isChecked())) throw Error(w + " is not masked");
-    }
-  },
-  async compare(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    await button(panel, "Compare versions").click();
-    await ready(panel);
-    await panel.getByText(/excluded/i).first().waitFor();
+  // The same result with the transcript open for corrections.
+  async "transcribe-edit"(panel) {
+    await STEPS.transcribe(panel);
+    await button(panel, "Edit text").click();
+    await panel.locator("#tx-editor").waitFor();
   },
 };
+
+for (const shot of shots) {
+  shot.tool = shotTool(shot.id);
+  if (!STEPS[shot.id]) throw Error("No capture steps for " + shot.id);
+}
 
 async function startWorker() {
   if (process.env.QA_REUSE === "1") return null;
@@ -205,19 +184,19 @@ let failed = 0;
 try {
   const { resources: [{ uri }] } = await rpc("resources/list");
   const { contents: [resource] } = await rpc("resources/read", { uri });
-  if (shots.some(s => s.id === "transcribe")) await makeMemo(browser);
-  for (const { id, prompt } of shots) {
+  if (shots.some(s => s.id !== "transcribe-start")) await makeMemo(browser);
+  for (const { id, tool, prompt } of shots) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: 900 }, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light" });
     const outside = outsideFiles(page);
     try {
       const problems = await mount(page, resource);
-      const name = TOOL_REGISTRY.find(t => t.id === id).mcpToolName;
+      const name = TOOL_REGISTRY.find(t => t.id === tool).mcpToolName;
       const result = await rpc("tools/call", { name, arguments: {} });
       if (result._meta?.ui?.resourceUri !== uri) throw Error(name + " is not bound to " + uri);
       await post(page, "ui/notifications/tool-input", { arguments: {} });
       await post(page, "ui/notifications/tool-result", result);
       const panel = panelOf(page);
-      await panel.and(page.frameLocator("iframe").locator(`[data-panel="${id}"]`)).waitFor({ timeout: 30_000 });
+      await panel.and(page.frameLocator("iframe").locator(`[data-panel="${tool}"]`)).waitFor({ timeout: 30_000 });
       await STEPS[id](panel);
       await page.frameLocator("iframe").locator("body").evaluate(() => document.fonts.ready);
       await page.waitForTimeout(800);

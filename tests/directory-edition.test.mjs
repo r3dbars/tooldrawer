@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { directoryIds } from "../src/edition.js";
 import { withBuildFiles } from "./build-output.mjs";
 
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
@@ -27,6 +28,28 @@ async function client(path) {
 }
 
 const initParams = { protocolVersion: "2025-06-18", capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } }, clientInfo: { name: "claude-ai", version: "1.0.0" } };
+
+// Directory policy §4B excludes software that uses AI models to generate audio
+// or edit images. Adding a tool here needs Anthropic's written permission first
+// (docs/connector-submission.md#claude).
+test("Claude edition offers only Speech to Text and mentions no audio or image generation", { skip }, async () => {
+  assert.deepEqual(directoryIds, ["transcribe"]);
+  const focused = await client("/mcp/claude");
+  const init = await focused("initialize", initParams);
+  const { tools } = (await focused("tools/list")).result;
+  const { resources } = (await focused("resources/list")).result;
+  const text = JSON.stringify({ instructions: init.result.instructions, tools, about: resources[0].description });
+  assert.doesNotMatch(text, /read_aloud|clean_audio|clean-audio|cutout|upscale|voiceover|text to speech|voice id|kokoro|photo/i);
+  for (const [name, id] of [["read_aloud", "voice"], ["clean_audio", "clean-audio"], ["cutout", "cutout"], ["upscale", "upscale"]]) {
+    assert.equal((await focused("tools/call", { name, arguments: name === "read_aloud" ? { text: "Hello" } : {} })).error?.code, -32602, name);
+    assert.equal((await focused("tools/call", { name: "open_tool", arguments: { tool_id: id } })).error?.code, -32602, id);
+  }
+  for (const query of ["", "make a voiceover", "remove a photo background", "reduce noise in a recording", "enlarge a small photo"]) {
+    const found = (await focused("tools/call", { name: "find_tool", arguments: { query } })).result.structuredContent;
+    const offered = JSON.stringify([found.readyNow, found.comingSoon, found.instead ?? []]);
+    assert.doesNotMatch(offered, /read_aloud|clean_audio|cutout|upscale/, `find_tool ${JSON.stringify(query)}`);
+  }
+});
 
 test("Claude edition tool list, schemas and instructions omit YouTube", { skip }, async () => {
   const focused = await client("/mcp/claude");

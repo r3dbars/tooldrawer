@@ -49,11 +49,7 @@ const claudeDomain = path => createHash("sha256").update(ORIGIN + path).digest("
 // ToolDrawer's own search, which a host may call when unsure. They do not
 // predict which tool a chat model chooses.
 const CLAUDE_CASES = {
-  voice: { prompt: "Read this paragraph aloud for me.", args: { text: "The red kite sailed over the dunes." } },
   transcribe: { prompt: "Open ToolDrawer to transcribe a voice memo." },
-  cutout: { prompt: "Remove the background from a product photo." },
-  "clean-audio": { prompt: "Remove background noise from an audio recording." },
-  upscale: { prompt: "Enlarge a blurry small image." },
 };
 
 function checkAnnotations(tool, label) {
@@ -165,10 +161,10 @@ async function claudeEdition() {
   const home = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }, UA.claude);
   check(home.structuredContent.tab === "home" && home._meta.ui.resourceUri === uri, `${label}: open_tool(home) opens the library`);
   check(home.structuredContent.webUrl === ORIGIN + "/claude/home", `${label}: library fallback`);
-  for (const name of ["extract", "redact", "audiobook"])
+  for (const name of ["read_aloud", "clean_audio", "cutout", "upscale", "extract", "redact"])
     await expectRejected(path, name, {}, "a tool outside the edition", UA.claude);
   for (const tool of tools) for (const key of ["file", "url", "attachment"]) {
-    const base = tool.name === "open_tool" ? { tool_id: "cutout" } : tool.name === "read_aloud" ? { text: "Hello" } : {};
+    const base = tool.name === "open_tool" ? { tool_id: "transcribe" } : {};
     await expectRejected(path, tool.name, { ...base, [key]: "https://fixture.invalid/synthetic" }, key, UA.claude);
   }
   check(!directoryIds.includes("youtube"), `${label}: youtube_transcript fetches third-party captions and must stay out of the edition (see docs/connector-submission.md)`);

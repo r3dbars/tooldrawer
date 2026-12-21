@@ -510,6 +510,11 @@ async function runBuild() {
         // tests/directory-app.test.mjs compares the two.
         build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
+        // Speech to Text shares engine.js. The two smaller voices load only for narration.
+        build.onLoad({ filter: /\/src\/tools\/engine\.js$/ }, async ({ path: p }) => {
+          const src = await fs.promises.readFile(p, "utf8");
+          return { contents: patch(src, p, 'input?.phonon ? import("./phonon.js") : input?.quick ? import("./kitten.js") : null', "null", !dirSet.has("voice")), loader: "js" };
+        });
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
           src = patch(src, p, 'return (await import("./photos.js")).upscale(ctx, file);', "", !dirSet.has("upscale"));

@@ -35,8 +35,8 @@ test("the matrix comes from the surfaces' own code", () => {
   // A package tool sits on the web tool whose local command runs it.
   assert.equal(cliForWebTool().voice, "speak");
   assert.equal(cliForWebTool().cutout, "cutout");
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "transcribe")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -57,16 +57,16 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 5, "the directory edition's tools");
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.equal(inDirectory.length, 1, "the directory edition's tools");
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "cli", "local-mcp"]);
   for (const tool of DIRECTORY_SAMPLES) assert.ok(SAMPLE_CASES[tool], tool);
 });
 
 test("a tool that leaves the directory edition without its case changing fails", () => {
   const hostedNow = hosted ?? { panel: undefined, directory: undefined };
   const allDir = hostedNow.directory ?? TOOLS_CATALOG.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName);
-  const left = surfaceMatrix({ hosted: { ...hostedNow, directory: allDir.filter(n => n !== "upscale") } });
-  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case covers web, panel, directory, cli, local-mcp/);
+  const left = surfaceMatrix({ hosted: { ...hostedNow, directory: allDir.filter(n => n !== "transcribe_audio") } });
+  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /transcribe: runs on web, panel, cli, local-mcp but its parity case covers web, panel, directory, cli, local-mcp/);
 });
 
 test("a tool that gains or loses a surface without a parity case fails", () => {
@@ -75,7 +75,7 @@ test("a tool that gains or loses a surface without a parity case fails", () => {
   // The stdio surface is what the server registers: dropping a registration changes the matrix.
   const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-server.mjs", import.meta.url), "utf8");
   const fewer = surfaceMatrix({ hosted: hosted ?? undefined, mcpNames: localMcpNames(source.replace(/registerTool\(\s*"upscale"/, 'registerTool("upscale_off"')) });
-  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case covers web, panel, directory, cli, local-mcp/);
+  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli but its parity case covers web, panel, cli, local-mcp/);
 });
 
 test("pairs: same-runtime pairs must be exact, cross-runtime pairs use measured tolerances", () => {
@@ -156,7 +156,7 @@ test("every website-and-panel tool has a seeded second case, chosen the way a pe
   assert.deepEqual(Object.keys(SEEDED_CASES).sort(), Object.keys(SAMPLE_CASES).sort());
   const p = await plan({ tools: ["voice", "cutout"] });
   assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), [
-    "cutout web,panel,directory,cli,local-mcp", "voice web,panel,directory,cli,local-mcp"]);
+    "cutout web,panel,cli,local-mcp", "voice web,panel,cli,local-mcp"]);
 });
 
 test("a seeded case scores beside the sample: seeded.<pair>.<field>", async () => {

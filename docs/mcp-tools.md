@@ -5,7 +5,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists seven calls. Five open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- `/mcp` lists seven calls and `/mcp/claude` lists three. Five of the seven, and one of the three (`transcribe_audio`), open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
 
@@ -19,7 +19,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
    - `FILE_DRAWERS` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs), with `fields: ["text"]` if it takes text.
    - Drawers only: `calls` in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs), with the label and first button name.
    - Ten unique discovery phrases each in `tests/<set>/<id>.json` for every set in [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) (`DISCOVERY_SETS`). The bench fails on a missing file. Then rebuild the `find_tool` word model with `node scripts/build-search-model.mjs`. See [search measurement](search-measurement.md).
-5. **Focused Claude build (optional).** Add the id to `directoryIds` in [src/edition.js](../src/edition.js) only if it belongs in the Claude directory edition. If it uses a model from the lock file, add it to the matching `anyInDir([...])` list near `dirModels` in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs). Never add narration or other speech generation there (see [connector submission](connector-submission.md#claude)).
+5. **Focused Claude build (optional).** Add the id to `directoryIds` in [src/edition.js](../src/edition.js) only if it belongs in the Claude directory edition. If it uses a model from the lock file, add it to `dirModels` in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs). Never add a tool that generates audio or edits images there without Anthropic's written permission (see [connector submission](connector-submission.md#claude)).
 6. **Rebuild and run the tests.**
 
    ```sh

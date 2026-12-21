@@ -12,8 +12,9 @@
 
 export const VOICE_TEXT = "The green train leaves the station at noon.";
 
-// All five tools run across every surface.
-const five = ["web", "panel", "directory", "cli", "local-mcp"];
+// Only Speech to Text is in the directory edition (src/edition.js).
+const everywhere = ["web", "panel", "directory", "cli", "local-mcp"];
+const noDirectory = everywhere.filter(s => s !== "directory");
 
 // Tools whose surfaces each get the same input. `cli` and `mcp` build the package call
 // from the input path or text and the output path; `pick` reads the text result from its JSON.
@@ -21,28 +22,28 @@ export const DEEP_CASES = {
   voice: {
     // Two Kokoro engines render the same words with slightly different timing, so the words
     // heard in each WAV are compared too (Speech to Text in the package).
-    surfaces: five, output: "wav", input: { text: VOICE_TEXT }, heard: true,
+    surfaces: noDirectory, output: "wav", input: { text: VOICE_TEXT }, heard: true,
     cli: ({ out }) => ["speak", VOICE_TEXT, "--voice", "af_heart", "-o", out],
     mcp: ({ out }) => ["speak", { text: VOICE_TEXT, voice: "af_heart", outputPath: out }],
   },
   transcribe: {
-    surfaces: five, output: "text", input: { file: "transcribe.wav" },
+    surfaces: everywhere, output: "text", input: { file: "transcribe.wav" },
     cli: ({ input }) => ["transcribe", input],
     mcp: ({ input }) => ["transcribe", { inputPath: input }],
     pick: json => json.text,
   },
   "clean-audio": {
-    surfaces: five, output: "wav", input: { file: "clean-audio.wav" },
+    surfaces: noDirectory, output: "wav", input: { file: "clean-audio.wav" },
     cli: ({ input, out }) => ["clean-audio", input, "-o", out],
     mcp: ({ input, out }) => ["clean_audio", { inputPath: input, outputPath: out }],
   },
   cutout: {
-    surfaces: five, output: "png", input: { file: "cutout.png" },
+    surfaces: noDirectory, output: "png", input: { file: "cutout.png" },
     cli: ({ input, out }) => ["cutout", input, "-o", out],
     mcp: ({ input, out }) => ["cutout", { inputPath: input, outputPath: out }],
   },
   upscale: {
-    surfaces: five, output: "png", input: { file: "upscale.png" },
+    surfaces: noDirectory, output: "png", input: { file: "upscale.png" },
     cli: ({ input, out }) => ["upscale", input, "-o", out],
     mcp: ({ input, out }) => ["upscale", { inputPath: input, outputPath: out }],
   },

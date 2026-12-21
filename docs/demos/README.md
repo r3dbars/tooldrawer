@@ -41,7 +41,7 @@ Set a URL only after the listing is public and has been installed from an unrela
 
 ## Listing screenshots
 
-Claude's directory takes 3 to 5 PNGs, at least 1000 px wide, cropped to the app, without the prompt. ChatGPT's directory no longer shows screenshots. It uses starter prompts.
+Claude's directory takes 3 to 5 PNGs, at least 1000 px wide, cropped to the app, without the prompt. Make those with the [Claude screenshot steps](../connector-submission.md#2-screenshots); the script below shows website panels, including tools the Claude edition lacks. ChatGPT's directory no longer shows screenshots. It uses starter prompts.
 
 ```sh
 npm run dev -- --local --ip 127.0.0.1 --port 4715   # another shell

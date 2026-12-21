@@ -167,6 +167,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   // Focused directory build excludes non-directory Kokoro voice manifest while keeping all directoryIds.
   if (!directoryIds.includes("voice")) {
     assert.ok(!gen.DIRECTORY_HTML.includes("voices/af_heart.bin"), "DIRECTORY_HTML should omit unused Kokoro manifest entries");
+    assert.doesNotMatch(gen.DIRECTORY_HTML, /phonon-31m-en\/resolve|phonemizer@/, "DIRECTORY_HTML should omit the smaller narration voices");
     assert.ok(gen.DIRECTORY_HTML.length < gen.UI_HTML.length - 50_000, "DIRECTORY_HTML should prune non-directory tools");
   }
 

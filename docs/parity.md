@@ -38,7 +38,7 @@ Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/pari
 There are three kinds of case:
 
 - **Deep cases**, for tools with a CLI command. Each surface gets the same input file or text. On the website it is chosen or typed; in the chat panel the text a chat would pass goes with the tool call (`read_aloud` text, `redact` text) and files are chosen in the panel; the CLI runs as a subprocess; the local MCP server gets a real `tools/call` over stdio. Image and audio inputs come from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), drawn at run time in Chrome. Nothing binary is committed.
-- **Sample cases**, for the tools on the website and the chat panel (13 of them also in the directory edition). Each surface runs the tool's built-in sample and saves its main result, following the export recipe in `tests/qa/embedded.spec.mjs`.
+- **Sample cases**, for the tools on the website and the chat panel. Each surface runs the tool's built-in sample and saves its main result, following the export recipe in `tests/qa/embedded.spec.mjs`.
 - **Seeded cases**, a second case for each sample tool (`scripts/parity/seeded.mjs`). Each surface chooses the same seeded files with the panel's own file button (Compare's second version with "Choose a revision"), then runs the same steps and saves. Text files are generated from a seed in Node. Pictures, audio, PDFs and the Takes video are drawn in Chrome by `scripts/parity/seeded-page.mjs`, from the model benchmark's builders (tables, receipts, faces, toys, screenshots, the two-voice dialogue) where one exists. Their scores sit beside the sample's under `seeded.<a>:<b>.<field>`.
 
 ## What is compared

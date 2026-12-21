@@ -28,7 +28,7 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 7, "/mcp/claude": 7, local: 5 };
+const COUNTS = { "/mcp": 7, "/mcp/claude": 3, local: 5 };
 function namesCall(text, tool) {
   return text.includes("`" + tool.mcpToolName + "`");
 }

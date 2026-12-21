@@ -7,14 +7,14 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
-import { directoryIds } from "../src/edition.js";
+import { shotTool } from "./claude-review-shots.mjs";
 
 const dir = "dist/claude-review";
 const prompts = readFileSync("plugin/claude-review/prompts.md", "utf8");
 const shots = [...prompts.matchAll(/^- ([a-z-]+)\.png — (.+)$/gm)].map(([, id, prompt]) => ({ id, prompt }));
 assert(shots.length >= 3 && shots.length <= 5, "The portal takes 3 to 5 screenshots");
 for (const { id, prompt } of shots) {
-  assert(directoryIds.includes(id), `${id}.png shows a tool outside the Claude edition`);
+  shotTool(id);
   assert(prompt.trim().length > 0, `${id}.png needs a prompt`);
   const file = `${dir}/${id}.png`;
   assert(existsSync(file), `Capture ${file} first`);

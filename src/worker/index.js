@@ -312,20 +312,33 @@ function forEdition(text, served) {
       .some(([, call]) => ALL_CALL_NAMES.has(call) && !served.has(call)))
     .join(" ");
 }
+const FULL_QUERY_EXAMPLE = "remove a photo background";
+const DIRECTORY_QUERY_EXAMPLE = "transcribe a voice memo";
 const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
   .map(t => {
     const served = new Set([...directoryNames, "open_tool", "find_tool"]);
-    if (t.name === "find_tool") return t;
+    if (t.name === "find_tool") {
+      return {
+        ...t,
+        description: t.description.replaceAll(FULL_QUERY_EXAMPLE, DIRECTORY_QUERY_EXAMPLE),
+        inputSchema: { ...t.inputSchema, properties: { query: {
+          ...t.inputSchema.properties.query,
+          description: t.inputSchema.properties.query.description.replaceAll(FULL_QUERY_EXAMPLE, DIRECTORY_QUERY_EXAMPLE),
+        } } },
+      };
+    }
     const entry = { ...t, description: forEdition(t.description, served), _meta: directoryMeta };
     if (t.name === "open_tool") {
+      const ids = directoryIds.join(", ");
+      entry.description = `Open one ToolDrawer tool panel by tool_id (${ids}), or the library with home, and return its webUrl. Use it to browse, not when a direct call fits. To search by task use find_tool. Nothing runs until the user acts in the panel; files stay on the device. IDs outside this list are refused.`;
       entry.inputSchema = {
         ...t.inputSchema,
         properties: {
-          tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or a tool ID: voice, transcribe, cutout, clean-audio or upscale." },
-          text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
-          voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it." },
+          tool_id: { type: "string", enum: ["home", ...directoryIds], description: `home for the library, or a tool ID: ${ids}.` },
         },
       };
+      const { text, voice, ...fields } = t.outputSchema.properties;
+      entry.outputSchema = { ...t.outputSchema, properties: fields };
     }
     return entry;
   });
@@ -461,11 +474,11 @@ const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
 const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
 
 const INSTRUCTIONS_BASE =
-  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool.";
+  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied.";
 const MCP_INSTRUCTIONS = {
   full:
     INSTRUCTIONS_BASE +
-    " ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative. Never claim the file has already been processed.",
+    " Choose by the requested output. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool. ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative. Never claim the file has already been processed.",
   focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
 };
 
@@ -729,7 +742,7 @@ function getFindAllCached(origin, focused) {
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
-    note = `No ToolDrawer tool matches yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
+    note = `No ToolDrawer tool matches yet. There ${totalLive === 1 ? "is 1 ready tool" : `are ${totalLive} ready tools`}; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   }
 
   const readyNow = liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused));
@@ -811,7 +824,7 @@ function buildFindToolPayload(query, origin, focused) {
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   } else {
-    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
+    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There ${totalLive === 1 ? "is 1 ready tool" : `are ${totalLive} ready tools`}; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
   }
 
   const payload = {
@@ -967,7 +980,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         uri,
         name: "ToolDrawer Interactive App",
         description: focused
-          ? "ToolDrawer local audio and image tools."
+          ? "ToolDrawer's local on-device panel (Speech to Text)."
           : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,

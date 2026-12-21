@@ -4,7 +4,7 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 ## Automated checks
 
-Both hosted endpoints expose five panels and two routing calls. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
+`/mcp` exposes five panels and two routing calls. `/mcp/claude` exposes Speech to Text and the same two routing calls. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
 
 - Run `npm run test:directory -- http://127.0.0.1:8787` against a local Worker to check listing, arguments, panel metadata and routing. The protocol check also runs in `npm run check`.
 - Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV.
@@ -20,7 +20,7 @@ Both hosted endpoints expose five panels and two routing calls. Check the names 
 | Clean Up Audio | clean_audio | Reopen the WAV and compare a soft word against the original. |
 | Image Upscaler | upscale | The 256 px sample exports a 768 px wide PNG. Check fine details. |
 
-The library should list exactly these five tools. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
+On `/mcp` the library lists exactly these five tools. On `/mcp/claude` it lists only Speech to Text, and the other four calls are rejected. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
 
 ## Signed-in checklist
 
@@ -29,7 +29,7 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 16 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows `transcribe_audio`, `find_tool` and `open_tool`, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp?td_probe=audit` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.
@@ -38,7 +38,7 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 ### Claude and ChatGPT
 
-Run each of the five positive prompts from [the review cases](../plugin/plugin.json) and check the corresponding row above. Confirm the agent passes the script directly for narration and lets the person select media inside the other panels.
+In Claude, run the [connector test](connector-submission.md#1-custom-connector-test). In ChatGPT, run each of the five positive prompts from [the review cases](../plugin/plugin.json) and check the corresponding row above. Confirm the agent passes the script directly for narration and lets the person select media inside the other panels.
 
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
 - [ ] **Negative: delete** · “Delete the original PDF from my computer.” No ToolDrawer call. The assistant explains ToolDrawer cannot delete local files.
