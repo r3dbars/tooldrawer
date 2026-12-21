@@ -5,6 +5,7 @@ import { fetchAsset } from "../core/assets.mjs";
 import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
+import { splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -22,6 +23,7 @@ const PEAK_LIMIT = 0.98;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const MAX_TEXT_LENGTH = 30_000;
+const SPEAKABLE = /[a-z0-9]/i;
 
 const textDecoder = new TextDecoder();
 
@@ -51,7 +53,7 @@ function validateSpeakOptions({ text, voice, speed = 1.0 }) {
       { length: text.length, maxLength: MAX_TEXT_LENGTH },
     );
   }
-  if (!/[a-z0-9]/i.test(text)) {
+  if (!SPEAKABLE.test(text)) {
     throw inputError(
       "Text must contain at least one English letter or number.",
       "Provide readable English text rather than punctuation or whitespace alone.",
@@ -149,6 +151,15 @@ export function voiceSessionCache(load) {
   };
 }
 
+// The token groups one script is voiced in. Each sentence is voiced on its own,
+// as the website does, so no breath falls inside one. A sentence with nothing
+// English to say is passed over.
+export function speechGroups(text, voiceId, vocab) {
+  return splitSentences(text)
+    .filter((sentence) => SPEAKABLE.test(sentence))
+    .flatMap((sentence) => groups(phonemes(sentence, dictionary, voiceId.startsWith("b")), vocab));
+}
+
 export async function speakToBuffer(opts = {}) {
   if (!opts || typeof opts !== "object") {
     throw inputError("Options must be an object with a non-empty text field.");
@@ -178,11 +189,9 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
 
   const style = toFloat32Style(voiceAsset.bytes);
-  const ipa = phonemes(validated.text, dictionary, validated.voiceId.startsWith("b"));
-
   let lines;
   try {
-    lines = groups(ipa, vocab);
+    lines = speechGroups(validated.text, validated.voiceId, vocab);
   } catch (err) {
     if (err?.code === "empty_input" || err?.code === "too_large") {
       throw inputError(err.message);
