@@ -123,6 +123,14 @@ describe("tooldrawer CLI contract", () => {
     );
   });
 
+  it("bundles the packages the MCP server imports, so an install never resolves them", async () => {
+    const pkg = JSON.parse(await readFile(PKG_PATH, "utf8"));
+    const source = await readFile(new URL("../src/mcp-server.mjs", import.meta.url), "utf8");
+    const imported = [...source.matchAll(/from "((?:@[^/"]+\/)?[^/".]+)/g)].map((m) => m[1]).filter((name) => !name.startsWith("node:"));
+    assert.ok(imported.length >= 2);
+    for (const name of imported) assert.ok(pkg.bundleDependencies.includes(name), `${name} is not bundled`);
+  });
+
   it("returns all local tools as clean JSON with list --json", async () => {
     const res = await runCli(["list", "--json"]);
     assert.equal(res.code, 0, res.stderr);
@@ -223,6 +231,10 @@ describe("tooldrawer CLI contract", () => {
       ["image-upscaler", "upscale"],
       ["audio-enhancer", "clean-audio"],
       ["server", "mcp"],
+      ["Clean Up Audio", "clean-audio"],
+      ["clean_up_audio", "clean-audio"],
+      ["photo-upscaler", "upscale"],
+      ["setup", "install"],
     ];
     for (const [typed, expected] of cases) {
       const res = await runCli([typed, "--json"]);
@@ -254,6 +266,34 @@ describe("tooldrawer CLI contract", () => {
 
     const cacheTool = await runCli(["cache", "speak", "--json"]);
     assert.match(assertValidJsonError(cacheTool, "cache tool").error.hint, /tooldrawer cache prepare speak/);
+  });
+
+  it("says where a removed command went", async () => {
+    for (const [typed, name] of [["redact", "redact"], ["ocr", "ocr"], ["convert_image", "convert-image"], ["image-info", "image-info"], ["youtube_transcript", "youtube"]]) {
+      for (const args of [[typed], ["help", typed], ["schema", typed]]) {
+        const res = await runCli([...args, "--json"]);
+        assert.equal(res.code, 2);
+        const text = res.stdout + res.stderr;
+        assert.match(text, /was removed after ToolDrawer 0\.6\.0/, args.join(" "));
+        assert.ok(text.includes(`npx -y tooldrawer@0.6.0 ${name}`), args.join(" "));
+        assert.doesNotMatch(text, /Did you mean/);
+      }
+    }
+  });
+
+  it("names the required version on an unsupported Node instead of a syntax error", async () => {
+    const old = "data:text/javascript," + encodeURIComponent('Object.defineProperty(process, "versions", { value: { ...process.versions, node: "20.11.1" } });');
+    const env = { NODE_OPTIONS: `--import=${old}` };
+    for (const command of ["--version", "doctor", "mcp"]) {
+      const res = await runCli([command], { env });
+      assert.equal(res.code, 4, command);
+      assert.equal(res.stdout, "", `${command}: stdout stays clean for MCP`);
+      assert.match(res.stderr, /needs Node\.js 20\.12\.0 or newer\. This is Node\.js 20\.11\.1/);
+    }
+    assert.equal(assertValidJsonError(await runCli(["list", "--json"], { env }), "old Node").error.code, "unsupported");
+    // Nothing the entry point loads first may use syntax an old Node cannot parse.
+    const statics = [...(await readFile(BIN_PATH, "utf8")).matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]);
+    assert.deepEqual(statics, ["../src/core/errors.mjs", "../src/version.mjs"]);
   });
 
   it("accepts MCP names in cache prepare", async () => {

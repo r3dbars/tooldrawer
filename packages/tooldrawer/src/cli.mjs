@@ -7,13 +7,15 @@ import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
-import { suggestCommand } from "./suggest.mjs";
+import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
 ]);
 
 function unknownCommandError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name);
   return inputError(
     `Unknown command "${name}".`,
@@ -25,6 +27,8 @@ function unknownCommandError(name) {
 }
 
 function unknownToolError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name, { toolsOnly: true });
   const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
   return inputError(
@@ -192,6 +196,7 @@ function mainHelpText() {
     rows,
     "",
     "Utility & Agent Commands:",
+    "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
@@ -244,7 +249,8 @@ const COMMAND_HELP = {
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: text).",
+    "                       text is one paragraph without times; the others have them",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
@@ -301,6 +307,21 @@ const COMMAND_HELP = {
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+  ].join("\n"),
+
+  install: [
+    "Usage: tooldrawer install [client] [options]",
+    "",
+    "Add the local MCP server to your AI apps, then start it once to check it.",
+    "Without a client it sets up every supported app it finds. It shows each change",
+    "and asks first, saves a backup of a file it edits, and keeps your other servers.",
+    "",
+    "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
+    "",
+    "Options:",
+    "  --dry-run     Show the changes and make none",
+    "  -y, --yes     Make the changes without asking (needed outside a terminal)",
+    "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
   ].join("\n"),
 
   mcp: [
@@ -656,6 +677,35 @@ async function executeCli(argv, io) {
         return report.exitCode;
       }
 
+      case "install": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            "dry-run": { type: "boolean" },
+            yes: { type: "boolean", short: "y" },
+            json: { type: "boolean" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.install);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const { install } = await import("./install.mjs");
+        const result = await install({
+          client: positionals.join(" "),
+          dryRun: Boolean(values["dry-run"]),
+          yes: Boolean(values.yes),
+          say: jsonMode ? undefined : writeOut,
+          terminal: !jsonMode && stdin.isTTY && stdout.isTTY ? { stdin, stdout } : null,
+        });
+        if (jsonMode) writeOut(JSON.stringify(result));
+        return result.ok ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+      }
+
       case "mcp": {
         const { values } = parseArgs({
           args: rest,
@@ -821,9 +871,9 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeOut(JSON.stringify({ ok: true, path: cleaned.outputPath, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
-          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+          writeOut(cleaned.outputPath);
         } else if (format === "json") {
           writeOut(JSON.stringify(cleaned, null, 2));
         } else if (format === "srt" || format === "vtt") {
