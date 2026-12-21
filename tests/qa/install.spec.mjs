@@ -96,3 +96,12 @@ test("@site blocked agent copy reveals and selects the prompt", async ({ page })
   await page.goto("/install#cli");
   await expect(page.locator("#terminal")).toBeVisible();
 });
+
+test("@site without scripts every setup is listed and no dead control shows", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const page = await context.newPage();
+  await page.goto("/install");
+  for (const dead of [".tabs", "#copy-prompt", "#agent"]) await expect(page.locator(dead)).toBeHidden();
+  for (const shown of ["#chatgpt", "#claude", "#setup-prompt", "#cmd-codex", "#cmd-cli"]) await expect(page.locator(shown)).toBeVisible();
+  await context.close();
+});
