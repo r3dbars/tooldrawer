@@ -219,8 +219,8 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
 }
 #tx-help form button:hover { background: var(--td-soft) }
 #tx-help #tool-guide { margin: 0; padding: 0; border: none; font: inherit; color: var(--soft) }
-#tx-help #tool-guide :is(dl, details:not(.guide-links), nav) { display: none }
-#tx-help #tool-guide h2 { font-size: 20px }
+#tx-help #tool-guide :is(details:not(.guide-links), nav) { display: none }
+#tx-help #tool-guide h2 { font-size: 20px; margin-bottom: 8px }
 #tx-help #tool-guide h3 { font-size: 15px }
 #tx-help #tool-guide li { margin-block: 8px }
 #tx-help > p { margin: 8px 0; color: var(--td-quiet); font-size: 13px }

@@ -8,7 +8,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { guides, guideFacts, VOICE_COUNT } from "../src/guides.js";
 import { SEARCH_PAGES } from "../src/search-pages.js";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
-import { QUICK_VOICES } from "../src/tools/quick-voices.js";
+import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
 import { outputName } from "../src/tools/controls.js";
 
@@ -47,7 +47,8 @@ test("published limits are the ones the tools enforce", async () => {
   const facts = Object.fromEntries(guideFacts("transcribe"));
   assert.ok(facts.Limits.includes(`${MAX_FILE_MB} MB`) && facts.Limits.includes(`${MAX_RECORDING_MINUTES} minutes`));
   const html = await get("/transcribe");
-  assert.ok(html.includes("Files up to 500 MB. Microphone recordings stop after 60 minutes."));
+  for (const page of [html, await get("/free-transcription")])
+    assert.ok(page.includes("Files up to 500 MB. Microphone recordings stop after 60 minutes."));
 
   const { CLEAN_MAX_SECONDS, LONG_CLEAN_SECONDS, MAX_AUDIO_FILE_BYTES } = await import("../src/tools/sound.js");
   assert.ok(guides["clean-audio"].limit.includes(`${LONG_CLEAN_SECONDS / 3600} hours`));
@@ -70,6 +71,11 @@ test("voice counts say how many each surface offers", async () => {
   const note = `can choose ${callable.length} of the ${VOICE_COUNT} voices`;
   assert.ok(voice.description.includes(note));
   for (const path of ["/voice.md", "/llms.txt", "/llms-full.txt"]) assert.ok((await get(path)).includes(note), path);
+  // Quick voices run another model, so choosing one is a second download.
+  for (const path of ["/voice", "/voice.md", "/free-text-to-speech"]) {
+    const page = await get(path);
+    assert.ok(page.includes("Kitten TTS Nano") && page.includes(QUICK_DOWNLOAD_SIZE), path);
+  }
   // A restricted chat frame has only the Kokoro voices, so the library card gives no number.
   assert.doesNotMatch(read("src/ui/library.js"), /\d+ voices/);
 });

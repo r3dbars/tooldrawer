@@ -2,7 +2,7 @@ import { websiteApps } from "./website.js";
 import { examples } from "./examples.js";
 import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./tools/drawers.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
-import { QUICK_VOICES } from "./tools/quick-voices.js";
+import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
 
 // The model behind each tool and its license. The entry screen speaks plainly
@@ -53,8 +53,9 @@ export const guides = {
       ["Language", "English"],
     ],
     modelNote: ". Quick voices use Kitten TTS Nano, Apache 2.0 license",
+    downloadNote: `. Quick voices download separately, ${QUICK_DOWNLOAD_SIZE} for each pair`,
     // Machine-readable copy only. A person picks from the list on the page.
-    agentNote: `Assistants and terminal commands can choose ${KOKORO_VOICES.length} of the ${VOICE_COUNT} voices. ${names(QUICK_VOICES)} are chosen on the page.`,
+    agentNote: `Assistants and terminal commands can choose ${KOKORO_VOICES.length} of the ${VOICE_COUNT} voices. The others are chosen on the page: ${names(QUICK_VOICES)}.`,
     limit: "Playback speed (1×, 1.25×, 1.5× or 0.8×) does not affect the WAV, which saves at 1×.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
@@ -225,14 +226,14 @@ const guideHtmlCache = Object.create(null);
 
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
-  const { input, output, extra = [], limit, modelNote = "" } = guides[id];
+  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
   return [
     ["Input", input],
     ["Output", output],
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${DOWNLOAD_SIZE[id]} on first use, then kept in the browser`],
+    ["Download", `About ${DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
   ];
 }
 
@@ -254,10 +255,10 @@ export function renderGuide(id) {
   }
   const html = `<h2>${escapeHtml(heading)}</h2>
     <p>${escapeHtml(summary)}</p>
-    <dl>${factsHtml}</dl>
     <ol>${stepsHtml}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
+    <dl>${factsHtml}</dl>
     <details><summary>Example</summary><p>${escapeHtml(examples[id])}</p></details>
     <details class="guide-links"><summary>Guides</summary><ul>${guideLinks}</ul></details>
     <nav aria-label="Related tools">${relatedHtml}</nav>`;

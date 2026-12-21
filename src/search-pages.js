@@ -1,6 +1,7 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
-import { DOWNLOAD_SIZE } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./tools/drawers.js";
+import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
 // here must stay true of the tool it opens: sizes come from DOWNLOAD_SIZE
@@ -37,6 +38,7 @@ export const SEARCH_PAGES = [
         h: "How it runs on your device",
         p: [
           `The first time you press Play, your browser downloads Kokoro 82M, an open speech model of ${DOWNLOAD_SIZE.voice}. Your browser keeps it, so later visits start faster.`,
+          `Luna, Jasper, Rosie and Bruno use a smaller model, Kitten TTS Nano. Picking one starts its own download of ${QUICK_DOWNLOAD_SIZE}.`,
           "Speech is generated in your browser. Your text is never sent to a server, and there is no account to create.",
         ],
       },
@@ -158,6 +160,7 @@ export const SEARCH_PAGES = [
         h: "Limits",
         list: [
           "English speech only.",
+          `Files up to ${MAX_FILE_MB} MB. Microphone recordings stop after ${MAX_RECORDING_MINUTES} minutes.`,
           "Background noise lowers accuracy. Cleaning the recording first [usually does not help](/clean-before-transcribing).",
           "Check names and numbers against the recording before you quote them.",
         ],
@@ -514,7 +517,7 @@ function workflowPages() {
           "“Then I'll update the budget by the 12th.”",
         ], after: "The first speaker said Friday. A search for “Friday” would have missed it, so search for the promise and check the date by ear." },
         { h: "List the promises from a saved transcript", p: ["On a Mac or Linux, this prints each sentence that holds one."],
-          code: `grep -o -i -E "[^.?!]*(I will|I'll|we will|we'll)[^.?!]*[.?!]" meeting.txt` },
+          code: "grep -oiE '[^.?!]*(I will|I.ll|we will|we.ll)[^.?!]*[.?!]' meeting.txt" },
       ],
       faq: [
         { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself. If two voices sound alike, ask before you assign the task." },
@@ -758,7 +761,7 @@ function workflowPages() {
         { h: "Make a set from a list", p: ["Put a file name and a sentence on each line of cards.csv."],
           code: "rings-question,Which planet has rings?\nrings-answer,Saturn." },
         { h: "Turn the list into audio", p: ["On a Mac or Linux, this writes one WAV per line. Commas inside a sentence are fine."],
-          code: 'while IFS=, read -r name text; do npx -y tooldrawer speak "$text" -o "$name.wav" </dev/null; done < cards.csv' },
+          code: 'while IFS=, read -r name text || [ -n "$name" ]; do npx -y tooldrawer speak "$text" -o "$name.wav" </dev/null; done < cards.csv' },
         { h: "Cards worth making", list: [
           "Numbers that sound alike: “fifteen” on one card, “fifty” on the next.",
           "One sentence in a US voice such as Heart and a UK voice such as Emma.",

@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
@@ -161,6 +164,25 @@ test("each guide is mostly its own text", () => {
     const own = [...set].filter(gram => uses.get(gram) === 1).length / set.size;
     assert.ok(own >= .8, `${path}: only ${Math.round(own * 100)}% of its text is its own`);
   }
+});
+
+// People paste these into an interactive shell, where "!" inside double quotes is history expansion.
+test("the shell commands in the guides work when pasted", () => {
+  const codeOf = path => SEARCH_PAGES.find(page => page.path === path).sections.flatMap(({ code }) => code || []);
+  for (const page of SEARCH_PAGES) for (const code of codeOf(page.path))
+    assert.doesNotMatch(code.replace(/'[^']*'/g, ""), /!/, page.path);
+  const dir = mkdtempSync(join(tmpdir(), "td-guides-"));
+  const run = script => execFileSync("bash", ["-c", script], { cwd: dir, encoding: "utf8" });
+  try {
+    writeFileSync(join(dir, "meeting.txt"), "The room is booked. I will send the file by Friday. Good. Then I'll update the budget.\n");
+    const promises = codeOf("/meeting-action-items").find(code => code.startsWith("grep"));
+    assert.equal(run(promises), " I will send the file by Friday.\n Then I'll update the budget.\n");
+    // The sample list has no newline after its last card, as many editors save it.
+    const [cards, loop] = codeOf("/audio-flashcards");
+    writeFileSync(join(dir, "cards.csv"), cards);
+    assert.equal(run(`npx() { printf '%s|%s\\n' "$4" "$6"; }\n${loop}`),
+      "Which planet has rings?|rings-question.wav\nSaturn.|rings-answer.wav\n");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("every indexed page has JSON-LD that parses and names one publisher", async () => {

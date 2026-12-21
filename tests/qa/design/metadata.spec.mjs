@@ -66,6 +66,9 @@ test("@design @desktop leaving for a guide or another tool preserves a draft", a
   await expect(page.locator("#v-reader")).toHaveText(marker);
 
   await page.getByRole("button", { name: "How it works" }).click();
+  // The limits and download size sit below the steps, not only in the page source.
+  await expect(page.locator("#tool-guide dl")).toBeVisible();
+  await expect(page.locator("#tool-guide dl")).toContainText("Quick voices download separately");
   await page.locator("#tool-guide .guide-links > summary").click();
   const opened = page.waitForEvent("popup");
   await page.locator("#tool-guide .guide-links a").first().click();
