@@ -187,7 +187,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   // Each save holds the version that is selected and playing, at full length.
   await get("Original").click();
   await settled();
-  const originalBytes = await download(page, get("Save original WAV"), /^original\.wav$/);
+  const originalBytes = await download(page, get("Save original WAV"), /-original\.wav$/);
   expect(wav(originalBytes)).toBeCloseTo(8, 3);
   expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
   const originalSamples = pcm(originalBytes);
@@ -196,7 +196,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await get("Cleaned").click();
   await expect(get("Save original WAV")).toHaveCount(0);
   await settled();
-  const cleanBytes = await download(page, get("Save clean WAV"), /^clean\.wav$/);
+  const cleanBytes = await download(page, get("Save clean WAV"), /-clean\.wav$/);
   expect(wav(cleanBytes)).toBeCloseTo(8, 3);
   expect(await digest(cleanBytes.subarray(44))).toEqual(await previewDigest(audio, "clean"));
   const cleanSamples = pcm(cleanBytes);
@@ -218,10 +218,10 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   }, RATE);
   expect(length).toBeGreaterThan(RATE);
 
-  const clean = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  const clean = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   await get("Original").click();
   await settled();
-  const originalBytes = await download(page, get("Save original WAV"), /^original\.wav$/);
+  const originalBytes = await download(page, get("Save original WAV"), /-original\.wav$/);
   const original = pcm(originalBytes);
   expect(original.length, "the original keeps its length").toBe(length);
   expect(clean.length, "cleaning keeps the length").toBe(length);
@@ -246,11 +246,11 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   await expect(studio.locator(".filename")).toHaveText("porch-call.wav");
   await settled();
   expect(await time()).toBe(0);
-  const replaced = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  const replaced = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   expect(worst(replaced, Array.from(next.samples, s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
   await get("Original").click();
   await settled();
-  const replacedOriginal = pcm(await download(page, get("Save original WAV"), /^original\.wav$/));
+  const replacedOriginal = pcm(await download(page, get("Save original WAV"), /-original\.wav$/));
   expect(worst(replacedOriginal, Array.from(next.samples, s => exported(s, 1)))).toBeLessThanOrEqual(1);
 });
 
@@ -308,7 +308,7 @@ test("@clean-audio under a voice the cleaned WAV filters the added original, and
   const { studio, get } = studioOf(page);
   const { samples, buffer } = recording(3, 21);
   await studio.locator("input[type=file]").setInputFiles({ name: "voice.wav", mimeType: "audio/wav", buffer });
-  const cleaned = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  const cleaned = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   // The model's two-frame delay is undone, so input frame 2 is output frame 0: the voice
   // covers output frames 0 to 97. Its first frame glides in from silence.
   const fadedOut = i => i >= 2 * RATE;
@@ -481,6 +481,6 @@ test("@clean-audio streaming preserves every sample through chunk boundaries and
   await studio.locator('input[type="file"]').setInputFiles({ name: "fictional-interview.wav", mimeType: "audio/wav", buffer });
   await expect(get("Cleaned")).toBeVisible();
   await expect(get("Shorten pauses")).toHaveCount(0);
-  const clean = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  const clean = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   expect(worst(clean, samples.map(s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
 });

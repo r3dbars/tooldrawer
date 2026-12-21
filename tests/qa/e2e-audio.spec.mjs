@@ -527,7 +527,7 @@ test("@e2e @clean-audio website: a noisy synthetic recording cleans, compares an
   const button = name => studio.getByRole("button", { name, exact: true });
   await studio.locator("input[type=file]").setInputFiles(input);
   await expect(button("Original")).toBeVisible({ timeout: 120_000 });
-  const cleaned = await download(page, button("Save clean WAV"), /^clean\.wav$/);
+  const cleaned = await download(page, button("Save clean WAV"), /-clean\.wav$/);
   expect(Math.abs(wav(cleaned) - inputSeconds)).toBeLessThan(0.1);
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.tool === "clean-audio")).toBe(true);
   await settle(reports, "clean-audio");
