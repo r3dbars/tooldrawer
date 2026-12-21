@@ -356,6 +356,15 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       };
       await click(id === "cluster" ? "Continue" : id === "redact" ? "Review text" : id === "audiobook" ? "Set up chapters" : "Try a sample");
       await ready();
+      if (id === "cutout") {
+        const preview = panel.getByRole("img", { name: "Transparent cutout" });
+        await expect(preview).toBeVisible();
+        expect(await preview.evaluate(canvas => {
+          const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          return pixels.some((v, i) => i % 4 === 3 && v > 220) &&
+            pixels.some((v, i) => i % 4 === 3 && v < 20);
+        })).toBe(true);
+      }
       if (id === "audiobook") {
         await click("Make audiobook");
         await ready();
@@ -1556,12 +1565,21 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   await page.clock.install();
   await page.evaluate(()=>{ window.stallDownload = true; });
   await frame.locator("#v-wavBtn").click();
+  const first = await download(page, dialog.getByRole("link", { name: "Download directly" }), /\.wav$/);
+  expect(wav(first)).toBeGreaterThan(1);
+  expect(await page.evaluate(() => window.saves.length)).toBe(0);
+  await expect(dialog).toContainText("Allow this chat app");
   await confirm.click();
   await page.waitForFunction(()=>window.saves.length===1);
   await page.clock.fastForward(61000);
   await expect(dialog).toContainText("Check Downloads");
   await expect.poll(()=>saves().map(e=>e.action)).toEqual([...submitted,"timeout"]);
   await expect(dialog).toBeVisible();
+  const direct = dialog.getByRole("link", { name: "Download directly" });
+  const file = await download(page, direct, /\.wav$/);
+  expect(file.equals(first)).toBe(true);
+  expect(file.equals(Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64"))).toBe(true);
+  expect(await page.evaluate(() => window.saves.length)).toBe(1);
   const timeout = saves().at(-1);
   expect(timeout.run).toBe(events.find(e=>e.event==="run_started").run);
   await ingest(saves());
