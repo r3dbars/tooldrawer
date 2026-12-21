@@ -268,22 +268,6 @@ export async function findCachedAsset(modelKey, fileName, { preferCompact = fals
   return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
 }
 
-// The same places ensureTesseractLangDir looks, read-only.
-export async function findCachedTesseract() {
-  const fileName = "eng.traineddata.gz";
-  const file = manifest.tesseract?.files?.[fileName];
-  if (!file) return null;
-  const expected = { expectedBytes: file.bytes, expectedSha256: file.sha256 };
-  const paths = [join(getCacheDir(), `tesseract-${file.sha256}`, fileName)];
-  for (const dir of getSearchDirs()) {
-    paths.push(join(dir, `${file.sha256}.bin`), join(dir, fileName), join(dir, `tesseract-${file.sha256}`, fileName));
-  }
-  for (const path of paths) {
-    if (await readVerifiedFile(path, expected)) return { path, sha256: file.sha256, source: "cache" };
-  }
-  return null;
-}
-
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
@@ -464,142 +448,6 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
   throw failure;
 }
 
-export function ensureTesseractLangDir(...args) {
-  return assetLookup(ensureTesseractLangDirImpl, args, { key: "tesseract", file: "eng.traineddata.gz" });
-}
-async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal } = {}) {
-  signal?.throwIfAborted();
-  const tesseract = manifest.tesseract;
-  const fileName = "eng.traineddata.gz";
-  const file = tesseract?.files?.[fileName];
-  if (!file) {
-    throw inputError(
-      "Tesseract language manifest entry is missing.",
-      "Verify model-files.json contains tesseract/eng.traineddata.gz.",
-    );
-  }
-
-  const cacheDir = getCacheDir();
-  const langDir = join(cacheDir, `tesseract-${file.sha256}`);
-  const targetFilePath = join(langDir, fileName);
-
-  const existingTarget = await readVerifiedFile(targetFilePath, {
-    expectedBytes: file.bytes,
-    expectedSha256: file.sha256,
-  });
-  if (existingTarget) {
-    return {
-      langPath: langDir,
-      filePath: targetFilePath,
-      sha256: file.sha256,
-      cached: true,
-      source: "cache",
-      fallbacks: [],
-    };
-  }
-
-  for (const dir of getSearchDirs()) {
-    const candidatePaths = [
-      join(dir, `${file.sha256}.bin`),
-      join(dir, fileName),
-      join(dir, `tesseract-${file.sha256}`, fileName),
-    ];
-    for (const candidatePath of candidatePaths) {
-      const found = await readVerifiedFile(candidatePath, {
-        expectedBytes: file.bytes,
-        expectedSha256: file.sha256,
-      });
-      if (found) {
-        await atomicWriteFile(targetFilePath, found);
-        return {
-          langPath: langDir,
-          filePath: targetFilePath,
-          sha256: file.sha256,
-          cached: true,
-          source: "cache",
-          fallbacks: [],
-        };
-      }
-    }
-  }
-
-  if (offline) {
-    throw coded(networkError(
-      "OCR language asset not found in local cache while --offline is set.",
-      "Run once without --offline to download verified OCR weights.",
-      { modelKey: "tesseract", fileName, sha256: file.sha256 },
-    ), "offline");
-  }
-
-  return withModelLock(cacheDir, file.sha256, signal, async () => {
-    const filled = await readVerifiedFile(targetFilePath, {
-      expectedBytes: file.bytes, expectedSha256: file.sha256,
-    });
-    if (filled) return { langPath: langDir, filePath: targetFilePath, sha256: file.sha256, cached: true, source: "cache", fallbacks: [] };
-    return downloadLanguage(tesseract, file, fileName, langDir, targetFilePath, onProgress, signal);
-  });
-}
-
-async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePath, onProgress, signal) {
-  const urls = [`${MODEL_ORIGIN}/v1/${file.sha256}/${fileName}`];
-  if (tesseract.base) {
-    urls.push(`${tesseract.base}${fileName}`);
-  }
-
-  let lastError = null;
-  const fallbacks = [];
-  for (const url of urls) {
-    try {
-      const data = await downloadBuffer(url, {
-        expectedTotal: file.bytes,
-        modelKey: "tesseract",
-        fileName,
-        onProgress,
-        signal,
-        headers: { "accept-encoding": "identity" },
-      });
-      if (data.length !== file.bytes || sha256(data) !== file.sha256) {
-        throw coded(networkError(
-          "Downloaded OCR language data failed integrity check.",
-          "Check your connection and retry.",
-          {
-            url,
-            expectedBytes: file.bytes,
-            actualBytes: data.length,
-            expectedSha256: file.sha256,
-          },
-        ), data.length !== file.bytes ? "size_mismatch" : "hash_mismatch");
-      }
-      await atomicWriteFile(targetFilePath, data);
-      return {
-        langPath: langDir,
-        filePath: targetFilePath,
-        sha256: file.sha256,
-        cached: false,
-        source: "network",
-        fallbacks,
-      };
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      lastError = err;
-      // The pinned mirror failed: say why before trying the language file's own source.
-      if (url !== urls.at(-1)) fallbacks.push({ from: "mirror", to: "origin", reason: fallbackReasonOf(err) });
-    }
-  }
-
-  const failure = lastError ??
-    networkError(
-      "Failed to download OCR language data.",
-      "Check your network connection and retry.",
-      { modelKey: "tesseract", fileName },
-    );
-  if (fallbacks.length && failure && typeof failure === "object") {
-    failure.fallbacks = fallbacks;
-    if (failure.details && typeof failure.details === "object") failure.details = { ...failure.details, fallbacks };
-  }
-  throw failure;
-}
-
 // A user-configured cache directory may also contain unrelated files.
 // Inventory and remove only the precise model names in this release.
 async function modelFiles(cacheDir) {
@@ -610,17 +458,14 @@ async function modelFiles(cacheDir) {
       if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");
     }
   }
-  const lang = manifest.tesseract.files["eng.traineddata.gz"];
-  const subdir = "tesseract-" + lang.sha256;
   const entries = await readdir(cacheDir, { withFileTypes: true }).catch(e => {
     if (e.code === "ENOENT") return [];
     throw e;
   });
   const files = [];
   for (const entry of entries) {
-    let name = entry.name;
-    if (entry.isDirectory() && name === subdir) name += "/eng.traineddata.gz";
-    else if (!entry.isFile() || !names.has(name)) continue;
+    const name = entry.name;
+    if (!entry.isFile() || !names.has(name)) continue;
     try {
       const info = await lstat(join(cacheDir, name));
       if (info.isFile()) files.push({ name, bytes: info.size });

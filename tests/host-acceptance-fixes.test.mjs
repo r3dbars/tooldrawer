@@ -1,16 +1,14 @@
 // Regression tests for signed-in Claude and ChatGPT acceptance fixes:
 // 1. Claude ui.domain hashes the exact registered MCP URL including query params.
-// 2. YouTube caption route allows Claude and ChatGPT sandbox origins.
-// 3. copyResult() falls back to document.execCommand("copy") when async clipboard is blocked.
-// 4. Clean Audio falls back to Web Audio PCM playback when host CSP blocks blob: media.
-// 5. Background Remover and image workflows pass Blobs (not blob: URLs) to workers.
+// 2. copyResult() falls back to document.execCommand("copy") when async clipboard is blocked.
+// 3. Clean Audio falls back to Web Audio PCM playback when host CSP blocks blob: media.
+// 4. Background Remover passes Blobs (not blob: URLs) to workers.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 
-import { youtubeRoute } from "../src/worker/youtube.js";
 const { default: worker } = await import("../src/worker/index.js");
 
 const SITE = "https://tooldrawer.app";
@@ -58,42 +56,10 @@ test("Claude ui.domain hashes the exact MCP URL including query parameters on /m
   assert.equal(openaiAudit.result.resources[0]._meta.ui.domain, SITE);
 });
 
-test("caption route accepts Claude and ChatGPT sandbox origins including QA hashes and rejects spoofed ones", async () => {
-  const CAPTION_ENV = { CAPTION_ORIGIN: "https://captions.example", CAPTION_TOKEN: "a".repeat(64) };
-  const upstream = async () => Response.json({
-    title: "Example", language: "en", automatic: false, cues: [{ ms: 0, text: "Hello" }],
-  });
-  const id = "abcDE123_-4";
-
-  for (const origin of [
-    "https://78e2ea1099d3cc3daef071f09a7f152c.claudemcpcontent.com",
-    "https://mcp-endpoint-78e2ea1099d3cc3daef071f09a7f152c.web-sandbox.oaiusercontent.com",
-    "https://tooldrawer-app.web-sandbox.oaiusercontent.com",
-  ]) {
-    const res = await youtubeRoute(id, new Request(SITE + "/api/youtube/" + id, { headers: { origin } }), CAPTION_ENV, undefined, upstream);
-    assert.equal(res.status, 200, origin);
-    assert.equal(res.headers.get("access-control-allow-origin"), origin);
-  }
-
-  for (const origin of [
-    "https://not-32-hex.claudemcpcontent.com",
-    "https://78e2ea1099d3cc3daef071f09a7f152c.claudemcpcontent.com.evil.example",
-    "https://evil.web-sandbox.oaiusercontent.com.evil.example",
-    "http://78e2ea1099d3cc3daef071f09a7f152c.claudemcpcontent.com",
-  ]) {
-    const res = await youtubeRoute(id, new Request(SITE + "/api/youtube/" + id, { headers: { origin } }), CAPTION_ENV, undefined, upstream);
-    assert.equal(res.status, 403, origin);
-  }
-});
-
-test("cutout, product_photos and handwriting pass Blobs rather than blob: URLs to infer()", () => {
+test("cutout passes Blobs rather than blob: URLs to infer()", () => {
   const vision = readFileSync(new URL("../src/tools/local-vision.js", import.meta.url), "utf8");
   assert.doesNotMatch(vision, /infer\(ctx,\s*"cutout",\s*url\)/);
   assert.match(vision, /infer\(ctx,\s*"cutout",\s*input\)/);
-
-  const workflow = readFileSync(new URL("../src/tools/workflow-images.js", import.meta.url), "utf8");
-  assert.doesNotMatch(workflow, /infer\(c,\s*"cutout",\s*c\.url\(/);
-  assert.doesNotMatch(workflow, /const shot = job\.url\(/);
 });
 
 test("copyResult falls back to execCommand when async clipboard is blocked and throws only when both fail", async (t) => {

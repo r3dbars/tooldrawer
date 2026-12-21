@@ -84,8 +84,3 @@ test("the engine alone times the speech model load", () => {
   assert.match(engine, /kind === "transcribe" \? "moonshine"/);
   for (const stage of ["start", "first_infer", "cancelled", "fallback"]) assert.ok(engine.includes(`mark("${stage}"`), stage);
 });
-
-test("a YouTube caption lookup failure goes through the shared helper", () => {
-  assert.match(source, /import \{[^}]*reportCaptionLookup[^}]*\} from "\.\/youtube\.js"/);
-  assert.doesNotMatch(source, /reportError\("network", err, \{ tool: "youtube"/);
-});

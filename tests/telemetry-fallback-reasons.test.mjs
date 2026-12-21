@@ -12,9 +12,8 @@ import { BASIC_DATA, BASIC_FIELD_SET } from "../src/telemetry/basic.js";
 import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/observability.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { createEngine } from "../src/tools/engine.js";
-import { watchLoad } from "../src/tools/visual.js";
 import { infer, fallbackFields } from "../src/tools/inference.js";
-import { prepare } from "../src/tools/warm.js";
+import { prepare, release } from "../src/tools/warm.js";
 import { onDiagnostic, diagnosticLog } from "../src/ui/metrics.js";
 import { CLI_ERROR_CODES, httpCode, nodeErrorCode, errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 
@@ -162,24 +161,6 @@ test("an unknown host reason from a worker becomes other, and a clean load carri
   assert.equal(clean.load("ready").mirror_fallback, undefined);
 });
 
-test("Grab's lighter segmenter fallback names why the preferred session failed", () => {
-  const worker = new EventTarget();
-  watchLoad(worker, "grab");
-  const n = diagnosticLog().length;
-  const message = data => worker.dispatchEvent(new MessageEvent("message", { data }));
-  for (const load of ["start", "cache_miss", "fetch_start", "fetch_done", "verify_done"]) message({ load });
-  message({ load: "fallback", cause: { name: "RangeError", message: "Array buffer allocation failed at /Users/someone" } });
-  const fallback = diagnosticLog().slice(n).find(e => e.event === "model_load" && e.action === "fallback").fields;
-  assert.equal(fallback.fallback, true);
-  assert.equal(fallback.fallback_reason, "out_of_memory");
-  assert.doesNotMatch(JSON.stringify(fallback), /someone|allocation/);
-});
-
-test("the visual worker sends the session failure's cause with its fallback mark", () => {
-  const source = readFileSync(new URL("../src/tools/visual-model.js", import.meta.url), "utf8");
-  assert.match(source, /mark\("fallback", \{ cause: \{ name: e\?\.name, message: e\?\.message, code: e\?\.code \} \}\)/);
-});
-
 test("an image worker's host switch reaches its ready mark", async () => {
   class MockWorker {
     constructor() { this.sent = []; }
@@ -202,56 +183,45 @@ test("an image worker's host switch reaches its ready mark", async () => {
   assert.equal(ready.fallback_reason, "mirror_timeout");
   assert.deepEqual(fallbackFields(undefined), {});
   assert.deepEqual(fallbackFields("a sentence"), { mirror_fallback: true, fallback_reason: "other" });
+  release("upscale");
 });
 
-// Which file ran: the labels of each load, with Erase's compact note, a new
-// What Changed? load timer, and a Grab fallback switching to MagicTouch.
-test("image, text and visual loads carry the labels of the file that ran", async () => {
+// Which file ran: the labels of each image load.
+test("image worker loads carry the labels of the file that ran", async () => {
   class MockWorker {
     constructor() { this.sent = []; }
     postMessage(message) { this.sent.push(message); }
     terminate() {}
   }
-  // A finished job keeps its worker, and the next job of that type claims it.
-  const kept = {};
-  for (const [type, tool, compact, variant] of [["erase", "erase", true, "compact"], ["erase", "erase", false, "fp32"], ["compare", "compare", undefined, "q8"]]) {
-    const worker = kept[type] ??= new MockWorker();
-    if (worker.sent.length === 0) prepare(type, () => worker, { prepare: true });
+  for (const [type, tool, variant, revRe, runtime] of [
+    ["upscale", "upscale", "fp32", /^super-resolution-10-395472c$/, "ort-1-23-2"],
+    ["cutout", "cutout", "q8", /^ormbg-onnx-/, "transformers-4-3-2"],
+  ]) {
+    release(type);
+    const worker = new MockWorker();
+    prepare(type, () => worker, { prepare: true });
     await tick();
     const n = diagnosticLog().length;
     const ctx = { signal: new AbortController().signal, status() {}, tool: { id: tool } };
-    const job = infer(ctx, type, type === "compare" ? ["a", "b"] : new Uint8Array(4));
-    await tick();
+    const job = infer(ctx, type, new Uint8Array(4));
+    for (let i = 0; i < 20 && !worker.onmessage; i++) await tick();
     worker.onmessage({ data: { status: "Loading the local model…" } });
-    worker.onmessage({ data: { loaded: true, cache: false, ...(compact !== undefined && { compact }) } });
+    worker.onmessage({ data: { loaded: true, cache: false } });
     worker.onmessage({ data: { result: "done" } });
     assert.equal(await job, "done");
     const ready = diagnosticLog().slice(n).find(e => e.event === "model_load" && e.action === "ready").fields;
-    assert.equal(ready.model_variant, variant, `${type} ${compact}`);
-    assert.match(ready.model_rev, type === "erase" ? /^migan-406830d$/ : /^all-minilm-l6-v2-751bff3$/);
-    assert.equal(ready.runtime, "ort-1-23-2");
+    assert.equal(ready.model_variant, variant, type);
+    assert.match(ready.model_rev, revRe);
+    assert.equal(ready.runtime, runtime);
     assert.ok(diagnosticLog().slice(n).some(e => e.event === "model_load" && e.action === "first_infer"), "the job's first result is timed");
+    release(type);
   }
-  const worker = new EventTarget();
-  watchLoad(worker, "grab");
-  const n = diagnosticLog().length;
-  const message = data => worker.dispatchEvent(new MessageEvent("message", { data }));
-  for (const load of ["start", "cache_miss", "fetch_start", "fetch_done", "verify_done"]) message({ load });
-  message({ load: "fallback", cause: { name: "Error", message: "session" } });
-  for (const load of ["session_created", "ready"]) message({ load });
-  const marks = diagnosticLog().slice(n).filter(e => e.event === "model_load").map(e => e.fields);
-  assert.deepEqual(marks.map(f => [f.model_rev, f.model_variant, f.runtime])[0], ["edgetam-onnx-9c77c7b", "mixed", "ort-1-23-2"]);
-  assert.deepEqual(marks.map(f => [f.model_rev, f.model_variant, f.runtime]).at(-1),
-    ["mediapipe-interactivesegmenter-m-61de3ef", "q8", "mediapipe-vision-1-4-0"]);
-  assert.equal(new Set(marks.map(f => f.load)).size, 1, "one load ID across the fallback");
 });
 
 test("delivery workers post the reason with their loaded note", () => {
-  for (const file of ["inference.js", "compact-worker.js", "workflow-models.js"]) {
-    const source = readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8");
-    assert.match(source, /fallback_reason: net\.fallback_reason \|\| "other"/, file);
-    assert.match(source, /self\.tdDelivery = \{\}|self\.tdDelivery;/, file);
-  }
+  const source = readFileSync(new URL("../src/tools/inference.js", import.meta.url), "utf8");
+  assert.match(source, /fallback_reason: net\.fallback_reason \|\| "other"/, "inference.js");
+  assert.match(source, /self\.tdDelivery = \{\}|self\.tdDelivery;/, "inference.js");
 });
 
 test("the local package's codes come from the same vocabulary", () => {

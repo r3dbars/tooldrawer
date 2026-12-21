@@ -2,7 +2,7 @@
 
 [Make a voiceover](https://tooldrawer.app/voice), [transcribe a recording](https://tooldrawer.app/transcribe) or [remove a photo background](https://tooldrawer.app/cutout). Open a sample or use your own file. The tools run on your device for free, with no account.
 
-[All six browser tools](https://tooldrawer.app/tools) · [Connect a chat app](#connect-tooldrawer) · [Use the CLI](docs/agent-cli.md)
+[All five browser tools](https://tooldrawer.app/tools) · [Connect a chat app](#connect-tooldrawer) · [Use the CLI](docs/agent-cli.md)
 
 [![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
 
@@ -19,9 +19,8 @@ Choose private files inside the panel. Chat text and tool arguments can reach th
 | [Image upscaler](https://tooldrawer.app/upscale) | `upscale` | [PNG up to 3× the original dimensions](https://tooldrawer.app/upscale-small-image) |
 | [Audio enhancer](https://tooldrawer.app/clean-audio) | `clean_audio` | 48 kHz mono WAV |
 | [Speech to text](https://tooldrawer.app/transcribe) | `transcribe_audio` | [English transcript as TXT](https://tooldrawer.app/free-transcription) |
-| [YouTube Transcript](https://tooldrawer.app/youtube) | Browser, CLI and local MCP only | Transcript with timestamps |
 
-Connect to `https://tooldrawer.app/mcp` for the five hosted tools. The focused Claude directory connector has a smaller selection. A hosted call opens a panel or gives you a link. Choose your file in the panel and save the result there. For a script that needs to read and write files unattended, use the [local CLI](docs/agent-cli.md).
+Connect to `https://tooldrawer.app/mcp` for the five hosted tools. A hosted call opens a panel or gives you a link. Choose your file in the panel and save the result there. For a script that needs to read and write files unattended, use the [local CLI](docs/agent-cli.md).
 
 <details>
 <summary>Two walkthroughs for product videos and interview notes</summary>
@@ -40,7 +39,7 @@ Connect to `https://tooldrawer.app/mcp` for the five hosted tools. The focused C
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 
-**Run ten tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
+**Run five tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
 
 ```sh
 npx -y tooldrawer speak "Deployment finished." -o done.wav   # one command
@@ -49,68 +48,20 @@ npx -y tooldrawer mcp                                          # local stdio MCP
 
 ## Supported Tools
 
-The [website](https://tooldrawer.app/tools) has six tools for speech, images and YouTube captions. Search there for a task like “remove background noise.” For document and spreadsheet tasks, use the full MCP connector.
+The [website](https://tooldrawer.app/tools), hosted MCP connector, CLI and local MCP server all offer the same five tools for speech, audio cleanup and images.
 
 <details>
 <summary>Hosted tools, file formats and limits</summary>
 
-The full hosted connector has 45 panels available through 38 tool calls and two more calls for discovery and routing, `find_tool` and `open_tool`.
+The full hosted connector has 5 panels available through 5 tool calls and two more calls for discovery and routing, `find_tool` and `open_tool`.
 
 - **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (about 35 MB on CPU or 32 MB on WebGPU, cached once in your browser). The hosted call accepts 8 Kokoro voice IDs (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`). The panel offers word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
-- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
+- **Speech to Text (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
+- **Clean Up Audio (`clean_audio`):** Compare the original and cleaned audio, optionally shorten long pauses, then save the selected version as a mono WAV or open it in Speech to Text.
+- **Background Remover (`cutout`):** Save an OR-MBG cutout as a transparent PNG or export it on a white or dark background.
+- **Image Upscaler (`upscale`):** Enlarge a small photo 3×, inspect edges at full size and save PNG. Up to 600,000 pixels and 1,024 pixels per side.
 
-YouTube Transcript is on the website and the CLI. Neither hosted connector offers it, because it looks up captions on YouTube. For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. With the local MCP server (`npx -y tooldrawer mcp`), pass the link to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
-
-**Without captions**, open the video in desktop Chrome or Edge. In the [YouTube Transcript tool](https://tooldrawer.app/youtube), choose **Record tab audio instead → Choose tab**. Select the video tab, enable **Share tab audio**, then play the part you have permission to record. Stop sharing to transcribe it on your device. The first use downloads about 50 MB for English speech recognition. Recording takes playback time and stops after 30 minutes. Times start at the beginning of the recording. The browser asks to share a tab, but ToolDrawer stops its video track immediately and records only audio. Use **Discard** to stop without transcribing. On phones, you can also select **Audio** to transcribe your own file.
-
-In Transcribe and Extract, **Check a quote** highlights a matching passage and flags differences in spacing or quotation marks. Matching is case-sensitive. Verify the passage against the original recording or document because transcription and OCR can introduce errors.
-
-For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 16 tools plus search and routing. Public directory approval is separate from hosting.
-
-### File tools
-
-For these file tools, replace hyphens in the ID with underscores to get the direct MCP call. For example, `fit-thread` uses `fit_thread`. Seven open through a sibling call with a `mode` instead: `clip-proof` is `clip` with `{"mode":"context"}`, `grab` is `cutout` with `object`, `handwriting` is `extract` with `handwriting`, `compare-estimates` is `compare` with `estimates`, `feedback` is `cluster` with `feedback`, `find-screenshot` is `find_source` with `screenshots` and `bleep` is `edit_audio` with `mute`. Their old call names still work. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
-
-| ID | Input and output |
-| --- | --- |
-| `find-source` | Find exact passages and related wording with page references. Quoted passages with source labels. Related wording can disagree with your question. Read the entire passage. |
-| `private-copy` | Replace names and contact details with consistent aliases across files. Editable copy with aliases. Names can be missed. The restore key disappears when you start over. |
-| `clip-proof` | Find a spoken promise and save the quote with surrounding audio. WAV and a timestamped quote. English speech. Listen to the original before citing a quote. |
-| `missing-receipts` | Match receipts to a card statement and flag unmatched charges. Exceptions CSV. Use Date, Merchant and Amount headers. Use one currency or specify a Currency column. |
-| `blur-faces` | Hide faces in a set of photos and choose who stays visible. Flattened PNG copies. Inspect every photo. Use solid blocks for sensitive material. |
-| `support-ticket` | Turn screenshots into ordered steps and an editable bug report. Text report. Only text is included. Check account details before sharing. |
-| `compare-estimates` | Check competing bids for missing work and exclusions. Scope comparison with source lines. Review two to four estimates. Unclear items may have a cost. |
-| `speaker-turns` | Review speaker turns and keep just one side of a conversation. Speaker transcript. Two speakers, short English clips. Speaker labels are estimates and can switch. |
-| `product-photos` | Center products on matching white squares for a shop. 1200 × 1200 PNGs. One product per photo. Check transparent items and fine edges. |
-| `searchable-pdf` | Combine scans into a PDF with selectable words. PDF with a text layer. English OCR may miss words. This preserves visible content and is unsuitable for redaction. |
-| `bleep` | Mute or bleep sensitive words in a recording. Edited WAV. Review the full audio before sharing. Automatic timing may miss speech. |
-| `clean-contacts` | Merge duplicate contacts and choose which details to keep. Cleaned CSV and merge history. Use a header row with a name or email column. Suggestions may refer to different people. |
-| `feedback` | Group survey responses and keep the original row numbers and quotes. Grouped quotes with counts. Use 2 to 120 English responses, one per line. |
-| `translate-subtitles` | Translate Spanish captions into English without changing cue times. Timed SRT or VTT. Use Spanish SRT or WebVTT with up to 150 cues. Review any idioms. |
-| `edit-audio` | Cross out words to cut false starts and fillers from audio. Edited WAV. English only. Check the joins around short or overlapping words. |
-| `fill-forms` | Reuse answers across fillable PDF forms. Completed PDFs. Standard text fields only. Signatures, scanned forms and submission are excluded. |
-| `find-screenshot` | Search screenshots by visible words and related phrases. Selected text excerpts. Search uses recognized English text. Colors and shapes alone are insufficient. |
-| `handwriting` | Read handwritten lines and correct the text beside the photo. Editable text. Use clear English handwriting. Crop one horizontal line at a time. |
-| `listening-queue` | Choose sections from several documents and hear them in order. Narrated WAV chapters. English speech. Keep each section short for faster playback. |
-| `find-sound` | Locate applause, laughter and other sounds on a timeline. WAV clips. Sound labels are predictions. Check by ear before using a clip. |
-| `redact` | Review suggested masks on a screenshot or PDF, tap words or drag to add masks, and save a flattened PNG or multi-page PDF. Pasted text exports as TXT. Check every page manually. |
-| `clean-audio` | Compare the original and cleaned audio, optionally shorten long pauses, then save the selected version as a mono WAV or open it in Transcribe. |
-| `cutout` | Save an OR-MBG cutout as a transparent PNG or export it on a white or dark background. |
-| `extract` | Open a PDF or image, edit the extracted text, save TXT, read aloud or redact. |
-| `spreadsheet` | Edit receipt fields or table cells, undo a row or column deletion, and export CSV. Amounts and column boundaries are estimates. |
-| `caption` | Review English Whisper captions, save TXT, SRT or VTT, or render a captioned MP4/WebM in real time on supported browsers. Keep the tab visible. |
-| `audiobook` | Review PDF or pasted text, choose a Kokoro narrator, and generate chapter WAVs or one full WAV. Select up to 30,000 characters per part. |
-| `clip` | Find English speech by phrase, preview and refine the selection, then save a mono WAV. |
-| `trace` | Turn a photo into a coloring sheet and save it as PNG or printable PDF. |
-| `erase` | Brush over a distraction, review the replacement and save the edited PNG. |
-| `compare` | Compare two versions of a document and export the suggested changes as TXT. Check paired lines against the originals. |
-| `client-check` | Enter the intended client and review possible leftover names in a proposal. Verify the recipient yourself before sending. |
-| `fit-thread` | Select relevant excerpts from a conversation, review corrections and export TXT within a character budget. |
-| `upscale` | Enlarge a small photo 3×, inspect edges at full size and save PNG. Up to 600,000 pixels and 1,024 pixels per side. |
-| `cluster` | Group 2 to 120 English notes by topic. Edit headings or move lines before copying or saving TXT. |
-| `dumpling` | Use a selfie or short video to animate a dumpling sticker and save a GIF. |
-
-Printed-text recognition uses English Tesseract. PDF text is extracted directly when available. Redact renders each PDF page before OCR to avoid retaining the original text layer. The tools run in browser memory. Large media, long recordings and complex scans can exceed phone memory. The sample audio and video use locally synthesized Kokoro narration. The noise sample adds synthetic pink noise.
+For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The directory connector at `https://tooldrawer.app/mcp/claude` uses the same protocol with the same five tools plus search and routing. Public directory approval is separate from hosting.
 
 Run `npm run qa` for real browser and simulated MCP host tests. See [browser QA](docs/browser-qa.md) for individual reproduction commands, downloadable output verification, screenshots and traces.
 
@@ -136,9 +87,9 @@ https://tooldrawer.app/mcp
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-All six homepage tools work in the browser, the CLI and the local MCP server. To enlarge an image, run `npx -y tooldrawer upscale photo.jpg -o enlarged.png`.
+All five homepage tools work in the browser, the CLI and the local MCP server. To enlarge an image, run `npx -y tooldrawer upscale photo.jpg -o enlarged.png`.
 
-Coding agents with a terminal can also run ten tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.6.0 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
+Coding agents with a terminal can also run five tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio` and `upscale`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.6.0 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
 
 Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
@@ -147,12 +98,11 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 - App home: `https://tooldrawer.app/`
 - Text to Speech: `https://tooldrawer.app/voice`
 - Speech to Text: `https://tooldrawer.app/transcribe`
-- YouTube Transcript: `https://tooldrawer.app/youtube`
 - Documentation: `https://tooldrawer.app/docs`
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`
 - Agent index and complete reference at `/llms.txt` and `/llms-full.txt`
-- Links that open a tool with the input loaded, for agents with nothing connected: `/voice#text=<percent-encoded text>` and `/youtube#youtube=<video ID>`. The format is in `/llms.txt` and each tool's guide.
+- Links that open a tool with the input loaded, for agents with nothing connected: `/voice#text=<percent-encoded text>`. The format is in `/llms.txt` and each tool's guide.
 - Markdown guides at each tool path plus `.md`, such as `/voice.md`. Request `Accept: text/markdown` on the tool URL for the same guide. HTML wins ties.
 - Experimental MCP discovery through `/.well-known/ai-catalog.json` and `/mcp/server-card`
 - Downloadable agent skill listed with its SHA-256 digest at `/.well-known/agent-skills/index.json`

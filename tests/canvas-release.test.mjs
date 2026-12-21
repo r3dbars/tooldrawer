@@ -2,9 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { imageSize, release } from "../src/tools/local-vision.js";
 import { upscale } from "../src/tools/photos.js";
-import { post, waitMs, WAIT_MS, DOWNLOAD_WAIT_MS } from "../src/tools/visual.js";
-import { recordCaptions } from "../src/tools/video.js";
-import { onDiagnostic } from "../src/ui/metrics.js";
 
 // Synthetic image headers only: no pixel data follows them.
 function pngHeader(width, height) {
@@ -71,54 +68,4 @@ test("release empties a canvas and ignores a missing one", () => {
   release(canvas);
   assert.deepEqual(canvas, { width: 0, height: 0 });
   assert.doesNotThrow(() => release(undefined));
-});
-
-test("a failed post to the vision worker closes the image it could not transfer", () => {
-  let closed = 0;
-  const image = { close: () => closed++ };
-  const broken = { postMessage() { throw new DOMException("Could not clone", "DataCloneError"); } };
-  assert.throws(() => post(broken, { image }, image), { name: "DataCloneError" });
-  assert.equal(closed, 1);
-  const sent = [];
-  post({ postMessage: (m, t) => sent.push([m, t]) }, { image }, image);
-  assert.equal(closed, 1);
-  assert.deepEqual(sent[0][1], [image]);
-});
-
-test("a first-use model download gets a longer wait than running one image", () => {
-  assert.equal(waitMs(), WAIT_MS);
-  assert.equal(waitMs("cache_hit"), WAIT_MS);
-  assert.equal(waitMs("fetch_done"), WAIT_MS);
-  assert.equal(waitMs("fetch_start"), DOWNLOAD_WAIT_MS);
-  assert.ok(DOWNLOAD_WAIT_MS > WAIT_MS);
-});
-
-test("a video with zero picture height fails with bad_format and frees the canvas", async () => {
-  const saved = { document: globalThis.document, MediaRecorder: globalThis.MediaRecorder, AudioContext: globalThis.AudioContext };
-  const canvas = { width: 300, height: 150, captureStream() {} };
-  const video = { pause() {}, load() {}, removeAttribute() {}, readyState: 2, videoWidth: 640, videoHeight: 0, set src(v) {} };
-  globalThis.document = {
-    createElement: (tag) => (tag === "video" ? video : canvas),
-    addEventListener() {}, removeEventListener() {},
-  };
-  globalThis.MediaRecorder = { isTypeSupported: () => true };
-  globalThis.AudioContext = class {
-    resume() { return Promise.resolve(); }
-    createMediaStreamDestination() { return { stream: { getTracks: () => [] } }; }
-    createMediaElementSource() { return { connect() {} }; }
-    close() { return Promise.resolve(); }
-  };
-  const entries = [];
-  const stop = onDiagnostic((entry) => entries.push(entry));
-  try {
-    const ctx = { signal: new AbortController().signal, tool: { id: "caption" }, status() {} };
-    await assert.rejects(recordCaptions(ctx, "blob:https://example.test/0123", []), /Could not create video here/);
-    const errors = entries.filter((e) => e.event === "error");
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].fields.err_code, "bad_format");
-    assert.deepEqual([canvas.width, canvas.height], [0, 0]);
-  } finally {
-    stop();
-    Object.assign(globalThis, saved);
-  }
 });

@@ -1,7 +1,6 @@
 import { download, expect, test, localMedia } from "./fixture.mjs";
 import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
-import { listedCall } from "../../src/tools/call-modes.js";
 
 function client(request, path) {
   return async (method, params = {}, denied = false) => {
@@ -18,8 +17,7 @@ function client(request, path) {
 test("@mcp directory catalog, resources, search and routing share one allowlist", async ({ request }) => {
   const rpc = client(request, "/mcp/claude");
   const { tools } = await rpc("tools/list");
-  // compare-estimates and feedback open through compare and cluster with a mode.
-  const names = [...new Set(TOOL_REGISTRY.filter(t => directoryIds.includes(t.id)).map(t => listedCall(t).name))];
+  const names = [...new Set(TOOL_REGISTRY.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName))];
   expect(tools.map(t => t.name).sort()).toEqual([...names, "open_tool", "find_tool"].sort());
   const { resources: [{ uri }] } = await rpc("resources/list");
   expect(uri).toMatch(/^ui:\/\/tooldrawer\/claude-/);

@@ -5,7 +5,6 @@ import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { intentFor, fallbackTools } from "../src/tools/intent.js";
 import { classifyIntent, intentCategories } from "../src/tools/intent-category.js";
-import { workflowIntent } from "../src/tools/workflow-intent.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "../src/worker/catalog.js";
 import {
   TOOL_REGISTRY,
@@ -74,49 +73,7 @@ test("intentFor and serializedIntentFor agree on all discovery, holdout, and edg
   assert.equal(intentFor("!!!___"), null);
   assert.equal(intentFor("trimmed pauses in my audio"), "clean-audio");
   assert.equal(intentFor("remove background music"), null);
-  assert.equal(intentFor("transcribe this interview and make subtitles"), null);
-  assert.equal(intentFor("clip the intro"), "clip");
-  assert.equal(intentFor("transcribing youtube video"), "youtube");
-  assert.equal(intentFor("charts in screenshots"), null);
-  assert.equal(intentFor("charts in a pdf"), "charts");
-  assert.equal(intentFor("false starts thumbs up"), null);
-  assert.equal(intentFor("thumbs up good takes"), "takes");
-});
-
-test("workflowIntent guards, priorities, normalization, Unicode, and length truncation", () => {
-  // Guards block basic tools from being hijacked by workflows
-  assert.equal(workflowIntent("transparent product photos"), undefined);
-  assert.equal(workflowIntent("remove the white background from product photos"), undefined);
-  assert.equal(workflowIntent("white outline product photos"), undefined);
-  assert.equal(workflowIntent("transcribe this interview recording"), undefined);
-  assert.equal(workflowIntent("transcribe who said what in this interview"), "speaker-turns");
-  assert.equal(workflowIntent("support ticket redact my account details"), undefined);
-  assert.equal(workflowIntent("support ticket screenshots redact my account details"), "support-ticket");
-  assert.equal(workflowIntent("clip the part where we met"), undefined);
-  assert.equal(workflowIntent("clip the part where we promised Friday for proof"), "clip-proof");
-  assert.equal(workflowIntent("redact email and phone in document"), undefined);
-  assert.equal(workflowIntent("redact email and phone in audio recording"), "bleep");
-  assert.equal(workflowIntent("redact email and phone across these files"), undefined); // needs names/clients or aliases
-  assert.equal(workflowIntent("hide client names and email across these files"), "private-copy");
-  assert.equal(workflowIntent("trim audio before and after"), undefined);
-  assert.equal(workflowIntent("trim audio before and after for context"), "clip-proof");
-
-  // Punctuation / underscore folding and exact literal matches
-  assert.equal(workflowIntent("hand_writing---notes"), "handwriting");
-  assert.equal(workflowIntent("de_dup contacts"), "clean-contacts");
-  assert.equal(workflowIntent("Spanish captions"), "translate-subtitles");
-  assert.equal(workflowIntent(""), undefined);
-  assert.equal(workflowIntent(null), undefined);
-
-  // Truncation at 512 chars
-  const beyond = "a ".repeat(260) + "spanish subtitles";
-  assert.equal(workflowIntent(beyond), undefined);
-  const within = "a ".repeat(100) + "spanish subtitles";
-  assert.equal(workflowIntent(within), "translate-subtitles");
-
-  // Non-ASCII handling (Kelvin sign -> 'k', accented letters folded as separators)
-  assert.equal(workflowIntent("café handwriting"), "handwriting");
-  assert.equal(workflowIntent("Spanish — subtitles"), "translate-subtitles");
+  assert.equal(intentFor("higher resolution photo"), "upscale");
 });
 
 test("classifyIntent ASCII and Unicode input, word boundaries, and priority", () => {
@@ -190,7 +147,7 @@ test("searchCatalog, fallbackTools, and getToolById preserve exact catalog refer
 });
 
 test("registry lookups, category checks, and toolMatchesQuery handle registry and custom tools", () => {
-  assert.ok(TOOL_CATEGORIES.length >= 5);
+  assert.ok(TOOL_CATEGORIES.length >= 2);
   for (const t of TOOL_REGISTRY) {
     assert.equal(toolById(t.id), t);
     assert.equal(toolByPath(t.path), t);

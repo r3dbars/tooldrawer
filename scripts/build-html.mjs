@@ -440,7 +440,7 @@ async function runBuild() {
             // The app picker never displays the server's sample prompts.
             // Drop the field and every entry's prompt text, which the minifier
             // keeps because it sits in an options object.
-            build.onLoad({ filter: /\/src\/tools\/(drawers|workflow-list)\.js$/ }, async ({ path: p }) => {
+            build.onLoad({ filter: /\/src\/tools\/drawers\.js$/ }, async ({ path: p }) => {
               let src = patch(await fs.promises.readFile(p, "utf8"), p, "    examplePrompt,\n", "");
               src = patch(src, p, /^[ \t]*examplePrompt: "(?:[^"\\\n]|\\.)*",\n/gm, "");
               if (/examplePrompt:/.test(src)) throw Error(`build-html: ${p} has an examplePrompt the app build could not strip.`);
@@ -494,13 +494,10 @@ async function runBuild() {
     const dirSet = new Set(directoryIds);
     const anyInDir = ids => ids.some(id => dirSet.has(id));
     const dirModels = {};
-    if (anyInDir(["voice", "audiobook", "listening-queue"])) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
+    if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
-    if (anyInDir(["cutout", "product-photos"])) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
-    if (dirSet.has("erase")) dirModels.migan = modelFilesRaw.migan;
+    if (dirSet.has("cutout")) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
-    if (anyInDir(["caption", "clip", "clip-proof", "speaker-turns", "bleep", "edit-audio"])) dirModels["whisper-tiny.en"] = modelFilesRaw["whisper-tiny.en"];
-    if (anyInDir(["extract", "spreadsheet", "redact", "missing-receipts", "support-ticket", "compare-estimates", "searchable-pdf", "find-screenshot"])) dirModels.tesseract = modelFilesRaw.tesseract;
     const dirManifest = manifestPlugin(dirModels, "directory");
 
     // Prune unreachable tool modules from the focused directory build based on
@@ -515,22 +512,11 @@ async function runBuild() {
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
-          src = patch(src, p, 'if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);', "",
-            !anyInDir(["attention", "charts", "grab", "whiteboard", "takes"]));
-          src = patch(src, p, 'const photo = await import("./photos.js");', "const photo = null;", !anyInDir(["upscale", "trace", "erase"]));
-          src = patch(src, p, 'case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "", !dirSet.has("dumpling"));
-          const sound = !anyInDir(["clean-audio", "caption", "clip", "audiobook"]);
-          src = patch(src, p, /case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "", sound);
-          src = patch(src, p, 'return (await import("./sound.js")).soundTool(ctx, file);', "", sound);
+          src = patch(src, p, 'return (await import("./photos.js")).upscale(ctx, file);', "", !dirSet.has("upscale"));
+          src = patch(src, p, 'return (await import("./sound.js")).soundTool(ctx, file);', "", !dirSet.has("clean-audio"));
           src = patch(src, p, 'return (await import("./local-vision.js")).cutout(ctx, file);', "", !dirSet.has("cutout"));
           return { contents: src, loader: "js" };
         });
-        if (!dirSet.has("listening-queue")) swapImport(build, "src/tools/workflow-text.js", "./sound.js", [], ["narrate"]);
-        if (!dirSet.has("edit-audio")) swapImport(build, "src/tools/workflows.js", "./edit-sample.js", [], ["editSample", "sampleRate"]);
-        if (!anyInDir(["speaker-turns", "bleep", "clip-proof", "edit-audio", "find-sound", "translate-subtitles"]))
-          swapImport(build, "src/tools/workflows.js", "./workflow-audio.js", [], ["audioWorkflow", "subtitlesWorkflow"]);
-        if (!anyInDir(["searchable-pdf", "handwriting", "blur-faces", "product-photos"]))
-          swapImport(build, "src/tools/workflows.js", "./workflow-images.js", ["forms", "formSample"], ["images", "searchable"]);
       },
     };
 

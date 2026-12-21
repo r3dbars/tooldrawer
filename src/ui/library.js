@@ -3,7 +3,6 @@ import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
 import { TOOL_REGISTRY, startingTools, toolById, toolMatchesQuery } from "../tools/registry.js";
 import { intentFor } from "../tools/intent.js";
-import { workflowIntent } from "../tools/workflow-intent.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/asset-base.js";
@@ -18,18 +17,15 @@ const featured = {
   voice: ["Make a voiceover from a script", "8 voices · WAV"],
   cutout: ["Remove a photo background", "Transparent PNG"],
   "clean-audio": ["Clean up a noisy recording", "WAV"],
-  youtube: ["Search video captions", "TXT"],
   upscale: ["Enlarge a small photo", "PNG"],
   transcribe: ["Turn a recording into text", "TXT"],
-  spreadsheet: ["Turn receipts into a spreadsheet", "Editable CSV"],
-  redact: ["Hide private details before sharing", "Text, image or PDF"],
 };
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {
   panel.className = "library";
   const search = el("input");
   search.type = "search";
-  search.placeholder = directoryBuild ? (!canCompile() ? "Try “clean contacts”" : "Try “receipts to CSV”") : "Search all " + TOOL_REGISTRY.length + " tools";
+  search.placeholder = "Search all " + TOOL_REGISTRY.length + " tools";
   search.setAttribute("aria-label", "Search ToolDrawer");
   const filters = el("div", "lib-filters");
   const results = el("div", "lib-results");
@@ -53,7 +49,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   function draw() {
     for (const tab of filters.children) tab.setAttribute("aria-pressed", String(tab.textContent === filter));
     const q = search.value.trim();
-    const intent = workflowIntent(q) || intentFor(q);
+    const intent = intentFor(q);
     const tools = filter === "All" ? (q ? TOOL_REGISTRY : startingTools) : list(filter.toLowerCase()).map(toolById);
     const words = q.toLowerCase().split(/\s+/);
     const matches = tools.filter(t => {
@@ -62,8 +58,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       return task && words.every(word => task.includes(word));
     });
     results.replaceChildren();
-    const picks = !canCompile() ? ["clean-contacts", "redact", "compare-estimates"]
-      : ["transcribe", "spreadsheet", "redact"];
+    const picks = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
     function section(name, rows) {
       if (!rows.length) return;
       results.append(el("h3", "", name));
@@ -121,7 +116,6 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     }
     if (directoryBuild && filter === "All" && !q) {
       section("Start here", picks.map(toolById).filter(Boolean));
-      section("More tools", matches.filter(t => !picks.includes(t.id)));
     } else section(filter === "All" ? (q ? "Search results" : "Start here") : filter, matches);
     if (!matches.length) results.append(el("p", "", q ? "No matches. Try another word." :
       filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));

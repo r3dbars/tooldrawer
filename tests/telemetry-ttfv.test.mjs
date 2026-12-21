@@ -152,23 +152,23 @@ test("one value per input: the first milestone wins, later ones are ignored", as
 
 test("narration: an input that awaits first_audio keeps its clock past setup and saves", async t => {
   const { m, clock, ttfvs } = await page(t);
-  m.opened("audiobook", "route");
-  const setup = m.begin("audiobook", "prefill");
-  m.inputGiven("audiobook", "prefill", { awaits: "first_audio" });
+  m.opened("voice", "route");
+  const setup = m.begin("voice", "prefill");
+  m.inputGiven("voice", "prefill", { awaits: "first_audio" });
   clock.t += 50.4;
-  m.firstValue("audiobook", "first_result"); // chapter list: setup only
+  m.firstValue("voice", "first_result"); // setup only
   setup("step_complete");
-  assert.equal(m.awaitingValue("audiobook"), true);
+  assert.equal(m.awaitingValue("voice"), true);
   clock.t += 2000;
-  const narration = m.begin("audiobook", "step");
+  const narration = m.begin("voice", "step");
   clock.t += 6000;
-  m.firstValue("audiobook", "first_result"); // narration run done: still setup
+  m.firstValue("voice", "first_result"); // narration run done: still setup
   narration("step_complete");
   m.firstValue(undefined, "export_ready");   // a save before listening does not count
-  m.inputGiven("audiobook", "prefill", { keep: true, awaits: "first_audio" }); // a retry keeps the clock
+  m.inputGiven("voice", "prefill", { keep: true, awaits: "first_audio" }); // a retry keeps the clock
   clock.t += 1000;
-  m.firstValue("audiobook", "first_audio");
-  m.firstValue("audiobook", "first_audio");
+  m.firstValue("voice", "first_audio");
+  m.firstValue("voice", "first_audio");
   const sent = ttfvs();
   assert.equal(sent.length, 1);
   const [e] = sent;
@@ -206,8 +206,8 @@ test("warm, cache and transfer come from the model loads seen after the input", 
   const { m, clock, ttfvs } = await page(t);
   m.opened("clean-audio", "route");
   // No model ever loaded and no explicit flag: warm is unknown and omitted.
-  m.inputGiven("clean-contacts", "file");
-  m.firstValue("clean-contacts", "first_result");
+  m.inputGiven("upscale", "file");
+  m.firstValue("upscale", "first_result");
   // Cold: the load starts after the input and its bytes come from the cache.
   m.inputGiven("clean-audio", "file");
   const timer = m.modelTimer("denoise", { backend: "wasm" });
@@ -233,10 +233,10 @@ test("warm, cache and transfer come from the model loads seen after the input", 
 
 test("unknown labels become other, a run is attached, and nothing else rides along", async t => {
   const { m, ttfvs } = await page(t);
-  m.opened("redact", "route");
-  const finish = m.begin("redact", "paste");
-  m.inputGiven("redact", "Avery Quill's clipboard");
-  m.firstValue("redact", "finished reading notes.txt", { text: "Avery Quill", filename: "notes.txt", ttfv_ms: 1, input_kind: "file" });
+  m.opened("cutout", "route");
+  const finish = m.begin("cutout", "paste");
+  m.inputGiven("cutout", "Avery Quill's clipboard");
+  m.firstValue("cutout", "finished reading notes.txt", { text: "Avery Quill", filename: "notes.txt", ttfv_ms: 1, input_kind: "file" });
   finish("step_complete");
   const [e] = ttfvs();
   assert.deepEqual([e.action, e.ttfv_stage, e.input_kind], ["other", "other", "other"]);
@@ -247,10 +247,10 @@ test("unknown labels become other, a run is attached, and nothing else rides alo
 
 test("export_ready names the current tool when the caller does not", async t => {
   const { m, ttfvs } = await page(t);
-  m.opened("spreadsheet", "route");
-  m.inputGiven("spreadsheet", "file");
+  m.opened("upscale", "route");
+  m.inputGiven("upscale", "file");
   m.firstValue(undefined, "export_ready");
-  assert.deepEqual(ttfvs().map(e => [e.tool, e.action]), [["spreadsheet", "export_ready"]]);
+  assert.deepEqual(ttfvs().map(e => [e.tool, e.action]), [["upscale", "export_ready"]]);
 });
 
 test("an input before card diagnostics start still reports its first value", async t => {
@@ -269,11 +269,8 @@ test("an input before card diagnostics start still reports its first value", asy
 const SPECIFIC = {
   voice: { file: "src/tools/voice.js", input: 'inputGiven("voice"', value: 'firstValue("voice", "first_audio"', stage: "first_audio" },
   transcribe: { file: "src/tools/transcribe.js", input: "inputGiven(toolId", value: 'firstValue(toolId, "first_words"', stage: "first_words" },
-  youtube: { file: "src/tools/transcribe.js", input: 'inputGiven("youtube"', value: 'firstValue(toolId, "captions_ready"', stage: "captions_ready" },
 };
 const drawerIds = new Set(DRAWERS.map(d => d.id));
-// Drawers whose first value is narration heard, not their chapter list.
-const NARRATED = new Set(["audiobook", "listening-queue"]);
 
 test("every live tool has a time-to-first-value path", () => {
   const studio = readFileSync("src/tools/studio.js", "utf8");
@@ -282,11 +279,6 @@ test("every live tool has a time-to-first-value path", () => {
   assert.match(studio, /show\(\.\.\.nodes\) \{[^}]*valueShown\(ctx\)/s, "ctx.show reports the first result");
   const sound = readFileSync("src/tools/sound.js", "utf8");
   assert.ok(sound.includes('firstValue(ctx.tool.id, "first_preview"'), "Clean Audio: preview ready to play");
-  assert.ok(sound.includes('firstValue(ctx.tool.id, "captions_ready"'), "Caption: captions shown");
-  assert.ok(studio.includes('awaits: tool.id === "audiobook" || tool.id === "listening-queue" ? "first_audio"'),
-    "Audiobook and Listening Queue wait for narration");
-  assert.ok(sound.includes('firstValue(ctx.tool.id, "first_audio")'), "Audiobook and Listening Queue: narration audible");
-  for (const id of NARRATED) assert.ok(LIVE.includes(id), id);
   assert.ok(readFileSync("src/tools/controls.js", "utf8").includes('firstValue(undefined, "export_ready")'));
   for (const id of LIVE) {
     const own = SPECIFIC[id];
@@ -303,7 +295,7 @@ test("every live tool's TTFV is accepted at the basic level by the real collecto
   const cardEvents = [], webEvents = [];
   let ticket;
   for (const id of LIVE) {
-    const stage = SPECIFIC[id]?.stage ?? (NARRATED.has(id) ? "first_audio" : id === "clean-audio" ? "first_preview" : id === "caption" ? "captions_ready" : "first_result");
+    const stage = SPECIFIC[id]?.stage ?? (id === "clean-audio" ? "first_preview" : "first_result");
     const c = await card(t, id);
     ticket = c.ticket;
     c.m.inputGiven(id, id === "voice" ? "prefill" : "file");
@@ -333,9 +325,9 @@ test("every live tool's TTFV is accepted at the basic level by the real collecto
 
 test("detailed reports carry the same ttfv event and the collector accepts it", async t => {
   const { m, ttfvs } = await page(t, { detailed: true });
-  m.opened("caption", "route");
-  m.inputGiven("caption", "file");
-  m.firstValue("caption", "captions_ready", { warm: true });
+  m.opened("clean-audio", "route");
+  m.inputGiven("clean-audio", "file");
+  m.firstValue("clean-audio", "first_preview", { warm: true });
   const sent = ttfvs();
   assert.equal(sent.length, 1);
   assert.notEqual(sent[0].basic, true);

@@ -172,9 +172,8 @@ export const SEARCH_PAGES = [
       { q: "Is my audio uploaded?", a: "No. The speech model runs in your browser, and your recording stays on this device." },
       { q: "Which languages does it transcribe?", a: "English only." },
       { q: "What do I get at the end?", a: "Text you can select and copy, or a TXT file." },
-      { q: "Can I get the words from a YouTube video?", a: "Yes, with [YouTube Transcript](/youtube-transcript). Paste the link to read the video’s public captions with timestamps." },
     ],
-    related: ["/remove-background-noise", "/youtube-transcript", "/free-text-to-speech"],
+    related: ["/remove-background-noise", "/free-text-to-speech"],
   },
   {
     path: "/remove-background",
@@ -308,50 +307,6 @@ export const SEARCH_PAGES = [
       { q: "Can I double the size instead?", a: "Yes. For a 320 × 180 image, enter 640 in Export width. The height adjusts to 360 pixels." },
     ],
     related: ["/remove-background"],
-  },
-  {
-    path: "/youtube-transcript",
-    tool: "youtube",
-    title: "Free YouTube Transcript With Timestamps, No Sign-Up | ToolDrawer",
-    description:
-      "Paste a YouTube link to read the video’s transcript with timestamps. Search it, jump to any moment and save a TXT file. Free, no account and no extension.",
-    h1: "Get a YouTube transcript for free",
-    lede: "Paste a YouTube link. Search the captions and click a timestamp to hear the words in context. Copy the text or save a TXT file.",
-    sections: [
-      {
-        h: "How it works",
-        steps: [
-          "Paste the video link to look for public captions.",
-          "Search for a phrase or select a timestamp to open the video there.",
-          "Copy the transcript or save it as a TXT file.",
-        ],
-      },
-      {
-        h: "What is sent",
-        p: [
-          "To look up captions, ToolDrawer sends only the video ID to YouTube. Captions you paste yourself stay on your device. See the [privacy policy](/privacy).",
-        ],
-      },
-      {
-        h: "When a video has no captions",
-        p: [
-          "Copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also share a tab’s audio: play the part you want, then stop sharing. Your device transcribes the English speech.",
-        ],
-      },
-      {
-        h: "Limits",
-        list: [
-          "Only public captions can be looked up, and some videos have none.",
-          "Automatic captions can mishear names and numbers. Check a quote against the video before you use it.",
-        ],
-      },
-    ],
-    faq: [
-      { q: "Is it free?", a: "Yes. There is no account to create and no extension to install. It works in your browser." },
-      { q: "Does it work for every video?", a: "Only for videos with public captions. Otherwise paste captions you copied, or on desktop Chrome or Edge transcribe the tab’s audio on your device." },
-      { q: "What do I get?", a: "A searchable transcript with timestamps that you can copy or save as a TXT file." },
-    ],
-    related: ["/free-transcription", "/free-text-to-speech"],
   },
 ];
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { regressions } from "../scripts/analytics/regressions.mjs";
 
 let n = 0;
-function runs(count, { tool = "caption", surface = "web", action = "ready", distinct_groups = 20, release = "abc123", ...extra } = {}) {
+function runs(count, { tool = "upscale", surface = "web", action = "ready", distinct_groups = 20, release = "abc123", ...extra } = {}) {
   return Array.from({ length: count }, (_, i) => ({
     event: "td_run_finished",
     uuid: `u-${++n}`,
@@ -19,7 +19,7 @@ test("ranks a clear failure increase and keeps identifiers out of the report", (
   const report = regressions(current, baseline);
   assert.equal(report.regressions.length, 1);
   const [r] = report.regressions;
-  assert.equal(r.tool, "caption");
+  assert.equal(r.tool, "upscale");
   assert.equal(r.surface, "web");
   assert.equal(r.kind, "failed");
   assert.deepEqual(r.current, { runs: 200, count: 40, rate: 0.2, distinct_groups: 20 });
@@ -35,23 +35,23 @@ test("ranks a clear failure increase and keeps identifiers out of the report", (
 
 test("ranks by confidence lower bound, not raw increase", () => {
   const baseline = [
-    ...runs(990, { tool: "redact" }),
-    ...runs(10, { tool: "redact", action: "timeout" }),
-    ...runs(38, { tool: "clip" }),
-    ...runs(2, { tool: "clip", action: "blocked" }),
+    ...runs(990, { tool: "cutout" }),
+    ...runs(10, { tool: "cutout", action: "timeout" }),
+    ...runs(38, { tool: "clean-audio" }),
+    ...runs(2, { tool: "clean-audio", action: "blocked" }),
   ];
   const current = [
-    ...runs(900, { tool: "redact" }),
-    ...runs(100, { tool: "redact", action: "timeout" }),
-    ...runs(28, { tool: "clip" }),
-    ...runs(12, { tool: "clip", action: "blocked" }),
+    ...runs(900, { tool: "cutout" }),
+    ...runs(100, { tool: "cutout", action: "timeout" }),
+    ...runs(28, { tool: "clean-audio" }),
+    ...runs(12, { tool: "clean-audio", action: "blocked" }),
   ];
   const report = regressions(current, baseline);
   const order = [...report.regressions, ...report.watch].map((r) => r.tool);
-  assert.equal(report.regressions[0].tool, "redact");
-  assert.ok(order.includes("clip"));
-  // clip rose 25 points on 40 runs; redact rose 9 points on 1000 runs.
-  const clip = [...report.regressions, ...report.watch].find((r) => r.tool === "clip");
+  assert.equal(report.regressions[0].tool, "cutout");
+  assert.ok(order.includes("clean-audio"));
+  // clean-audio rose 25 points on 40 runs; cutout rose 9 points on 1000 runs.
+  const clip = [...report.regressions, ...report.watch].find((r) => r.tool === "clean-audio");
   assert.ok(clip.increase > report.regressions[0].increase);
 });
 
@@ -78,7 +78,7 @@ test("keeps surfaces apart and ignores local, duplicate and unrelated events", (
     ...failing, // duplicate export rows
     ...runs(200, { surface: "web" }),
     ...runs(500, { action: "failed", release: "local" }),
-    { event: "td_run_started", uuid: "x", distinct_id: "v", properties: { tool: "caption", surface: "web" } },
+    { event: "td_run_started", uuid: "x", distinct_id: "v", properties: { tool: "upscale", surface: "web" } },
   ];
   const baseline = [...runs(200, { surface: "panel" }), ...runs(200, { surface: "web" })];
   const report = regressions(current, baseline);
@@ -214,9 +214,9 @@ test("finds a failure rise confined to one host app that the tool-wide rate hide
   // claude_ios, ios 18, iphone and safari slice out the same runs: one entry, the rest aliases,
   // led by the tool-scoped host cohort.
   assert.equal(top.length, 1);
-  assert.deepEqual(top[0].cohort, { tool: "caption", host_app: "claude_ios" });
+  assert.deepEqual(top[0].cohort, { tool: "upscale", host_app: "claude_ios" });
   assert.deepEqual(top[0].dimensions, ["tool", "host_app"]);
-  for (const alias of [{ host_app: "claude_ios" }, { platform: "ios" }, { tool: "caption", device_class: "iphone" }])
+  for (const alias of [{ host_app: "claude_ios" }, { platform: "ios" }, { tool: "upscale", device_class: "iphone" }])
     assert.ok(top[0].aliases.some((c) => JSON.stringify(c) === JSON.stringify(alias)), JSON.stringify(alias));
   // ios × 18 holds every iOS run, so it is a repeat of platform ios, not an alias.
   assert.ok(!top[0].aliases.some((c) => "os_major" in c));
@@ -243,7 +243,7 @@ test("a cohort that holds every run of its parent is a repeat, not a second find
   const current = [...runs(160, laptop), ...runs(40, { ...laptop, action: "failed" })];
   const report = regressions(current, baseline);
   assert.equal(report.regressions.length, 1);
-  assert.deepEqual(report.regressions[0].cohort, { tool: "caption", surface: "web" });
+  assert.deepEqual(report.regressions[0].cohort, { tool: "upscale", surface: "web" });
   assert.deepEqual(report.cohorts.regressions, []);
   assert.equal(report.cohorts.compared, 0);
   assert.ok(report.cohorts.repeats > 0);
@@ -259,15 +259,15 @@ test("cohorts keep the minimums, drop unknown labels and cap their output", () =
   // Values outside the schema or the label rule never become a cohort.
   const odd = { host_app: "Someone's iPhone", platform: "ios", device_class: "iphone", os_major: 1000, browser: "safari" };
   const report = regressions(
-    [...runs(100, { ...odd, tool: "redact" }), ...runs(100, { ...odd, tool: "redact", action: "failed" }), ...runs(200, { tool: "redact", ...laptop })],
-    [...runs(200, { ...odd, tool: "redact" }), ...runs(200, { tool: "redact", ...laptop })],
+    [...runs(100, { ...odd, tool: "cutout" }), ...runs(100, { ...odd, tool: "cutout", action: "failed" }), ...runs(200, { tool: "cutout", ...laptop })],
+    [...runs(200, { ...odd, tool: "cutout" }), ...runs(200, { tool: "cutout", ...laptop })],
   );
   const all = [...report.cohorts.regressions, ...report.cohorts.watch];
   assert.ok(all.length);
   assert.ok(all.every((f) => f.cohort.host_app !== "Someone's iPhone" && f.cohort.os_major !== "1000"));
   const capped = regressions(
-    [...runs(100, { ...odd, tool: "redact" }), ...runs(100, { ...odd, tool: "redact", action: "failed" }), ...runs(200, { tool: "redact", ...laptop })],
-    [...runs(200, { ...odd, tool: "redact" }), ...runs(200, { tool: "redact", ...laptop })],
+    [...runs(100, { ...odd, tool: "cutout" }), ...runs(100, { ...odd, tool: "cutout", action: "failed" }), ...runs(200, { tool: "cutout", ...laptop })],
+    [...runs(200, { ...odd, tool: "cutout" }), ...runs(200, { tool: "cutout", ...laptop })],
     { maxCohorts: 1 },
   );
   assert.equal(capped.cohorts.regressions.length, 1);

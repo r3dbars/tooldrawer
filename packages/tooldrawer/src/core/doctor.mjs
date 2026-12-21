@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import manifestFile from "../shared/model-files.json" with { type: "json" };
-import { MODEL_ORIGIN, findCachedAsset, findCachedTesseract, getCacheDir } from "./assets.mjs";
+import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
 
@@ -87,12 +87,8 @@ export function probePath(manifest = manifestFile) {
 
 // Which verified model files each tool needs, by tool. Bundled tools need none.
 function modelPlan() {
-  return [
-    ...Object.entries(PREPARE_TARGETS).map(([tool, [key, ...files]]) =>
-      ({ tool, model: key, files: tool === "speak" ? [...files, DEFAULT_VOICE_FILE] : files })),
-    { tool: "ocr", model: "tesseract", files: ["eng.traineddata.gz"] },
-    { tool: "redact", model: "tesseract", files: ["eng.traineddata.gz"] },
-  ];
+  return Object.entries(PREPARE_TARGETS).map(([tool, [key, ...files]]) =>
+    ({ tool, model: key, files: tool === "speak" ? [...files, DEFAULT_VOICE_FILE] : files }));
 }
 
 async function timed(fn, now) {
@@ -109,7 +105,6 @@ export async function runDoctor({
   fs = { mkdir, writeFile, unlink, statfs },
   cacheDir = getCacheDir(),
   findAsset = findCachedAsset,
-  findTesseract = findCachedTesseract,
   manifest = manifestFile,
   nodeVersion = process.versions.node,
   platform = process.platform,
@@ -156,19 +151,16 @@ export async function runDoctor({
 
   // Verified model files per tool
   const tools = [];
-  const tesseractFound = await findTesseract().catch(() => null);
   for (const plan of modelPlan()) {
     let verified = 0;
     for (const file of plan.files) {
-      const found = plan.model === "tesseract"
-        ? tesseractFound
-        : await findAsset(plan.model, file, { preferCompact: plan.tool === "speak" }).catch(() => null);
+      const found = await findAsset(plan.model, file, { preferCompact: plan.tool === "speak" }).catch(() => null);
       if (found) verified++;
     }
     tools.push({ tool: plan.tool, model: plan.model, status: verified === plan.files.length ? "ready" : "missing",
       files: plan.files.length, verified });
   }
-  for (const tool of ["clean-audio", "convert-image", "image-info"]) tools.push({ tool, model: null, status: "bundled", files: 0, verified: 0 });
+  tools.push({ tool: "clean-audio", model: null, status: "bundled", files: 0, verified: 0 });
   const missing = tools.filter(t => t.status === "missing");
   const models = { status: missing.length ? "warn" : "ok", tools };
   for (const t of missing) {

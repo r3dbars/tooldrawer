@@ -23,7 +23,7 @@ const batch = [
   { jsonrpc: "2.0", method: "notifications/initialized" },
   call("find_tool", { query: "remove background" }),
   call("read_aloud", { text: canary }),
-  call("open_tool", { tool_id: "extract", note: canary }),
+  call("open_tool", { tool_id: "cutout", note: canary }),
   call("open_tool", { tool_id: canary }),
   call("find_tool", { query: { trim: canary } }),
 ];
@@ -48,8 +48,8 @@ await request("/mcp", "{");
 assert.equal(points.at(-1).blobs[3], "-32700");
 await request("/llms.txt?q=" + canary);
 assert.equal(points.at(-1).blobs[1], "index");
-await request("/redact.md?q=" + canary);
-assert.equal(points.at(-1).blobs[2], "redact");
+await request("/cutout.md?q=" + canary);
+assert.equal(points.at(-1).blobs[2], "cutout");
 assert.ok(!JSON.stringify(points).includes(canary));
 assert.equal((await request("/api/events", "[]")).status, 404);
 console.log("MCP and discovery telemetry smoke passed.");

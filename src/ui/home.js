@@ -4,7 +4,6 @@ import { startMetrics, metric, control, reportError } from "./metrics.js";
 import { websiteApps, exactApp } from "../website.js";
 import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
-import { workflowIntent } from "../tools/workflow-intent.js";
 import { selectForCopy } from "../connectors.js";
 import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
@@ -374,7 +373,7 @@ import { classifyIntent } from "../tools/intent-category.js";
   function resolveIntent(q) {
     if (!q) return null;
     if (intentCache.has(q)) return intentCache.get(q);
-    const hit = workflowIntent(q) || intentFor(q) || null;
+    const hit = intentFor(q) || null;
     if (intentCache.size < 64) intentCache.set(q, hit);
     return hit;
   }

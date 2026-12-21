@@ -9,8 +9,6 @@ export default [
   "transcribe.edit_cancel",
   // Edit text session saved with Save edits or Cmd/Ctrl+Enter. Sizes only.
   "transcribe.edit_save",
-  // Next-step buttons under the transcript (data-td-control).
-  "transcribe.open_cluster",
-  "transcribe.open_redact",
+  // Next-step button under the transcript (data-td-control).
   "transcribe.open_voice",
 ];

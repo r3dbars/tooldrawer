@@ -69,7 +69,7 @@ test("a media element's MediaError classifies by its number, never as unknown", 
 });
 
 test("every catch site has a fixed id and a fallback code from the error vocabulary", () => {
-  assert.ok(ERROR_SITES.length >= 20);
+  assert.ok(ERROR_SITES.length >= 15);
   for (const site of ERROR_SITES) {
     assert.match(site, /^[a-z][a-z0-9_]{0,39}$/, site);
     assert.ok(ERROR_CODES.includes(ERROR_SITE_CODES[site]), site);
@@ -209,17 +209,17 @@ test("a run that computed nothing says none, apart from an unknown backend", asy
   const finish = m.begin("voice", "script");
   finish("ready", { backend: "none" });
   // A drawer opening its sample: no model load, no backend yet for the tool.
-  m.begin("grab", "sample")("step_complete");
+  m.begin("cutout", "sample")("step_complete");
   // The next run loads a model on Wasm and says so.
-  let step = m.begin("grab", "step");
-  m.modelTimer("segment", { backend: "wasm" }).mark("start", { tool: "grab" });
+  let step = m.begin("cutout", "step");
+  m.modelTimer("segment", { backend: "wasm" }).mark("start", { tool: "cutout" });
   step("step_complete");
   // A run that loaded a model without naming a backend stays unnamed, so coverage sees the bug.
-  step = m.begin("erase", "step");
-  m.modelTimer("vision").mark("start", { tool: "erase" });
+  step = m.begin("upscale", "step");
+  m.modelTimer("upscale").mark("start", { tool: "upscale" });
   step("step_complete");
   const ends = events().filter(e => e.event === "run_finished");
-  assert.deepEqual(ends.map(e => [e.tool, e.backend]), [["voice", "none"], ["grab", "none"], ["grab", "wasm"], ["erase", undefined]]);
+  assert.deepEqual(ends.map(e => [e.tool, e.backend]), [["voice", "none"], ["cutout", "none"], ["cutout", "wasm"], ["upscale", undefined]]);
   for (const end of ends) assert.ok(validEvent(structuredClone(end)));
   const voice = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
   assert.match(voice, /backend:!compute \? "none"/);
@@ -227,9 +227,8 @@ test("a run that computed nothing says none, apart from an unknown backend", asy
 
 test("Audio Enhancer and claimed workers name their backend for every run", () => {
   const read = p => readFileSync(new URL(p, import.meta.url), "utf8");
-  assert.match(read("../src/tools/sound.js"), /if \(clean\) setBackend\("wasm", undefined, CLEAN\);/);
+  assert.match(read("../src/tools/sound.js"), /setBackend\("wasm", undefined, CLEAN\);/);
   assert.match(read("../src/tools/inference.js"), /let main = claim\(type\);[\s\S]{0,300}setBackend\("wasm", undefined, ctx\?\.tool\?\.id\);/);
-  assert.match(read("../src/tools/visual.js"), /claim\("visual:" \+ id\)[\s\S]{0,200}setBackend\(BACKEND, undefined, id\);/);
 });
 
 // Source scan: a storage, network or media-element failure must say which

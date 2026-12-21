@@ -34,7 +34,7 @@ const iso = ms => new Date(ms).toISOString();
 let next = 0;
 function mcpRows(run, n, failing, t0, over = {}) {
   const out = [];
-  for (let s = 0; s < n; s++) for (const [j, tool] of ["read_aloud", "transcribe_audio", "redact", "cutout"].entries()) {
+  for (let s = 0; s < n; s++) for (const [j, tool] of ["read_aloud", "transcribe_audio", "clean_audio", "cutout"].entries()) {
     const failed = tool === failing && s % 2 === 0;
     const p = { release: "local", audit_release: SHA, qa_run: run, $session_id: `session-${run}-${s}`, surface: "mcp",
       $mcp_tool_name: tool, $mcp_is_error: failed, ...(failed && { $mcp_error_type: "internal" }), outcome: failed ? "-32603" : "panel_offered",
@@ -279,7 +279,7 @@ function run(cmd, args, opts) {
 
 test("loop:triage --cohort audit --source posthog goes from a stubbed PostHog to one audit finding", { timeout: 120000 }, async () => {
   next = 0;
-  const rows = [...mcpRows(BASE_RUN, 36, null, NOW - 6 * HOUR), ...mcpRows(RUN, 36, "redact", NOW - 3 * HOUR),
+  const rows = [...mcpRows(BASE_RUN, 36, null, NOW - 6 * HOUR), ...mcpRows(RUN, 36, "cutout", NOW - 3 * HOUR),
     ...mcpRows(RUN, 10, null, NOW - 3 * HOUR, { release: FIELD_SHA, audit_release: null })];
   // Rows sit a few hours before the real clock, so the pull's real window and freshness check accept them.
   const shift = Date.now() - NOW;
@@ -310,7 +310,7 @@ test("loop:triage --cohort audit --source posthog goes from a stubbed PostHog to
       ["pull:agent-current", "ok", "run a1b2c3d4e5 from PostHog"], ["pull:agent-baseline", "ok", "run f6g7h8i9j0 from PostHog"]]);
     const file = read(join(dir, "loop", "findings.json"));
     const regressed = file.findings.filter(f => f.direction === "regressed");
-    assert.deepEqual(regressed.map(f => [f.metric, f.cohort.tool, f.traffic]), [["failed_rate", "redact", "audit"]]);
+    assert.deepEqual(regressed.map(f => [f.metric, f.cohort.tool, f.traffic]), [["failed_rate", "cutout", "audit"]]);
     assert.deepEqual(regressed[0].qa_runs, [RUN, BASE_RUN]);
     assert.ok(out.briefs.some(b => b.id === regressed[0].id && existsSync(b.path)));
     // The ten field rows tagged with the run id never reached the export.

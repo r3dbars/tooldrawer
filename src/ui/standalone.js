@@ -30,12 +30,6 @@ async function syncPage(id, name) {
   controls?.layoutGuide(id, guide);
 }
 
-async function mountTabAudio(options) {
-  if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder ||
-      !/Chrome\//.test(navigator.userAgent) || /Android/.test(navigator.userAgent)) return;
-  return (await import("./tab-audio.js")).mountTabAudio(options);
-}
-
 // Most visits only use a tool. Load the connection instructions and their
 // dialog on demand, including links that open directly to a specific host.
 function installAddDialog(options) {
@@ -80,7 +74,7 @@ function installAddDialog(options) {
   return { close: () => dialog?.close(), resize: () => dialog?.resize() };
 }
 
-boot(null, { syncPage, mountTabAudio, installAddDialog,
+boot(null, { syncPage, installAddDialog,
   loadSiteSearch: () => import("./atelier/switch-search.js"),
 });
 

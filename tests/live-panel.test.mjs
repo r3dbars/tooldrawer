@@ -33,8 +33,8 @@ test("homepage drawer opens any registry tool the way open_tool does, with no ot
     assert.match(panelHtml, /saveData:true/);
     assert.equal(offer.structuredContent.tab, id, id);
   }
-  // File and link tools open without a prefilled draft.
-  for (const id of ["youtube", "redact", "blur-faces", "searchable-pdf", "bleep", "extract"]) {
+  // File tools open without a prefilled draft.
+  for (const id of ["transcribe", "clean-audio", "cutout", "upscale"]) {
     const { offer } = await (await get("?tool=" + id)).json();
     assert.equal(offer.structuredContent.tab, id);
     assert.equal(offer.structuredContent.text, undefined, id);

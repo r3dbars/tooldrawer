@@ -20,7 +20,7 @@ const NETWORK_MARKER = "TOOLDRAWER_TEST_NETWORK_ATTEMPT";
 
 // Tools that reach public third-party sites. Model downloads from ToolDrawer's own pinned
 // mirror do not count.
-const OPEN_WORLD_TOOLS = new Set(["youtube_transcript"]);
+const OPEN_WORLD_TOOLS = new Set();
 // Tools whose repeat calls make a new file each time.
 const NON_IDEMPOTENT_TOOLS = new Set(["speak"]);
 

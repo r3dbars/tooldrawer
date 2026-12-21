@@ -71,8 +71,8 @@ function words(text) {
 }
 
 function buildOptions(id, v) {
-  const kind = v.kind;
-  if (kind !== "drawer" && kind !== "workflow") fail("--kind must be drawer or workflow.");
+  const kind = v.kind || "drawer";
+  if (kind !== "drawer") fail("--kind must be drawer.");
   const title = v.title?.trim();
   if (!title) fail("--title is required, for example --title \"Note Cleaner\".");
   if (/["\\`]/.test(title)) fail("--title cannot contain quotes, backslashes or backticks.");
@@ -92,7 +92,7 @@ function buildOptions(id, v) {
   const media = ["audio", "video"].includes(accepts) ? "Audio" : ["image", "photos", "photo"].includes(accepts) ? "Images" : "Text";
   const category = v.category || media;
   if (!CATEGORIES.includes(category)) fail(`--category must be one of: ${CATEGORIES.join(", ")}.`);
-  const related = v.related || ({ Audio: "clip", Images: "cutout" })[category] || "extract";
+  const related = v.related || ({ Audio: "clean-audio", Images: "cutout" })[category] || "transcribe";
   if (related === id) fail("--related must name another tool.");
   const keywords = (v.keywords || words(id.replaceAll("-", " ") + " " + title + " " + does).join(" ")).trim();
   if (!keywords) fail("--keywords is empty.");

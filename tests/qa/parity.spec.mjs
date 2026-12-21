@@ -3,7 +3,6 @@ import { capture } from "./capture-metrics.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import { listedCall } from "../../src/tools/call-modes.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { PARITY_CASES } from "../../scripts/parity/cases.mjs";
 import { SEEDED_CASES } from "../../scripts/parity/seeded.mjs";
@@ -274,7 +273,7 @@ for (const pc of plan.cases) {
       const deep = seeded ? null : DEEP[tool];
       const mcpName = plan.mcp[tool];
       const started = Date.now();
-      const s = surface === "web" ? await website(page, tool) : await card(page, request, mcpName, { ...listedCall({ id: tool, mcpToolName: mcpName }).args, ...deep?.args?.(c) }, EDITION[surface]);
+      const s = surface === "web" ? await website(page, tool) : await card(page, request, mcpName, { ...deep?.args?.(c) }, EDITION[surface]);
       const panelId = tool;
       const root = s.frame.locator(`main[data-panel="${panelId}"]`);
       await expect(root).toBeVisible({ timeout: 30_000 });

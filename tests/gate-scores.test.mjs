@@ -175,11 +175,11 @@ const PROOFS = {
   bench() {
     const report = { utc: "2026-12-18T10:00:00.000Z", head: SHA, dirty: false,
       results: [{ task: "voice", id: "kokoro", coldBytes: 2000, firstMs: 1500, medianMs: 600, scores: [{ name: "s0", wer: { edits: 0, count: 8, rate: 0 } }] },
-        { task: "ocr", id: "best-int", error: "deadline" }] };
+        { task: "cutout", id: "ormbg", error: "deadline" }] };
     const dir = tmp();
     writeGateScores("bench", fromBench(report), { dir });
     const rs = readDir(dir);
-    assert.equal(has(rs, "bench.ocr", "completed", "extract").verdict, "fail");
+    assert.equal(has(rs, "bench.cutout", "completed", "cutout").verdict, "fail");
     return rs;
   },
   // The runner's own comparison on saved results: two surfaces agree, one never saved.

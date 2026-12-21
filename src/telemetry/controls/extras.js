@@ -18,11 +18,6 @@ export default [
   "extras.home_mark",
   // Sound effects toggle; sfx.js setupSound emits it with on.
   "extras.sound",
-  "extras.tab_choose",
-  "extras.tab_discard",
-  "extras.tab_finish",
-  "extras.tab_guide",
-  "extras.tab_open_video",
   "extras.tool_switch",
   "extras.tour_escape",
   "extras.tour_link",

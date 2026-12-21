@@ -25,9 +25,9 @@ codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
 gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
 ```
 
-The server runs ten tools on local files: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. Files stay on the computer.
+The server runs five tools on local files: `speak`, `transcribe`, `cutout`, `clean_audio` and `upscale`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. Files stay on the computer.
 
-To check the install, run `npx -y tooldrawer --version`, then list the server's tools and confirm all ten appear. The first start can take a minute while `npx` fetches the package.
+To check the install, run `npx -y tooldrawer --version`, then list the server's tools and confirm all five appear. The first start can take a minute while `npx` fetches the package.
 
 The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
 

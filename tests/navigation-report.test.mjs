@@ -27,8 +27,8 @@ const view = (visit, sec, return_band, surface = "web", props = {}, extra = {}) 
 test("counts same-visit tool transitions ordered by timestamp and grouped by surface", () => {
   const v1 = id(), v2 = id(), v3 = id();
   const result = navigation([
-    // Out-of-order timestamps in v1: transcribe -> voice -> redact
-    open(v1, 20, "redact", "web"),
+    // Out-of-order timestamps in v1: transcribe -> voice -> cutout
+    open(v1, 20, "cutout", "web"),
     open(v1, 0, "transcribe", "web"),
     open(v1, 10, "voice", "web"),
     // Consecutive duplicate open of transcribe collapses; then transcribe -> voice
@@ -43,7 +43,7 @@ test("counts same-visit tool transitions ordered by timestamp and grouped by sur
   assert.deepEqual(result.transitions, [
     { surface: "panel", from: "voice", to: "transcribe", count: 1 },
     { surface: "web", from: "transcribe", to: "voice", count: 2 },
-    { surface: "web", from: "voice", to: "redact", count: 1 },
+    { surface: "web", from: "voice", to: "cutout", count: 1 },
   ]);
   assert.equal(result.by_surface.web.visits, 2);
   assert.equal(result.by_surface.web.multi_tool_visits, 2);
@@ -58,7 +58,7 @@ test("does not create transitions across visits or surfaces", () => {
   const result = navigation([
     open(a, 0, "voice", "web"),
     open(b, 5, "transcribe", "web"),
-    open(a, 10, "redact", "panel"),
+    open(a, 10, "cutout", "panel"),
   ]);
   assert.deepEqual(result.transitions, []);
   assert.equal(result.by_surface.web.visits, 2);
@@ -103,7 +103,7 @@ test("deduplicates repeated uuids and drops ambiguous timestamp ties", () => {
     // v2 has simultaneous opens of different tools at t=10
     open(v2, 0, "voice", "web"),
     open(v2, 10, "transcribe", "web"),
-    open(v2, 10, "redact", "web"),
+    open(v2, 10, "upscale", "web"),
     open(v2, 20, "cutout", "web"),
     // v3 has conflicting return_bands at the exact same earliest timestamp
     view(v3, 0, "first", "web"),
@@ -142,9 +142,9 @@ test("enforces catalog, surface and return_band allowlists and never outputs ids
       distinct_id: secretVisit,
       properties: { tool: "voice", surface: "web", query: secretText },
     },
-    // Home library open is not a catalog tool and is skipped without breaking voice -> redact
+    // Home library open is not a catalog tool and is skipped without breaking voice -> cutout
     open(secretVisit, 8, "home", "web"),
-    open(secretVisit, 12, "redact", "web"),
+    open(secretVisit, 12, "cutout", "web"),
     // Invalid / unallowlisted rows
     open(v, 0, "made-up-tool", "web"),
     open(v, 1, "voice", "desktop"),
@@ -158,7 +158,7 @@ test("enforces catalog, surface and return_band allowlists and never outputs ids
   ]);
 
   assert.deepEqual(result.transitions, [
-    { surface: "web", from: "voice", to: "redact", count: 1 },
+    { surface: "web", from: "voice", to: "cutout", count: 1 },
   ]);
   assert.equal(result.return_bands.month, 1);
   assert.equal(result.excluded.invalid, 7);

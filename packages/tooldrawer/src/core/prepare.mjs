@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { fetchAsset, ensureTesseractLangDir, getCacheDir } from "./assets.mjs";
+import { fetchAsset, getCacheDir } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
 import { atomicWriteFile } from "./io.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
@@ -19,14 +19,10 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   const cacheDir = getCacheDir();
   const options = { offline, onProgress, signal };
   if (voice !== undefined && tool !== "speak") throw inputError("--voice requires speak.");
-  if (tool === "ocr" || tool === "redact") {
-    const lang = await ensureTesseractLangDir(options);
-    return { tool, cacheDir, hashes: [lang.sha256] };
-  }
   // Bundled runtimes: nothing to download.
-  if (["clean-audio", "convert-image", "image-info"].includes(tool)) return { tool, cacheDir, hashes: [] };
+  if (tool === "clean-audio") return { tool, cacheDir, hashes: [] };
   if (!Object.hasOwn(PREPARE_TARGETS, tool)) {
-    throw inputError("Choose speak, transcribe, cutout, upscale, clean-audio, ocr or redact. convert-image and image-info need no download.");
+    throw inputError("Choose speak, transcribe, cutout, upscale or clean-audio.");
   }
   const [key, ...files] = PREPARE_TARGETS[tool];
   const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;

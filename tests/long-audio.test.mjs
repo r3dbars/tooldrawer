@@ -1,28 +1,17 @@
 // Long recordings: Clean Audio refuses audio past its length limit before mixing
-// or denoising, builds the Original comparison only when someone asks for it, and
-// Find Sound stops classifying as soon as the run is cancelled.
+// or denoising and builds the Original comparison only when someone asks for it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-// Stand-ins for the CDN denoiser, the CDN sound classifier and the model cache.
-const AUDIO_BUNDLE = /@mediapipe\/tasks-audio@[^/]+\/audio_bundle\.mjs$/;
+// Stand-in for the CDN denoiser.
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.includes("rnnoise-wasm")) return { shortCircuit: true, url: "mock:rnnoise" };
-    if (AUDIO_BUNDLE.test(specifier)) return { shortCircuit: true, url: "mock:audio-bundle" };
-    if (specifier === "./cached-model.js" && context.parentURL?.endsWith("/workflow-audio.js"))
-      return { shortCircuit: true, url: "mock:cached-model" };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    const sources = {
-      "mock:rnnoise": "export const Rnnoise = { load: async () => globalThis.__noiseModel };",
-      "mock:audio-bundle": `export const FilesetResolver = { forAudioTasks: async () => ({}) };
-        export const AudioClassifier = { createFromOptions: async () => globalThis.__classifier };`,
-      "mock:cached-model": "export const modelBytes = async () => new Uint8Array(4);",
-    };
-    if (url in sources) return { shortCircuit: true, format: "module", source: sources[url] };
+    if (url === "mock:rnnoise") return { shortCircuit: true, format: "module", source: "export const Rnnoise = { load: async () => globalThis.__noiseModel };" };
     return nextLoad(url, context);
   },
 });
@@ -70,7 +59,6 @@ globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => {};
 
 const { soundTool, CLEAN_MAX_SECONDS } = await import("../src/tools/sound.js");
-const { audioWorkflow } = await import("../src/tools/workflow-audio.js");
 
 let frames = 0;
 globalThis.__noiseModel = {
@@ -167,20 +155,3 @@ function findAudio(nodes) {
   }
   return null;
 }
-
-test("Find Sound stops classifying on cancel and builds no clips", async () => {
-  decodes(16000 * 30, 16000);
-  const { ctx, controller, shown } = context("find-sound");
-  let classified = 0, closed = false;
-  globalThis.__classifier = {
-    classify() {
-      if (++classified === 3) controller.abort(new Error("Cancelled by test"));
-      return [{ classifications: [{ categories: [{ categoryName: "Speech" }] }] }];
-    },
-    close() { closed = true; },
-  };
-  await assert.rejects(audioWorkflow(ctx, new File([new Uint8Array(8)], "fictional-yard.wav")), /Cancelled by test/);
-  assert.equal(classified, 3, "no frame is classified after cancel");
-  assert.equal(closed, true, "the classifier is released");
-  assert.equal(shown(), null, "no clips are built");
-});

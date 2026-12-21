@@ -71,116 +71,22 @@ const sealedGuards = tool => [
 export const TARGETS = [
   // ---------------------------------------------------------------- quality
   {
-    id: "blur-faces-recall", tool: "blur-faces", kind: "quality",
-    check: "bench.blur-faces", metric: "face_recall", better: "higher", goal: 1,
-    score: bench("blur-faces"), heavy: true, minutes: 2,
-    // Catch a worse mask on one kind of photo even when total recall rises.
-    guard: [benchGuard("blur-faces", "face_recall"), ...["one", "group", "small-tilted"].flatMap(name =>
-      ["face_recall", "iou"].map(key => {
-        const metric = key + "." + name;
-        const budget = budgetFor({ check: "bench.blur-faces", metric });
-        return benchGuard("blur-faces", metric, { tolerance: budgetTolerance(budget, 0) });
-      }))],
-    scope: ["src/tools/face-tiles.js", "src/tools/workflow-images.js", "scripts/bench/tool-fixtures.mjs"],
-    notes: "Share of the 11 seeded faces (one, a group of four, six small tilted ones) covered by a mask. " +
-      "The bench runs the app's own detectTiled, so tiling, merging, thresholds and padding in face-tiles.js move this score. " +
-      "Two of the six small tilted faces (50-90 px) are still missed; a missed face is a privacy miss, so the goal is every " +
-      "face. Keep repeat_ms under its 100 ms budget and face_recall.one and .group at 1.",
-  },
-  {
-    id: "receipts-small-f1", tool: "missing-receipts", kind: "quality",
-    check: "bench.missing-receipts", metric: "cell_f1.small", better: "higher", goal: 0.9,
-    score: bench("missing-receipts"), guard: benchGuard("missing-receipts", "cell_f1.small"), heavy: true, minutes: 2,
-    scope: ["src/tools/formats.js", "src/tools/workflow-tables.js"],
-    notes: "Merchant, date and total read from four small, grainy receipts. The bench scores the app's receipt() parser on the " +
-      "shipped OCR text, so the parser's tolerance for OCR slips (digits read as letters, split totals, date formats) is " +
-      "what an app-code fix can move. The OCR model itself is out of scope. Keep cell_f1.clean at its 0.95 gate.",
-  },
-  {
-    id: "spreadsheet-dense-f1", tool: "spreadsheet", kind: "quality",
-    check: "bench.spreadsheet", metric: "cell_f1.dense", better: "higher", goal: 0.95,
-    score: bench("spreadsheet"), guard: benchGuard("spreadsheet", "cell_f1.dense"), heavy: true, minutes: 2,
-    scope: ["src/tools/formats.js", "src/tools/workflow-tables.js"],
-    notes: "Cell F1 on a dense 12-row table at 15 px with stripes and grain. The bench scores the app's tableRows() on the " +
-      "OCR word boxes, so column splitting and row grouping from box positions is where the headroom is (exact rows are " +
-      "under half). Keep cell_f1.clean at 1.",
-  },
-  {
-    id: "caption-word-timing", tool: "caption", kind: "quality",
-    check: "bench.caption", metric: "word_mean_ms.clean", better: "lower", goal: 100,
-    score: bench("caption"), guard: [benchGuard("caption", "word_mean_ms.clean"),
-      benchGuard("caption", "word_match.clean", { better: "higher" })], heavy: true, minutes: 4,
-    scope: ["src/tools/inference.js"],
-    notes: "Mean word start/end error against synthesized words with known times (also covers Clip, Bleep and Edit Audio). " +
-      "The bench runs the app's alignTokenTimes and trimPauses on Whisper's word spans, which run edge to edge and absorb " +
-      "the pauses between words. Keep word_match.clean at 0.8 or more.",
-  },
-  {
     id: "transcribe-hard-wer", tool: "transcribe", kind: "quality",
     check: "bench.transcribe-hard", metric: "wer_hard", better: "lower", goal: 0.35,
     score: bench("transcribe-hard"), guard: benchGuard("transcribe-hard", "wer_hard"), heavy: true, minutes: 3,
     scope: ["src/tools/transcribe-chunks.js", "src/tools/moonshine-js/transcriber.js", "scripts/bench/models.mjs"],
     notes: "Pooled WER on 27-55 s clips with two voices, babble and 0 dB noise. Most of the error is repetition loops that run " +
       "to the token cap. The bench runs the app's speechCuts; anything else the app does to a chunk's text only counts once " +
-      "the bench calls that same shared function (as Blur Faces does with face-tiles.js). Keep wer.clean of the transcribe task.",
+      "the bench calls that same shared function. Keep wer.clean of the transcribe task.",
   },
   {
-    id: "translate-hard-chrf", tool: "translate-subtitles", kind: "quality",
-    check: "bench.translate-subtitles", metric: "chrf.hard", better: "higher", goal: 85,
-    score: bench("translate-subtitles"), guard: benchGuard("translate-subtitles", "chrf.hard"), heavy: true, minutes: 4,
-    scope: ["src/tools/workflow-text.js", "scripts/bench/models.mjs", "scripts/bench/references/translate-es-en.json"],
-    notes: "chrF on 12 hard cues: numbers, idioms and two-line cues. The bench sends each cue to the model as is; how the app " +
-      "splits, joins or protects parts of a cue only counts once the bench runs that shared function. Never edit the " +
-      "references. Keep chrf.everyday at 80 or more and empty_cues at 0.",
-  },
-  {
-    id: "contacts-messy-f1", tool: "clean-contacts", kind: "quality",
-    check: "bench.clean-contacts", metric: "pair_f1.messy", better: "higher", goal: 0.9,
-    score: bench("clean-contacts"), guard: benchGuard("clean-contacts", "pair_f1.messy"), heavy: true, minutes: 1,
-    scope: ["src/tools/contact-match.js"],
-    notes: "Pair F1 of duplicate suggestions on a messy contact list: 5 of 8 suggestions right, 5 of 10 real duplicates found. " +
-      "Swapped letters and reversed names are missed, one-letter look-alikes are suggested. No model: the score is the app's " +
-      "duplicate() rule in contact-match.js alone. Keep pair_f1.easy at its 0.95 gate.",
-  },
-  {
-    id: "speaker-similar-voices", tool: "speaker-turns", kind: "quality",
-    check: "bench.speaker-turns", metric: "speaker_accuracy.similar-voices-10db", better: "higher", goal: 0.9,
-    score: bench("speaker-turns"), guard: benchGuard("speaker-turns", "speaker_accuracy.similar-voices-10db"), heavy: true, minutes: 2,
-    scope: ["src/tools/speaker-labels.js", "src/tools/workflow-audio.js"],
-    notes: "Share of speech time given the right A/B label for two similar voices at 10 dB. The bench scores the panel's own " +
-      "labels from speaker-labels.js, so how per-window speaker ids become A and B, and how short turns are smoothed, is " +
-      "where an app-code fix can move this. Keep speaker_accuracy.two-voices at its 0.97 gate.",
-  },
-  {
-    id: "screenshot-related-top1", tool: "find-screenshot", kind: "quality",
-    check: "bench.find-screenshot", metric: "top1_related.crowded-dark", better: "higher", goal: 0.9,
-    score: bench("find-screenshot"), guard: benchGuard("find-screenshot", "top1_related.crowded-dark"), heavy: true, minutes: 2,
-    scope: ["src/tools/passage-search.js"],
-    notes: "Share of ten related-wording searches (not the exact words) that rank the right screenshot first on crowded, dark " +
-      "screenshots; 4 of 10 today (also covers Find the Source). The bench ranks with the app's rankPassages, so how passages " +
-      "are cut and how word and meaning scores are combined is where the headroom is. Keep every top1_words gate.",
-  },
-  {
-    id: "youtube-discovery", tool: "youtube", kind: "quality",
-    check: "discovery", metric: "adversarial_top1_rate", better: "higher", goal: 1,
-    score: discovery("adversarial"), repro: "node tests/discovery-bench.mjs --set adversarial --verbose", guard: sealedGuards("youtube"),
-    heavy: false, minutes: 0.2,
-    scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-boundary.js"],
-    notes: "Agent-style YouTube requests (a training set) where search puts YouTube first: 9 of 10; the miss is a misspelled " +
-      "request that ranks Transcribe first. Fix how the ranker reads the job in general words, never the queries. The guards are the " +
-      "sealed sets (YouTube's own and the combined holdout-v3 and adversarial-v2 rates): a rule aimed at one phrasing " +
-      "shows up there as no gain or a loss.",
-  },
-  {
-    id: "grab-discovery", tool: "grab", kind: "quality",
+    id: "cutout-discovery", tool: "cutout", kind: "quality",
     check: "discovery", metric: "dev3_top1_rate", better: "higher", goal: 1,
-    score: discovery("dev-3"), repro: "node tests/discovery-bench.mjs --set dev-3 --verbose", guard: sealedGuards("grab"),
+    score: discovery("dev-3"), repro: "node tests/discovery-bench.mjs --set dev-3 --verbose", guard: sealedGuards("cutout"),
     heavy: false, minutes: 0.2,
     scope: ["src/worker/find-tool-search.js", "src/tools/search-terms.js", "src/worker/catalog.js", "src/tools/search-model.generated.js"],
-    notes: "Grab Anything requests in the dev-3 training set: 6 of 9 put Grab first. Two one-object requests go to Background " +
-      "Remover and one to an unsupported photo-edit rule. Tell the jobs apart in general words (one thing out of a busy " +
-      "photo versus the whole subject), and keep the word model current (scripts/build-search-model.mjs). The guards are the " +
-      "sealed sets.",
+    notes: "Background Remover requests in the dev-3 training set. Improve ranking in general words and keep the word model " +
+      "current (scripts/build-search-model.mjs). The guards are the sealed query sets (holdout-v3 and adversarial-v2).",
   },
   // ---------------------------------------------------------------- size
   {
@@ -197,7 +103,7 @@ export const TARGETS = [
     check: "page-bytes", metric: "first_load_gzip_bytes", better: "lower", goal: 85000,
     score: PAGE_BYTES, heavy: false, minutes: 0.5,
     scope: ["src/ui/standalone.js", "src/tools/transcribe.js", "src/worker/pages.js", "scripts/build-html.mjs"],
-    notes: "Gzip bytes of /transcribe (and /youtube, which shares its chunks) before the first click. The transcribe preloads " +
+    notes: "Gzip bytes of /transcribe before the first click. The transcribe preloads " +
       "add about 17 KB over a studio tool page. Code needed only after a file is chosen can load later.",
   },
   {
@@ -227,14 +133,6 @@ export const TARGETS = [
     scope: ["src/ui/embedded.js", "src/ui/panel-app.js", "scripts/bench/mcp-perf-app.mjs"],
     notes: "Chat panel boots, out of every tool's panel times three runs in a simulated host iframe, that never showed the " +
       "tool. A panel that does not come up is a dead end in a chat. Guard target: it should stay at zero.",
-  },
-  {
-    id: "translate-empty-cues", tool: "translate-subtitles", kind: "reliability",
-    check: "bench.translate-subtitles", metric: "empty_cues", better: "lower", goal: 0,
-    score: bench("translate-subtitles"), heavy: true, minutes: 4,
-    scope: ["src/tools/workflow-text.js"],
-    notes: "Subtitle cues that come back empty out of 24. An empty cue is a silent hole in someone's video. Guard target: " +
-      "it should stay at zero while other translation work lands.",
   },
 ];
 

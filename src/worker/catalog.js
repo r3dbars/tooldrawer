@@ -1,4 +1,3 @@
-import { workflowIntent } from "../tools/workflow-intent.js";
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
@@ -14,14 +13,9 @@ export const BRAND = Object.freeze({
 const SEARCH_ALIASES = {
   voice: ["sentence", "script", "narration", "voice over", "speech synthesis"],
   transcribe: ["transcription", "timestamps", "mp4", "webm", "mov", "ogg", "flac"],
-  redact: ["block out", "censor", "obscure", "account number", "address", "confidential", "pdf", "name"],
   "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup", "chatter", "traffic", "wind", "clicks", "rain"],
   cutout: ["foreground", "silhouette", "backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
-  extract: ["digitize", "printed", "selectable", "worksheet", "newspaper", "txt"],
-  spreadsheet: ["google sheets", "cells", "line items", "tabular", "totals"],
-  caption: ["subtitle track", "dialogue", "subtitling", "hardcode"],
-  audiobook: ["md", "txt", "narrator", "ebook"],
-  clip: ["passage", "segment", "highlight", "sound bite", "portion"],
+  upscale: ["enlarge", "sharpen", "super resolution", "3x", "high resolution", "low res"],
 };
 
 function tool(def) {
@@ -68,26 +62,6 @@ export const TOOLS_CATALOG = Object.freeze([
     tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine", "dictation", "meeting", "recording", "microphone"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
-  // Neither chat bundle has a YouTube tool (src/edition.js hostedMcpOmits).
-  // The Worker and the website keep it.
-  ...typeof __CHAT_RESOURCE__ !== "undefined" ? [] : [tool({
-    id: "youtube",
-    mcpToolName: "youtube_transcript",
-    name: "YouTube Transcript",
-    fullName: "YouTube Transcript",
-    art: "youtube",
-    category: "Text",
-    status: "live",
-    path: "/youtube",
-    model: "Public captions",
-    size: "No model needed",
-    // Runs no local model: no model_load events (docs/telemetry-reference.md#validation-and-limits).
-    noModel: true,
-    tagline: "Get a transcript from a YouTube link.",
-    description: "Paste a YouTube link to search public captions, jump to a timestamp or save the transcript as text.",
-    tags: ["youtube", "youtube transcript", "youtube captions", "video link", "timestamps"],
-    examplePrompt: "Get the transcript of this YouTube video",
-  })],
   ...DRAWERS.map(tool),
 ]);
 
@@ -106,20 +80,11 @@ function normalize(value) {
 
 // Everyday phrases people type, mapped to the words the catalog uses.
 const PHRASES = [
-  // A privacy action is more specific than generic text and file format tags.
-  [/\b(?:mask|obscure|black out|block(?:ed|ing)? out|anonymize)\b/g, " redact "],
-  [/\b(?:remove|hide|cover)\s+(?:(?:my|our|their|the|a|an)\s+)?(?:address|names?|email|phone|sensitive|personal|private|account number)\b/g, " redact "],
-  [/\baudio[\s-]*books?\b/g, " narrate chapters "],
   // Treat a filename like "interview.webm" as two searchable words.
-  [/\.(mp3|m4a|wav|mp4|webm|mov|ogg|flac|pdf|txt|md|jpe?g|png|webp|csv|srt|vtt)\b/g, " $1"],
+  [/\.(mp3|m4a|wav|mp4|webm|mov|ogg|flac|jpe?g|png|webp)\b/g, " $1"],
   [/\b(?:mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " stt "],
-  [/\b(?:mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:srt|vtt|webvtt)\b/g, " subtitles "],
-  [/\b(?:pdf|md|markdown|txt)[\s-]+(?:in)?to[\s-]+(?:a\s+)?(?:wav|audio|speech)\b/g, " chapters "],
-  [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " ocr "],
-  [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:csv|excel)\b/g, " spreadsheet "],
   [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav)\b/g, " tts "],
   [/\b(?:speech|audio|video)[\s-]*(?:in)?to[\s-]*(?:text|notes?)\b/g, " stt "],
-  [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
   // "Read it back to me" asks for speech. Keep "back" from brushing "background".
   [/\bread\b([^.?!]{0,60}?)\bback\s+to\s+me\b/g, " read$1 aloud "],
@@ -149,40 +114,12 @@ function stem(word) {
 
 // Requested outputs carry more information than incidental input words.
 // For example "fan noise in a voice memo" has both Text to Speech and Transcribe tags.
-const visualOutcomes = {
-  attention: /\b(?:heat ?map|attention|saliency|catch(?:es)? (?:the|my) eye|gaze|look first|highlight distracting areas)\b/,
-  charts: /\b(?:charts?|figures?|graphs?|plots?|illustrations?|tables? as images)\b/,
-  grab: /\b(?:grab (?:an? |one |that |the )?(?:item|object|anything)|magic touch|(?:tap|select|pick|lift|isolate).*?(?:object|item|subject|one thing)|tap to cut|thing i touch|transparent.*?from a tap)\b/,
-  whiteboard: /\b(?:white ?board|straighten|perspective|deskew|board photo|board picture)\b/,
-  takes: /\b(?:thumbs?[- ]up|good takes?|video takes?|gesture|take markers?|best takes?|marked takes?)\b/,
-};
-function visualIntent(phrase) {
-  for (const id in visualOutcomes) {
-    if (id === "takes" && /false starts?/.test(phrase)) continue;
-    if (visualOutcomes[id].test(phrase)) return id;
-  }
-  return null;
-}
 const outcomes = {
   upscale: /\b(?:upscal\w*|super resolution|enlarge|sharpen|bigger|higher resolution|3x|low res(?:olution)?)\b/,
-  cluster: /\b(?:clusters?|sort(?:ing)?|organi[sz]e|group(?:ing)?|themes?|by topic|similar ideas)\b/,
   voice: /\b(?:tts|voiceover|voice over|recording that says|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
-  trace: /\b(?:tracing|coloring|colouring|outline|stencil|line art)\b/,
-  erase: /\b(?:inpaint|retouch|leash|eraser|erase (?!the background)|remove (?:a |the )?(?:distraction|object))\b/,
-  compare: /\b(?:revisions?|versions|estimates?|what changed|diff)\b/,
-  "client-check": /\b(?:wrong client|proposal|recipient|client names?)\b/,
-  "fit-thread": /\b(?:thread|relevant messages|chat history)\b/,
-  dumpling: /\b(?:dumpling|reaction gif|animated sticker)\b/,
-  youtube: /\byoutube\b/,
   transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|into writing|write (?:out|down)|type up)\b/,
-  redact: /\b(?:redact\w*|mask\w*|censor\w*|scrub|hide|obscure|cover|blur|black out|block(?:ed|ing)? out|anonym\w*)\b/,
   "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static|hum|humming|rumble|chatter|keyboard clicks|muffle\w*|clean up)\b/,
   cutout: /\b(?:transparent|erase (?:the )?(?:background|scene)|isolate(?! (?:the )?(?:speaker|voice|audio))|cutout|cut out|backdrop|remove (?:the )?background(?! noise))\b/,
-  extract: /\b(?:ocr|digitize|selectable|(?:copy|extract|grab) (?:\w+ ){0,3}(?:words|text))\b/,
-  spreadsheet: /\b(?:spreadsheet|csv|excel|sheets?|tabular|grid|columns|rows)\b/,
-  caption: /\b(?:srt|(?:web)?vtt|subtitl\w*|caption\w*|words on (?:the )?screen)\b/,
-  audiobook: /\b(?:chapters?|novel|audiobooks?|narrator|markdown)\b/,
-  clip: /\b(?:trim\w*|snippets?|excerpts?|sound ?bites?|segment|portion|shorten|cut (?:\w+ ){0,3}(?:down|off|section|part|from)|find (?:\w+ ){0,2}(?:part|quote|moment)|keep (?:just|only))\b/,
 };
 
 // Written notes the person wants to hear. "Voice notes" are already audio, and
@@ -198,35 +135,19 @@ const notesToSpeech = new RegExp([
 
 function outcomeScore(id, phrase) {
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
-  if (id === "audiobook" && /\.md\b.*\b(wav|audio|listen)\b/.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
-  if (id === "extract" && /\b(?:scans?|scanned)\b/.test(phrase) && /\b(?:plain text|get the text)\b/.test(phrase)) return 24;
-  if (id === "trace" && /\b(?:colou?ring|tracing|outline|stencil|line art|drawing)\b/.test(phrase)) return 32;
-  if (id === "erase" && /\b(?:brush (?:over|out)|leash|retouch|inpaint|blemish|(?:remove|erase|paint out) (?:\w+ ){0,3}(?:object|distraction|smudge))\b/.test(phrase)) return 28;
-  if (id === "fit-thread" && /\b(?:thread|chat (?:history|context)|conversation|relevant messages)\b/.test(phrase)) return 30;
   if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
       /\b(?:video|mp4|webm|mov)\b/.test(phrase) && /\b(?:extract|copy|get|transcribe)\b/.test(phrase)) return 42;
-  // Disambiguate by medium. "Transcribe" can refer to a scan, and
-  // "transcript" may be how to find a clip rather than the desired result.
-  // Editing pauses takes precedence over the generic request to trim a clip.
   if (id === "clean-audio" && /\b(?:shorten|shrink|trim|reduce|remove|cut|tighten) (?:\w+ ){0,3}(?:pauses?|silences?|gaps?|dead air)\b/.test(phrase)) return 30;
-  if ((id === "extract" || id === "transcribe") && /\b(?:check|verify|confirm|compare) (?:\w+ ){0,3}(?:quotes?|quotations?)\b/.test(phrase)) {
-    if (id === "extract" && /\b(?:documents?|pdfs?|scans?|scanned|screenshots?|images?|photos?|pages?)\b/.test(phrase)) return 22;
-    if (id === "transcribe" && /\b(?:transcripts?|transcription|audio|recordings?|interviews?|meetings?|video|voice memo)\b/.test(phrase)) return 22;
-  }
-  if (id === "spreadsheet" && /\b(?:receipts?|invoices?)\b/.test(phrase) && /\btotals?\b/.test(phrase)) return 20;
+  if (id === "transcribe" && /\b(?:check|verify|confirm|compare) (?:\w+ ){0,3}(?:quotes?|quotations?)\b/.test(phrase) &&
+      /\b(?:transcripts?|transcription|audio|recordings?|interviews?|meetings?|video|voice memo)\b/.test(phrase)) return 22;
   if (id === "transcribe" && /\b(?:audio|speech|recording|mp3|wav|m4a)\b/.test(phrase) &&
       /\b(?:extract|copy|get) (?:\w+ ){0,2}(?:text|words)\b/.test(phrase)) return 22;
-  if (id === "clip" && /\b(?:trim|trimming|make a clip|save a clip|(?:find|save|clip|cut) (?:\w+ ){0,3}quotes?)\b/.test(phrase)) return 22;
-  if (id === "extract" && /\b(?:printed|scan(?:ned)?|photo|pdf|screenshot)\b/.test(phrase) &&
-      /\b(?:transcribe|copy(?! of)|type out|reading order)\b/.test(phrase)) return 19;
   if (id === "clean-audio" && /\b(?:reduce|turn down|cut down|soften|suppress|tone down)\b/.test(phrase) &&
       /\b(?:audio|sounds?|interview|podcast|background|recording|voice|speech)\b/.test(phrase)) return 18;
   if (id === "transcribe" && /\b(?:what (?:\w+ ){0,4}say|write down|word for word)\b/.test(phrase) &&
       /\b(?:audio|recording|video|voice|speaker)\b/.test(phrase)) return 20;
-  if (outcomes[id]?.test(phrase)) return ["caption", "redact", "spreadsheet"].includes(id) ? 20 : 14;
-  if (id === "audiobook" && /\b(?:pdf|book|ebook|textbook|pages)\b/.test(phrase) && /\b(?:read|hear|listen|narrat\w*|aloud)\b/.test(phrase)) return 18;
-  if (id === "extract" && /\b(?:image|picture|scan|screenshot|photo|jpg|jpeg|png|pdf)\b/.test(phrase) && /\b(?:text|words|type|editable)\b/.test(phrase)) return 10;
+  if (outcomes[id]?.test(phrase)) return 14;
   if (id === "transcribe" && /\b(?:audio|speech|voice|recording|wav|mp3|mp4|m4a)\b/.test(phrase) && /\b(?:type out|(?:to|into) (?:plain )?text)\b/.test(phrase)) return 12;
   return 0;
 }
@@ -337,24 +258,21 @@ export function searchCatalog(query, scope, jobTerms) {
   }
 
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
-  const preferred = workflowIntent(raw) || visualIntent(phrase);
   const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
   const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
-    if (tool.entry.id === preferred) match.score += 35;
-    else if (tool.entry.workflow) match.score *= .5;
     match.score += TERM_WEIGHT * (terms.get(tool.entry.id) ?? 0);
     return match;
   });
   // A request of a few words where no tool shows any sign of its job, only
   // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
-  if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || r.entry.id === preferred || outcomeScore(r.entry.id, phrase) > 0)) {
+  if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || outcomeScore(r.entry.id, phrase) > 0)) {
     return { ...base, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
   }
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
-  const floor = Math.max(2, top * (preferred ? 0.21 : 0.4));
+  const floor = Math.max(2, top * 0.4);
   const rank = (status) =>
     scored
       .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))

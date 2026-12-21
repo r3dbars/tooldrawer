@@ -7,7 +7,7 @@ Two entries are used everywhere:
 | Name | Connects to | Runs work |
 | --- | --- | --- |
 | `tooldrawer` | Remote Streamable HTTP `https://tooldrawer.app/mcp`, no auth | Clients without inline panels get a `webUrl` for the standalone tool, which processes files in the browser |
-| `tooldrawer-local` | `npx -y tooldrawer mcp` over stdio, Node.js 20.10 or newer | Ten tools on local files, models downloaded once to the machine |
+| `tooldrawer-local` | `npx -y tooldrawer mcp` over stdio, Node.js 20.10 or newer | Five tools on local files, models downloaded once to the machine |
 
 GitHub and npm READMEs only keep `https` links. Use the Cursor and VS Code web links there. The `cursor://`, `vscode:`, `lmstudio://` and `goose://` links work on web pages and in docs viewed outside GitHub.
 

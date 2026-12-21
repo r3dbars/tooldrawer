@@ -15,13 +15,7 @@ const web = (q) => rank(siteTools, q, { suggest: true }).map((t) => t.id);
 const natural = {
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
-  "turn this PDF into something I can search": "searchable-pdf",
-  "hide personal information": "redact",
   "make this photo bigger": "upscale",
-  "merge pdfs": "searchable-pdf",
-  "pdf to text": "extract",
-  "clean up my contacts": "clean-contacts",
-  "convert a pdf to excel": "spreadsheet",
 };
 
 for (const [query, id] of Object.entries(natural)) {
@@ -42,11 +36,11 @@ test("a voice memo cleanup never suggests the contacts tool", () => {
 // Jobs no tool can finish. Each lists no tools, names the limit and offers
 // only a tool that does a related part of the job.
 const unsupported = {
-  "convert a PDF to Word": ["word-file", ["extract"]],
-  "I have French subtitles for a short film and need them in German": ["translate", ["translate-subtitles"]],
-  "pdf to word": ["word-file", ["extract"]],
-  "convert pdf to docx": ["word-file", ["extract"]],
-  "turn this scan into an editable Word document": ["word-file", ["extract"]],
+  "convert a PDF to Word": ["word-file", []],
+  "I have French subtitles for a short film and need them in German": ["translate", []],
+  "pdf to word": ["word-file", []],
+  "convert pdf to docx": ["word-file", []],
+  "turn this scan into an editable Word document": ["word-file", []],
   "convert word to pdf": ["word-source", []],
   "docx to pdf": ["word-source", []],
   "turn my notes into a PowerPoint": ["slides", []],
@@ -60,9 +54,9 @@ const unsupported = {
   "compress a pdf": ["compress", []],
   "reduce the file size of this video": ["compress", []],
   "make this photo smaller for email": ["compress", []],
-  "translate a document": ["translate", ["translate-subtitles"]],
-  "translate this pdf into french": ["translate", ["translate-subtitles"]],
-  "translate english srt subtitles to german": ["translate", ["translate-subtitles"]],
+  "translate a document": ["translate", []],
+  "translate this pdf into french": ["translate", []],
+  "translate english srt subtitles to german": ["translate", []],
 };
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
@@ -126,15 +120,7 @@ test("every can't-do agent trial prompt gets an unsupported answer", () => {
 
 // A side job no tool does ("and summarize", "for a collage") does not hide the main job.
 const sideJobs = {
-  "Make an acapella from this song": "split-song",
-  "Generate a depth image from this photo": "depth-pop",
-  "Summarize what customers say": "feedback",
-  "I need to send this invoice but hide my address first": "redact",
-  "make repro steps from my error screenshots and summarize the expected vs actual result": "support-ticket",
-  "take one plant out of a photo of several plants so I can use it in a collage": "grab",
   "transcribe this interview and summarize it": "transcribe",
-  "look up a line in a youtube tutorial": "youtube",
-  "explain these steps to reproduce from my bug screenshots": "support-ticket",
 };
 
 for (const [query, id] of Object.entries(sideJobs)) {
@@ -189,23 +175,8 @@ const supported = {
   "turn my notes into an mp3": "voice",
   "convert my notes to mp3 so I can listen": "voice",
   "jpg to png with a transparent background": "cutout",
-  "translate my spanish subtitles": "translate-subtitles",
-  "translate this SRT for my English viewers": "translate-subtitles",
   "shrink the long pauses in my lecture": "clean-audio",
-  "turn photos of receipts into a spreadsheet": "spreadsheet",
-  "mp4 to srt": "caption",
-  "turn my selfie into a dumpling gif": "dumpling",
-  "combine these scans into one pdf": "searchable-pdf",
-  "listen to this 40-page pdf in chapters on my commute": "audiobook",
-  "crop the figures out of a pdf as images": "charts",
-  "isolate the red bag from a cluttered photo as a transparent png for a collage": "grab",
-  "get the transcript of a youtube talk so I can summarize it": "youtube",
-  "turn my thesis pdf into audio so I can proofread by ear": "audiobook",
-  "line art trace of a toy photo for a coloring page": "trace",
   "make this image 3x larger": "upscale",
-  "find where the background music starts in my podcast": "find-sound",
-  "make karaoke-style captions for my video": "caption",
-  "pull the messages about the deploy bug from this chat export": "fit-thread",
 };
 
 for (const [query, id] of Object.entries(supported)) {
@@ -228,7 +199,7 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
 }
 
 test("a one-word or browse request still lists tools", () => {
-  for (const query of ["pdf", "photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
+  for (const query of ["photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
 });
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {

@@ -299,7 +299,7 @@ test(
     }
 
     // 5. Verify every collected asset resolves with HTTP 200, valid MIME, valid bytes, cache & CORS/CORP headers.
-    assert.ok(assetTargets.size >= 50, `expected >= 50 unique icon/image assets, found ${assetTargets.size}`);
+    assert.ok(assetTargets.size >= 10, `expected >= 10 unique icon/image assets, found ${assetTargets.size}`);
     for (const [pathname, meta] of assetTargets) {
       const res = await env.ASSETS.fetch(new Request(ORIGIN + pathname));
       assert.equal(res.status, 200, `${pathname} (from ${meta.sources[0]}) returned ${res.status}`);

@@ -2,9 +2,17 @@ import ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
-import { inputError } from "../core/errors.mjs";
+import { inputError, unsupportedError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
-import { heicError } from "./image.mjs";
+
+const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export) and use that file.";
+const HEIC_BRANDS = /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/;
+function heicError(err, absInput, head) {
+  const message = String(err?.message || err);
+  if ((head && HEIC_BRANDS.test(head.toString("latin1", 4, 12))) || /heif|heic|not been built in/i.test(message))
+    return unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
+  return null;
+}
 
 const MODEL_KEY = "ormbg-ONNX";
 const MODEL_FILE = "onnx/model_quantized.onnx";
