@@ -327,7 +327,7 @@ export function mountDrawer(tool, options) {
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
-    if (tool.id === "redact" && face.hidden && !job)
+    if ((clean || tool.id === "redact") && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
     if (job || face.hidden) reset(pasted);
     retry.onclick = null;
