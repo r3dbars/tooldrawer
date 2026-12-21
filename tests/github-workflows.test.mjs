@@ -71,3 +71,23 @@ test("MCP publication requires the private live main, npm and a matching registr
   assert.ok(yml.indexOf("/versions/latest") > publish);
   assert.ok(yml.lastIndexOf(".version == $expected[0].version") > publish);
 });
+
+test("only the private repository uses Justin's Mac, and never for Dependabot", async () => {
+  for (const name of ["check.yml", "local-package.yml"]) {
+    const yml = await read(`workflows/${name}`);
+    const lines = yml.split("\n").filter(line => line.includes("tooldrawer-mac"));
+    assert.equal(lines.length, 1, `${name} has one Mac job`);
+    assert.match(lines[0], /pull_request\.user\.login != 'dependabot\[bot\]' && 'tooldrawer-mac' \|\| 'ubuntu-latest'/, name);
+    // The repository guard sits on runs-on or on the job's own `if`.
+    const job = yml.slice(0, yml.indexOf(lines[0]) + lines[0].length).split(/^ {2}[\w-]+:$/m).at(-1);
+    assert.match(job, /github\.repository == 'r3dbars\/tooldrawer-dev' &&/, name);
+  }
+});
+
+test("the full set of systems runs in the private repository only by hand", async () => {
+  const jobs = (await read("workflows/local-package.yml")).split(/^jobs:$/m)[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1);
+  for (const id of ["engines", "verify", "container"]) {
+    const job = jobs.find(j => j.startsWith(id + ":"));
+    assert.match(job, /^ {4}if: github\.repository != 'r3dbars\/tooldrawer-dev' \|\| github\.event_name == 'workflow_dispatch'$/m, id);
+  }
+});

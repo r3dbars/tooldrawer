@@ -48,6 +48,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | [Sample checks](sample-checks.md) | Checking built-in samples and their exports |
 | [Surface parity](parity.md) | Proving the website, chat panel, CLI and local MCP give the same result |
 | [Device QA](device-qa.md) | Physical phones |
+| [Automatic checks](ci.md) | What GitHub Actions runs, where, and the Mac runner |
 | [QA fleet](qa-fleet.md) | Running QA on several computers |
 | [Host acceptance](host-acceptance.md) | Signed-in checks in Claude, ChatGPT and Grok Bot |
 | [Directory acceptance](directory-acceptance.md) | Checks for the focused directory edition |

@@ -32,7 +32,7 @@ test("CI runs the check with SHA-pinned actions and read-only permissions", () =
   const ci = read(".github/workflows/check.yml");
   assert.match(ci, /^permissions:\n {2}contents: read$/m);
   assert.match(ci, /branches: \[dev, main\]/);
-  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  assert.match(ci, /cancel-in-progress: true/);
   assert.match(ci, /bun-version-file: \.bun-version/);
   assert.match(ci, /run: npm run check$/m);
   const uses = [...ci.matchAll(/uses: (\S+)/g)].map(m => m[1]);
