@@ -11,6 +11,8 @@ const search = (query) => {
   return found;
 };
 
+const likely = (query) => { const { tools, matched } = search(query); return tools.slice(0, matched).map(t => t.id); };
+
 // Phrases from the site search review, plus two typos.
 const expected = {
   clean_audio: "clean-audio",
@@ -62,6 +64,16 @@ test("search box: a request that only shares a word with a tool says no match is
   const { tools, matched, message } = search("make a photo collage");
   assert.deepEqual(tools.slice(0, matched).map(t => t.category), ["images", "images"]);
   assert.equal(message, "No clear match for this request.");
+});
+
+test("search box: an everyday word near a catalog word is not read as a typo", () => {
+  // "chapter" is one letter from "chatter", a noise term, and "clear" from "clean".
+  assert.ok(!likely("a chapter from my book").includes("clean-audio"));
+  assert.ok(!likely("clear photo").includes("clean-audio"));
+});
+
+test("search box: a request in another script says no match is clear", () => {
+  assert.deepEqual(search("画像の背景を透明にする"), { tools: startingTools, matched: 0, message: "No clear match for this request." });
 });
 
 test("search box: a narrower list ranks only what it holds", () => {

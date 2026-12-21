@@ -772,7 +772,8 @@ function buildFindToolPayload(query, origin, focused) {
 
   // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
   // model cannot present a loosely related tool as the answer.
-  const boundary = result.boundary;
+  // Nothing matching at all, such as one unknown word, is no clear match too.
+  const boundary = result.boundary ?? (liveMatches.length || upcomingMatches.length ? undefined : NO_TOOL);
   const unclear = boundary?.id === NO_TOOL.id;
   const served = LIVE_TOOLS.filter(t => focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t));
   const instead = boundary ? served.filter(t => unclear || boundary.instead.includes(t.id)) : [];
@@ -789,10 +790,8 @@ function buildFindToolPayload(query, origin, focused) {
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
   } else if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`}${liveMatches.length === totalLive ? ". Pick the one that makes the result the user wants" : " for this"}. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
-  } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   } else {
-    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   }
 
   const payload = {

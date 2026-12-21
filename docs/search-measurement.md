@@ -30,9 +30,9 @@ Plain sets (`holdout*`) are requests from people, of varying length. Agent-style
 | Set | What it is |
 | --- | --- |
 | `fresh` | 229 requests written December 21, 2026 without sight of the ranking code or older sets: plain, short, misspelled and indirect, 25 in other languages, 64 no tool can do. Its misses informed the changes below, so it is a tuning set now. `--verbose=<surface>` lists misses from its tune half only. |
-| `sealed` | 240 requests written the same day, after the last ranker change, by separate `claude -p` and `codex exec` processes that saw one public line per tool: 120 plain, 60 agent-style, 60 no tool can do. Scored once. |
+| `sealed` | 240 requests written the same day, after the last ranker change, by separate `claude -p` and `codex exec` processes that saw one public line per tool: 120 plain, 60 agent-style, 60 no tool can do. Four of its requests also appear word for word in older training sets. |
 
-The sealed set is the honest number. Before is `d0c37bb8`, after is `10a4921a`:
+The sealed set is the honest number. Before is `d0c37bb8`. After was scored once at `10a4921a`, then again once a code review had fixed refusals it found with its own requests. That second run changed one figure: the search box refused 28, not 26. No one read or tuned on the misses.
 
 | Sealed set, 240 requests | Top-1 | Top-3 | Refused | Wrong offers |
 | --- | ---: | ---: | ---: | ---: |
@@ -41,10 +41,10 @@ The sealed set is the honest number. Before is `d0c37bb8`, after is `10a4921a`:
 | Website search box, before | 72.2% (130/180) | 83.3% | 17/180 | 18/60 |
 | Panel switcher, before | 87.2% (157/180) | 93.9% | 8/180 | 23/60 |
 | Panel library, before | 38.9% (70/180) | 38.9% | 109/180 | 2/60 |
-| Website and panel search box, after | **90.0% (162/180)** | 95.6% | 26/180 | 8/60 |
+| Website and panel search box, after | **90.0% (162/180)** | 95.6% | 28/180 | 8/60 |
 | CLI hint, before and after | 0% (0/180) | 0% | 180/180 | 0/60 |
 
-Two results went the wrong way. Hosted `find_tool` offered a tool for one more impossible request. The search box says "No clear match" for more doable requests than the old panel switcher did (26 against 8), with every tool still listed under the note.
+Two results went the wrong way. Hosted `find_tool` offered a tool for one more impossible request. The search box says "No clear match" for more doable requests than the old panel switcher did (28 against 8), with every tool still listed under the note.
 
 | Fresh set, 204 English requests | Top-1 | Top-3 | Refused | Wrong offers |
 | --- | ---: | ---: | ---: | ---: |
@@ -53,7 +53,7 @@ Two results went the wrong way. Hosted `find_tool` offered a tool for one more i
 | Website search box, before | 71.4% (100/140) | 79.3% | 18/140 | 23/64 |
 | Panel switcher, before | 67.9% (95/140) | 82.9% | 16/140 | 28/64 |
 | Panel library, before | 32.9% (46/140) | 32.9% | 91/140 | 3/64 |
-| Website and panel search box, after | 85.7% (120/140) | 95.0% | 27/140 | 6/64 |
+| Website and panel search box, after | 86.4% (121/140) | 95.0% | 27/140 | 6/64 |
 | CLI hint, before and after | 17.9% (25/140) | 17.9% | 115/140 | 0/64 |
 
 The CLI hint corrects a mistyped command. It reads one or two words, so it says nothing for a whole request. Search reads English: of the 25 requests in other languages `find_tool` answers 2, and its reply to the rest lists what all five tools make.
@@ -111,7 +111,7 @@ Known misses on that second sealed round included requests that mention a side j
 1. Misspelled key terms are read as meant ("transcibe", "backgroud"), except real words one letter away.
 2. Jobs no tool can finish get an `unsupported` label: the rules in [search-boundary.js](../src/tools/search-boundary.js) and, for `find_tool` only, [search-boundary-more.js](../src/tools/search-boundary-more.js). A rule marked `sideJob` (writing, photo edits) often names only a side request, such as "and summarize it" or "for a collage". It gives way when a tool's own job is named by a strong term and the word model picks that same tool. The answer's note says no tool makes the result and not to open one. Its `instead` list names related tools with what each `makes`, and no link, so an agent does not read them as a way to do the job.
 3. Each tool scores the words that point to its job: the input named, the result wanted, actions and trade words.
-4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`. That is a missing match, not proof, so the note says "No clear match for this request." and `instead` lists what all five tools make for the agent to judge.
+4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`. So does one word that matches nothing, and a request with no Latin letters or digits. That is a missing match, not proof, so the note says "No clear match for this request." and `instead` lists what all five tools make for the agent to judge.
 5. A word model gives a second opinion: naive Bayes over the request's words and word pairs, counted from the training sets by `scripts/build-search-model.mjs` into `src/tools/search-model.generated.js`. It replaces the ranker's first choice only when it rates its own pick clearly higher than the ranker's, by a margin that grows for short requests and for ranker picks far ahead of their runner-up. It can also turn a weak match into `no-tool`, or a `no-tool` into a tool, but never overrules a named unsupported rule. After changing a training set or adding a tool, run `node scripts/build-search-model.mjs`; `npm run check` fails while the model is stale.
 
 The word model learns from the same kind of synthetic requests the sets hold, so it measures well on them. Real agent traffic may phrase things differently; the [monthly checks below](#monthly-chatgpt-and-claude-discovery-check) and `find_tool` telemetry are the outside view.

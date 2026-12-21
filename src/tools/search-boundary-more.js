@@ -23,7 +23,9 @@ export const toolResults = {
 };
 
 // One frame of a video is an image, and the image tools take those.
-const boundaryStill = /\b(?:frames?|stills?|screenshots?|thumbnails?|screen ?grabs?|snapshots?|photos?|pictures?|images?|pics?|posters?|noise|noisy|hiss|hum)\b/;
+const boundaryStill = /\b(?:frames?|stills?|screenshots?|thumbnails?|screen ?grabs?|snapshots?|photos?|pictures?|images?|pics?|png|jpe?g|posters?|covers?|scans?|negatives?|film (?:camera|grain))\b/;
+// The sound of a video is a recording, and Clean Up Audio takes that.
+const boundarySound = /\b(?:audio|sounds?|voices?|speech|dialogue|noise|noisy|hiss|hum|echo|chatter|talking(?! head)|traffic|wind|background music)\b/;
 
 const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
 
@@ -42,6 +44,7 @@ export const moreBoundaryRules = [
     instead: ["transcribe"],
     test: (q) =>
       /\b(?:transcri\w*|captions?|subtitles?|download\w*|text)\b/.test(q) &&
+      !/\b(?:aloud|out loud|audio of|online (?:video )?course)\b/.test(q) &&
       (/\b(?:https?|www|urls?|(?:web|internet) (?:address|page|site)|online video|(?:from|at|on) (?:an? |the |this |that |my )?(?:website|webpage))\b/.test(q) ||
         /\b(?:from|at|of|in|on|behind) (?:this|that|a|the) link\b/.test(q)) &&
       !/\b(?:without|no) (?:\w+ ){0,3}(?:website|url|link)\b/.test(q),
@@ -52,26 +55,26 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't remove or replace the background of a video.",
     instead: ["cutout"],
     test: (q) =>
-      boundaryVideo.test(q) && !boundaryStill.test(q) &&
-      /\b(?:(?:remove|erase|delete|replace|change|blur|drop|strip|swap|get rid of) (?:\w+ ){0,3}(?:background|backdrop|bg)|(?:background|bg) (?:remov|eras|replac)\w*|transparent)\b(?! (?:noise|sounds?|music|hum|hiss|voices?|chatter|talking|audio))/.test(q),
+      boundaryVideo.test(q) && !boundaryStill.test(q) && !boundarySound.test(q) &&
+      /\b(?:(?:remove|erase|delete|replace|change|blur|drop|strip|swap|get rid of) (?:\w+ ){0,3}(?:background|backdrop|bg)|(?:background|bg) (?:remov|eras|replac)\w*|transparent)\b/.test(q),
   },
   {
     id: "video-upscale",
     message: "ToolDrawer can't upscale or sharpen video.",
     instead: ["upscale"],
     test: (q) =>
-      boundaryVideo.test(q) && !boundaryStill.test(q) &&
-      /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:to|in|into) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
+      boundaryVideo.test(q) && !boundaryStill.test(q) && !boundarySound.test(q) &&
+      /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:(?:to|in|into)|make (?:\w+ ){0,2}(?:videos?|footage|film|movie|reel)) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
   },
   {
     id: "image-text",
     message: "ToolDrawer can't read text out of images, scans or PDFs.",
     test: (q) =>
-      /\bocr\b/.test(q) ||
+      /\bocr\b|\b(?:images?|photos?|pictures?|pics?|screenshots?|scans?|jpe?g|png) (?:in)?to (?:editable |plain )?(?:text|words)\b/.test(q) ||
       (/\b(?:copy|extract|read|get|pull|grab|lift|recogni[sz]e|convert|turn|type (?:up|out)) (?:\w+ ){0,5}(?:text|words|writing|numbers)\b/.test(q) &&
         /\b(?:scans?|scanned|screenshots?|photos?|photographed|pictures?|images?|receipts?|handwrit\w*|whiteboard|pdfs?|sign|label|jpe?g|png)\b/.test(q) ||
         /\b(?:transcribe|digiti[sz]e|type (?:up|out)) (?:\w+ ){0,4}(?:scans?|scanned|screenshots?|photos?|pictures?|images?|receipts?|handwrit\w*|whiteboard|pdfs?)\b/.test(q)) &&
-      !/\b(?:audio|recordings?|voice|spoken|speech|video|podcast|interview|lecture|meeting|call|memos?|mp3|wav|m4a|aloud|out loud|background|transparent|bigger|larger|upscal\w*|enlarge|sharp\w*|blurry|readable|legible|resolution|cut ?out|sticker)\b/.test(q),
+      !/\b(?:audio|recordings?|voice|spoken|speech|video|podcast|interview|lecture|meeting|call|memos?|mp3|wav|m4a|narration|aloud|out loud|to me|background|transparent|bigger|larger|upscal\w*|enlarge|sharp\w*|blurry|readable|legible|resolution|cut ?out|sticker)\b/.test(q),
   },
   {
     id: "object-removal",
@@ -136,13 +139,13 @@ export const moreBoundaryRules = [
     id: "make-audio",
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|actors?|actress|singer|politician|president|robot|cartoon|chipmunk|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|singer|politician|president|chipmunk)|sounds? (?:\w+ ){0,3}like (?:\w+ ){0,3}(?:actors?|actress|robot|cartoon|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
     message: "ToolDrawer can't generate images, logos or art.",
     test: (q) =>
-      /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
+      /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)(?! (?:background|transparent))|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
       !/\b(?:depth (?:map|image)|colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
   },
   {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SURFACES, loadSet, scoreSurface } from "./search-surfaces.mjs";
 
-// Lowest acceptable scores on two sets the word model never trains on, a little
+// Lowest acceptable scores on two sets kept out of the word model's training, a little
 // under the last measured ones (docs/search-measurement.md). The training sets
 // score 100% by construction, so only sets like these can show a regression.
 const floors = {

@@ -116,6 +116,9 @@ const unsupportedFindTool = {
   "make an ai version of my grandfather's voice": ["make-audio", []],
   "make it sound like a famous actor is talking": ["make-audio", []],
   "burn the captions into my video": ["captions-in-video", ["transcribe"]],
+  "make this video hd": ["video-upscale", ["upscale"]],
+  "remove the background from a talking head video": ["video-background", ["cutout"]],
+  "image to text": ["image-text", []],
 };
 
 test("every can't-do agent trial prompt gets an unsupported answer", () => {
@@ -192,6 +195,16 @@ const supported = {
   "transcribe my website interview recording": "transcribe",
   "make my voice sound like a professional recording, there is a hiss": "clean-audio",
   "cut out the person in this headshot": "cutout",
+  "sharpen the voice in my video recording": "clean-audio",
+  "remove traffic in the background from my vlog": "clean-audio",
+  "remove background from a reel cover": "cutout",
+  "transparent png of a film camera": "cutout",
+  "make logo background transparent": "cutout",
+  "sharpen film scans": "upscale",
+  "increase the resolution of old film negatives": "upscale",
+  "get text from my online video course recording": "transcribe",
+  "read my script like an actor would": "voice",
+  "text on a website read out loud": "voice",
 };
 
 for (const [query, id] of Object.entries(supported)) {

@@ -45,10 +45,6 @@ export const searchTools = searchWith(rankByModel);
 
 function search(query, scope, rank, terms) {
   const result = searchCatalog(query, scope, terms);
-  // Search reads English. A request with no Latin letters or digits has no words to match.
-  if (typeof query === "string" && /\p{L}/u.test(query) && !/[a-z0-9]/i.test(query)) {
-    return { ...result, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
-  }
   // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
   if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
   if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;

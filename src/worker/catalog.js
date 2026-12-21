@@ -184,10 +184,12 @@ function indexTool(entry, index) {
   return { entry, index, texts, wordsByInitial };
 }
 
+// Everyday words one edit from a catalog word ("chapter", "chatter") that are not typos.
+const notTypos = new Set(["audit", "chapter", "charter", "clatter", "clear", "recover", "remote", "render", "revolution", "shall", "smell", "sneak", "stall", "steak"]);
 // The catalog word one edit from a word no tool uses, or the word itself.
 let catalogWords;
 function nearestWord(word) {
-  if (word.length < 5) return word;
+  if (word.length < 5 || notTypos.has(word)) return word;
   catalogWords ??= [...new Set([...TOOLS_CATALOG.flatMap(t => tokenize([t.name, ...t.tags].join(" "))), "subtitles", "captions", "bigger"])].filter(w => w.length >= 5);
   if (catalogWords.some(w => w.startsWith(stem(word)))) return word;
   return catalogWords.find(w => w[0] === word[0] && withinOneEdit(word, w)) ?? word;
@@ -252,6 +254,11 @@ export function searchCatalog(query, scope, jobTerms) {
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
+
+  // Search reads English. A request with no Latin letters or digits has no words to match.
+  if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
+    return { ...base, liveMatches: [], upcomingMatches: [], boundary: NO_TOOL };
+  }
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
   // rather than tools that only share a word with it.

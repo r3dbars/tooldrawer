@@ -21,7 +21,7 @@ const open = (tool_id, path) => call("open_tool", { tool_id }, path);
 
 for (const path of ["/mcp", "/mcp/claude"]) {
   test(`${path}: no clear match is not a refusal and lists what every tool makes`, async () => {
-    for (const query of ["recreate this antique lamp", "quitar el fondo de una foto"]) {
+    for (const query of ["recreate this antique lamp", "quitar el fondo de una foto", "zqxj"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);
       assert.deepEqual(readyNow, [], query);
       assert.equal(unsupported, "no-tool", query);
@@ -40,9 +40,11 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       assert.match(readyNow[0].localCli, /tooldrawer transcribe .*--format srt -o captions\.srt --json$/);
       assert.match(note, /panel saves plain text.*https:\/\/tooldrawer\.app\/local-subtitles/);
     }
-    const plain = await find("transcribe an interview, no subtitles", path);
-    assert.match(plain.readyNow[0].localCli, /--format text/);
-    assert.doesNotMatch(plain.note, /SRT/);
+    for (const query of ["transcribe an interview, no subtitles", "transcribe audio without timestamps or subtitles"]) {
+      const plain = await find(query, path);
+      assert.match(plain.readyNow[0].localCli, /--format text/, query);
+      assert.doesNotMatch(plain.note, /SRT/, query);
+    }
   });
 }
 

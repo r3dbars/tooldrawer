@@ -121,7 +121,7 @@ const facts = {
   textIn: re(String.raw`text|script|draft|paragraphs?|sentences?|lines?|copy|words|message|greeting|toast|intro|essay|article|blog post|story|announcement`),
   // Results
   wantText: re(String.raw`text|txt|transcripts?|written|writing|typed|type (?:up|out)|words|plain text|notes|minutes|readable|editable text|paragraphs|document`),
-  wantTimed: re(String.raw`(?<!\b(?:no|not|without) )(?:srt|vtt|webvtt|subtitles?|subtitled|subs|(?:closed )?captions?|captioned|captioning|timed text)`),
+  wantTimed: re(String.raw`(?<!\b(?:no|not|without) (?:\w+ (?:or|and|nor) )?)(?:srt|vtt|webvtt|subtitles?|subtitled|subs|(?:closed )?captions?|captioned|captioning|timed text)(?! (?:files? )?(?:in)?to (?:audio|speech|voice))`),
 };
 
 // Writing a person may want read to them. "Voice notes" are already audio.
