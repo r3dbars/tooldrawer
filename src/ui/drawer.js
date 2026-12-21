@@ -55,8 +55,7 @@ export function createDrawerView(state) {
   }
 
   // Every tool stays listed. A search only moves the likely ones up.
-  const unranked = { tools: startingTools, matched: startingTools.length, message: "" };
-  let found = unranked;
+  let found;
 
   function renderDrawerCats() {
     drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => startingTools.some(t => toolInCategory(t, c.id))).map(
@@ -68,8 +67,9 @@ export function createDrawerView(state) {
   }
 
   function syncDrawerCats() {
-    found = getIntentHelpers()?.rankTools(state.drawerQuery, startingTools) ?? unranked;
-    state.drawerMatched = found.matched;
+    // Before search loads, a typed request matches nothing, so Enter cannot open an unrelated tool.
+    found = getIntentHelpers()?.rankTools(state.drawerQuery, startingTools) ??
+      { tools: startingTools, matched: state.drawerQuery.trim() ? 0 : startingTools.length, message: "" };
     drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
       const cat = b.dataset.cat;
       b.setAttribute("aria-pressed", String(cat === state.drawerCat));
@@ -93,13 +93,17 @@ export function createDrawerView(state) {
 
   function renderDrawerList() {
     const live = found.tools.filter(t => toolInCategory(t, state.drawerCat));
+    // Only likely tools in the chosen category count as matches.
+    const matched = found.tools.slice(0, found.matched).filter(t => live.includes(t)).length;
+    // A search that got a note is reported as a miss, so unmet demand still shows.
+    state.drawerMatched = found.message ? 0 : matched;
     const count = live.length === 1 ? "1 tool" : live.length + " tools";
     drawerCount.textContent = [found.message, count].filter(Boolean).join(" ");
     drawerList.innerHTML = (found.message ? `<h3 class="dr-sec-hd">${escapeHtml(found.message)}</h3>` : "") +
       `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
     drawerList.scrollTop = 0;
     setDrawerKb(state.drawerKb, { scroll: false });
-    if (!found.matched) {
+    if (!matched) {
       // Nothing to suggest, so Enter opens nothing until a row is chosen.
       drawerList.querySelector(".kb")?.classList.remove("kb");
       state.drawerKb = -1;

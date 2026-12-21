@@ -75,12 +75,18 @@ test("@e2e website: a search with no match keeps every tool listed and ready to 
   await page.locator("#drawerSearch").fill("qzxvkj plover");
   await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
   await expect(page.locator(".dr-item")).toHaveCount(listed);
+  // A request that only shares a word with a tool moves it up, and is still reported as a miss.
+  await page.locator("#drawerSearch").fill("make a photo collage");
+  await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", /^(cutout|upscale)$/);
+  await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
+  await page.locator("#drawerSearch").blur();
+  await expect.poll(() => events.filter(e => /^search_/.test(e.action)).map(e => [e.action, e.matches])).toEqual([["search_empty", 0]]);
   await page.locator('.dr-item[data-tool="cutout"]').click();
   await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
   await expect(page.locator("#toolSwitchName")).toHaveText("Background Remover");
 
   await expect.poll(() => controls(events, "app.drawer_tool").map(e => e.tool)).toEqual(["cutout"]);
-  clean(events, "qzxvkj", "plover");
+  clean(events, "qzxvkj", "plover", "collage");
 });
 
 test("@e2e website: a related-tool link in the guide switches in place and Back keeps the draft", async ({ page }) => {

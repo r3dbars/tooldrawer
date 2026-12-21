@@ -116,7 +116,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   search.oninput = () => { pickRank = true; draw(); };
   search.onchange = () => {
     if (!search.value.trim()) return;
-    const matches = found.matched;
+    // A search that got a note is reported as a miss, so unmet demand still shows.
+    const matches = found.message ? 0 : found.matched;
     metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
     // Length and result count only, never the words.
     control("library.search", {chars:search.value.trim().length, count:matches});
