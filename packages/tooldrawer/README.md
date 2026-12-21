@@ -15,6 +15,8 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
+These five commands match the website and this checkout. The published npm package at 0.6.0 also includes `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. A caption lookup by URL contacts YouTube. Check `npx -y tooldrawer list` for the commands in your installation.
+
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
 | `speak` | `speak` | Kokoro-82M (quantized ONNX) | ~35 MB compact (+0.5 MB/voice) |

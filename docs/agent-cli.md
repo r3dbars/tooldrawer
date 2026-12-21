@@ -19,6 +19,20 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
 
+## Which tools are installed?
+
+The website and this checkout cover the five rows above. The published npm package at 0.6.0 also has these commands. They don’t open panels on the website.
+
+| Task | CLI | Local MCP |
+| --- | --- | --- |
+| Read text in an image | `ocr` | `ocr` |
+| Cover private details | `redact` | `redact` |
+| Convert an image | `convert-image` | `convert_image` |
+| Inspect image metadata | `image-info` | `image_info` |
+| Get public captions | `youtube` | `youtube_transcript` |
+
+The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally.
+
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
 ## Four ways agents use ToolDrawer

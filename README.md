@@ -96,6 +96,8 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
+The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the five website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs `npx -y tooldrawer mcp`. Your agent may pass results back to its provider.
 
 ## Tool reference

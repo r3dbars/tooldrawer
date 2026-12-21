@@ -6,7 +6,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 ## Release verification
 
-Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. Both hosted endpoints expose the same five tools plus search and routing. The local server has five calls. Directory approval is a separate check.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. Both hosted endpoints expose the same five tools plus search and routing. The local server built from this checkout has five calls. The [published package](agent-cli.md#which-tools-are-installed) at 0.6.0 has ten. Directory approval is a separate check.
 
 ## Listing copy
 
