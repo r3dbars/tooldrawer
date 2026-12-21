@@ -276,7 +276,7 @@ export const SEARCH_PAGES = [
         h: "Enlarge a 240 × 160 photo for a slide",
         steps: [
           "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
-          "At 100%, compare the wing edges in Original and Enhanced. Lower Detail if a second outline appears along the wing.",
+          "At 100%, compare the wing edges in Original and Enhanced. Look for outlines the original does not have along the wing.",
           "Choose Save PNG at the full 3× size. Check the saved image properties for 720 × 480 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
         ],
       },
@@ -291,7 +291,6 @@ export const SEARCH_PAGES = [
         steps: [
           "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
           "Choose View at 100%. Switch between Original and Enhanced to compare curves, thin lines and lettering.",
-          "Return to Enhanced. Lower Detail if you see a bright outline around an edge.",
           "Keep the full 3× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
         ],
       },
@@ -586,7 +585,7 @@ function workflowPages() {
       path: "/enlarge-transparent-png",
       lede: "Scale a small cutout and check that its edges still blend into the slide.",
       steps: [
-        "Start with a 256 × 256 transparent PNG. View at 100% and lower Detail if the outline looks harsh.",
+        "Start with a 256 × 256 transparent PNG. View at 100% and check the outline against the original.",
         "Save the full 768 × 768 PNG. Place it over a colored slide and inspect the corners and any gaps in the subject.",
       ],
       question: "What if I have a photo instead?",
@@ -597,7 +596,7 @@ function workflowPages() {
       lede: "Compare a small label with its enlarged copy before using it in a layout.",
       steps: [
         "Choose a label up to 12 MB, 600,000 pixels and 1,024 pixels per side. Compare the smallest digits at 100%.",
-        "Lower Detail if adjacent strokes merge. Save PNG and check every letter against the original at the intended size.",
+        "Look for adjacent strokes that merge. Save PNG and check every letter against the original at the intended size.",
       ],
       question: "Can I recover an unreadable serial number?",
       answer: "No. Enlarging estimates detail. Use a sharper source to confirm a number you cannot already read.",

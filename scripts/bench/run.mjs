@@ -25,7 +25,7 @@ const groups = {
   cleanup: ["rnnoise", "jitsi"],
   "transcribe-hard": ["moonshine", "whisper"],
   "cutout-hard": ["ormbg", "modnet"],
-  upscale: ["espcn"],
+  upscale: ["realesrgan", "espcn"],
 };
 const OFFLINE = new Set();
 const NODE = {};

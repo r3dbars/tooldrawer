@@ -23,7 +23,7 @@ These five commands match the website and this checkout. The published npm packa
 | `transcribe` | `transcribe` | Moonshine-Tiny (quantized ONNX) | ~21 MB gzip |
 | `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB gzip |
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
-| `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
+| `upscale` | `upscale` | Real-ESRGAN general v3 (ONNX) | 4.9 MB |
 
 WAV works without a separate decoder. Install ffmpeg for other audio formats. On Linux x64, set `ONNXRUNTIME_NODE_INSTALL=skip` before installing to skip the optional CUDA download. The tools run on CPU.
 

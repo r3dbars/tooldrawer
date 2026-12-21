@@ -2,7 +2,6 @@
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
 // Emitted by src/tools/photos.js (Image Upscaler).
 export default [
-  "photos.upscale_detail",
   "photos.upscale_export_width",
   "photos.upscale_save_png",
   "photos.upscale_show_enhanced",

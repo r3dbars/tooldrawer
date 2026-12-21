@@ -259,7 +259,7 @@ const COMMAND_HELP = {
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
     "  --overwrite          Replace the output file if it already exists",
     "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
-    "  --detail <0-100>     Strength of added detail (default 50)",
+    "  --detail <0-100>     How much of the model's detail to keep over a plain resize (default 100)",
     "  --offline            Use only cached model files",
     "  --json               Print result metadata as JSON",
     "  -q, --quiet          Suppress progress and print only the output path",

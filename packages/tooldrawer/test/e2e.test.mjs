@@ -441,7 +441,7 @@ describe("tooldrawer end-to-end verification", () => {
     await sharp(Buffer.from(svg)).png().toFile(inputPath);
     const result = await runCliJson(["upscale", inputPath, "--detail", "100", "--json"]);
     assert.equal(result.path, path.join(tmpDir, "blocks-upscaled.png"));
-    assert.deepEqual([result.width, result.height, result.detail], [711, 657, 100]);
+    assert.deepEqual([result.width, result.height, result.detail, result.model], [711, 657, 100, "realesr-general-x4v3"]);
     const png = await readFile(result.path);
     assert.equal(sha256Hex(png), result.sha256);
     const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
@@ -465,6 +465,21 @@ describe("tooldrawer end-to-end verification", () => {
     const resized = await upscale({ inputPath, width: 300, offline: true, overwrite: true });
     const exported = await sharp(resized.path).metadata();
     assert.deepEqual([exported.width, exported.height], [300, 277]);
+  });
+
+  it("upscale falls back to the small model when the compact one cannot load", async () => {
+    const inputPath = path.join(tmpDir, "fallback.png");
+    // Left half opaque blue, right half fully transparent.
+    const raw = Buffer.alloc(40 * 30 * 4);
+    for (let i = 0; i < 40 * 30; i++) if (i % 40 < 20) raw.set([30, 90, 170, 255], i * 4);
+    await sharp(raw, { raw: { width: 40, height: 30, channels: 4 } }).png().toFile(inputPath);
+    const models = { enhance: ["realesr-general-x4v3", "onnx/missing.onnx"], fallback: ["super-resolution-10", "super-resolution-10.onnx"] };
+    const result = await upscale({ inputPath, outputPath: path.join(tmpDir, "fallback-3x.png"), models });
+    assert.deepEqual([result.width, result.height, result.detail, result.model], [120, 90, 50, "super-resolution-10"]);
+    const { data } = await sharp(result.path).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(data[(45 * 120 + 10) * 4 + 3], 255);
+    assert.equal(data[(45 * 120 + 110) * 4 + 3], 0, "transparent half stays transparent");
+    assert.ok(data[(45 * 120 + 10) * 4 + 2] > 140, "blue survives the fallback");
   });
 
   it("upscale rejects oversized or invalid images, bad sizes and overwriting the source", async () => {

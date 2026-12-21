@@ -11,7 +11,7 @@ test("benchmark inventory covers each current tool and shared model", () => {
     transcribe: "Moonshine Tiny",
     cutout: "OR-MBG",
     "clean-audio": "RNNoise",
-    upscale: "ESPCN",
+    upscale: "Real-ESRGAN",
   });
 });
 

@@ -28,7 +28,7 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 
 | [Background Remover](https://tooldrawer.app/remove-background) | [Image Upscaler](https://tooldrawer.app/upscale-small-image) |
 | --- | --- |
-| ![Headphones on a transparent background](docs/images/cutout.webp) | ![An enlarged radio dial with a slider to adjust detail](docs/images/upscale.webp) |
+| ![Headphones on a transparent background](docs/images/cutout.webp) | ![An enlarged radio dial](docs/images/upscale.webp) |
 | Choose the headphones. Switch between white and dark to check the headband. Pick **Transparent** and save the PNG. | Choose the dial. Select **View at 100%** and compare the tick marks with the original before saving. |
 
 ## Clean up a recording or turn it into text

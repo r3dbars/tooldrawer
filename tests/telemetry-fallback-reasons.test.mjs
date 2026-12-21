@@ -13,7 +13,7 @@ import { eventSchema, validEvent, stripUnsafeFields } from "../src/worker/observ
 import { validLocalEvent } from "../src/worker/local-events.js";
 import { createEngine } from "../src/tools/engine.js";
 import { infer, fallbackFields } from "../src/tools/inference.js";
-import { prepare, release } from "../src/tools/warm.js";
+import { claim, keep, prepare, release } from "../src/tools/warm.js";
 import { onDiagnostic, diagnosticLog } from "../src/ui/metrics.js";
 import { CLI_ERROR_CODES, httpCode, nodeErrorCode, errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 
@@ -194,7 +194,7 @@ test("image worker loads carry the labels of the file that ran", async () => {
     terminate() {}
   }
   for (const [type, tool, variant, revRe, runtime] of [
-    ["upscale", "upscale", "fp32", /^super-resolution-10-395472c$/, "ort-1-23-2"],
+    ["upscale", "upscale", "fp32", /^realesr-general-x4v3-0e95d93$/, "ort-1-23-2"],
     ["cutout", "cutout", "q8", /^ormbg-onnx-/, "transformers-4-3-2"],
   ]) {
     release(type);
@@ -215,6 +215,38 @@ test("image worker loads carry the labels of the file that ran", async () => {
     assert.equal(ready.runtime, runtime);
     assert.ok(diagnosticLog().slice(n).some(e => e.event === "model_load" && e.action === "first_infer"), "the job's first result is timed");
     release(type);
+  }
+});
+
+// Image Upscaler: the compact model's fp32 file on the CPU, its fp16 file on
+// WebGPU, and the quick model for large images on the CPU.
+test("upscale loads name the compact model's file or the quick model", async () => {
+  class MockWorker {
+    constructor() { this.sent = []; }
+    postMessage(message) { this.sent.push(message); }
+    terminate() {}
+  }
+  const worker = new MockWorker();
+  // Replace an earlier test's idle upscale worker with this one.
+  claim("upscale");
+  if (!keep("upscale", worker)) prepare("upscale", () => worker, { prepare: true });
+  for (const [input, backend, rev, variant] of [
+    [{ gpu: false }, "wasm", "realesr-general-x4v3-0e95d93", "fp32"],
+    [{ gpu: true }, "webgpu", "realesr-general-x4v3-0e95d93", "fp16"],
+    [{ gpu: false, quick: true }, "wasm", "super-resolution-10-395472c", "fp32"],
+  ]) {
+    await tick();
+    const n = diagnosticLog().length;
+    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
+    const job = infer(ctx, "upscale", { width: 1, height: 1, rgb: new Uint8Array(4), ...input });
+    await tick();
+    worker.onmessage({ data: { status: "Loading the local model…" } });
+    worker.onmessage({ data: { loaded: true, cache: false } });
+    worker.onmessage({ data: { result: "done" } });
+    assert.equal(await job, "done");
+    const ready = diagnosticLog().slice(n).find(e => e.event === "model_load" && e.action === "ready").fields;
+    assert.deepEqual([ready.backend, ready.model_rev, ready.model_variant, ready.runtime], [backend, rev, variant, "ort-1-23-2"],
+      JSON.stringify(input));
   }
 });
 

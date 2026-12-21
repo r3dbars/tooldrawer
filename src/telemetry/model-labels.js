@@ -7,6 +7,7 @@ export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
   "Kokoro-82M-v1.0-ONNX": "kokoro-82m-v1-0-onnx-1939ad2",
   "moonshine-tiny-ONNX": "moonshine-tiny-onnx-a6da124",
   "ormbg-ONNX": "ormbg-onnx-034e2d8",
+  "realesr-general-x4v3": "realesr-general-x4v3-0e95d93",
 });
 
 // Model pinned in src outside the manifest -> `model_rev` label. Keys are
@@ -18,6 +19,7 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
   "gradium/phonon-31m-en": "phonon-31m-en-92741c5",
   "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
+  "vlad-grig/realesr-general-x4v3-onnx": "realesr-general-x4v3-0e95d93",
 });
 
 // Pinned `package@version` -> `runtime` label.

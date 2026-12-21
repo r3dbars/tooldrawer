@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
 import { MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
 import { validEvent } from "../src/worker/observability.js";
-import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
+import { LABELS_OF as INFER_LABELS, TIMED, UPSCALE_QUICK_LABELS } from "../src/tools/inference.js";
 import { LABELS as FORWARD_LABELS, KITTEN_LABELS } from "../src/tools/kokoro-js/forward.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,7 +44,7 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
   "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
-  "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
+  "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale, UPSCALE_QUICK_LABELS for its quick model" },
   "src/tools/sound.js": { loaders: 1, labels: "DENOISE_LABELS: RNNoise weights bundled in the package" },
 };
 
@@ -159,6 +159,9 @@ test("every pinned model file is named by a modelLabels call", () => {
 });
 
 test("every infer() job type has labels and a load timer", () => {
+  // quick is upscale's fallback model, not a job type: UPSCALE_QUICK_LABELS.
+  assert.match(read("src/tools/compact-worker.js"), /\bquick: \[/, "upscale's quick model");
+  assert.deepEqual(Object.keys(UPSCALE_QUICK_LABELS).sort(), [...KEYS].sort(), "quick labels");
   const types = ["upscale", "cutout"];
   for (const type of types) {
     assert.deepEqual(Object.keys(INFER_LABELS[type] ?? {}).sort(), [...KEYS].sort(), `${type} labels`);
@@ -192,6 +195,7 @@ test("every label set passes the collector, and the coverage table prints", () =
   };
   const INFER_IDS = { cutout: "segment", upscale: "upscale" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
+  add("infer:upscale:quick", "upscale", UPSCALE_QUICK_LABELS);
   for (const [t, l] of Object.entries(FORWARD_LABELS)) add(`worker:${t}`, t, l);
   add("worker:kitten:0.8", "kitten", KITTEN_LABELS["0.8"]);
   for (const { rel, src, args, at } of labelCalls) {

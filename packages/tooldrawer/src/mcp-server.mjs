@@ -597,7 +597,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // upscale (Super Resolution 10)
+  // upscale (Real-ESRGAN general v3, falling back to Super Resolution 10)
   server.registerTool(
     "upscale",
     {
@@ -607,14 +607,14 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
         "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
-        "The first call downloads a small (~1 MB) model once, then runs offline; the image is never uploaded. " +
-        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, detail, bytes and sha256.",
+        "The first call downloads a 4.9 MB model once, then runs offline; the image is never uploaded. " +
+        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, detail, model, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe("Path to a local still image (PNG, JPEG, WebP, TIFF, HEIF, GIF), up to 1,024 px per side."),
         outputPath: z.string().trim().min(1).optional().describe("Optional destination PNG path, e.g. logo-upscaled.png. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
-        detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
+        detail: z.number().int().min(0).max(100).optional().describe("How much of the model's detail to keep over a plain resize, from 0 to 100 (default 100)."),
         offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,

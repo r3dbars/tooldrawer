@@ -159,7 +159,7 @@ test("upscale releases photo canvas on early failure and guards saveButton statu
   URL.revokeObjectURL = () => {};
   globalThis.Worker = class {
     postMessage() {
-      queueMicrotask(() => this.onmessage({ data: { result: new Uint8ClampedArray(24 * 24) } }));
+      queueMicrotask(() => this.onmessage({ data: { result: { pixels: new Uint8ClampedArray(24 * 24), model: "quick", backend: "wasm" } } }));
     }
     terminate() {}
   };
@@ -201,8 +201,8 @@ test("upscale releases photo canvas on early failure and guards saveButton statu
     cleanup(fn) { cleanupFn = fn; },
   };
   await upscale(ctx, { size: 500 });
-  const widthField = shown[4].children[0];
-  const saveButton = shown[5].children[1];
+  const widthField = shown[3].children[0];
+  const saveButton = shown[4].children[1];
 
   // Resize failure releases temporary resized canvas and sets clear status first.
   widthField.value = "12";

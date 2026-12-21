@@ -1,8 +1,9 @@
-import { el, button, line, save, scrollSafe } from "./controls.js";
+import { el, button, line, save } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
-import { infer } from "./inference.js";
-import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "./photo-detail.js";
+import { infer, upscaleBackend } from "./inference.js";
+import { lumaDiff, applyDetail, blendColors, UPSCALE_DETAIL, ENHANCE_DETAIL } from "./photo-detail.js";
+import { noteBackend } from "../telemetry/capabilities.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -42,29 +43,6 @@ function tag(node, id) {
   } catch {}
   return node;
 }
-// One control event per committed slider change; a pointer gesture carries
-// drag and its duration.
-function range(label, min, max, value, oninput, ctx, id) {
-  const wrap = el("label", "photo-range", label);
-  const field = el("input");
-  field.type = "range";
-  Object.assign(field, { min, max, value, oninput });
-  scrollSafe(field);
-  if (id) {
-    let down = 0;
-    const now = () => globalThis.performance?.now?.() ?? Date.now();
-    field.addEventListener("pointerdown", () => (down = now()));
-    field.addEventListener("change", () => {
-      const val = Number(field.value);
-      const data = { index: Number.isFinite(val) ? val : value };
-      if (down) Object.assign(data, { drag: true, drag_ms: now() - down });
-      down = 0;
-      tap(ctx, id, data);
-    });
-  }
-  wrap.append(field);
-  return { wrap, field };
-}
 function context2d(c, opts) {
   const g = c?.getContext?.("2d", opts);
   if (!g) {
@@ -92,9 +70,17 @@ export async function upscale(ctx, file) {
     throw err;
   }
 }
+// Image Upscaler's CPU budget. The compact model takes about 0.5 s per 10,000
+// pixels on one desktop WASM thread (docs/model-benchmarks.md), and a mid-range
+// Android phone is about 3.5 times slower, so 50,000 pixels (the sample is
+// 43,776) stays under about 10 s. Larger images on the CPU use the quick model.
+export const UPSCALE_CPU_PIXELS = 50000;
+
 async function enlarge(ctx, file, step) {
   if (file.size > 12e6)
     throw Object.assign(new Error("Choose a small image under 12 MB."), { code: "too_large" });
+  const device = await upscaleBackend();
+  ctx.signal.throwIfAborted();
   step("input_decode");
   const source = await raster(file, false, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
@@ -111,13 +97,24 @@ async function enlarge(ctx, file, step) {
     let alpha = false;
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
-    const luma = await infer(ctx, "upscale", { width, height, rgb: rgba });
+    // Large images on the CPU take the quick model.
+    const quick = !device.gpu && width * height > UPSCALE_CPU_PIXELS;
+    const result = await infer(ctx, "upscale", { width, height, rgb: rgba, gpu: device.gpu, quick });
     ctx.signal.throwIfAborted();
     step("output");
-    ctx.measure?.("upscale_invalid_detail", 1, luma?.length === width * height * 9 ? 0 : 1);
-    if (!luma || typeof luma.length !== "number" || luma.length < width * height * 9) {
+    // enhanced: RGB bytes of the 3x image from the compact model. Otherwise
+    // luma bytes from the small 2016 model, its fallback.
+    const enhanced = result?.model === "enhance", detailed = result?.pixels;
+    const expected = width * height * (enhanced ? 27 : 9);
+    ctx.measure?.("upscale_invalid_detail", 1, detailed?.length === expected ? 0 : 1);
+    if (!detailed || typeof detailed.length !== "number" || detailed.length < expected) {
       throw Object.assign(new Error("Could not upscale this photo. Try again."), { code: "inference_failed" });
     }
+    try {
+      noteBackend({ tool: "upscale", model_id: "upscale", backend: result.backend,
+        cpu_reason: result.gpuFailed ? "gpu_failed" : quick ? "small_model" : device.reason });
+      if (result.fallback) reportError("model_session", { name: "Error", message: "Compact upscale model unavailable", code: "load_failed" }, { fallback: true });
+    } catch {}
     photo = canvas(width * 3, height * 3);
     photo.className = "";
     const g = context2d(photo, { willReadFrequently: true });
@@ -126,13 +123,18 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-    let baseDiff = null;
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    // Which model and backend made this result, for QA.
+    viewport.setAttribute("data-model", result.model);
+    viewport.setAttribute("data-backend", result.backend);
+    // Fixed strength: the compact model is best at full strength, the small one
+    // at half (photo-detail.js, docs/model-benchmarks.md).
+    if (enhanced) blendColors(p, detailed, ENHANCE_DETAIL / 100, q);
+    else applyDetail(p, lumaDiff(p, detailed), UPSCALE_DETAIL / 100, q);
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -153,28 +155,35 @@ async function enlarge(ctx, file, step) {
     const heightLabel = el("span");
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
+    // Save PNG always saves the enhanced image, whichever view is showing: the
+    // full 3x, or smaller at the chosen Export width.
     const saveButton = button("Save PNG", () => ctx.run(async (job) => {
-      let resized;
+      let full, out;
       try {
         if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
         job.status?.("Saving PNG...");
-        const w = widthField.valueAsNumber;
-        let file;
-        if (w === photo.width) file = await png(photo);
+        const w = widthField.valueAsNumber, whole = w === photo.width;
+        full = canvas(photo.width, photo.height);
+        context2d(full).putImageData(adjusted, 0, 0);
+        if (whole) [out, full] = [full, null];
         else {
-          resized = canvas(w, outputHeight());
-          const context = context2d(resized);
+          out = canvas(w, outputHeight());
+          const context = context2d(out);
           context.imageSmoothingQuality = "high";
-          context.drawImage(photo, 0, 0, w, resized.height);
-          file = await png(resized, true);
-          resized = null;
+          context.drawImage(full, 0, 0, w, out.height);
+          vision.release(full);
+          full = null;
         }
+        const encoded = out;
+        out = null;
+        const file = await png(encoded, true);
         job.signal.throwIfAborted();
-        await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+        await save(file, whole ? "enlarged-3x.png" : "resized.png");
       } catch (err) {
-        if (resized) vision.release(resized);
+        if (full) vision.release(full);
+        if (out) vision.release(out);
         failed(job, "export", err);
         throw err;
       }
@@ -186,31 +195,26 @@ async function enlarge(ctx, file, step) {
         tap(ctx, "photos.upscale_export_width", { index: widthField.valueAsNumber, on: widthField.valueAsNumber === photo.width });
     });
     widthField.oninput = () => {
-      saveButton.disabled = widthField.disabled || !widthField.validity.valid;
+      saveButton.disabled = !widthField.validity.valid;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
     function show(original) {
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
-      widthField.disabled = detail.field.disabled = original;
-      widthField.oninput();
       g.putImageData(original ? base : adjusted, 0, 0);
     }
-    function draw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      baseDiff ??= lumaDiff(p, luma);
-      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
-      show(false);
-    }
-    draw();
-    ctx.show(line(before, after), viewport, detail.wrap,
+    widthField.oninput();
+    show(false);
+    const side = Math.floor(Math.sqrt(UPSCALE_CPU_PIXELS));
+    ctx.show(line(before, after), viewport,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        " px. Check fine edges and lettering at full size."),
+        " px. Check fine edges and lettering at full size." + (enhanced ? "" : result.fallback
+          ? " The sharper model could not start here, so the quick one was used."
+          : " For a sharper result on this device, crop to about " + side + " × " + side + " px.")),
       dimensions, line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
       vision.release(photo);
-      baseDiff = null;
     });
     retained = true;
   } finally {

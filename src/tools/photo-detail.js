@@ -25,6 +25,21 @@ export function applyDetail(base, diff, strength, out) {
   return out;
 }
 
+// Upscale with the compact 4x model: it returns RGB at 3x, 3 bytes per pixel. Detail moves
+// from the smooth enlargement (strength 0) to the model's colors (1). Alpha stays the
+// enlargement's. The panel always uses full strength, which scored best on held-out photos,
+// screenshots and logos (docs/model-benchmarks.md).
+export const ENHANCE_DETAIL = 100;
+export function blendColors(base, rgb, strength, out) {
+  for (let i = 0, k = 0; k < out.length; i += 3, k += 4) {
+    out[k] = base[k] + (rgb[i] - base[k]) * strength;
+    out[k + 1] = base[k + 1] + (rgb[i + 1] - base[k + 1]) * strength;
+    out[k + 2] = base[k + 2] + (rgb[i + 2] - base[k + 2]) * strength;
+    out[k + 3] = base[k + 3];
+  }
+  return out;
+}
+
 // Trace: a pixel gets ink where the edge strength is above this, for the Detail slider value
 // (1 to 95). Ink fades in over the next 0.2 of edge strength.
 export const TRACE_DETAIL = 55;

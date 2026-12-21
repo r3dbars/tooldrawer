@@ -29,10 +29,9 @@ export function inventory() {
 
   // Read the pinned model declaration without running a worker.
   const compact = source("compact-worker");
-  const m = compact.match(/"([^"]+\/[^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+\.onnx)"/);
-  if (m) {
-    const [, repo, revision, path] = m;
-    const mirrored = new Set(Object.values(models).map((x) => x.repo));
+  const mirrored = new Set(Object.values(models).map((x) => x.repo));
+  // upscale is on the mirror; its fallback model, listed as "quick", is not.
+  for (const [, repo, revision, path] of compact.matchAll(/"([^"]+\/[^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+\.onnx)"/g)) {
     if (!mirrored.has(repo)) add("upscale", "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + path);
   }
   const runtime = source("kokoro-js/runtime");

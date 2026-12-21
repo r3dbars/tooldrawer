@@ -90,18 +90,18 @@ test("the audit catches unmapped gates, missing seeds, unshared modules and new 
 
 test("fresh records are checked against gates, seeds and the stored noise", () => {
   const git = { commit: "abcdef0", dirty: false };
-  const row = { task: "upscale", id: "espcn", firstMs: 1, medianMs: 1, coldBytes: 1,
-    scores: [{ name: "text", seed: 51, gainDb: 1.16, psnr: 25.4 }, { name: "shapes", gainDb: 0.5, psnr: 29.0 }] };
+  const row = { task: "upscale", id: "realesrgan", firstMs: 1, medianMs: 1, coldBytes: 1,
+    scores: [{ name: "text", seed: 51, gainDb: 1.75, psnr: 25.96 }, { name: "shapes", gainDb: -0.5, psnr: 28.0 }] };
   const records = benchScores(row, { git });
   const key = (m) => ["bench.upscale", "upscale", m, records[0].env.host ?? records[0].env.os].join("|");
   const entry = (median, sigma) => ({ unit: "db", better: "higher", n: 5, median, sigma, rel_sigma: sigma / median });
-  const table = { v: 1, min_repeats: 5, entries: { [key("psnr_gain_db.text")]: entry(1.16, 0), [key("psnr_gain_db.shapes")]: entry(1.18, 0) } };
+  const table = { v: 1, min_repeats: 5, entries: { [key("psnr_gain_db.text")]: entry(1.75, 0), [key("psnr_gain_db.shapes")]: entry(0.16, 0) } };
   const [r] = freshCheck(records, table);
   assert.equal(r.completed, true);
   assert.deepEqual(r.failed, ["psnr_gain_db.shapes fail"]);
   assert.ok(r.unseeded.includes("psnr_gain_db.shapes") && !r.unseeded.includes("psnr_gain_db.text"));
   assert.equal(r.compared, 2);
-  assert.deepEqual(r.outside, ["psnr_gain_db.shapes 0.5 (stored 1.18)"]);
+  assert.deepEqual(r.outside, ["psnr_gain_db.shapes -0.5 (stored 0.16)"]);
 });
 
 test("fresh values match exact stored keys at the table's 6-digit precision", () => {

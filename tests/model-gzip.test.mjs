@@ -19,6 +19,7 @@ test("gzip study includes the pinned browser model families once", () => {
       "moonshine-tiny-ONNX",
       "ormbg-ONNX",
       "upscale",
+      "realesr-general-x4v3",
     ].sort(),
   );
   assert(groups.upscale.some((f) => f.name.endsWith(".onnx")));

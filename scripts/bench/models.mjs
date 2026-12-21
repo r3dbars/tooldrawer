@@ -1,7 +1,7 @@
 import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
-import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "/photo-detail.js";
+import { lumaDiff, applyDetail, blendColors, UPSCALE_DETAIL, ENHANCE_DETAIL } from "/photo-detail.js";
 import { keepVoice } from "/voice-mix.js";
 
 const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -70,15 +70,18 @@ export function appWorker(type) {
 }
 const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
 
-// Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
-// the browser's smooth 3x enlargement, as the panel shows it.
-function upscaler() {
+// Image Upscaler, as the panel shows it at its default Detail over the browser's smooth 3x
+// enlargement: the app's worker with the compact 4x model ("realesrgan", its colors), or the
+// small ESPCN model it falls back to and uses for large images on the CPU ("espcn", luminance).
+function upscaler(quick) {
   const run = appWorker("upscale");
   return async small => {
     const { width, height } = small;
-    const luma = await run({ width, height, rgb: rgbaOf(small) });
-    const base = smooth3x(small);
-    return applyDetail(base, lumaDiff(base, luma), UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
+    const { pixels, model } = await run({ width, height, rgb: rgbaOf(small), quick });
+    if (model !== (quick ? "quick" : "enhance")) throw Error("The upscale worker used another model");
+    const base = smooth3x(small), out = new Uint8ClampedArray(base.length);
+    return quick ? applyDetail(base, lumaDiff(base, pixels), UPSCALE_DETAIL / 100, out)
+      : blendColors(base, pixels, ENHANCE_DETAIL / 100, out);
   };
 }
 // The panel's starting point: the photo drawn at 3x with high-quality smoothing.
@@ -102,7 +105,7 @@ export async function load(id, task) {
     return (input) => say(Array.isArray(input) ? input[0] : input);
   }
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
-  if (id === "espcn") return upscaler();
+  if (id === "realesrgan" || id === "espcn") return upscaler(id === "espcn");
   // Once per page: a fixture or grader may load a second model after the first.
   delivered ||= (installDelivery(files, self), true);
   // The audio tasks' fixtures, narrator and grader (tasks/audio.mjs) keep the page loaders they

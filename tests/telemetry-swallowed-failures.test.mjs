@@ -55,9 +55,9 @@ test("a prewarm whose session fails is one model_load failure at its stage, and 
   const log = capture(t);
   const made = workers(t);
   prepareModel("upscale", "upscale");
-  await tick();
+  for (let i = 0; i < 50 && !made.length; i++) await tick();
   const [worker] = made;
-  assert.deepEqual(worker.sent, [{ type: "upscale", prepare: true }]);
+  assert.deepEqual(worker.sent, [{ type: "upscale", prepare: true, gpu: false }]);
   // Before: this message reached `onmessage = null` and was dropped.
   worker.reply({ prepare: true, errorName: "RangeError", errorStage: "model_session",
     error: "WebAssembly.Memory(): could not allocate memory for /Users/avery/photo.png" });
@@ -177,7 +177,7 @@ test("a cache note from a job's worker is a model_cache recovery, not the job's 
   const made = workers(t);
   const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
   const job = infer(ctx, "upscale", new Uint8Array(4));
-  await tick();
+  for (let i = 0; i < 50 && !made.length; i++) await tick();
   const worker = made.at(-1);
   worker.reply({ status: "Loading the local model…" });
   worker.reply({ recovered: { stage: "model_cache", code: "quota_exceeded", name: "QuotaExceededError" } });

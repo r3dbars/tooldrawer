@@ -31,9 +31,19 @@ globalThis.__TD_TEST_WORKER_MOCK__ = {
       }
     },
     InferenceSession: {
-      async create() {
+      async create(bytes) {
+        const tag = new TextDecoder().decode(bytes);
         return {
           async run(feeds) {
+            if (tag === "enhance") {
+              // Compact 4x model stand-in: each input pixel fills its 4x4 block.
+              const [, , h, w] = feeds.input.dims, d = feeds.input.data;
+              const out = new Float32Array(3 * 16 * h * w);
+              for (let c = 0; c < 3; c++)
+                for (let y = 0; y < 4 * h; y++)
+                  for (let x = 0; x < 4 * w; x++) out[c * 16 * h * w + y * 4 * w + x] = d[c * h * w + (y >> 2) * w + (x >> 2)];
+              return { output: { data: out } };
+            }
             const tile = feeds.input.data;
             const out = new Float32Array(672 * 672);
             for (let j = 0; j < 224; j++) {
@@ -95,7 +105,11 @@ async function invokeSerializedWorker(type, input) {
       };
     },
   };
-  globalThis.fetch = async () => new Response(new TextEncoder().encode("upscale"), { status: 200 });
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("super-resolution-10.onnx")) return new Response("upscale");
+    assert.ok(url.endsWith("realesr-general-x4v3-onnx/resolve/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231/onnx/model.onnx"), url);
+    return globalThis.__TD_TEST_WORKER_MOCK__.failCompact ? new Response(null, { status: 404 }) : new Response("enhance");
+  };
 
   try {
     (0, eval)(compactScript(type));
@@ -118,10 +132,30 @@ test("serialized compactWorker preserves pixel math and Transferables for upscal
     upRgb[p * 4 + 2] = (p * 47) & 255;
     upRgb[p * 4 + 3] = 255;
   }
-  const up = await invokeSerializedWorker("upscale", { width: upW, height: upH, rgb: upRgb });
+  // The quick model (large images on the CPU) keeps the luma path.
+  const up0 = await invokeSerializedWorker("upscale", { width: upW, height: upH, rgb: upRgb, quick: true });
+  assert.deepEqual([up0.result.model, up0.result.backend], ["quick", "wasm"]);
+  const up = { result: up0.result.pixels, transfer: up0.transfer };
   assert.ok(up.result instanceof Uint8ClampedArray);
   assert.equal(up.result.length, upW * upH * 9);
   assert.deepEqual(up.transfer, [up.result.buffer]);
+  // The compact model returns RGB at 3x: a flat 4x4 block averages to itself.
+  const big = await invokeSerializedWorker("upscale", { width: upW, height: upH, rgb: upRgb });
+  assert.deepEqual([big.result.model, big.result.backend], ["enhance", "wasm"]);
+  assert.equal(big.result.pixels.length, upW * upH * 27);
+  assert.deepEqual(big.transfer, [big.result.pixels.buffer]);
+  for (let c = 0; c < 3; c++)
+    assert.equal(big.result.pixels[((1 * 3 + 2) * upW * 3 + 2 * 3 + 1) * 3 + c], upRgb[(1 * upW + 2) * 4 + c]);
+  // A compact model that cannot download falls back to the small model and says so.
+  globalThis.__TD_TEST_WORKER_MOCK__.failCompact = true;
+  try {
+    const fell = await invokeSerializedWorker("upscale", { width: upW, height: upH, rgb: upRgb });
+    assert.deepEqual([fell.result.model, fell.result.backend, fell.result.fallback], ["quick", "wasm", true]);
+    assert.equal(fell.result.pixels.length, upW * upH * 9);
+  } finally {
+    globalThis.__TD_TEST_WORKER_MOCK__.failCompact = false;
+  }
+  // Verify pixel (2, 1) matches expected luma across its 3x3 block
   const pIdx = 1 * upW + 2;
   const expectedLuma = new Uint8ClampedArray([
     Math.fround((0.299 * upRgb[pIdx * 4] + 0.587 * upRgb[pIdx * 4 + 1] + 0.114 * upRgb[pIdx * 4 + 2]) / 255) * 255,

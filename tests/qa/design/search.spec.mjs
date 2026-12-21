@@ -31,7 +31,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     const search = page.getByRole("searchbox", { name: "Search tools" });
     const clear = page.getByRole("button", { name: "Clear search" });
     const links = page.locator("#liveGroup").getByRole("link");
-    await search.fill("ESPCN");
+    await search.fill("Real-ESRGAN");
     await expect(links).toHaveCount(1);
     await expect(links).toHaveAttribute("href", "/upscale");
 
@@ -41,7 +41,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     await expect(clear).toBeHidden();
     await expect(links).toHaveCount(6);
 
-    await search.fill("  UpScAlE   espcn  ");
+    await search.fill("  UpScAlE   esrgan  ");
     await expect(links).toHaveCount(1);
     await links.tap();
     await expect(page).toHaveURL("/upscale");

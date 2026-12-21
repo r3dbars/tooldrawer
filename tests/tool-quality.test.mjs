@@ -175,8 +175,8 @@ test("every tool has a quality metric or is listed as pending, and no slot is le
 });
 
 test("bench rows become valid score records with gates on the shipped model only", () => {
-  const row = { task: "upscale", id: "espcn", firstMs: 900, medianMs: 120, coldBytes: 4e6,
-    scores: [{ name: "text", seed: 71, gainDb: 1.16, psnr: 25.4 }, { name: "shapes", seed: 72, gainDb: 0.5, psnr: 29.0 }] };
+  const row = { task: "upscale", id: "realesrgan", firstMs: 900, medianMs: 120, coldBytes: 4e6,
+    scores: [{ name: "text", seed: 71, gainDb: 1.75, psnr: 25.96 }, { name: "shapes", seed: 72, gainDb: -0.5, psnr: 28.0 }] };
   const records = benchScores(row, { git });
   records.forEach(validateScore);
   const by = Object.fromEntries(records.map((r) => [r.metric, r]));
@@ -191,18 +191,18 @@ test("bench rows become valid score records with gates on the shipped model only
   const other = benchScores({ ...row, id: "other" }, { git });
   assert.ok(other.every((r) => r.check === "bench.upscale.other" && (r.metric === "completed" || !r.threshold)));
   // A failed run is never a pass: completed fails and each gate is skipped.
-  const failed = benchScores({ task: "upscale", id: "espcn", error: "180s deadline" }, { git });
+  const failed = benchScores({ task: "upscale", id: "realesrgan", error: "180s deadline" }, { git });
   assert.deepEqual(failed.map((r) => [r.metric, r.verdict]), [["completed", "fail"], ["psnr_gain_db.text", "skip"], ["psnr_gain_db.shapes", "skip"]]);
 });
 
 test("a finished run with a missing or non-numeric gated metric fails that gate", () => {
   // No error, but no scores at all: every gate fails, so a run that measured nothing is not green.
-  const empty = benchScores({ task: "upscale", id: "espcn", coldBytes: 1, firstMs: 2, medianMs: 3 }, { git });
+  const empty = benchScores({ task: "upscale", id: "realesrgan", coldBytes: 1, firstMs: 2, medianMs: 3 }, { git });
   empty.forEach(validateScore);
   assert.deepEqual(empty.filter((r) => r.threshold).map((r) => [r.metric, r.verdict]),
     [["completed", "pass"], ["psnr_gain_db.text", "fail"], ["psnr_gain_db.shapes", "fail"]]);
   // NaN and null values from a scorer fail their gate; an ungated NaN stays not measured.
-  const nan = benchScores({ task: "upscale", id: "espcn", scores: [
+  const nan = benchScores({ task: "upscale", id: "realesrgan", scores: [
     { name: "text", gainDb: NaN, psnr: NaN }, { name: "shapes", gainDb: null, psnr: 29.0 }] }, { git });
   nan.forEach(validateScore);
   const by = Object.fromEntries(nan.map((r) => [r.metric, r]));
@@ -217,7 +217,7 @@ test("a finished run with a missing or non-numeric gated metric fails that gate"
 
 test("the scorecard summarizes the tool tasks", () => {
   const table = formatScorecard({ results: [
-    { task: "upscale", id: "espcn", coldBytes: 1, firstMs: 2, medianMs: 3, deltaMiB: 4, scores: [{ name: "text", gainDb: 1.16, psnr: 25.4 }] },
+    { task: "upscale", id: "realesrgan", coldBytes: 1, firstMs: 2, medianMs: 3, deltaMiB: 4, scores: [{ name: "text", gainDb: 1.16, psnr: 25.4 }] },
   ] });
   assert.match(table, /PSNR gain dB text 1\.16/);
 });
@@ -253,7 +253,7 @@ test("the upscale benchmark uses the app's own photo-detail code", () => {
 
 test("upscale task becomes score records with seeds and gates", () => {
   const rows = [
-    { task: "upscale", id: "espcn", scores: [{ name: "text", seed: 71, psnr: 25.4, smoothPsnr: 24.2, gainDb: 1.16 }] },
+    { task: "upscale", id: "realesrgan", scores: [{ name: "text", seed: 71, psnr: 25.96, smoothPsnr: 24.21, gainDb: 1.75 }] },
   ];
   const by = Object.fromEntries(rows.flatMap((row) => benchScores(row, { git })).map((r) => [r.check + " " + r.metric, r]));
   Object.values(by).forEach(validateScore);
@@ -261,5 +261,5 @@ test("upscale task becomes score records with seeds and gates", () => {
   assert.equal(by["bench.upscale psnr_gain_db.text"].seed, 71);
   assert.equal(by["bench.upscale psnr_gain_db.shapes"].verdict, "fail", "a gated case the run did not produce fails");
   const table = formatScorecard({ results: rows.map((r) => ({ ...r, coldBytes: 1, firstMs: 2, medianMs: 3, deltaMiB: 4 })) });
-  assert.match(table, /PSNR gain dB text 1\.16/);
+  assert.match(table, /PSNR gain dB text 1\.75/);
 });

@@ -24,10 +24,10 @@ export const guides = {
     steps: [
       "Choose a small photo or try the sample.",
       "Choose View at 100%. Find a fine edge and switch between Original and Enhanced.",
-      "In Enhanced, lower Detail if edges look harsh. Keep the full 3× size or set Export width to twice the original width for 2×. Choose Save PNG.",
+      "Keep the full 3× size or set Export width to twice the original width for 2×. Choose Save PNG.",
     ],
     question: "Will this recover missing details?",
-    answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
+    answer: "No. The model sharpens edges and clears blur and JPEG blocks, but it guesses detail the small photo no longer holds. It can change small lettering. Check the original for fine print.",
     related: ["cutout"],
   },
   voice: {

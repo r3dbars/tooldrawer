@@ -12,7 +12,7 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Audio Enhancer) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
-Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js). It fetches a pinned Hugging Face revision and caches by URL. The [CLI pin](../packages/tooldrawer/src/core/origin-models.json) includes a digest. This guide covers the shared manifest path.
+Image Upscaler uses a [separate browser worker](../src/tools/compact-worker.js), but its compact model goes through `installDelivery` when the worker has Web Crypto (`compactScript`); without Web Crypto it fetches the pinned file directly, with its integrity. Downloads stay in `tooldrawer-compact-v1` under the pinned URL. Its fallback model (ESPCN `super-resolution-10`) still loads from its pinned Hugging Face revision with no hash check. The [CLI pin](../packages/tooldrawer/src/core/origin-models.json) for that fallback includes a digest. This guide covers the shared manifest path.
 
 ## Adding a model
 
