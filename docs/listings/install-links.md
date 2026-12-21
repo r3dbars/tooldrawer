@@ -23,7 +23,7 @@ For a chat panel, use the remote entry. For a script that reads a file, use the 
 
 "Run here" means `node scripts/verify-client-configs.mjs` added the server with that client and listed its tools on 2026-12-21. "Checked against docs" means the snippet follows the client's official docs as of 2026-12-18 and every link decodes back to the same config (`tests/install-configs.test.mjs`).
 
-Before adding a local server, run this once and wait for it to finish. It downloads about 160 MB. A first start that says disconnected or timed out means the download is still running.
+Before adding a local server, run this once and wait for it to finish. It downloads about 160 MB. If a first start says disconnected or timed out, the download may still be running. Wait a minute and check again.
 
 ```sh
 npx -y --ignore-scripts tooldrawer@latest --version

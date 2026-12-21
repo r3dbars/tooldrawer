@@ -1,30 +1,17 @@
 // One source for every MCP client's setup. The /install page, the READMEs, llms-install.md,
 // docs/agent-cli.md and docs/listings/install-links.md are checked against it by
 // tests/install-configs.test.mjs. `verified` says how each entry was proven:
-// "run" means the client added the server on a test machine on CLIENTS_RUN and listed its
-// tools (scripts/verify-client-configs.mjs); "docs" means it follows the client's official docs at
-// `docs`, read on CLIENTS_CHECKED, and every link decodes back to the same config.
+// "run" means the client added the server on a test machine and listed its tools
+// (scripts/verify-client-configs.mjs, last run on CLIENTS_RUN in src/setup-prompt.js); "docs" means
+// it follows the client's official docs at `docs`, read on CLIENTS_CHECKED, and every link decodes
+// back to the same config.
 // Server-side and tooling only: importing it from browser code grows the page bundle.
 import {
-  CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, CLIENT_COMMANDS, HOSTED_MCP_URL, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO,
+  CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, CLIENT_COMMANDS, HOSTED_MCP_URL, LOCAL_NAME, LOCAL_STDIO,
   REMOTE_NAME, SETUP,
 } from "./connectors.js";
 
 export const CLIENTS_CHECKED = "2026-12-18"; // official docs read
-export const CLIENTS_RUN = "2026-12-21"; // scripts/verify-client-configs.mjs
-
-// The block a person pastes into a coding agent. /install and /install.md show the same text.
-// Download size: the npm cache after LOCAL_PREFETCH on an empty cache, 0.6.0 on macOS arm64 and npm
-// 11.19. Measure it again after a publish.
-export const FIRST_DOWNLOAD = "about 160 MB";
-export const SETUP_PROMPT = `Set up ToolDrawer, a local MCP server for speech, audio and images, in this coding agent.
-
-1. Check that Node.js 20.12 or newer is installed.
-2. Run this and wait for it to finish. It downloads ${FIRST_DOWNLOAD} once.
-${LOCAL_PREFETCH}
-3. Use this agent’s own MCP setup to add a local stdio server named ${LOCAL_NAME} with command ${LOCAL_STDIO.command} and arguments ${JSON.stringify(LOCAL_STDIO.args).replaceAll(",", ", ")}. Keep all other settings. If ${LOCAL_NAME} is already there, update it instead of adding a second one.
-4. List the server’s tools. If it says disconnected or timed out, wait a minute and check again.
-5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.`;
 
 const base64Json = value => {
   const json = JSON.stringify(value);

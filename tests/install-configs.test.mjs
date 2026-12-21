@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
-import { CLIENT_SETUP, CLIENTS_CHECKED, CLIENTS_RUN, INSTALL_LINKS, SETUP_PROMPT, clientSetup } from "../src/client-setup.js";
+import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
+import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
+import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
@@ -108,6 +110,13 @@ test("the local server starts the current release, offline too, and never runs i
     assert.ok(text.includes(LOCAL_PREFETCH), `${file} gives the first download`);
     assert.ok(text.indexOf(LOCAL_PREFETCH) < text.search(/<pre id="cmd-|claude mcp add --scope/), `${file}: the download comes before the first client`);
   }
+});
+
+// docs/listings/release-order.md edits the setup text between the npm publish and the site release.
+test("setup text can change after an npm publish without changing the package", () => {
+  assert.ok(!SHARED_FILES.some(([source]) => source === "src/setup-prompt.js"));
+  const catalog = read("src/client-setup.js");
+  for (const name of ["SETUP_PROMPT", "FIRST_DOWNLOAD", "CLIENTS_RUN"]) assert.doesNotMatch(catalog, new RegExp(`const ${name}\\b`), name);
 });
 
 test("setup copy names only tools that exist", () => {

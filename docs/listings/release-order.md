@@ -36,13 +36,13 @@ npm's 0.6.0 and this checkout's 0.6.0 have different files, so the version has t
 
 ### After the npm publish, put the install command on /install
 
-Skip this if the published package has no `tooldrawer install`. Otherwise do it before the site release:
+Skip this if the published package has no `tooldrawer install`. Otherwise do it before the site release. Change only the files named here. Anything under `packages/tooldrawer`, or a file copied into it by `scripts/sync-cli-shared.mjs`, is part of the published version, and changing it stops the site release.
 
 1. Try it with an empty HOME: `HOME=$(mktemp -d) npx -y tooldrawer@latest install claude-code --yes`.
 2. In `public/install.html`, replace the two lines for Claude Code, Codex and Gemini CLI with `npx -y tooldrawer@latest install <client>`. Do the same for Claude Desktop, which then needs no config file. Keep the Cursor and VS Code buttons. Windsurf, OpenClaw and other clients keep their steps.
-3. In `src/client-setup.js`, make step 2 of `SETUP_PROMPT` run `npx -y tooldrawer@latest install <client> --yes` for those clients, and keep the manual step for the rest. Measure the first download again and update `FIRST_DOWNLOAD`. `/install.md` follows from the same data.
+3. In `src/setup-prompt.js`, make step 2 of `SETUP_PROMPT` run `npx -y tooldrawer@latest install <client> --yes` for those clients, and keep the manual step for the rest. Measure the first download again and update `FIRST_DOWNLOAD`. `/install.md` follows from the same data.
 4. Remove the 0.6.0 warnings from `llms-install.md` and [the CLI reference](../agent-cli.md).
-5. Run `node scripts/verify-client-configs.mjs`, `node scripts/render-install-links.mjs` and `npm run check`.
+5. Run `node scripts/verify-client-configs.mjs`, set `CLIENTS_RUN` in `src/setup-prompt.js` to that date, then run `node scripts/render-install-links.mjs` and `npm run check`.
 
 ## 2. Release the site
 

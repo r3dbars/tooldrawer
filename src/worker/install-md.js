@@ -1,7 +1,8 @@
 // /install.md: the setup on /install for agents, written from the same client data.
 // Order and wording follow public/install.html. tests/install-page.test.mjs compares the two.
 import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, SETUP } from "../connectors.js";
-import { CLIENT_SETUP, FIRST_DOWNLOAD, SETUP_PROMPT } from "../client-setup.js";
+import { CLIENT_SETUP } from "../client-setup.js";
+import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { localRecipes } from "./discovery.js";
 
@@ -45,13 +46,13 @@ Or set it up by hand. Run this once first and wait for it to finish. It download
 
 ${block("sh", LOCAL_PREFETCH)}
 
-The server command is \`${LOCAL_MCP_COMMAND}\`. If a client says disconnected or timed out, wait a minute and check again.
+The server command is \`${LOCAL_MCP_COMMAND}\`. If a client says disconnected or timed out, wait a minute and check again. If a settings file already has servers, merge the entry in and keep the rest.
 
 ${CLIENT_SETUP.filter(client => client.local).map(localClient).join("\n\n")}
 
 ## Chat apps: hosted server
 
-Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person chooses a file on their device.
+Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). The tools open in a panel. Files the person chooses there stay on their device.
 
 ### ChatGPT
 

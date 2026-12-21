@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { clientSetup, SETUP_PROMPT } from "../../src/client-setup.js";
+import { clientSetup } from "../../src/client-setup.js";
+import { SETUP_PROMPT } from "../../src/setup-prompt.js";
 
 for (const width of [320, 390, 1440]) {
   test(`@site install setup and clipboard at ${width}px`, async ({ page }) => {

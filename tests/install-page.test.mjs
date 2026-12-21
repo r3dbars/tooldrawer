@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
-import { CLIENT_SETUP, FIRST_DOWNLOAD, SETUP_PROMPT, clientSetup } from "../src/client-setup.js";
+import { CLIENT_SETUP, clientSetup } from "../src/client-setup.js";
+import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { shareImageAlt } from "../src/brand.js";
 import { INSTALL_LEDE, INSTALL_TOOLS, installMarkdown } from "../src/worker/install-md.js";
 import worker from "../src/worker/index.js";
@@ -256,6 +257,7 @@ test("/install.md gives agents the same setup, and /install serves it when Markd
     assert.ok(text.includes(local.command ?? (local.config ? JSON.stringify(local.config, null, 2) : local.yaml)), name);
   }
   assert.doesNotMatch(text, /undefined|\[object/);
+  assert.match(text, /merge the entry in and keep the rest/, "an agent must not overwrite other servers");
   const env = { ASSETS: { fetch: async () => new Response(html) } };
   const get = (path, accept) => worker.fetch(new Request("https://tooldrawer.app" + path, { headers: accept ? { accept } : {} }), env);
   for (const [path, accept] of [["/install.md"], ["/install", "text/markdown"]]) {
