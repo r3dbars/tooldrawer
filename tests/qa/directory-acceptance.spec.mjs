@@ -1,4 +1,3 @@
-import { listedCall, modeToolId } from "../../src/tools/call-modes.js";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import plugin from "../../plugin/plugin.json" with { type: "json" };
@@ -107,7 +106,7 @@ async function launch(page, request, host, name, args = {}) {
   const ctx = await mount(page, request, host);
   const result = await rpc(request, host, "tools/call", { name, arguments: args });
   expect(result._meta.ui.resourceUri).toBe(ctx.uri);
-  const id = name === "open_tool" ? args.tool_id : modeToolId(name, args.mode) ?? TOOL_REGISTRY.find(t => t.mcpToolName === name).id;
+  const id = name === "open_tool" ? args.tool_id : TOOL_REGISTRY.find(t => t.mcpToolName === name).id;
   expect(result.structuredContent.tab).toBe(id);
   await post(page, "ui/notifications/tool-input", { arguments: args });
   await post(page, "ui/notifications/tool-result", result);
@@ -373,7 +372,7 @@ async function maskBands(page, base64) {
   }, base64);
 }
 
-const focusedCall = id => listedCall(TOOL_REGISTRY.find(tool => tool.id === id));
+const focusedCall = id => ({ name: TOOL_REGISTRY.find(tool => tool.id === id).mcpToolName, args: {} });
 const clusterNotes = "Delivery was slow\nPrices went up\nDelivery took a week\nToo expensive";
 
 test.describe("@directory-acceptance Claude focused edition at 390px", () => {

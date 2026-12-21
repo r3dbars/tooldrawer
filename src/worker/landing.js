@@ -86,7 +86,6 @@ const cardDescriptions = {
   cutout: "Lift the subject out of a photo. Keep the fine edges and save a transparent PNG.",
   "clean-audio": "Clear up a noisy recording. Listen to the difference before you save it.",
   upscale: "Enlarge a photo to three times its size. Drag across the eye to see the difference.",
-  youtube: "Search a video’s captions and jump to the moment you need.",
 };
 
 function liveCard(t, index) {
@@ -302,9 +301,9 @@ const LIVE_TOOLS = websiteCatalog.map(tool => ({
 }));
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
-const TITLE = "ToolDrawer | Free AI tools for audio and images";
+const TITLE = "ToolDrawer | Free AI tools that run on your device";
 export const DESCRIPTION =
-  "Turn text into speech, transcribe or clean up audio, search YouTube captions, remove backgrounds and enlarge images on your device. Free to use without an account.";
+  "Turn text into speech, transcribe or clean up audio, remove backgrounds and enlarge images on your device. Free to use without an account.";
 
 const LIVE_CARDS_HTML = LIVE_TOOLS.map(liveCard).join("");
 
@@ -495,7 +494,7 @@ ${navigation}
       </details>
       <details>
         <summary>Where do my files go?</summary>
-        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} Some features need an internet connection. For example, Speech to Text sends the video ID to ToolDrawer to find YouTube captions. <a href="/privacy">Read the privacy policy</a>.</p>
+        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} <a href="/privacy">Read the privacy policy</a>.</p>
       </details>
       <details>
         <summary>Is ToolDrawer free?</summary>

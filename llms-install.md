@@ -1,6 +1,6 @@
 # Installing ToolDrawer for an AI agent
 
-ToolDrawer is free and needs no account, API key or environment variable. Choose the local server for work on files, or the hosted server for interactive panels in chat.
+Ask where the file lives. Choose the local server when the agent needs to read or write files on its machine. Choose the hosted server when the person wants to use a panel. ToolDrawer needs no account or key. Confirm the choice before changing client settings.
 
 ## Local server
 
@@ -25,9 +25,9 @@ codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
 gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
 ```
 
-The server runs ten tools on local files: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. Files stay on the computer.
+Look for the five calls shared with this checkout, `speak`, `transcribe`, `cutout`, `clean_audio` and `upscale`. `upscale` needs version 0.6.0 or later. Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
 
-To check the install, run `npx -y tooldrawer --version`, then list the server's tools and confirm all ten appear. The first start can take a minute while `npx` fetches the package.
+To check the install, run `npx -y tooldrawer --version`, then list the server's tools and confirm all five appear. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. The first start can take a minute while `npx` fetches the package.
 
 The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
 
@@ -46,4 +46,6 @@ codex mcp add tooldrawer --url https://tooldrawer.app/mcp
 gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 ```
 
-More commands for specific clients are in the [CLI and local MCP guide](docs/agent-cli.md).
+Check that `tools/list` includes `transcribe_audio`. Call it with `{}` and look for a panel or a `webUrl`. That confirms the handoff. The person still needs to select a recording. Keep private text out of chat and hosted arguments.
+
+[Client settings](docs/listings/install-links.md#links-by-client) · [CLI reference](docs/agent-cli.md)

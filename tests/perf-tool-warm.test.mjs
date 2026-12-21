@@ -2,8 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prepare, prepareEngine, hold, claim, keep, release } from "../src/tools/warm.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { visualWorker, sources, sourceFiles } from "../src/tools/visual-model.js";
-import { workflowModels } from "../src/tools/workflow-models.js";
+import { upscaleTiles } from "../src/tools/upscale-tiles.js";
 import { inference } from "../src/tools/inference.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
@@ -139,253 +138,34 @@ test("compactWorker prepares only from cached weights and reuses one session", a
     InferenceSession: {
       create: async () => {
         sessions++;
-        return { run: async (feeds) => ({ edges: { data: Float32Array.from(feeds.image.data.slice(0, 4)) } }) };
+        return { run: async () => ({ output: { data: new Float32Array(672 * 672).fill(0.5) } }) };
       },
     },
   };
-  const input = { width: 2, height: 2, rgb: new Uint8ClampedArray(16).fill(9) };
+  const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64).fill(9) };
   // Nothing cached: preparing downloads nothing and reports nothing.
-  const cold = harness(compactWorker, ort);
-  await cold.self.onmessage({ data: { type: "trace", prepare: true } });
+  const cold = harness(compactWorker, ort, { args: [null, undefined, upscaleTiles] });
+  await cold.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(cold.fetched, []);
   assert.deepEqual(cold.posted, []);
   assert.equal(sessions, 0);
   // The job then loads normally.
-  await cold.self.onmessage({ data: { type: "trace", input } });
+  await cold.self.onmessage({ data: { type: "upscale", input } });
   assert.equal(cold.fetched.length, 1);
   const expected = cold.posted.at(-1).result;
   assert.equal(sessions, 1);
 
   // Cached: the prepared session serves both jobs with identical results.
   sessions = 0;
-  const warm = harness(compactWorker, ort, { cached: cold.cached });
-  const preparing = warm.self.onmessage({ data: { type: "trace", prepare: true } });
-  const job = warm.self.onmessage({ data: { type: "trace", input } });
+  const warm = harness(compactWorker, ort, { cached: cold.cached, args: [null, undefined, upscaleTiles] });
+  const preparing = warm.self.onmessage({ data: { type: "upscale", prepare: true } });
+  const job = warm.self.onmessage({ data: { type: "upscale", input } });
   await Promise.all([preparing, job]);
-  await warm.self.onmessage({ data: { type: "trace", input } });
+  await warm.self.onmessage({ data: { type: "upscale", input } });
   assert.deepEqual(warm.fetched, []);
   assert.equal(sessions, 1);
   const results = warm.posted.filter((m) => m.result).map((m) => m.result);
   assert.deepEqual(results, [expected, expected]);
-});
-
-test("visualWorker prepares only from cached weights and keeps the compiled model", async () => {
-  let compiled = 0;
-  const rt = {
-    loadLiteRt: async () => {},
-    loadAndCompile: async () => {
-      compiled++;
-      return { run: async () => [{ data: async () => new Float32Array([compiled]), delete() {} }] };
-    },
-    Tensor: class { delete() {} },
-  };
-  const [url, sha] = sources.attention;
-  const digest = async () => Uint8Array.from(sha.match(/../g), (h) => parseInt(h, 16)).buffer;
-  const image = () => ({ width: 4, height: 4, close() {} });
-  const cold = harness(visualWorker, rt, { digest });
-  await cold.self.onmessage({ data: { id: "attention", source: sources.attention, prepare: true } });
-  assert.deepEqual(cold.fetched, []);
-  assert.deepEqual(cold.posted, []);
-  await cold.self.onmessage({ data: { id: "attention", source: sources.attention, image: image() } });
-  assert.deepEqual(cold.fetched, [url]);
-
-  compiled = 0;
-  const warm = harness(visualWorker, rt, { digest, cached: cold.cached });
-  await warm.self.onmessage({ data: { id: "attention", source: sources.attention, prepare: true } });
-  for (let i = 0; i < 2; i++)
-    await warm.self.onmessage({ data: { id: "attention", source: sources.attention, image: image() } });
-  assert.deepEqual(warm.fetched, []);
-  assert.equal(compiled, 1);
-  // Load-progress messages ride alongside results; prepare still only reads the cache.
-  assert.ok(warm.posted.some((m) => m.load === "cache_hit"));
-  assert.ok(!warm.posted.some((m) => m.load === "fetch_start" || "fail" in m || "error" in m));
-  assert.deepEqual(warm.posted.filter((m) => "result" in m).map((m) => [...m.result]), [[1], [1]]);
-});
-
-test("workflowModels answers Transformers' main-revision file checks from the pinned cached revision", async () => {
-  const hub = "https://huggingface.co/Xenova/opus-mt-es-en/resolve/";
-  const pinned = hub + "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480/";
-  const seen = [];
-  const lib = {
-    env: { backends: { onnx: { wasm: {} } } },
-    pipeline: async () => {
-      // The library probes tokenizer_config.json at "main" before loading the pinned files.
-      seen.push(await (await self.fetch(hub + "main/tokenizer_config.json", { headers: { Range: "bytes=0-0" } })).text());
-      await self.fetch(hub + "main/onnx/encoder_model_quantized.onnx", { headers: { Range: "bytes=0-0" } });
-      return async (text) => [{ translation_text: text }];
-    },
-  };
-  const { self, posted, fetched } = harness(workflowModels, lib, { cached: new Map([[pinned + "tokenizer_config.json", new TextEncoder().encode("{}")]]) });
-  globalThis.self = self;
-  try {
-    await self.onmessage({ data: { type: "translate-subtitles", input: ["hola"] } });
-    // The cached pinned file answers the check made at main.
-    assert.deepEqual(seen, ["{}"]);
-    // A file that is not cached is checked at the pinned revision, never at main.
-    assert.deepEqual(fetched, [pinned + "onnx/encoder_model_quantized.onnx"]);
-    assert.deepEqual(posted.filter((m) => "result" in m).map((m) => m.result), [["hola"]]);
-    // Other models and revisions pass through untouched.
-    await self.fetch("https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/config.json");
-    assert.equal(fetched.at(-1), "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/config.json");
-  } finally {
-    delete globalThis.self;
-  }
-});
-
-// Grab: every pinned file is cached as its own URL, and the digest mock returns
-// that file's pinned SHA-256, so the worker verifies each one.
-function grabFiles() {
-  const cached = new Map(), shas = new Map();
-  for (const [url, sha] of sourceFiles("grab")) {
-    cached.set(url, new TextEncoder().encode(url));
-    shas.set(url, sha);
-  }
-  const digest = async (algorithm, bytes) => {
-    const sha = shas.get(new TextDecoder().decode(bytes));
-    return Uint8Array.from(sha.match(/../g), (h) => parseInt(h, 16)).buffer;
-  };
-  return { cached, digest };
-}
-const tap = (photo, x = 0.25, y = 0.5) => ({
-  id: "grab",
-  source: sources.grab,
-  image: { width: 2048, height: 1024, close() {} },
-  strokes: [{ point: [{ x, y }], brushMode: 1, isCompleted: true }],
-  photo,
-});
-
-test("visualWorker grab encodes each photo once, decodes every tap and keeps the best mask", async () => {
-  const runs = { encoder: 0, decoder: [] };
-  const grid = 256 * 256;
-  const ort = {
-    env: { wasm: {} },
-    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
-    InferenceSession: {
-      create: async (graph, { externalData: [{ path }] }) =>
-        path.startsWith("vision_encoder")
-          ? { run: async () => (runs.encoder++, { "image_embeddings.0": 0, "image_embeddings.1": 1, "image_embeddings.2": 2 }) }
-          : {
-              run: async (feeds) => {
-                runs.decoder.push(feeds);
-                // Mask 1 scores highest and covers the left half; the others cover nothing or everything.
-                const masks = new Float32Array(3 * grid).fill(-10);
-                masks.fill(10, 2 * grid);
-                for (let y = 0; y < 256; y++) masks.fill(10, grid + y * 256, grid + y * 256 + 128);
-                return { iou_scores: { data: Float32Array.of(0.4, 0.9, 0.7) }, pred_masks: { data: masks }, object_score_logits: { data: [3] } };
-              },
-            },
-    },
-  };
-  const { cached, digest } = grabFiles();
-  const cold = harness(visualWorker, ort, { digest });
-  await cold.self.onmessage({ data: { ...tap(1), prepare: true } });
-  assert.deepEqual(cold.fetched, [], "preparing never downloads");
-  assert.deepEqual(cold.posted, []);
-
-  const warm = harness(visualWorker, ort, { digest, cached });
-  for (const data of [tap(1), tap(1, 0.75, 0.5), tap(2)]) await warm.self.onmessage({ data });
-  assert.deepEqual(warm.fetched, []);
-  assert.equal(runs.encoder, 2, "one encoding per photo");
-  assert.equal(runs.decoder.length, 3, "one decode per tap");
-  const [first, second] = runs.decoder;
-  assert.deepEqual([...first.input_points.data], [256, 512]);
-  assert.deepEqual(first.input_points.dims, [1, 1, 1, 2]);
-  assert.deepEqual([...first.input_labels.data], [1n]);
-  assert.deepEqual([...second.input_points.data], [768, 512]);
-  assert.equal(first["image_embeddings.2"], 2);
-  const [result] = warm.posted.filter((m) => "result" in m).map((m) => m.result);
-  assert.deepEqual([result.width, result.height], [1024, 512], "longest side capped at 1024");
-  assert.ok(result.alpha[256 * 1024 + 100] > 0.99, "inside the chosen mask");
-  assert.ok(result.alpha[256 * 1024 + 900] < 0.01, "outside the chosen mask");
-  assert.ok(!warm.posted.some((m) => m.load === "fallback" || "error" in m));
-});
-
-test("visualWorker grab falls back to MagicTouch when EdgeTAM cannot start", async () => {
-  let setImage = 0;
-  const imports = {
-    env: { wasm: {} },
-    InferenceSession: { create: async () => { throw new Error("no available backend found"); } },
-    FilesetResolver: { forVisionTasks: async () => ({}) },
-    InteractiveSegmenter: {
-      createFromModelBuffer: async () => ({
-        setImage: () => setImage++,
-        segment: () => ({ width: 2, height: 1, getAsFloat32Array: () => Float32Array.of(1, 0), close() {} }),
-      }),
-    },
-  };
-  const { cached, digest } = grabFiles();
-  const w = harness(visualWorker, imports, { digest, cached });
-  await w.self.onmessage({ data: tap(7) });
-  await w.self.onmessage({ data: tap(7, 0.6, 0.6) });
-  assert.equal(setImage, 1, "the fallback also reuses the photo");
-  const stages = w.posted.filter((m) => m.load).map((m) => m.load);
-  assert.deepEqual(stages.slice(0, 5), ["start", "cache_hit", "fetch_done", "verify_done", "fallback"]);
-  assert.equal(stages.filter((s) => s === "start").length, 1, "one load timeline");
-  assert.deepEqual(w.posted.filter((m) => "result" in m).map((m) => [...m.result.alpha]), [[1, 0], [1, 0]]);
-});
-
-test("workflowModels blocks model downloads while preparing and reuses the pipeline", async () => {
-  let built = 0;
-  const lib = {
-    env: { backends: { onnx: { wasm: {} } } },
-    RawImage: { read: async () => ({ data: new Uint8Array(12).fill(255), width: 2, height: 2, channels: 3 }) },
-    pipeline: async () => {
-      // A cache miss in the library becomes a network request.
-      await self.fetch("https://huggingface.co/Xenova/opus-mt-es-en/resolve/x/config.json");
-      built++;
-      return async (text) => [{ translation_text: text.toUpperCase() }];
-    },
-  };
-  const { self, posted, fetched } = harness(workflowModels, lib);
-  globalThis.self = self;
-  try {
-    await self.onmessage({ data: { type: "translate-subtitles", prepare: true } });
-    assert.deepEqual(fetched, [], "preparing must not download");
-    assert.equal(built, 0);
-    await self.onmessage({ data: { type: "translate-subtitles", input: ["hola"] } });
-    await self.onmessage({ data: { type: "translate-subtitles", input: ["adiós"] } });
-    assert.equal(built, 1);
-    assert.equal(fetched.length, 1);
-    assert.deepEqual(posted.filter((m) => "result" in m).map((m) => m.result), [["HOLA"], ["ADIÓS"]]);
-  } finally {
-    delete globalThis.self;
-  }
-});
-
-test("a failed handwriting preparation never downloads, even from loads it left running", async () => {
-  const root = "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/02bea33ca09a70e2e2d91140a7e6e1a729606a5b/";
-  let built = 0, late;
-  const lib = {
-    env: { backends: { onnx: { wasm: {} } } },
-    RawImage: { read: async () => ({ data: new Uint8Array(12).fill(0), width: 2, height: 2, channels: 3 }) },
-    pipeline: async () => {
-      built++;
-      // One file is missing, so the pipeline fails. A sibling request that
-      // was still checking the cache tries the network afterwards.
-      late = new Promise((r) => setTimeout(r, 5)).then(() => self.fetch(root + "config.json")).then(() => "fetched", () => "blocked");
-      await self.fetch(root + "tokenizer.json");
-      return async () => [{ generated_text: "ok" }];
-    },
-  };
-  // With no cached weights a preparation does not even start the pipeline.
-  let { self, fetched } = harness(workflowModels, lib);
-  await self.onmessage({ data: { type: "handwriting", prepare: true } });
-  assert.equal(built, 0);
-  assert.deepEqual(fetched, []);
-
-  const cached = new Map([root + "onnx/encoder_model_quantized.onnx", root + "onnx/decoder_model_merged_quantized.onnx"].map((k) => [k, new Uint8Array(1)]));
-  ({ self, fetched } = harness(workflowModels, lib, { cached }));
-  await self.onmessage({ data: { type: "handwriting", prepare: true } });
-  assert.equal(built, 1);
-  assert.equal(await late, "blocked");
-  assert.deepEqual(fetched, []);
-  // A job then loads normally.
-  const posted = [];
-  self.postMessage = (m) => posted.push(m);
-  await self.onmessage({ data: { type: "handwriting", input: "blob:x" } });
-  assert.equal(built, 2);
-  assert.deepEqual(posted.at(-1), { result: "ok" });
-  assert.ok(fetched.length > 0);
 });
 
 test("inference worker prepares only from cached weights and keeps the pipeline", async () => {

@@ -1,13 +1,6 @@
 import { el, line, button, save, scrollSafe } from "./controls.js";
-import { infer, executionBlocked } from "./inference.js";
-import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
-import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
-import { modelLabels } from "../telemetry/vocab.js";
-import { claim, keep, prepareEngine } from "./warm.js";
-import { pageText } from "./passage-search.js";
-import { ocrCachePath, ocrBlocks, pageText as ocrText } from "./ocr-setup.js";
-import { OCR, ocrMirror, ocrOutput } from "./ocr-settings.js";
-const cdn = "https://cdn.jsdelivr.net/npm/";
+import { infer } from "./inference.js";
+import { control, reportError } from "../ui/metrics.js";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
 // callers that catch an error thrown here can skip it with alreadyReported().
@@ -68,52 +61,6 @@ export function tag(node, id) {
     if (node?.dataset) node.dataset.tdControl = id;
   } catch {}
   return node;
-}
-export async function readPDF(file, ctx, visit) {
-  const build = typeof Promise.withResolvers === "function" ? "build/" : "legacy/build/";
-  const base = cdn + "pdfjs-dist@5.4.624/" + build;
-  const [pdfjs, bytes] = await Promise.all([
-    import(base + "pdf.min.mjs").catch((e) => {
-      reportOnce("input_read", e, { tool: ctx.tool?.id });
-      throw e;
-    }),
-    file.arrayBuffer().catch((e) => {
-      reportOnce("input_read", e, { tool: ctx.tool?.id });
-      throw e;
-    }),
-  ]);
-  pdfjs.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
-  const data = new Uint8Array(bytes);
-  ctx.signal.throwIfAborted();
-  const task = pdfjs.getDocument({
-    data,
-    isEvalSupported: false,
-    useSystemFonts: true,
-  });
-  let closing;
-  const cancel = () => (closing ??= task.destroy());
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  try {
-    const doc = await task.promise.catch((e) => {
-      // A damaged, encrypted or unsupported PDF. pdf.js names its own
-      // exceptions, so describe them with a fixed code.
-      const known = { InvalidPDFException: "bad_format", PasswordException: "not_supported" }[e?.name];
-      if (!ctx.signal.aborted) reportOnce("input_decode", known ? fault(known) : e, { tool: ctx.tool?.id }, e);
-      throw e;
-    });
-    for (let i = 1; i <= doc.numPages; i++) {
-      ctx.status("Reading page " + i + " of " + doc.numPages, (i - 1) / doc.numPages);
-      const page = await doc.getPage(i);
-      try {
-        await visit(page, i);
-      } finally {
-        page.cleanup();
-      }
-    }
-  } finally {
-    ctx.signal.removeEventListener("abort", cancel);
-    await cancel();
-  }
 }
 async function decodePhoto(file) {
   // Some webviews can decode a camera photo only through an image element. The
@@ -186,47 +133,83 @@ export function imageSize(bytes) {
     return null;
   }
   if (n >= 4 && b[0] === 0xff && b[1] === 0xd8) {
-    for (let i = 2; i + 9 < n; ) {
+    for (let i = 2; i + 3 < n; ) {
       if (b[i] !== 0xff) return null;
       const marker = b[i + 1];
       if (marker === 0xff) {
         i++;
         continue;
       }
+      if (marker === 0xd9 || marker === 0xda) return null;
       // Start of frame: baseline, progressive and the rarer coding modes.
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
-        return { width: u16(i + 7), height: u16(i + 5) };
+        return i + 9 <= n ? { width: u16(i + 7), height: u16(i + 5) } : null;
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         i += 2;
         continue;
       }
-      i += 2 + u16(i + 2);
+      const len = u16(i + 2);
+      if (len < 2) return null;
+      i += 2 + len;
     }
   }
   return null;
 }
 
-// Check a photo's size from its header first, so an oversized image is turned
-// away before it is decoded into memory. Decoding checks again afterwards.
-async function precheck(source, validateSize) {
-  if (!validateSize || typeof source?.slice !== "function") return;
-  let size;
-  try {
-    size = imageSize(new Uint8Array(await source.slice(0, 256 * 1024).arrayBuffer()));
-  } catch {
-    return;
+function isHeicOrAvif(source, bytes) {
+  if (bytes && bytes.length >= 12) {
+    const box = String.fromCharCode(...bytes.subarray(4, 8));
+    const brand = String.fromCharCode(...bytes.subarray(8, 12));
+    if (box === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|avif|avis)$/i.test(brand)) return true;
   }
-  if (size?.width > 0 && size.height > 0) validateSize(size.width, size.height);
+  return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
-export async function raster(source, opaque = false, validateSize, { maxSide = 3200 } = {}) {
+function mobileDevice(n = globalThis.navigator) {
+  return !!n && (/Android|iPhone|iPad|iPod/.test(n.userAgent || "") || n.maxTouchPoints > 1 || n.deviceMemory < 8);
+}
+
+// Check a photo's size from its header first, so an oversized image is turned
+// away before it is decoded into memory. Decoding checks again afterwards.
+async function precheck(source, validateSize, maxPixels) {
+  if (!validateSize) return;
+  let bytes = null, size = null;
+  if (typeof source?.slice === "function") {
+    try {
+      bytes = new Uint8Array(await source.slice(0, 512 * 1024).arrayBuffer());
+      size = imageSize(bytes);
+    } catch {
+      return;
+    }
+  }
+  if (size?.width > 0 && size.height > 0) {
+    validateSize(size.width, size.height);
+    return;
+  }
+  // When a tool only accepts small crops (such as Image Upscaler) and the
+  // header did not expose dimensions, reject large HEIC/AVIF or huge
+  // unknown-header files before decoding them into mobile RAM.
+  if (maxPixels > 0 && maxPixels <= 1e6 && source?.size > 0) {
+    const mobile = mobileDevice();
+    const heicAvif = isHeicOrAvif(source, bytes);
+    const limit = heicAvif ? (mobile ? 1e6 : 2e6) : mobile ? 2e6 : Infinity;
+    if (source.size > limit) {
+      throw Object.assign(
+        new Error("This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (up to 1,024 px per side and 600,000 pixels total)."),
+        { code: "too_large" },
+      );
+    }
+  }
+}
+
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
   const pdf = typeof source.getViewport === "function";
-  if (!pdf) await precheck(source, validateSize);
+  if (!pdf) await precheck(source, validateSize, maxPixels);
   const canvas = el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
@@ -287,317 +270,6 @@ export async function png(canvas, releaseAfter = false) {
     if (releaseAfter && canvas) release(canvas);
   }
 }
-// Tesseract runs as WebAssembly in its own worker. While an OCR tool is open it
-// keeps one loaded engine under "ocr:<tool id>": a job claims it and, after a
-// clean run, keeps it for the next file. Cancelled, failed and timed-out jobs
-// terminate theirs, and closing the tool releases the idle one.
-const ocrKey = (tool) => "ocr:" + tool;
-// Jobs that hold an engine, by tool. Preparing never competes with them.
-const scanning = new Map();
-
-// Settle with `work`, or reject when `signal` aborts or after `ms`.
-function within(work, signal, timeouts, ms = 60000) {
-  let timer, stop;
-  return Promise.race([
-    work,
-    new Promise((_, reject) => {
-      stop = () => reject(signal.reason);
-      if (signal.aborted) return stop();
-      signal.addEventListener("abort", stop, { once: true });
-      if (ms) timer = setTimeout(() => {
-        const e = new Error("Could not read the scan. Try a smaller image or check your connection.");
-        timeouts?.add(e);
-        reject(e);
-      }, ms);
-    }),
-  ]).finally(() => {
-    signal.removeEventListener("abort", stop);
-    clearTimeout(timer);
-  });
-}
-
-// Whether the library's IndexedDB store already holds the pinned English model.
-// Like clear-ocr.js, never create the library's database.
-function ocrCached(sha) {
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open("keyval-store");
-      req.onupgradeneeded = () => {
-        req.transaction.abort();
-        resolve(false);
-      };
-      req.onerror = req.onblocked = () => resolve(false);
-      req.onsuccess = () => {
-        const db = req.result;
-        try {
-          if (!db.objectStoreNames.contains("keyval")) return resolve(false);
-          const get = db.transaction("keyval").objectStore("keyval").getKey(ocrCachePath(sha) + "/eng.traineddata");
-          get.onsuccess = () => resolve(get.result !== undefined);
-          get.onerror = () => resolve(false);
-        } catch {
-          resolve(false);
-        } finally {
-          db.close();
-        }
-      };
-    } catch {
-      resolve(false);
-    }
-  });
-}
-
-// One Tesseract worker. `log` receives library status for the job using it.
-// `prepared` skips the fallback source and leaves failures to the job, which
-// loads again and reports its own.
-function startOCR(tool, prepared) {
-  const control = new AbortController();
-  const engine = {
-    log: null,
-    loaded: false,
-    broken: false,
-    terminate() {
-      engine.broken = true;
-      control.abort();
-      engine.worker?.terminate();
-    },
-  };
-  engine.ready = loadOCR(engine, tool, control.signal, prepared).then(() => {
-    engine.loaded = true;
-    return engine;
-  });
-  engine.ready.catch(() => {});
-  return engine;
-}
-
-async function loadOCR(engine, tool, signal, prepared) {
-  // Timeouts this load created, so telemetry can name them.
-  const timeouts = new WeakSet();
-  const timed = (work) => within(work, signal, timeouts);
-  let load, stage = "model_fetch";
-  const marked = new Set();
-  const mark = (s, extra) => {
-    if (marked.has(s)) return;
-    marked.add(s);
-    load.mark(s, { tool, ...extra });
-  };
-  try {
-    // Tesseract's integer "best_int" English file, pinned in the manifest.
-    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1, ...modelLabels("tesseract", "q8", "tesseract.js@6.0.1") });
-    mark("start");
-    const { default: ocr } = await timed(import(cdn + OCR.runtime));
-    signal.throwIfAborted();
-    const { models } = await import("./model-manifest.js");
-    signal.throwIfAborted();
-    const file = models.tesseract.files["eng.traineddata.gz"];
-    // Tesseract 6 expects a language name and fetches its own gzip file.
-    // It reports language failures through errorHandler during initialization.
-    let loading;
-    function loadLanguage(langPath) {
-      loading = langPath;
-      return new Promise((resolve, reject) => {
-        ocr.createWorker(OCR.lang, OCR.oem, {
-          langPath,
-          cachePath: ocrCachePath(file.sha256),
-          cacheMethod: "write",
-          errorHandler: reject,
-          logger: (e) => {
-            // Library status strings mark the load stages. Never the progress text.
-            const status = typeof e?.status === "string" ? e.status : "";
-            if (status.startsWith("loading language traineddata")) {
-              stage = "model_fetch";
-              mark(status.includes("cache") ? "cache_hit" : "fetch_start");
-            } else if (status === "loaded language traineddata") {
-              stage = "model_session";
-              mark("fetch_done");
-            } else if (status === "initialized api") mark("session_created");
-            engine.log?.(e);
-          },
-        }).then((loaded) => {
-          // A timed-out or cancelled initialization can finish after its job ends.
-          if (loading !== langPath || signal.aborted) loaded.terminate();
-          else resolve(loaded);
-        }, reject);
-      });
-    }
-    const primary = ocrMirror(file.sha256);
-    try {
-      engine.worker = await timed(loadLanguage(primary).catch((error) => {
-        if (executionBlocked(error) || prepared) throw error;
-        signal.throwIfAborted();
-        if (loading) {
-          // The pinned copy failed. Record why, then try the library's own source.
-          reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
-          load.mark("fallback", { tool, attempt: 2, fallback: true,
-            fallback_reason: mirrorReason(classifyError(error), errorStatus(error)) });
-          marked.clear();
-          marked.add("start");
-          return loadLanguage(models.tesseract.base);
-        }
-      }));
-    } finally {
-      loading = undefined;
-    }
-    signal.throwIfAborted();
-    stage = "model_session";
-    await timed(engine.worker.setParameters(OCR.params));
-    signal.throwIfAborted();
-    load.done({ tool });
-    setBackend("wasm", undefined, tool);
-    // A worker that crashes while idle is never handed to another job.
-    engine.worker.worker?.addEventListener?.("error", () => (engine.broken = true));
-  } catch (error) {
-    // A prepared load that fails leaves the report to the job that loads again.
-    if (signal.aborted || prepared) load.mark("cancelled", { tool });
-    else {
-      // Tesseract rejects with a string when no language source works.
-      markReported(error);
-      load.fail(timeouts.has(error) ? fault("timeout", "TimeoutError") : error, executionBlocked(error) ? "model_session" : stage, { tool });
-    }
-    throw error;
-  }
-}
-
-// Tesseract's heap grows with the page and never shrinks: about 40 MB after a
-// 2 MP page and 150 MB after 8 MP. Phones and smaller devices keep an engine
-// only after small pages and release it after larger ones, as every job did before.
-function roomy(pixels, n = navigator) {
-  return pixels <= 2.5e6 || !(/Android|iPhone|iPad|iPod/.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8);
-}
-
-// Load the open tool's OCR engine early, only from the English model this
-// browser already cached. Opening a tool never downloads the model, and a
-// scan that already started loads its own engine.
-export async function prepareOCR(tool) {
-  try {
-    if (scanning.get(tool)) return;
-    const { models } = await import("./model-manifest.js");
-    if (!(await ocrCached(models.tesseract.files["eng.traineddata.gz"].sha256)) || scanning.get(tool)) return;
-    prepareEngine(ocrKey(tool), () => startOCR(tool, true));
-  } catch {
-    // A job loads the engine as usual.
-  }
-}
-
-const isPDF = (file) => /\.pdf$/i.test(file.name) || file.type === "application/pdf";
-export async function scanFiles(ctx, files, visit) {
-  let engine, healthy = true, largest = 0, currentName;
-  const redact = ["redact", "searchable-pdf"].includes(ctx.tool.id);
-  const tool = ctx.tool.id;
-  // Timeouts this function created, so telemetry can name them.
-  const timeouts = new WeakSet();
-  const described = (e) => (timeouts.has(e) ? fault("timeout", "TimeoutError") : e);
-  const retained = [];
-  let scanned = 0, blank = 0;
-  async function scan(source, name) {
-    ctx.signal.throwIfAborted();
-    currentName = name;
-    if (source.getTextContent && !redact) {
-      // A damaged text layer can still have a readable rendered page.
-      const { items } = await source.getTextContent().catch((e) => {
-        reportOnce("input_decode", e, { tool, fallback: true });
-        return { items: [] };
-      });
-      ctx.signal.throwIfAborted();
-      const text = pageText(items);
-      if (text) return visit({ name, text });
-    }
-    const canvas = await raster(source, true);
-    if (redact) retained.push(canvas);
-    largest = Math.max(largest, canvas.width * canvas.height);
-    const input = await png(canvas, !redact);
-    ctx.signal.throwIfAborted();
-    const data = await recognize(input);
-    ctx.signal.throwIfAborted();
-    const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
-    scanned++;
-    if (!data.text.trim()) blank++;
-    await visit({ name, canvas: redact ? canvas : undefined, text: ocrText(data), lines });
-  }
-  const log = (e) => {
-    if (!ctx.signal.aborted && e?.status === "recognizing text") ctx.status("Scanning " + currentName, e.progress);
-  };
-  // Use the tool's idle engine, or wait for the one it is preparing. Load a
-  // new one when there is none or preparing it failed.
-  async function start() {
-    const held = claim(ocrKey(tool));
-    if (held && !held.broken) {
-      engine = held;
-      engine.log = log;
-      try {
-        return await within(held.ready, ctx.signal, null, 0);
-      } catch {
-        ctx.signal.throwIfAborted();
-        held.terminate();
-      }
-    } else held?.terminate();
-    engine = startOCR(tool, false);
-    engine.log = log;
-    engine.own = true;
-    await within(engine.ready, ctx.signal, null, 0);
-  }
-  let starting;
-  const begin = () => {
-    starting ??= start().catch((error) => {
-      healthy = false;
-      throw error;
-    });
-    starting.catch(() => {});
-    return starting;
-  };
-  async function recognize(input) {
-    if (!engine?.loaded) {
-      const ready = begin();
-      if (!engine?.loaded) ctx.status("Loading English text recognition…");
-      await ready;
-    }
-    ctx.signal.throwIfAborted();
-    const blocks = ocrBlocks(ctx.tool.id, ctx.mode);
-    let data;
-    try {
-      ({ data } = await within(engine.worker.recognize(input, {}, ocrOutput(blocks)), ctx.signal, timeouts));
-    } catch (error) {
-      healthy = false;
-      if (!ctx.signal.aborted) reportOnce("model_infer", described(error), { tool, model_id: "ocr", backend: "wasm" }, error);
-      throw error;
-    }
-    // A prepared or reused engine finished loading before this job.
-    if (engine.own) engine.timer.mark("first_infer", { tool });
-    return data;
-  }
-  scanning.set(tool, (scanning.get(tool) || 0) + 1);
-  // Photos, and scanned pages for Redact and Searchable PDF, always need OCR:
-  // load the engine while the first file decodes. Other PDFs may have text.
-  if (files.some((f) => /^image\//.test(f.type) || (redact && isPDF(f)))) begin();
-  try {
-    for (const file of files) {
-      ctx.status("Reading " + file.name);
-      if (isPDF(file))
-        await readPDF(file, ctx, (page, i) => scan(page, file.name + " · " + i));
-      else if (file.type === "text/plain" || /\.(txt|md)$/i.test(file.name))
-        await visit({
-          name: file.name,
-          text: await file.text().catch((e) => {
-            reportOnce("input_read", e, { tool });
-            throw e;
-          }),
-        });
-      else await scan(file, file.name);
-    }
-    if (scanned) ctx.measure?.("ocr_pages", scanned, blank);
-    if (retained.length) ctx.cleanup(() => retained.forEach(release));
-  } catch (error) {
-    retained.forEach(release);
-    throw error;
-  } finally {
-    scanning.set(tool, scanning.get(tool) - 1);
-    if (engine) {
-      engine.log = null;
-      // Keep a healthy engine for the tool's next file while it stays open.
-      if (!healthy || ctx.signal.aborted || !engine.loaded || engine.broken || !roomy(largest) || !keep(ocrKey(tool), engine))
-        engine.terminate();
-    }
-  }
-}
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
@@ -648,6 +320,11 @@ export async function cutout(ctx, file) {
   const url = ctx.url(input);
   const blob = await infer(ctx, "cutout", input);
   ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
+  if (!blob || !blob.size) {
+    const e = new Error("Could not create the cutout image. Try a smaller photo or retry.");
+    reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
+    throw e;
+  }
   const stage = el("div", "checker"),
     pic = el("img"),
     before = el("img", "before"),
@@ -697,11 +374,30 @@ export async function cutout(ctx, file) {
     disposed = true;
   });
   const inactive = () => disposed || ctx.signal.aborted;
+  let saving = false;
   function setSaving(busy) {
-    for (const control of [...swatches, exportButton]) control.disabled = busy;
+    saving = busy;
+    for (const item of [...swatches, transparentButton, exportButton]) item.disabled = busy;
   }
+  const transparentButton = button("Save transparent PNG", async () => {
+    if (saving || transparentButton.disabled || inactive()) return;
+    const revision = ctx.activation;
+    const cancelled = () => inactive() || ctx.activation !== revision;
+    setSaving(true);
+    feedback.textContent = "";
+    try {
+      await save(blob, "cutout.png");
+    } catch (error) {
+      if (!inactive()) reportOnce("export", error, { tool: "cutout" });
+      if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
+    } finally {
+      if (cancelled()) feedback.textContent = "";
+      if (!inactive()) setSaving(false);
+    }
+  }, true);
+  tag(transparentButton, "vision.cutout_save_transparent");
   const exportButton = button("Save with selected color", async () => {
-    if (!color || exportButton.disabled || inactive()) return;
+    if (!color || saving || exportButton.disabled || inactive()) return;
     const revision = ctx.activation;
     const cancelled = () => inactive() || ctx.activation !== revision;
     setSaving(true);
@@ -725,6 +421,7 @@ export async function cutout(ctx, file) {
   function preview(index) {
     color = ["", "#fff", "#222"][index];
     stage.style.background = color;
+    stage.style.border = index === 1 ? "1px solid var(--line, #e2ddd5)" : "1px solid transparent";
     exportButton.hidden = !color;
     if (color) exportButton.textContent = "Save with " + (index === 1 ? "white" : "dark") + " background";
     feedback.textContent = "";
@@ -765,11 +462,11 @@ export async function cutout(ctx, file) {
   const backgrounds = line(backgroundLabel, ...swatches);
   backgrounds.setAttribute("role", "group");
   backgrounds.setAttribute("aria-label", "Preview background");
-  const saves = line(tag(button("Save transparent PNG", () => save(blob, "cutout.png"), true), "vision.cutout_save_transparent"), exportButton);
+  const saves = line(transparentButton, exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
   // Say so when a photo larger than 4096 px was reduced.
-  const reduced = width < source.w ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
+  const reduced = width < source.w || height < source.h ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
   ctx.show(
     stage,
     ...reduced,

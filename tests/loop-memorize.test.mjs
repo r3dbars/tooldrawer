@@ -142,8 +142,13 @@ const TUNE = "node tune-score.mjs";
 const GUARD = "node guard-score.mjs";
 // The contacts target as the catalog has it, with fake score commands: the tuning score is 1 when
 // the lookup is in, the guard never moves (a lookup of tuning names cannot help other lists).
-const TARGET = { ...TARGETS.find(t => t.id === "contacts-messy-f1"), id: "contacts-memorize", score: TUNE,
-  guard: { check: "guard.bench.clean-contacts", metric: "pair_f1.messy", score: GUARD, paths: ["scripts/bench/guards.mjs"] } };
+const TARGET = {
+  id: "contacts-memorize", tool: "clean-contacts", kind: "quality",
+  check: "bench.clean-contacts", metric: "pair_f1.messy", better: "higher", goal: 0.9,
+  score: TUNE, heavy: true, minutes: 1, scope: ["src/tools/contact-match.js"],
+  notes: "Synthetic contacts target used by the memorization check test.",
+  guard: { check: "guard.bench.clean-contacts", metric: "pair_f1.messy", score: GUARD, paths: ["scripts/bench/guards.mjs"] },
+};
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "loop-memorize-"));
@@ -153,7 +158,7 @@ function setup() {
   git(repo, "config", "user.email", "dev@example.com");
   git(repo, "config", "user.name", "Example Dev");
   mkdirSync(join(repo, "src/tools"), { recursive: true });
-  cpSync(join(ROOT, "src/tools/contact-match.js"), join(repo, "src/tools/contact-match.js"));
+  writeFileSync(join(repo, "src/tools/contact-match.js"), "export function duplicate(a, b) {\n  const m = a, n = b;\n  if ((m && m === n) || false) return true;\n  return false;\n}\n");
   writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules\n");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "base");

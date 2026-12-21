@@ -18,7 +18,6 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { LOCAL_CLI_EXAMPLES } from "../../src/connectors.js";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { ENDPOINTS } from "../bench/mcp-perf-server.mjs";
-import { listedCall } from "../../src/tools/call-modes.js";
 import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -87,15 +86,13 @@ export function surfaceMatrix({ catalog = TOOLS_CATALOG, hosted, local = LOCAL_T
   // directory list (src/edition.js); the agent discovery and directory tests
   // check those against the real endpoints.
   const lists = Array.isArray(hosted) ? { panel: hosted } : hosted ?? {};
-  const panel = new Set(lists.panel ?? live.filter(t => !hostedMcpOmits.includes(t.id)).map(t => listedCall(t)?.name).filter(Boolean));
-  const directory = new Set(lists.directory ?? live.filter(t => directoryIds.includes(t.id)).map(t => listedCall(t)?.name));
+  const panel = new Set(lists.panel ?? live.filter(t => !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName).filter(Boolean));
+  const directory = new Set(lists.directory ?? live.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName));
   for (const t of live) {
-    const call = listedCall(t);
-    if (!call) continue;
-    if (panel.has(call.name)) row(t.id).surfaces.panel = call.name;
-    // A shared call can offer fewer modes in the directory edition.
-    if (directory.has(call.name) && (!call.args.mode || directoryIds.includes(t.id)))
-      row(t.id).surfaces.directory = call.name;
+    if (!t.mcpToolName) continue;
+    if (panel.has(t.mcpToolName)) row(t.id).surfaces.panel = t.mcpToolName;
+    if (directory.has(t.mcpToolName) && directoryIds.includes(t.id))
+      row(t.id).surfaces.directory = t.mcpToolName;
   }
   const webOf = Object.fromEntries(Object.entries(cliForWebTool(examples)).map(([web, cli]) => [cli, web]));
   const registered = new Set(mcpNames);

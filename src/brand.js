@@ -62,7 +62,10 @@ export const appIconDarkSvg = appIconSvg.replace(
 );
 
 // Keep all page shells on the same revision when the exported artwork changes.
-export const siteName = '<span class="atelier-name" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span>oolDrawer</span></span>';
+// Keep the SVG as firstElementChild and the text span as lastElementChild for
+// the opening animations (src/ui/atelier/opening.client.js, mark.client.js),
+// while exposing full "ToolDrawer" text to crawlers, extractors and assistive tech.
+export const siteName = '<span class="atelier-name"><svg aria-hidden="true" viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span><span class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0">T</span>oolDrawer</span></span>';
 export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=6"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=6">';
 import { tagline } from "./tagline.js";
 export { tagline };

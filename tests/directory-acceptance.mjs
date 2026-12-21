@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { directoryIds, hostedMcpOmits } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
-import { listedCall } from "../src/tools/call-modes.js";
 
 const ORIGIN = new URL(process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787").origin;
 const UI_MIME = "text/html;profile=mcp-app";
@@ -50,23 +49,11 @@ const claudeDomain = path => createHash("sha256").update(ORIGIN + path).digest("
 // ToolDrawer's own search, which a host may call when unsure. They do not
 // predict which tool a chat model chooses.
 const CLAUDE_CASES = {
+  voice: { prompt: "Read this paragraph aloud for me.", args: { text: "The red kite sailed over the dunes." } },
   transcribe: { prompt: "Open ToolDrawer to transcribe a voice memo." },
-  youtube: { prompt: "Get the transcript of this YouTube video." },
-  extract: { prompt: "Open ToolDrawer to extract text from a scan." },
-  spreadsheet: { prompt: "Open ToolDrawer to turn receipts into a CSV." },
-  redact: { prompt: "Open ToolDrawer to hide contact details in a screenshot.", args: { text: "Write to river.stone@example.org or 555-0142." } },
-  compare: { prompt: "Compare two versions of an estimate.", args: { text: "Installation is included." } },
-  "client-check": { prompt: "Find the wrong client name in a proposal.", args: { text: "Proposal for Juniper Bakery." } },
-  "fit-thread": { prompt: "Pick the messages I need to hand off a conversation.", args: { text: "Mara: the launch moved to Friday." } },
-  cluster: { prompt: "Group feedback by topic.", args: { text: "Delivery was slow\nPrices went up" } },
-  "clean-contacts": { prompt: "Find duplicate contacts in my CSV even if the company name is spelled differently." },
-  "missing-receipts": { prompt: "Match my receipts to this card CSV and show what is missing." },
-  "find-source": { prompt: "Which of these PDFs says installation is included? Show me the page." },
-  "private-copy": { prompt: "Hide client names and contact details across these files but keep the same aliases throughout." },
-  "support-ticket": { prompt: "Turn these screenshots into a bug report and cover my account details." },
-  "compare-estimates": { prompt: "Which of these three bids left out cleanup or delivery?" },
-  feedback: { prompt: "Group these survey replies by complaint and show me the quotes behind each group." },
-  "fill-forms": { prompt: "Fill the same details into these five PDF forms and let me review them." },
+  cutout: { prompt: "Remove the background from a product photo." },
+  "clean-audio": { prompt: "Remove background noise from an audio recording." },
+  upscale: { prompt: "Enlarge a blurry small image." },
 };
 
 function checkAnnotations(tool, label) {
@@ -149,7 +136,7 @@ async function claudeEdition() {
   const init = await rpc(path, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "directory-qa", version: "1" } }, UA.claude);
   check(init.serverInfo?.name && init.capabilities?.tools, `${label}: initialize must advertise tools`);
   const { tools } = await rpc(path, "tools/list", {}, UA.claude);
-  const expected = [...new Set(directoryIds.map(id => listedCall(byId(id)).name)), "find_tool", "open_tool"];
+  const expected = [...new Set(directoryIds.map(id => byId(id).mcpToolName)), "find_tool", "open_tool"];
   deepStrictEqual(tools.map(t => t.name).sort(), [...expected].sort(), `${label}: tools/list must match src/edition.js`);
   check(tools.length === expected.length, `${label}: expected ${expected.length} tools, got ${tools.length}`);
   for (const tool of tools) checkAnnotations(tool, label);
@@ -178,11 +165,10 @@ async function claudeEdition() {
   const home = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }, UA.claude);
   check(home.structuredContent.tab === "home" && home._meta.ui.resourceUri === uri, `${label}: open_tool(home) opens the library`);
   check(home.structuredContent.webUrl === ORIGIN + "/claude/home", `${label}: library fallback`);
-  for (const name of ["read_aloud", "cutout", "clean_audio", "audiobook", "upscale"])
-    await expectRejected(path, name, name === "read_aloud" ? { text: "Hello" } : {}, "a tool outside the edition", UA.claude);
-  await expectRejected(path, "open_tool", { tool_id: "voice" }, "an out-of-edition tool_id", UA.claude);
+  for (const name of ["extract", "redact", "audiobook"])
+    await expectRejected(path, name, {}, "a tool outside the edition", UA.claude);
   for (const tool of tools) for (const key of ["file", "url", "attachment"]) {
-    const base = tool.name === "open_tool" ? { tool_id: "extract" } : {};
+    const base = tool.name === "open_tool" ? { tool_id: "cutout" } : tool.name === "read_aloud" ? { text: "Hello" } : {};
     await expectRejected(path, tool.name, { ...base, [key]: "https://fixture.invalid/synthetic" }, key, UA.claude);
   }
   check(!directoryIds.includes("youtube"), `${label}: youtube_transcript fetches third-party captions and must stay out of the edition (see docs/connector-submission.md)`);
@@ -227,8 +213,8 @@ async function chatgptReview() {
     await expectRejected(path, "open_tool", { tool_id: id }, "an omitted tool_id", UA.chatgpt);
   }
   const yt = (await rpc(path, "tools/call", { name: "find_tool", arguments: { query: "Get the transcript of this YouTube video." } }, UA.chatgpt)).structuredContent;
-  check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && yt.note.includes(ORIGIN + "/youtube"),
-    `${label}: find_tool must send a YouTube request to the browser link`);
+  check(yt.readyNow.length === 0 && yt.unsupported === "youtube" && !yt.note.includes("/youtube"),
+    `${label}: find_tool must not suggest the retired YouTube link`);
   const csp = (await rpc(path, "resources/list", {}, UA.chatgpt)).resources[0]._meta["openai/widgetCSP"];
   check(![...csp.connect_domains, ...csp.resource_domains].includes("https://i.ytimg.com"), `${label}: CSP must not list i.ytimg.com`);
   const voice = (await rpc(path, "tools/call", { name: "read_aloud", arguments: { text: "The red kite sailed over the dunes." } }, UA.chatgpt)).structuredContent;

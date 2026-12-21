@@ -9,7 +9,6 @@ import { read } from "./helpers.mjs";
 
 const clipSrc = read("src/ui/tour-clip.js");
 const pageSrc = read("public/in-chat/page.js");
-const audioSrc = read("src/tools/workflow-audio.js");
 
 const CLIP = ["home.clip_cut", "home.clip_play", "home.clip_save", "home.clip_undo"];
 const PAGE = ["atelier.composer_edit", "atelier.composer_file", "atelier.composer_send",
@@ -36,12 +35,6 @@ test("story page control calls carry fixed fields only, never what was typed", (
   // Panel and sample failures are reported before the chat says so.
   assert.equal((pageSrc.match(/give\(e, [a-zA-Z.]+\)\.catch\(\(\) => false\)/g) || []).length, 0);
   assert.match(pageSrc, /reportError\('panel', err, \{ tool: e\.tool \}\);\n\s+console\.warn\('ToolDrawer panel did not load/);
-});
-
-test("Translate Subtitles and Speaker Turns time their model loads", () => {
-  assert.match(audioSrc, /timeModel\(ctx, "translate-subtitles", \(c\) =>\s*infer\(\s*c,\s*"translate-subtitles"/);
-  assert.match(audioSrc, /timeModel\(ctx, "speaker-turns", \(c\) => infer\(c, "speaker-turns", pcm\)\)/);
-  assert.doesNotMatch(audioSrc, /await infer\(ctx, "(translate-subtitles|speaker-turns)"/);
 });
 
 // A small stand-in for the demo's markup: enough DOM for initTourClip.

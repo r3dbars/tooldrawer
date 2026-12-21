@@ -77,3 +77,33 @@ test("300 ms of soft speech 3.7 dB above room tone survives between two shortene
   assert.ok(Math.abs(audio.length - samples(2200)) <= 1);
   assert.deepEqual(audio.slice(samples(950), samples(1250)), pcm.slice(samples(1700), samples(2000)));
 });
+
+test("a 100 ms or 150 ms digital mute does not collapse the room-tone floor", () => {
+  for (const muteMs of [100, 150]) {
+    const pcm = recording([muteMs], [500, 180], [1600], [500, 260]);
+    const pauseStart = samples(muteMs + 500);
+    const pauseEnd = samples(muteMs + 2100);
+    for (let i = pauseStart; i < pauseEnd; i++) {
+      pcm[i] = 0.0008 * Math.sin(2 * Math.PI * 100 * i / rate);
+    }
+    check(pcm, 1, 1150);
+  }
+});
+
+test("a mid-pause digital mute does not stop surrounding room-tone pauses from shortening", () => {
+  const pcm = recording([500, 180], [1600], [500, 260]);
+  const pauseStart = samples(500);
+  const pauseEnd = samples(2100);
+  const muteStart = samples(1000);
+  const muteEnd = samples(1150);
+  for (let i = pauseStart; i < pauseEnd; i++) {
+    if (i >= muteStart && i < muteEnd) continue;
+    pcm[i] = 0.0008 * Math.sin(2 * Math.PI * 100 * i / rate);
+  }
+  check(pcm, 1, 1150);
+});
+
+test("short tones separated by pure digital silence still shorten cleanly", () => {
+  const pcm = recording([60, 220], [1200], [60, 260]);
+  check(pcm, 1, 750);
+});

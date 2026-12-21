@@ -86,58 +86,6 @@ test("a thrown asset fetch is recorded as a transport wait and still rethrows", 
   assert.ok(!JSON.stringify(ae.points).includes("avery"));
 });
 
-test("a YouTube lookup records the upstream wait, its calls and the longest call", async (t) => {
-  const c = clock(t);
-  const { default: worker } = await import("../src/worker/index.js");
-  const ae = usage();
-  // YouTube is busy: a known outcome, 503 to the page, one upstream call of 140 ms.
-  t.mock.method(globalThis, "fetch", async () => { c.advance(140); return new Response("", { status: 429 }); });
-  const busy = await worker.fetch(new Request(SITE + "/api/youtube/dQw4w9WgXcQ"), env({ MCP_USAGE: ae }), ctx());
-  assert.equal(busy.status, 503);
-  const [row] = upstreamRows(ae, "request");
-  assertBounded(row);
-  assert.deepEqual(row.blobs.slice(1, 4), ["youtube", "youtube", "5xx"]);
-  assert.deepEqual(row.doubles, [140, 1, 503, 140]);
-  assert.equal(ae.points.filter((p) => p.blobs[0] === "server_error").length, 0);
-
-  // A hosted caption origin is its own upstream.
-  ae.points.length = 0;
-  await worker.fetch(new Request(SITE + "/api/youtube/dQw4w9WgXcQ"),
-    env({ MCP_USAGE: ae, CAPTION_ORIGIN: "https://captions.example.com", CAPTION_TOKEN: "f".repeat(64) }), ctx());
-  assert.equal(upstreamRows(ae, "request")[0].blobs[2], "caption_origin");
-
-  // An invalid id never reaches an upstream, so nothing is timed.
-  ae.points.length = 0;
-  const bad = await worker.fetch(new Request(SITE + "/api/youtube/not-an-id"), env({ MCP_USAGE: ae }), ctx());
-  assert.equal(bad.status, 400);
-  assert.equal(upstreamRows(ae).length, 0);
-});
-
-test("an unexpected YouTube failure carries the wait into Analytics Engine, PostHog and Sentry", async (t) => {
-  const c = clock(t, 6_000_000_000);
-  const { default: worker } = await import("../src/worker/index.js");
-  const ae = usage();
-  const sent = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (String(url).includes("youtube")) { c.advance(2300); return new Response("bad gateway", { status: 502 }); }
-    sent.push({ url: String(url), body: init.body });
-    return new Response("{}");
-  });
-  const k = ctx();
-  const reply = await worker.fetch(new Request(SITE + "/api/youtube/dQw4w9WgXcQ"),
-    env({ MCP_USAGE: ae, APP_METRICS: "on", SENTRY_DSN: DSN, ...PH }), k);
-  await k.settle();
-  assert.equal(reply.status, 503);
-  const failure = ae.points.find((p) => p.blobs[0] === "server_error");
-  assert.deepEqual(failure.doubles, [2300, 0, 503]);
-  const ph = sent.filter((s) => s.url.includes("posthog")).map((s) => JSON.parse(s.body).batch[0]).find((e) => e.event === "td_server_error");
-  assert.equal(ph.properties.upstream_ms, 2300);
-  const sentry = sent.find((s) => s.url.includes("sentry"));
-  const item = JSON.parse(sentry.body.split("\n").filter(Boolean)[2]);
-  assert.deepEqual(item.extra, { repeats: 0, upstream_ms: 2300 });
-  assert.deepEqual(upstreamRows(ae, "request")[0].doubles, [2300, 1, 503, 2300]);
-});
-
 test("telemetry delivery and the collector's rate limiter are summed per minute", async (t) => {
   const c = clock(t, 7_000_000_000);
   drain(c);

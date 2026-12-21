@@ -4,10 +4,6 @@ import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/compone
 import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
-import { readPastedCaptions } from "./pasted-captions.js";
-import { fmtPad, captionTranscript } from "./caption-transcript.js";
-import { youtubeId, videoUrl } from "../youtube.js";
-import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { speechCuts, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
@@ -26,6 +22,10 @@ const SAMPLES = {
   ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
 };
 const TARGET_SR = 16000;
+function fmtPad(seconds) {
+  const t = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
 // The whole file is read into memory and decoded in one call. Refuse a file
 // that would exhaust a phone before reading starts.
 export const MAX_FILE_MB = 500;
@@ -48,19 +48,19 @@ function safeBase(name) {
 }
 
 
-async function decodeTo16kMono(arrayBuffer) {
+async function decodeTo16kMono(arrayBuffer, blob) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
   // full-length offline render. The original Blob stays local for replay.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
-  // decodeAudioData detaches its input, so keep the bytes for the fallback.
-  const copy = arrayBuffer.slice(0);
   let decoded;
   try {
     decoded = await offline.decodeAudioData(arrayBuffer);
   } catch (err) {
     // WebKit refuses some camera videos (an iPhone .mov) but decodes their
-    // AAC track on its own.
-    const adts = mp4AudioToAdts(copy);
+    // AAC track on its own. decodeAudioData detaches arrayBuffer, so re-read
+    // from the Blob only on this fallback path instead of cloning up front.
+    const fallbackBytes = blob ? await blob.arrayBuffer().catch(() => null) : null;
+    const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
     if (!adts) throw err;
     decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
   }
@@ -75,18 +75,15 @@ export function createTranscribeTool({
   onCacheChanged,
   onSendToHost,
   browserLink,
-  mountTabAudio,
   isStandalone,
   onOpenInVoice,
-  openLocal,
   onResult,
   isConnected,
   grokVoice,
 }) {
-  let busy = false, tabAudio;
+  let busy = false;
   let lastTranscript = "", hasTranscript = false;
-  let video;
-  let lastFilename = "";
+  let lastFilename = "", lastLabel = "";
   let recorder = null;
   let recStream = null;
   // Grok Bot cards cannot compile WebAssembly. There the same Moonshine model
@@ -105,21 +102,13 @@ export function createTranscribeTool({
   let recStart = 0;
   let recLimit = 0;
 
-  // The Claude directory edition has no YouTube panel (src/edition.js). Test
-  // the build flag here, not directoryBuild, so the bundler folds this to
-  // false and drops the caption lookup and tab audio paths from that bundle.
-  const youtube = typeof __CHAT_RESOURCE__ === "undefined" && container.dataset.panel === "youtube";
-  // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
-  const toolId = youtube ? "youtube" : "transcribe";
-  // The video a chat request filled in, to tell a prefilled lookup from a typed one.
-  let prefilledVideo;
+  const toolId = "transcribe";
   const speech = { tool: toolId, model_id: "moonshine", backend: "wasm" };
   const site = typeof __SITE_BUILD__ !== "undefined";
-  const simple = site && !youtube;
+  const simple = site;
   const sample = '<button type="button" class="tx-sample" id="tx-sampleBtn"></button>';
   container.innerHTML = `
     <div class="tx">
-      ${youtube ? youtubeForm : ""}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
         <input id="tx-capture" type="file" accept="audio/*" capture="user" hidden />
@@ -129,7 +118,7 @@ export function createTranscribeTool({
           ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or download.</p>` : `
             <div class="tx-intake-copy">
               <span id="tx-formats">Audio or video · English</span>
-              <small class="tx-size">About 50 MB on first use</small>
+              <small class="tx-size">About 21 MB on first use</small>
               ${sample}
             </div>`}
         </div>
@@ -166,9 +155,7 @@ export function createTranscribeTool({
   const root = container.querySelector(".tx");
   const $ = (s) => root.querySelector(s);
   const dropEl = $("#tx-drop");
-  const [usePaste, pasted, importer, issue, form, link, submit] = youtube
-    ? ["#yt-use", "#yt-paste", "#yt-import", "#yt-issue", "#yt-form", "#yt-url", "#yt-submit"].map($) : [];
-  let fileInput = $("#tx-file"), pickerTimer;
+  let fileInput = $("#tx-file"), pickerTimer, pickerBlur;
   // Some chat hosts refuse the microphone inside the card without asking (Grok
   // Bot on iPhone). A phone can still record through its own capture screen,
   // which needs no microphone permission in the card. iOS only offers video
@@ -196,9 +183,9 @@ export function createTranscribeTool({
   const metaEl = $("#tx-meta");
   const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, simple);
   // Fixed labels for the capture and replay controls a person used. No text,
-  // names or positions. The YouTube panel is left out.
-  const control = action => { if (!youtube) metric("audio_control", action, { tool: "transcribe" }); };
-  const forRun = () => youtube ? () => {} : outcome("audio_control", "transcribe");
+  // names or positions.
+  const control = action => metric("audio_control", action, { tool: "transcribe" });
+  const forRun = () => outcome("audio_control", "transcribe");
   // Replay reports bind to the run that produced the transcript. The app's own
   // pauses (recording starts, the tool closes) are not counted.
   let replay, listening = false, autoPause = false;
@@ -206,31 +193,29 @@ export function createTranscribeTool({
     autoPause ||= !audio.paused;
     audio.pause();
   };
-  if (!youtube) {
-    audio.addEventListener("play", () => {
-      autoPause = false;
-      listening = true;
-      replay?.("play");
-    });
-    audio.addEventListener("pause", () => {
-      // Reaching the end pauses first. The ended listener reports that.
-      if (audio.ended) return;
-      listening = false;
-      if (autoPause) autoPause = false;
-      else replay?.("pause");
-    });
-    audio.addEventListener("ended", () => {
-      if (listening) replay?.("end");
-      listening = false;
-    });
-    // One seek per release or key press. The player moves the range itself
-    // for arrow keys, so those never reach change.
-    const seek = $("#tx-listen input");
-    seek.addEventListener("change", () => replay?.("seek"));
-    seek.addEventListener("keydown", e => {
-      if (e.defaultPrevented && !e.repeat && (e.key === "ArrowLeft" || e.key === "ArrowRight")) replay?.("seek");
-    });
-  }
+  audio.addEventListener("play", () => {
+    autoPause = false;
+    listening = true;
+    replay?.("play");
+  });
+  audio.addEventListener("pause", () => {
+    // Reaching the end pauses first. The ended listener reports that.
+    if (audio.ended) return;
+    listening = false;
+    if (autoPause) autoPause = false;
+    else replay?.("pause");
+  });
+  audio.addEventListener("ended", () => {
+    if (listening) replay?.("end");
+    listening = false;
+  });
+  // One seek per release or key press. The player moves the range itself
+  // for arrow keys, so those never reach change.
+  const seek = $("#tx-listen input");
+  seek.addEventListener("change", () => replay?.("seek"));
+  seek.addEventListener("keydown", e => {
+    if (e.defaultPrevented && !e.repeat && (e.key === "ArrowLeft" || e.key === "ArrowRight")) replay?.("seek");
+  });
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
   // Each paragraph's time plays the original from there, so a name or number
@@ -247,7 +232,7 @@ export function createTranscribeTool({
       button.onclick = () => {
         audio.currentTime = Number(at[1]) * 60 + Number(at[2]);
         replay?.("seek");
-        if (audio.paused) $("#tx-play").click();
+        if (audio.paused && !audio.starting) $("#tx-play").click();
       };
       return button;
     }));
@@ -256,7 +241,7 @@ export function createTranscribeTool({
   const cancelEdit = $("#tx-edit-cancel");
   function editing(on) {
     editor.hidden = cancelEdit.hidden = !on;
-    outputEl.hidden = on || !!video;
+    outputEl.hidden = on;
     edit.textContent = on ? "Save edits" : "Edit text";
     if (on) {
       editor.value = lastTranscript;
@@ -297,7 +282,7 @@ export function createTranscribeTool({
     if (saveEdits) edit.click();
     else discardEdits();
   };
-  function updateMeta(label = SAMPLES[lastFilename]?.meta || lastFilename) {
+  function updateMeta(label = lastLabel || SAMPLES[lastFilename]?.meta || lastFilename) {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
     metaEl.textContent = `${label} · ${count} ${count === 1 ? "word" : "words"}`;
     const actionsDisabled = !count || !editor.hidden;
@@ -310,7 +295,6 @@ export function createTranscribeTool({
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
   if (!simple) {
-    resultWrap.append(nextTools);
     function addAction(label, action, id) {
       const button = document.createElement("button");
       button.type = "button";
@@ -328,8 +312,7 @@ export function createTranscribeTool({
       }, "transcribe.open_voice");
       read.id = "tx-readBtn";
     }
-    addAction("Redact", () => openLocal("redact", { text: lastTranscript }), "transcribe.open_redact");
-    addAction("Sort notes", () => openLocal("cluster", { text: lastTranscript.replace(/([.!?])\s+/g, "$1\n") }), "transcribe.open_cluster");
+    if (nextTools.childElementCount) resultWrap.append(nextTools);
   }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -368,12 +351,14 @@ export function createTranscribeTool({
     }
   }
 
-  function showError(msg) {
+  function showError(msg, role = "alert") {
     if (!msg) {
       errEl.hidden = true;
       errEl.textContent = "";
+      errEl.setAttribute("role", "alert");
     } else {
       announce("");
+      errEl.setAttribute("role", role);
       errEl.textContent = msg;
       errEl.hidden = false;
     }
@@ -435,8 +420,6 @@ export function createTranscribeTool({
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
-    if (youtube) usePaste.disabled = pasted.disabled = link.disabled = submit.disabled = on || !!recorder;
-    syncTab();
     onBusyChange?.(on);
   }
 
@@ -482,219 +465,14 @@ export function createTranscribeTool({
   });
 
   function sourceStatus() {
-    onStatus?.(youtube && !form.hidden ? { strong: "YouTube", rest: " · Online" } :
-      engine.ready ? "Ready on this device" : "Your recording stays on this device");
+    onStatus?.(engine.ready ? "Ready on this device" : "Your recording stays on this device");
   }
-
-  // Never present the previous video's actions under a new link.
-  function syncResult() {
-    resultWrap.hidden = !hasTranscript || (youtube && youtubeId(link.value) !== resultId);
-  }
-  let importId, resultId;
-  function syncTab() {
-    tabAudio?.update(importId, busy || !!recorder);
-  }
-  let syncLink = () => {};
-  // YouTube panel only: caption lookup, pasted transcripts and tab audio.
-  // Left unindented to keep history readable. Ends at "End YouTube panel".
-  if (youtube) {
-  mountTabAudio?.({
-    form, importer, browserLink, videoUrl, announce, ready: transcribe,
-    canStart: () => !busy && !recorder,
-    lock(on) {
-      setBusy(on);
-      if (on) {
-        resultWrap.hidden = true;
-        showError("");
-        issue.hidden = true;
-        onStatus?.("Tab audio stays on this device");
-      } else {
-        syncResult();
-        sourceStatus();
-      }
-    },
-  }).then(control => {
-    tabAudio = control;
-    syncTab();
-  }).catch(err => reportError("ui", err, { tool: toolId })); // Captions and paste still work without tab sharing.
-  syncLink = () => {
-    issue.hidden = true;
-    const id = youtubeId(link.value);
-    if (importId !== id) {
-      if (importId) {
-        pasted.value = "";
-        importer.open = false;
-      }
-      importId = id;
-      syncTab();
-      const slot = $("#yt-open");
-      slot.replaceChildren();
-      if (id) {
-        const open = browserLink();
-        open.href = videoUrl(id);
-        open.textContent = "Open video on YouTube";
-        slot.append(open);
-      }
-    }
-    showError("");
-    syncResult();
-  };
-  link.oninput = syncLink;
-
-  function displayCaptions(id, data) {
-    importer.open = false;
-    issue.hidden = true;
-    showError("");
-    const transcript = captionTranscript(data.cues);
-    const view = captionView(id, data, browserLink);
-    clearAudio();
-    video = videoUrl(id);
-    editing(false);
-    edit.hidden = true;
-    for (const button of [copyBtn, txtBtn, ...nextTools.children]) button.disabled = false;
-    resultId = id;
-    lastFilename = id;
-    hasTranscript = true;
-    lastTranscript = transcript;
-    outputEl.textContent = lastTranscript;
-    outputEl.hidden = true;
-    $(".yt-view")?.remove();
-    outputEl.before(view);
-    metaEl.textContent = "Full transcript";
-    review.open = false;
-    review.querySelector("textarea").value = "";
-    review.hidden = false;
-    review.refresh();
-    resultWrap.hidden = false;
-    syncHostButton();
-    announce("Transcript ready");
-    firstValue(toolId, "captions_ready");
-    onResult?.({ tool: container.dataset.panel });
-  }
-
-  // Only an intentional paste starts lookup. Chat input, deep links and
-  // typed edits remain previews until the user explicitly submits them.
-  link.addEventListener("paste", event => {
-    const id = youtubeId(event.clipboardData?.getData("text/plain"));
-    if (!id || busy || recorder) return;
-    event.preventDefault();
-    event.stopPropagation();
-    link.value = videoUrl(id);
-    link.blur();
-    form.requestSubmit();
-  });
-
-  // A complete timestamped paste is already ready to review.
-  form.addEventListener("paste", event => {
-    const text = event.clipboardData?.getData("text/plain");
-    if (!busy && !pasted.value && importId && text && /^\s*\[?\d{1,3}:\d{2}/m.test(text)) {
-      event.preventDefault();
-      importer.open = true;
-      pasted.value = text;
-      $("#yt-use").click();
-    }
-  });
-  $("#yt-use").onclick = () => {
-    if (busy || recorder) return;
-    const id = youtubeId(link.value);
-    if (!id) {
-      showError("Enter the video link first.");
-      link.focus();
-      return;
-    }
-    inputGiven("youtube", "paste");
-    const finish = begin("youtube", "paste");
-    const { cues, limit } = readPastedCaptions(pasted.value);
-    if (!cues.length) {
-      finish("empty");
-      issue.textContent = limit === "characters" ? "This transcript is over 500,000 characters. Paste a shorter part."
-        : limit === "captions" ? "This transcript reaches the 15,000-line limit. Paste a shorter part."
-        : pasted.value.trim() ? "No transcript words found. Paste the words, with or without timestamps."
-        : "Paste the transcript text first.";
-      issue.hidden = false;
-      pasted.focus();
-      return;
-    }
-    resetActions();
-    displayCaptions(id, { title: "YouTube transcript", pasted: true, cues });
-    finish("ready");
-    $(".yt-view input").focus({ preventScroll: true });
-    resultWrap.scrollIntoView({ block: "nearest" });
-  };
-
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (busy || recorder) return;
-    const id = youtubeId(link.value);
-    if (!id) {
-      showError("Paste an HTTPS link to a YouTube video, Short or live recording.");
-      link.focus();
-      return;
-    }
-    inputGiven("youtube", id === prefilledVideo ? "prefill" : "link");
-    link.value = videoUrl(id);
-    syncLink();
-    const current = job = new AbortController();
-    setBusy(true);
-    resetActions();
-    resultWrap.hidden = true;
-    showError("");
-    setProgress(0, "Looking for captions…");
-    progPct.hidden = true;
-    const finish = begin("youtube", "captions");
-    let reason = "failed", info = {stage:"read"};
-    const timeout = setTimeout(() => current.abort(), 18000);
-    let failure = "Couldn’t load captions. Try again or paste the transcript below.";
-    try {
-      const response = await fetch(assetBase + "/api/youtube/" + id, {
-        signal: current.signal, credentials: "omit", referrerPolicy: "no-referrer",
-      });
-      const data = await response.json().catch(() => null);
-      info.status = response.status;
-      if (!response.ok || !data?.cues?.length) {
-        info.error = ["no_captions","lookup_blocked","busy","video_unavailable"].includes(data?.error) ? data.error : data ? "other" : "bad_json";
-        if (data?.cues && !data.cues.length) reason = "empty";
-        if (data?.error === "no_captions") reason = "empty";
-        if (data?.error === "lookup_blocked") reason = "blocked";
-        if (data?.error === "busy") failure = "Too many requests. Try again in a minute.";
-        if (data?.error === "lookup_blocked") failure = "YouTube blocked the lookup. Try an option below.";
-        if (data?.error === "no_captions") failure = "No public captions found. Try an option below.";
-        if (data?.error === "video_unavailable") failure = "YouTube couldn’t open this video. Check the link.";
-        throw Error();
-      }
-      if (job !== current) return;
-      if (current.signal.aborted) throw Error();
-      displayCaptions(id, data);
-      finish("ready", {cues:data.cues.length});
-    } catch (err) {
-      // An empty answer is not a failure. A cancel is the person's choice.
-      if (reason !== "empty") reportCaptionLookup({
-        error: info.error, status: info.status, err: info.status == null ? err : undefined,
-        timedOut: job === current && current.signal.aborted, cancelled: job !== current,
-      });
-      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason, info);
-      if (job === current) {
-        issue.textContent = failure;
-        issue.hidden = false;
-        importer.open = true;
-      }
-    } finally {
-      finish("cancelled");
-      clearTimeout(timeout);
-      if (job === current) {
-        job = null;
-        setProgress(null);
-        setBusy(false);
-      }
-    }
-  };
-  } // End YouTube panel.
 
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
   async function transcribe(source, filename, kind, extra, via) {
     if (busy || recorder || !canTranscribeHere()) return;
     // Time to first value: a retry keeps the clock of a take with no words yet.
-    inputGiven(toolId, kind === "mic" || kind === "tab" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
+    inputGiven(toolId, kind === "mic" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
     const warmStart = engine.ready;
     // Moonshine runs on the CPU, in WebAssembly or (Grok Bot) plain JavaScript.
     const backend = speech.backend = javascript() ? "javascript" : "wasm";
@@ -703,14 +481,11 @@ export function createTranscribeTool({
     hasTranscript = false;
     lastTranscript = "";
     clearAudio();
-    video = null;
-    resultId = importId;
     editing(false);
-    $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
     // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
-    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,backend,...extra});
+    const finish = begin("transcribe", kind || (source ? "file" : "sample"), { warm: engine.ready, backend, ...extra });
     const stats = {stage:"read",model:"moonshine",backend,chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     // Whether a failure was already reported where it happened. The engine
@@ -774,7 +549,7 @@ export function createTranscribeTool({
       failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
       setProgress(6, "Decoding audio…");
       stats.stage = "decode";
-      const pcm = await decodeTo16kMono(buffer);
+      const pcm = await decodeTo16kMono(buffer, source);
       // The encoded bytes are no longer needed. The Blob stays for replay.
       buffer = null;
       stats.decode_ms = Math.round(performance.now() - mark);
@@ -839,13 +614,7 @@ export function createTranscribeTool({
           if (main && engine.ready) assist();
           // A single chunk can transfer its buffer directly. Longer clips still
           // need independent slices so the worker doesn't detach later samples.
-          let slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
-          if (youtube && kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
-          if (!slice) {
-            if (i >= 0) texts[i] = null;
-            flush();
-            continue;
-          }
+          const slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
           heardAudio = true;
           const seconds = slice.length / TARGET_SR;
           let began = performance.now(), res;
@@ -919,12 +688,6 @@ export function createTranscribeTool({
         if (!queue.length) await new Promise(resolve => { wake = resolve; });
       }
       if (job !== current) return;
-      if (youtube && kind === "tab" && !heardAudio) {
-        setProgress(null);
-        finish("empty",stats);
-        showError("No sound captured. Share tab audio and play the video.");
-        return;
-      }
       if (source instanceof Blob) {
         load(source, durationSec);
         replay = forRun();
@@ -933,11 +696,11 @@ export function createTranscribeTool({
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
-      const label = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
-      const words = updateMeta(label);
-      if (!words) metaEl.textContent = label;
+      lastLabel = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
+      const words = updateMeta(lastLabel);
+      if (!words) metaEl.textContent = lastLabel;
       if (simple) $(".tx-deck-acts").hidden = !words;
-      edit.hidden = simple || !words;
+      edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
       review.hidden = !words;
@@ -1114,8 +877,7 @@ export function createTranscribeTool({
       recBtn.setAttribute("aria-label", "Stop recording");
       sampleBtn.hidden = true;
       // Stop should land where Record was, even if the user taps twice.
-      if (simple) recBtn.before(cancelBtn);
-      else recBtn.after(cancelBtn);
+      recBtn.before(cancelBtn);
       recStart = performance.now();
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
@@ -1149,21 +911,41 @@ export function createTranscribeTool({
 
   recBtn.addEventListener("click", toggleRecording);
 
-  function pickerHelp() {
-    showError("No file picker? Open ");
+  function clearPickerWatch() {
+    clearTimeout(pickerTimer);
+    pickerTimer = 0;
+    if (pickerBlur) {
+      globalThis.removeEventListener?.("blur", pickerBlur);
+      pickerBlur = null;
+    }
+  }
+  function pickerHelp(soft = false) {
+    showError("No file picker? Open ", soft ? "status" : "alert");
     errEl.append(browserLink(), " in your browser.");
   }
   function chooseAudio() {
     if (!canTranscribeHere()) return;
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     showError("");
     try {
+      let blurred = false;
+      if (!isStandalone() && typeof globalThis.addEventListener === "function") {
+        pickerBlur = () => {
+          blurred = true;
+          clearPickerWatch();
+        };
+        globalThis.addEventListener("blur", pickerBlur, { once: true });
+      }
       fileInput.click();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
-        if (!busy && !recorder && !container.hidden && errEl.hidden) pickerHelp();
-      }, 1000);
+        clearPickerWatch();
+        if (!blurred && document.hasFocus?.() !== false && !busy && !recorder && !container.hidden && errEl.hidden) {
+          pickerHelp(true);
+        }
+      }, 2500);
     } catch (err) {
+      clearPickerWatch();
       reportError("input_read", err, { tool: toolId });
       pickerHelp();
     }
@@ -1198,14 +980,14 @@ export function createTranscribeTool({
     void transcribe(file, `recording.${ext}`, "mic");
   };
   fileInput.oncancel = () => {
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     control("pick_cancel");
     if (errEl.querySelector("a")) showError("");
   };
   pickBtn.addEventListener("click", chooseAudio);
 
   fileInput.onchange = () => {
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     const file = fileInput.files?.[0];
     fileInput.value = "";
     if (file && !container.hidden) handleFile(file);
@@ -1248,7 +1030,6 @@ export function createTranscribeTool({
     } catch {
       // copyResult reports copy_failed and the reason.
       if (revision !== resultRevision) return;
-      if (video) outputEl.hidden = false;
       window.getSelection()?.selectAllChildren(outputEl);
       showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
     }
@@ -1279,9 +1060,9 @@ export function createTranscribeTool({
     let ok;
     try {
       ok = await onSendToHost?.({
-        tool: youtube ? "youtube_transcript" : "transcribe_audio",
-        summary: `${youtube && video ? "YouTube captions from " + video : "Local transcript from ToolDrawer"}:\n\n${lastTranscript}`,
-        structured: { source: "tooldrawer", tool: youtube ? "youtube_transcript" : "transcribe_audio", transcript: lastTranscript, ...(video && { video }) },
+        tool: "transcribe_audio",
+        summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
+        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
       });
     } catch (err) {
       // Host may reject context updates.
@@ -1299,13 +1080,6 @@ export function createTranscribeTool({
     }
   });
 
-  // Only one input surface per tool. Keep drafts when switching tools,
-  // without leaving a second set of transcript control IDs in the document.
-  if (youtube) {
-    dropEl.remove();
-    form.hidden = false;
-  }
-
   return {
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
@@ -1314,14 +1088,13 @@ export function createTranscribeTool({
       syncSample();
       container.parentElement.querySelector("main[hidden] > .tx")?.remove();
       if (!root.parentNode) container.prepend(root);
-      if (!youtube) void engine.warm();
+      void engine.warm();
       sourceStatus();
       syncHostButton();
     },
     onDeactivate() {
       pauseReplay();
-      tabAudio?.cancel?.();
-      clearTimeout(pickerTimer);
+      clearPickerWatch();
       fileInput = resetPicker(fileInput);
       captureInput = resetPicker(captureInput);
       if (errEl.querySelector("a")) showError("");
@@ -1332,17 +1105,10 @@ export function createTranscribeTool({
       announce("");
     },
     onHostConnected: syncHostButton,
-    applyInput({ text } = {}) {
-      if (youtube && text && youtubeId(text)) {
-        if (busy || recorder) return false;
-        pauseReplay();
-        prefilledVideo = youtubeId(text);
-        link.value = text;
-        syncLink();
-      }
+    applyInput() {
       syncHostButton();
     },
-    dispose() { tabAudio?.cancel?.(); cancelJob(); clearAudio(); keepTake(null); engine.clear(); },
+    dispose() { cancelJob(); clearAudio(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder || (busy && !job); },
     clearCache() {
       cancelJob();

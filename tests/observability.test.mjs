@@ -98,7 +98,7 @@ test("server receives only safe MCP dimensions even when HTTP success contains a
   const req = new Request(site + "/mcp/claude");
   const msg = {
     method: "tools/call",
-    params: { name: "open_tool", arguments: { tool_id: "extract", text: "canary", hint: "canary" } },
+    params: { name: "open_tool", arguments: { tool_id: "cutout", text: "canary", hint: "canary" } },
   };
   const reply = tagReply(new Response("canary"), null, -32602);
   observeRpc({}, req, msg, reply, 3, null);
@@ -107,7 +107,7 @@ test("server receives only safe MCP dimensions even when HTTP success contains a
   assert.deepEqual(points[0].blobs.slice(0, 7), [
     "tools/call",
     "rejected",
-    "extract",
+    "cutout",
     "-32602",
     "other",
     "unknown",

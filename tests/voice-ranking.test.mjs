@@ -31,19 +31,12 @@ test("written notes turned into audio rank Text to Speech first", () => {
   }
 });
 
-test("audio turned into notes and note organizing keep their tools", () => {
+test("audio turned into notes keeps Speech to Text instead of Text to Speech", () => {
   for (const [query, id] of [
     ["Turn my voice notes into text", "transcribe"],
     ["Transcribe my voice notes", "transcribe"],
     ["Transcribe my notes", "transcribe"],
     ["Turn my voice notes into audio", "transcribe"],
-    ["Organize my notes", "cluster"],
-    ["Sort my notes", "cluster"],
-    ["Group my notes by theme", "cluster"],
-    ["Sort my notes into themes", "cluster"],
-    ["Cluster these notes", "cluster"],
-    ["Organise meeting notes", "cluster"],
-    ["Turn my handwritten notes into text", "handwriting"],
   ]) assert.equal(first(query), id, query);
 
   for (const query of [

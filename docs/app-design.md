@@ -15,6 +15,14 @@ That replay explains our taste. **Play the recording** and **Read aloud** both m
 - **The job is obvious.** People can tell what goes in, what to do next and what they get to keep.
 - **The app handles the technical choices.** Pick a suitable model for the device. Explain limits that affect the work, such as support for English speech.
 
+## Write the way you’d explain it to a friend
+
+Start with the job. “Paste your script and press Play” tells someone where to begin. Use the words on the button. After a setup step, say what they should see or hear so they can tell whether it worked.
+
+When you explain why you built something, use the first person and name the problem. Someone can download a speech model for free and still have no idea how to hear a paragraph on their phone. Show how the tool fixes that. Save model names, protocols and hardware details for the moment someone needs them.
+
+Be precise about what stays on the device, what gets sent and when. Keep plans separate from what someone can use today. Read the copy aloud and cut anything you wouldn’t say.
+
 ## One job, wherever you start
 
 On the web, someone may arrive empty-handed. Give them a useful sample or an obvious way to start. In chat, they may have already handed us a script. Open it ready to play. Asking them to paste it again wastes the reason they opened the tool there.

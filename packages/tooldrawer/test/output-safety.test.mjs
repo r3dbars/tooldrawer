@@ -1,6 +1,6 @@
 // Output-path safety: no tool writes over its input or silently replaces an
 // existing file, plus redirect limits on model downloads and MCP shutdown.
-// Uses redact on plain text files, which needs no model and no network.
+// Uses clean-audio on a tiny WAV, which runs bundled RNNoise with no network.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -16,7 +16,15 @@ import { assertOutputPathAllowed, writeOutputFile } from "../src/core/io.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const ENV = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" };
-const NOTE = "Call Avery Example at 555-010-1234 or avery@example.com.\n";
+function tinyWav() {
+  const n = 4800, buf = Buffer.alloc(44 + n * 2);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write("WAVEfmt ", 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(48000, 24); buf.writeUInt32LE(96000, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write("data", 36); buf.writeUInt32LE(n * 2, 40);
+  return buf;
+}
+const WAV_BYTES = tinyWav();
 
 function runCli(args) {
   return new Promise((resolve, reject) => {
@@ -29,12 +37,12 @@ function runCli(args) {
 
 describe("output path safety", () => {
   let dir;
-  let note;
+  let clip;
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-outsafe-"));
-    note = path.join(dir, "note.txt");
-    await writeFile(note, NOTE);
+    clip = path.join(dir, "clip.wav");
+    await writeFile(clip, WAV_BYTES);
   });
 
   after(async () => {
@@ -76,29 +84,28 @@ describe("output path safety", () => {
   });
 
   it("CLI refuses to replace the input or an existing file without --overwrite", async () => {
-    const same = await runCli(["redact", note, "-o", note]);
+    const same = await runCli(["clean-audio", clip, "-o", clip]);
     assert.equal(same.code, 2);
     assert.match(same.json.error.message, /output path is the input file/i);
 
-    const alias = path.join(dir, "note-alias.txt");
-    await symlink(note, alias);
-    const viaAlias = await runCli(["redact", note, "-o", alias, "--overwrite"]);
+    const alias = path.join(dir, "clip-alias.wav");
+    await symlink(clip, alias);
+    const viaAlias = await runCli(["clean-audio", clip, "-o", alias, "--overwrite"]);
     assert.equal(viaAlias.code, 2);
-    assert.equal(await readFile(note, "utf8"), NOTE);
+    assert.deepEqual(await readFile(clip), WAV_BYTES);
 
-    const out = path.join(dir, "note-redacted.txt");
+    const out = path.join(dir, "clip-clean.wav");
     await writeFile(out, "keep me\n");
-    const blocked = await runCli(["redact", note, "-o", out]);
+    const blocked = await runCli(["clean-audio", clip, "-o", out]);
     assert.equal(blocked.code, 2);
     assert.equal(blocked.json.error.code, "invalid_input");
     assert.match(blocked.json.error.hint, /--overwrite/);
     assert.equal(await readFile(out, "utf8"), "keep me\n");
 
-    const replaced = await runCli(["redact", note, "-o", out, "--overwrite"]);
+    const replaced = await runCli(["clean-audio", clip, "-o", out, "--overwrite"]);
     assert.equal(replaced.code, 0, JSON.stringify(replaced.json));
-    const written = await readFile(out, "utf8");
-    assert.doesNotMatch(written, /avery@example\.com|555-010-1234/);
-    assert.equal(written, replaced.json.redactedText);
+    const written = await readFile(out);
+    assert.equal(written.subarray(0, 4).toString("ascii"), "RIFF");
   });
 
   it("MCP takes overwrite: true and otherwise refuses an existing outputPath", async () => {
@@ -117,20 +124,20 @@ describe("output path safety", () => {
         assert.equal(tool.inputSchema.properties.overwrite?.type, "boolean", `${tool.name}.overwrite`);
       }
 
-      const out = path.join(dir, "mcp-redacted.txt");
+      const out = path.join(dir, "mcp-clean.wav");
       await writeFile(out, "keep me\n");
-      const blocked = await client.callTool({ name: "redact", arguments: { inputPath: note, outputPath: out } });
+      const blocked = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: out } });
       assert.equal(blocked.isError, true);
       assert.match(blocked.content[0].text, /already exists.*overwrite: true/);
       assert.equal(await readFile(out, "utf8"), "keep me\n");
 
-      const self = await client.callTool({ name: "redact", arguments: { inputPath: note, outputPath: note, overwrite: true } });
+      const self = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: clip, overwrite: true } });
       assert.equal(self.isError, true);
-      assert.equal(await readFile(note, "utf8"), NOTE);
+      assert.deepEqual(await readFile(clip), WAV_BYTES);
 
-      const ok = await client.callTool({ name: "redact", arguments: { inputPath: note, outputPath: out, overwrite: true } });
+      const ok = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: out, overwrite: true } });
       assert.ok(!ok.isError, JSON.stringify(ok.content));
-      assert.equal(await readFile(out, "utf8"), ok.structuredContent.redactedText);
+      assert.equal((await readFile(out)).subarray(0, 4).toString("ascii"), "RIFF");
     } finally {
       await client.close().catch(() => {});
     }

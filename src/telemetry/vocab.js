@@ -79,12 +79,12 @@ export const ERROR_SITE_CODES = {
   // Media elements: a tool's own player, the homepage samples and previews.
   review_player: "media_failed", story_player: "media_failed", tour_clip: "media_failed", card_preview: "media_failed",
   // Web storage, Cache Storage and IndexedDB.
-  recent_tools: "storage_blocked", find_handoff: "storage_blocked", intro_seen: "storage_blocked",
+  recent_tools: "storage_blocked", intro_seen: "storage_blocked",
   storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
   file_handoff: "idb_failed", sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
   // Code and data the page loads on demand, and lookups it makes.
   lazy_chunk: "module_load_failed", site_search: "module_load_failed", chat_search: "module_load_failed",
-  studio_runner: "module_load_failed", studio_warm: "module_load_failed", caption_lookup: "fetch_failed",
+  studio_runner: "module_load_failed", studio_warm: "module_load_failed",
   preview_image: "fetch_failed", tool_icon: "fetch_failed",
 };
 export const ERROR_SITES = Object.keys(ERROR_SITE_CODES);

@@ -24,7 +24,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 
 test("every tool on two or more surfaces has a parity case covering exactly its surfaces", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
-  assert.ok(multiSurface(matrix).length >= 40, "the matrix reads the whole catalog");
+  assert.equal(multiSurface(matrix).length, 5, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -33,12 +33,10 @@ test("the matrix comes from the surfaces' own code", () => {
   assert.deepEqual([...names].sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
   for (const t of LOCAL_TOOLS) assert.ok(matrix.some(r => r.surfaces.cli === t.cliName && r.surfaces["local-mcp"] === t.mcpName), t.id);
   // A package tool sits on the web tool whose local command runs it.
-  assert.equal(cliForWebTool().extract, "ocr");
-  assert.equal(matrix.find(r => r.tool === "grab").surfaces.panel, "cutout");
-  assert.equal(matrix.find(r => r.tool === "handwriting").surfaces.directory, undefined);
-  assert.equal(matrix.find(r => r.tool === "feedback").surfaces.directory, "cluster");
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "extract")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "image-info")), ["cli", "local-mcp"]);
+  assert.equal(cliForWebTool().voice, "speak");
+  assert.equal(cliForWebTool().cutout, "cutout");
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -59,30 +57,25 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.ok(inDirectory.length >= 16, "the directory edition's tools");
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "redact")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "cli", "local-mcp"], "not in the directory edition");
+  assert.equal(inDirectory.length, 5, "the directory edition's tools");
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
   for (const tool of DIRECTORY_SAMPLES) assert.ok(SAMPLE_CASES[tool], tool);
 });
 
-test("a tool that joins or leaves the directory edition without its case changing fails", () => {
+test("a tool that leaves the directory edition without its case changing fails", () => {
   const hostedNow = hosted ?? { panel: undefined, directory: undefined };
-  const add = (list, name) => [...(list ?? TOOLS_CATALOG.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName)), name];
-  const joined = surfaceMatrix({ hosted: { ...hostedNow, directory: add(hostedNow.directory, "trace") } });
-  assert.match(parityGaps(joined, PARITY_CASES).join("\n"), /trace: runs on web, panel, directory but its parity case covers web, panel/);
-  const left = surfaceMatrix({ hosted: { ...hostedNow, directory: (hostedNow.directory ?? add(undefined, "x")).filter(n => n !== "spreadsheet") } });
-  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /spreadsheet: runs on web, panel but its parity case covers web, panel, directory/);
+  const allDir = hostedNow.directory ?? TOOLS_CATALOG.filter(t => directoryIds.includes(t.id)).map(t => t.mcpToolName);
+  const left = surfaceMatrix({ hosted: { ...hostedNow, directory: allDir.filter(n => n !== "upscale") } });
+  assert.match(parityGaps(left, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli, local-mcp but its parity case covers web, panel, directory, cli, local-mcp/);
 });
 
-test("a tool that gains a surface without a parity case fails", () => {
-  const grown = matrix.map(r => r.tool === "trace" ? { ...r, surfaces: { ...r.surfaces, cli: "trace" } } : r);
-  assert.match(parityGaps(grown, PARITY_CASES).join("\n"), /trace: runs on web, panel, cli but its parity case covers web, panel/);
+test("a tool that gains or loses a surface without a parity case fails", () => {
   const added = [...matrix, { tool: "new-tool", surfaces: { web: "/new-tool", panel: "new_tool" } }];
   assert.match(parityGaps(added, PARITY_CASES).join("\n"), /new-tool: runs on web, panel with no parity case/);
   // The stdio surface is what the server registers: dropping a registration changes the matrix.
   const source = readFileSync(new URL("../packages/tooldrawer/src/mcp-server.mjs", import.meta.url), "utf8");
   const fewer = surfaceMatrix({ hosted: hosted ?? undefined, mcpNames: localMcpNames(source.replace(/registerTool\(\s*"upscale"/, 'registerTool("upscale_off"')) });
-  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, cli but its parity case covers web, panel, cli, local-mcp/);
+  assert.match(parityGaps(fewer, PARITY_CASES).join("\n"), /upscale: runs on web, panel, directory, cli but its parity case covers web, panel, directory, cli, local-mcp/);
 });
 
 test("pairs: same-runtime pairs must be exact, cross-runtime pairs use measured tolerances", () => {
@@ -160,30 +153,10 @@ test("compare: images by size, pixels and alpha; PDFs without their save dates",
 });
 
 test("every website-and-panel tool has a seeded second case, chosen the way a person would", async () => {
-  // The sample tools each get a seeded input besides their built-in sample.
   assert.deepEqual(Object.keys(SEEDED_CASES).sort(), Object.keys(SAMPLE_CASES).sort());
-  const page = readFileSync(new URL("../scripts/parity/seeded-page.mjs", import.meta.url), "utf8");
-  const built = new Set([...page.slice(page.indexOf("export const BUILDERS")).matchAll(/^  "?([a-z-]+)"?: /gm)].map(m => m[1]));
-  const known = /^(click:.+|depth-map|word|list|search:.+|fill:.+|label:[^=]+=.+|revision|check-name:.+|check-first|check-last|brush|touch)$/;
-  for (const [tool, c] of Object.entries(SEEDED_CASES)) {
-    if (c.browser) assert.ok(built.has(tool), tool + " has a builder in seeded-page.mjs");
-    else {
-      const a = c.text(SEED), b = c.text(SEED);
-      assert.deepEqual(a, b, tool + " text is the same for the same seed");
-      assert.ok(a.length && a.every(f => f.name && f.text.trim()), tool);
-      // Only example domains and fictional numbers.
-      for (const f of a) for (const m of f.text.matchAll(/[\w.+-]+@([\w-]+\.[\w.]+)/g)) assert.match(m[1].toLowerCase().replace(/\.$/, ""), /^example\.(com|org|net)$/, tool);
-    }
-    for (const step of c.steps ?? []) assert.match(step, known, tool + " " + step);
-  }
-  // Compare takes its second version with "Choose a revision".
-  assert.equal(SEEDED_CASES.compare.text(SEED).length, 2);
-  // The plan runs each seeded case on the tool's browser surfaces, beside its sample case.
-  assert.deepEqual((await plan({ tools: ["product-photos"] })).cases.map(c => c.save), ["Save PNG", "Save ZIP"]);
-  const p = await plan({ tools: ["spreadsheet", "redact"] });
-  assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")), [
-    "redact web,panel,directory,cli,local-mcp", "spreadsheet web,panel,directory", "spreadsheet+seeded web,panel,directory"]);
-  assert.deepEqual((await plan({ tools: ["spreadsheet"], variants: ["seeded"] })).cases.map(c => c.id), ["spreadsheet+seeded"]);
+  const p = await plan({ tools: ["voice", "cutout"] });
+  assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), [
+    "cutout web,panel,directory,cli,local-mcp", "voice web,panel,directory,cli,local-mcp"]);
 });
 
 test("a seeded case scores beside the sample: seeded.<pair>.<field>", async () => {

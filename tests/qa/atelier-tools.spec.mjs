@@ -30,10 +30,10 @@ tools.forEach((tool, i) => {
     await expect(page.locator("#app")).toHaveCount(1);
     await expect(page.locator("#app")).toBeVisible();
 
-    const name = page.locator('a[aria-label="ToolDrawer home"] .atelier-name');
-    await expect(name).toHaveCount(1);
-    await expect(name).toBeVisible();
-    await expect(name).toHaveText("oolDrawer");
+    const home = page.getByRole("link", { name: "ToolDrawer home", exact: true });
+    await expect(home).toHaveCount(1);
+    await expect(home).toHaveAttribute("href", "/");
+    await expect(home.locator("svg.td-wordmark")).toBeVisible();
 
     expect(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(scheme === "dark");
 

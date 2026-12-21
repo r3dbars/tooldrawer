@@ -1,6 +1,5 @@
 import { test, expect } from "../fixture.mjs";
-import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
-import { SEARCH_PATHS } from "../../../src/search-paths.js";
+import { websiteApps } from "../../../src/website.js";
 
 async function crawlFile(request, path, type) {
   const response = await request.get(path, { maxRedirects: 0 });
@@ -24,8 +23,13 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   const xml = await crawlFile(request, "/sitemap.xml", /^(application|text)\/xml\b/i);
   expect(xml).toMatch(/<urlset\b[^>]*>[\s\S]*<\/urlset>/);
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
-  const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
-  const paths = ["/", "/tools", ...live.map(tool => tool.path), ...Object.keys(SEARCH_PATHS), "/docs", "/install", "/privacy", "/terms"];
+  const paths = [
+    "/", ...Object.keys(websiteApps).map(id => "/" + id),
+    "/free-text-to-speech", "/ai-voiceover", "/free-transcription",
+    "/remove-background", "/remove-background-noise", "/upscale-small-image",
+    "/install", "/support",
+  ];
+  expect(paths).toHaveLength(14);
   expect(new Set(urls).size).toBe(paths.length);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
 
@@ -33,6 +37,7 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
     const response = await request.get(url, { maxRedirects: 0 });
     expect(response.status(), url).toBe(200);
     expect(response.headers()["content-type"], url).toMatch(/^text\/html\b/i);
+    expect(response.headers()["x-robots-tag"]).toBeUndefined();
     const html = await response.text();
     const links = html.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
     expect(links, url).toHaveLength(1);

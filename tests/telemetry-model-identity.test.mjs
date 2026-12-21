@@ -267,23 +267,23 @@ test("worker records without a load ID get one per start, shared by the later st
 
 test("the backend and load belong to each tool, never to the page", async t => {
   const { m, events } = await page(t);
-  m.opened("caption", "route");
+  m.opened("clean-audio", "route");
   m.setBackend("webgpu", "apple", "voice");
-  m.setBackend("wasm", undefined, "caption");
+  m.setBackend("wasm", undefined, "clean-audio");
   const voice = m.modelTimer("kokoro", { backend: "webgpu" });
   voice.mark("start", { tool: "voice" });
-  const caption = m.modelTimer("whisper", { backend: "wasm", ...modelLabels("whisper-tiny.en", "q8", "@huggingface/transformers@4.3.2") });
-  caption.mark("start", { tool: "caption" });
-  for (const tool of ["voice", "caption", "transcribe"]) m.metric("run_finished", "ready", { tool, run: randomUUID() });
-  // An event with no tool belongs to the page's current tool (caption).
+  const clean = m.modelTimer("denoise", { backend: "wasm", ...modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled", "@shiguredo/rnnoise-wasm@2025.1.5") });
+  clean.mark("start", { tool: "clean-audio" });
+  for (const tool of ["voice", "clean-audio", "transcribe"]) m.metric("run_finished", "ready", { tool, run: randomUUID() });
+  // An event with no tool belongs to the page's current tool (clean-audio).
   m.metric("export", "requested", { format: "text" });
   m.reportError("model_infer", new TypeError("synthetic"), { tool: "voice" });
   const sent = events();
   const ended = Object.fromEntries(sent.filter(e => e.event === "run_finished").map(e => [e.tool, e]));
   assert.equal(ended.voice.backend, "webgpu");
   assert.equal(ended.voice.load, voice.load);
-  assert.equal(ended.caption.backend, "wasm");
-  assert.equal(ended.caption.load, caption.load);
+  assert.equal(ended["clean-audio"].backend, "wasm");
+  assert.equal(ended["clean-audio"].load, clean.load);
   assert.equal(ended.transcribe.backend, undefined, "a tool with no model of its own gets no other tool's backend");
   assert.equal(ended.transcribe.load, undefined);
   assert.equal(ended.transcribe.gpu_vendor, "apple", "the GPU vendor describes the device, so it stays page-wide");

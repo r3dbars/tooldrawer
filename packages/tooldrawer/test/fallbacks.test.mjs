@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
-import { fetchAsset, ensureTesseractLangDir } from "../src/core/assets.mjs";
+import { fetchAsset } from "../src/core/assets.mjs";
 import { measure, noteFailure, trackDelivery, deliveryFields } from "../src/core/diagnostics.mjs";
 import { sha256 } from "../src/core/io.mjs";
 import { runCli } from "../src/cli.mjs";
@@ -129,20 +129,6 @@ test("when every path fails, the error keeps each earlier reason and its own fix
   assert.equal(error.errCode, "http_404");
   assert.deepEqual(error.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "mirror_http_5xx" }]);
   assert.deepEqual(error.details.fallbacks, error.fallbacks);
-});
-
-test("OCR's mirror-to-origin fallback says why", async t => {
-  await sandbox(t);
-  const body = Buffer.from("synthetic language data");
-  const previous = manifest.tesseract;
-  manifest.tesseract = { base: "https://origin.example.com/lang/", files: { "eng.traineddata.gz": { bytes: body.length, sha256: sha256(body) } } };
-  t.after(() => { manifest.tesseract = previous; });
-  network(t, [["models.tooldrawer.app", () => new Response("down", { status: 503 })], ["origin.example.com", () => new Response(body)]]);
-  const lang = await ensureTesseractLangDir();
-  assert.equal(lang.source, "network");
-  assert.deepEqual(lang.fallbacks, [{ from: "mirror", to: "origin", reason: "mirror_http_5xx" }]);
-  const again = await ensureTesseractLangDir();
-  assert.deepEqual([again.source, again.fallbacks], ["cache", []]);
 });
 
 function output() {

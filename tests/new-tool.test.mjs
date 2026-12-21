@@ -13,14 +13,12 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts/new-tool.mjs");
 const drawer = ["paper-lantern", "--kind", "drawer", "--title", "Paper Lantern", "--does",
   "Pick a short story and get a TXT copy back.", "--text", "--wasm"];
-const flow = ["night-ferry", "--kind", "workflow", "--title", "Night Ferry", "--does",
-  "Pick a recording and get a TXT note about it.", "--accepts", "audio"];
 
-// Every file either kind of tool can edit, plus the folders new files land in.
-const touched = [...new Set(["drawer", "workflow"].flatMap((kind) =>
-  plan({ id: "x", snake: "x", kind, title: "X", does: "X.", accepts: kind === "drawer" ? "text" : "audio",
-    category: "Text", related: "extract", keywords: "x", model: "X", example: "X", wasm: true, text: kind === "drawer" })
-    .edits.map((e) => e.file)))];
+// Every file a drawer tool can edit, plus the folders new files land in.
+const touched = [...new Set(
+  plan({ id: "x", snake: "x", kind: "drawer", title: "X", does: "X.", accepts: "text",
+    category: "Text", related: "cutout", keywords: "x", model: "X", example: "X", wasm: true, text: true })
+    .edits.map((e) => e.file))];
 
 function copyRepo() {
   const root = mkdtempSync(join(tmpdir(), "new-tool-"));
@@ -55,12 +53,8 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "tests/qa/embedded.spec.mjs"), /\["paper_lantern", "paper-lantern", "Paper Lantern", "Continue"/);
     assert.match(read(root, "tests/mcp-client.mjs"), /paper_lantern: "paper-lantern"/);
     assert.match(read(root, "src/worker/index.js"), /drawerTool\("paper_lantern", /);
-    // --text must reach all four text lists together, or chat text is silently dropped.
-    assert.match(read(root, "src/worker/index.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern", /);
+    assert.match(read(root, "src/worker/index.js"), /TEXT_CAPABLE_TOOL_IDS = new Set\(\["paper-lantern"\]\)/);
     assert.match(read(root, "src/worker/index.js"), /Optional text already in chat for Paper Lantern, /);
-    assert.match(read(root, "src/ui/host-input.js"), /acceptsText = \["paper-lantern", /);
-    assert.match(read(root, "src/tools/studio.js"), /, "paper-lantern"\]\.includes\(tool\.id\) \|\| TEXT_SAMPLE_IDS/);
-    assert.match(read(root, "src/tools/studio.js"), /!tool\.visual && !\["paper-lantern", /);
     assert.match(read(root, "src/tools/studio.js"), /case "paper-lantern": return \(await import\("\.\/paper-lantern\.js"\)\)\.run\(ctx, files\);/);
     assert.match(read(root, "src/guides.js"), /"paper-lantern": \{/);
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
@@ -96,32 +90,6 @@ test("a drawer lands in every contract list and --remove restores each file byte
   }
 });
 
-test("a workflow gets its route, sample, guide, QA case and count, then removes cleanly", async () => {
-  const root = copyRepo();
-  try {
-    const before = snapshot(root);
-    const made = run(root, flow);
-    assert.equal(made.status, 0, made.out);
-    const { workflows } = await import(join(root, "src/tools/workflow-list.js"));
-    assert.equal(workflows.at(-1).id, "night-ferry");
-    assert.equal(workflows.at(-1).accept, "audio/*,video/*");
-    const { workflowGuides } = await import(join(root, "src/workflow-guides.js"));
-    assert.ok(workflowGuides["night-ferry"].limit);
-    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": async \(ctx, files\) => \(await import\("\.\/night-ferry\.js"\)\)\.run\(ctx, files\),\n/);
-    assert.match(read(root, "src/tools/workflows.js"), /  "night-ferry": \(ctx\) => examples\("clip", ctx\),\n/);
-    assert.match(read(root, "tests/qa/workflows.spec.mjs"), /case "night-ferry":/);
-    const count = (src) => Number(src.match(/workflows\.length, (\d+)\)/)[1]);
-    assert.equal(count(read(root, "tests/workflows.test.mjs")), count(before["tests/workflows.test.mjs"]) + 1);
-    // Workflows reach MCP from workflow-list.js, not DRAWER_TOOLS, and never take chat text.
-    assert.doesNotMatch(read(root, "src/worker/index.js"), /night/);
-    assert.match(read(root, "tests/catalog.test.mjs"), /night_ferry: "night-ferry"/);
-    assert.equal(run(root, ["night-ferry", "--remove"]).status, 0);
-    assert.deepEqual(snapshot(root), before);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("--dry-run lists the plan and writes nothing, for generate and remove", () => {
   const root = copyRepo();
   try {
@@ -149,7 +117,6 @@ test("bad input fails loudly with the reason and changes nothing", () => {
     assert.match(run(root, ["docs", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /reserved/);
     assert.match(run(root, ["cutout", "--kind", "drawer", "--title", "X", "--does", "X."]).out, /already used/);
     assert.match(run(root, ["paper-lantern", "--kind", "tab", "--title", "X", "--does", "X."]).out, /--kind must be/);
-    assert.match(run(root, [...flow, "--text"]).out, /--text is for drawers only/);
     assert.match(run(root, ["paper-lantern", "--remove"]).out, /nothing generated to remove/);
     // A moved anchor names its file instead of guessing, and nothing is half-written.
     const examples = join(root, "src/tools/examples.js");

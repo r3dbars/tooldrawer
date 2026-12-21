@@ -41,7 +41,7 @@ test("the basic contract is exactly this list", () => {
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
     "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
-  assert.ok(LIVE.length >= 40, "the live catalog loads");
+  assert.equal(LIVE.length, 5, "the live catalog loads");
 });
 
 const storage = () => {
@@ -207,7 +207,7 @@ const DETAILED_ONLY = ["err_msg", "call_id", "voice_id", "chars", "chars_added",
 
 for (const surface of ["card", "web"]) {
   test(`basic ${surface}: content canaries in any field never reach the queue or the collector's output`, async t => {
-    const p = surface === "card" ? await card(t, "redact") : await page(t);
+    const p = surface === "card" ? await card(t, "cutout") : await page(t);
     const { m, events } = p;
     // A real run ID, so run events stay valid; every other value is a canary.
     const data = { ...canaryFields(), run: randomUUID() };
@@ -225,13 +225,13 @@ for (const surface of ["card", "web"]) {
     if (CONTROLS[0]) m.control(CONTROLS[0], data);
     m.panelEvent("mount", data);
     // Time to first value and speech continuity: content in the kind, stage or extras never leaves.
-    m.inputGiven("redact", CANARY);
-    m.firstValue("redact", CANARY, data);
-    m.inputGiven("redact", "paste");
-    m.firstValue("redact", "first_result", { ...data, warm: true });
+    m.inputGiven("cutout", CANARY);
+    m.firstValue("cutout", CANARY, data);
+    m.inputGiven("cutout", "paste");
+    m.firstValue("cutout", "first_result", { ...data, warm: true });
     m.metric("run_finished", "ready", { ...data, tool: "voice", gaps: 2, gap_ms: 900, gap_max_ms: 600 });
-    m.outcome("export", "redact")("browser_started", data);
-    const finish = m.begin("redact", "paste", data);
+    m.outcome("export", "cutout")("browser_started", data);
+    const finish = m.begin("cutout", "paste", data);
     finish("failed", data, Object.assign(new Error(CANARY), { name: "QuotaExceededError" }));
 
     const sent = events();
@@ -278,7 +278,7 @@ test("Global Privacy Control or Do Not Track: no basic diagnostics on cards or t
 
 test("the website off switch stops sending at once and clears the visit ID", async t => {
   const { m, events, local, session, window, posts } = await page(t);
-  m.opened("caption", "route");
+  m.opened("clean-audio", "route");
   assert.equal(m.diagnosticSummary().reporting, "basic");
   assert.equal(session.data.size, 1);
   m.metric("lifecycle", "hidden"); // queued, not yet flushed
@@ -287,7 +287,7 @@ test("the website off switch stops sending at once and clears the visit ID", asy
   window.dispatchEvent(Object.assign(new Event("storage"), { key: BASIC_OFF_KEY }));
   assert.equal(session.data.size, 0, "visit ID cleared");
   assert.equal(m.diagnosticSummary().reporting, "off");
-  m.begin("caption", "file")("ready");
+  m.begin("clean-audio", "file")("ready");
   m.reportError("run", new Error("x"));
   const sent = events();
   assert.deepEqual(sent.filter(e => e.event !== "page_viewed"), [], "nothing after the switch, not even queued events");
@@ -296,7 +296,7 @@ test("the website off switch stops sending at once and clears the visit ID", asy
 
   // A fresh page in this browser stays off.
   const again = await page(t, { local });
-  again.m.opened("caption", "route");
+  again.m.opened("clean-audio", "route");
   assert.deepEqual(again.events(), []);
   assert.equal(posts.length, before);
 
@@ -304,7 +304,7 @@ test("the website off switch stops sending at once and clears the visit ID", asy
   local.removeItem(BASIC_OFF_KEY);
   local.setItem("td-metrics-v1", "on");
   const detailed = await page(t, { local });
-  detailed.m.opened("caption", "route");
+  detailed.m.opened("clean-audio", "route");
   const rows = detailed.events();
   assert.ok(rows.length && rows.every(e => e.basic === undefined));
 });

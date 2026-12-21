@@ -7,34 +7,15 @@ Two entries are used everywhere:
 | Name | Connects to | Runs work |
 | --- | --- | --- |
 | `tooldrawer` | Remote Streamable HTTP `https://tooldrawer.app/mcp`, no auth | Clients without inline panels get a `webUrl` for the standalone tool, which processes files in the browser |
-| `tooldrawer-local` | `npx -y tooldrawer mcp` over stdio, Node.js 20.10 or newer | Ten tools on local files, models downloaded once to the machine |
+| `tooldrawer-local` | `npx -y tooldrawer mcp` over stdio, Node.js 20.10 or newer | Commands run on the machine with the files. [Compare the local builds](../agent-cli.md#which-tools-are-installed). |
 
 GitHub and npm READMEs only keep `https` links. Use the Cursor and VS Code web links there. The `cursor://`, `vscode:`, `lmstudio://` and `goose://` links work on web pages and in docs viewed outside GitHub.
 
 The site's setup offers ChatGPT, Claude, Copy URL, terminal commands and an LM Studio link. Cursor and VS Code buttons were removed on purpose in commit 8083566. These links are for READMEs and listings. Putting them back on the site is a separate design decision.
 
-## README block
+## Choosing a setup
 
-In `README.md` under **Quick start**, the first section a visitor sees. **Connect ToolDrawer** points back to it:
-
-```markdown
-[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
-[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
-```
-
-At the top of `packages/tooldrawer/README.md`, under the tagline. It shows on npm after the next package release:
-
-```markdown
-[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522tooldrawer%2522%252C%2522mcp%2522%255D%257D)
-```
-
-In `README.md` under **Listings**, the connector score badge:
-
-```markdown
-[![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
-```
+For a chat panel, use the remote entry. For a script that reads a file, use the local entry. Install only the one you need. Confirm the server name and address or command in your client before saving.
 
 ## Links by client
 
@@ -369,7 +350,7 @@ args = ["-y", "tooldrawer", "mcp"]
 
 **Remote** · checked against docs
 
-In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install. In a new chat, type @ and select ToolDrawer.
+In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install. In a new chat, type @ and select ToolDrawer.
 
 Open: https://chatgpt.com/plugins
 
@@ -408,6 +389,8 @@ Not offered: Use the local server on the machine that holds the files.
 <!-- clients:end -->
 
 ## Evidence, December 18, 2026
+
+These historical results predate the five-tool release. The hosted server now lists seven calls. The local server lists five when built from this checkout and ten in the published npm package at 0.6.0.
 
 ### Clients run here
 

@@ -7,7 +7,7 @@ import { read as readRepo } from "./helpers.mjs";
 const read = f => readRepo("src/ui/" + f);
 const html = { "atelier/in-chat.html": read("atelier/in-chat.html"), "atelier/home.html": read("atelier/home.html") };
 const js = Object.fromEntries(
-  ["atelier/chat-search.js", "atelier/home.client.js", "atelier/walk.js", "craft/commands.js", "craft/directory.js"]
+  ["atelier/chat-search.js", "atelier/home.client.js", "atelier/walk.js", "craft/commands.js"]
     .map(f => [f, read(f)]),
 );
 // The story page script (bundled with chat-search.js) also sends atelier labels.
@@ -65,39 +65,4 @@ test("search and sample failures report the original error before the existing f
   assert.match(home, /reportError\("storage", err, \{ tool: "transcribe", err_site: "file_handoff" \}\);\n\s+notify\(/);
   assert.match(home, /reportError\("output", err\);\n\s+metric\("action_taken", "copy_failed"/);
   assert.match(js["atelier/walk.js"], /reportError\("output", err, \{ tool: d\.id \}\);/);
-});
-
-test("/tools keyboard search shortcut and clear send one control each, kept only in the local log while reporting is off", async () => {
-  const { installDirectory } = await import("../src/ui/craft/directory.js");
-  const { diagnosticLog } = await import("../src/ui/metrics.js");
-  const listeners = {};
-  const input = { value: "noisy", tagName: "INPUT", focus() {}, select() {}, dispatchEvent() {} };
-  const doc = {
-    defaultView: { location: { pathname: "/tools" }, HTMLAnchorElement: class {} },
-    querySelector: () => input,
-    getElementById: () => ({ querySelectorAll: () => [], contains: () => false }),
-    addEventListener: (type, fn) => (listeners[type] = fn),
-    removeEventListener() {},
-  };
-  const stop = installDirectory(doc);
-  const key = (k, extra = {}) => {
-    const e = { key: k, target: extra.target ?? { tagName: "BODY" }, metaKey: false, ctrlKey: false, altKey: false,
-      shiftKey: false, defaultPrevented: false, isComposing: false, keyCode: 0, preventDefault() { this.defaultPrevented = true; }, ...extra };
-    listeners.keydown(e);
-    return e;
-  };
-  const before = diagnosticLog().length;
-  assert.ok(key("k", { metaKey: true }).defaultPrevented);
-  assert.ok(key("/").defaultPrevented);
-  assert.ok(key("Escape", { target: input }).defaultPrevented);
-  assert.equal(input.value, "");
-  key("Escape", { target: input }); // already empty: nothing to clear, nothing sent
-  stop();
-  const entries = diagnosticLog().slice(before).filter(e => e.event === "control");
-  assert.deepEqual(entries.map(e => e.action),
-    ["atelier.directory_search_shortcut", "atelier.directory_search_shortcut", "atelier.directory_search_clear"]);
-  for (const e of entries) {
-    assert.equal(e.sent, false);
-    assert.deepEqual(e.fields, {});
-  }
 });

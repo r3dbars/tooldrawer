@@ -22,7 +22,7 @@ export function install() {
   trigger.setAttribute("aria-keyshortcuts", "Meta+Shift+K Control+Shift+K");
   trigger.title = "Actions (" + shortcut + ")";
   trigger.innerHTML = glyph("drawer") + `<span>Actions</span><kbd>${shortcut}</kbd>`;
-  document.querySelector("#topbar .tb-right").prepend(trigger);
+  document.getElementById("standaloneBar").append(trigger);
 
   const dialog = document.createElement("dialog");
   dialog.id = "td-commands";

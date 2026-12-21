@@ -1,20 +1,13 @@
-import {workflows} from "../../../src/tools/workflow-list.js";
 import { devices } from "@playwright/test";
 import { test, expect } from "../fixture.mjs";
 
 test.use(devices["Pixel 7"]);
 
 const panels = [
-  ...workflows.map(t=>[t.id,t.accept,t.multiple]),
   ["transcribe", "audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov"],
-  ["redact", "image/*,application/pdf,text/plain"],
   ["clean-audio", "audio/*,video/*"],
   ["cutout", "image/*"],
-  ["extract", "image/*,application/pdf"],
-  ["spreadsheet", "image/*,application/pdf", true],
-  ["caption", "audio/*,video/*"],
-  ["audiobook", "application/pdf,text/plain,.md"],
-  ["clip", "audio/*,video/*"],
+  ["upscale", "image/jpeg,image/png,image/webp"],
 ];
 
 for (const [id, accept, multiple = false] of panels) {

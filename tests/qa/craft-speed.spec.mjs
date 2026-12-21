@@ -32,7 +32,7 @@ function report(name, times) {
 }
 
 test("@craft home search opens to its next painted frame", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await expect(page.locator("[data-search]")).toBeVisible();
   await page.evaluate(install);
   const times = [];
@@ -59,7 +59,7 @@ test("@craft home search shows the first result for a query", async ({ page }) =
     ["transcribe", "transcribe"],
     ["make my photo bigger", "upscale"],
   ];
-  await page.goto("/");
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Search tools" }).click();
   await expect(page.locator("dialog#find #results a").first()).toBeVisible();
   await page.evaluate(install);

@@ -363,8 +363,8 @@ for (const [name, path] of [
   ["opting out and in again on home", p => (optInFirst(p), p.consent(false), p.consent(true), p.m.opened("voice", "switch"))],
   ["a result accepted after an earlier opt-out", p => (
     p.consent(true), p.consent(false), p.m.bindCall("voice", CALL_A, true), optInFromHome(p))],
-  ["switching to another tool before opt-in", p => (p.m.opened("redact", "switch"), optInFromHome(p))],
-  ["switching to another tool after opt-in", p => (optInFirst(p), p.m.opened("redact", "switch"), p.m.opened("voice", "switch"))],
+  ["switching to another tool before opt-in", p => (p.m.opened("cutout", "switch"), optInFromHome(p))],
+  ["switching to another tool after opt-in", p => (optInFirst(p), p.m.opened("cutout", "switch"), p.m.opened("voice", "switch"))],
   ["a second trip home before opt-in", p => (p.m.opened("home", "library"), p.m.opened("voice", "switch"), optInFromHome(p))],
   ["a second trip home after opt-in", p => (optInFromHome(p), p.m.opened("home", "library"), p.m.opened("voice", "switch"))],
   ["explicit invalidation before opt-in", p => (p.m.bindCall(), optInFromHome(p))],
@@ -389,10 +389,10 @@ for (const [name, path] of [
 
 test("ChatGPT: a held call never attaches to another tool's run", async t => {
   const panel = await chatgptPanel(t);
-  panel.m.opened("redact", "host");
-  panel.m.bindCall("redact", CALL_A, true);
+  panel.m.opened("cutout", "host");
+  panel.m.bindCall("cutout", CALL_A, true);
   panel.consent(true);
-  assert.equal(play(panel, "redact").call_id, undefined);
+  assert.equal(play(panel, "cutout").call_id, undefined);
   assert.equal(sent(panel, CALL_A), false);
   assertBoundaries(panel);
 });

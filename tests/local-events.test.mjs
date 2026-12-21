@@ -72,7 +72,6 @@ test("CLI rows may name the model and library that ran, and every label the pack
   // The shared manifest gets the website's own labels.
   assert.equal(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "cache").model_rev, MODEL_REVS["Kokoro-82M-v1.0-ONNX"]);
   assert.deepEqual(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "compact").model_variant, "compact");
-  assert.deepEqual(modelIdentity("tesseract", "eng.traineddata.gz", "cache").model_variant, "q8");
   assert.deepEqual(modelIdentity("super-resolution-10", "super-resolution-10.onnx", "network").model_variant, "fp32");
   assert.equal(modelIdentity("nope", "x.onnx", "cache"), undefined);
   // RNNoise: the same labels the website sends for Clean Audio (src/telemetry/model-labels.js).
@@ -124,7 +123,7 @@ test("CLI rows may carry cohort labels: architecture, Node and OS majors, the fa
     {stage:"model_session "}])
     assert.ok(!validLocalEvent({...failed, ...bad}), JSON.stringify(bad));
   // The largest row a package can send fits the limit, and the collector forwards the labels.
-  const big = {...failed, tool:"convert-image", version:"1000.1000.1000", surface:"stdio", agent:"claude-code", hits:1000,
+  const big = {...failed, tool:"clean-audio", version:"1000.1000.1000", surface:"stdio", agent:"claude-code", hits:1000,
     attempts:1000, bytes:2**32, download_ms:86400000, ms:86400000, err_code:"connection_reset", return_band:"same_day",
     fallback_reason:"decompress_failed", model_rev:"kokoro-82m-v1-0-onnx-1939ad2", model_variant:"q8", runtime:"ort-node-1-24-3",
     node_major:999, os_major:999};

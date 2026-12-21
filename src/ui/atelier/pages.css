@@ -1,15 +1,15 @@
-/* Loaded after the inline styles of /docs, /privacy, /support, /terms and /pro. */
+/* Shared information pages use the homepage palette in both system themes. */
 :root {
-  color-scheme: light dark;
-  --bg: #fff;
-  --fg: #272729;
-  --mid: #545457;
-  --dim: #6b6b70;
-  --line: #e7e7e8;
-  --panel: #f6f6f7;
-  --hover: #ededee;
-  --gold: #b78c0f;
-  --highlight: #f2cf3b65;
+  color-scheme: dark;
+  --bg: #0b0b0c;
+  --fg: #f5f4f0;
+  --mid: #c0c0c5;
+  --dim: #aaaab0;
+  --line: #252527;
+  --panel: #1c1c1e;
+  --hover: #29292c;
+  --gold: #f3c443;
+  --highlight: #ffcf3940;
   --page: 700px;
   --pad: 32px;
   /* Remap the shell's palette so untouched rules fall back to monochrome. */
@@ -29,19 +29,6 @@
   --line-strong: var(--line);
   --sans: Inter, system-ui, sans-serif;
   --gutter: var(--pad);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101011;
-    --fg: #eeeef0;
-    --mid: #c0c0c5;
-    --dim: #a3a3a8;
-    --line: #303035;
-    --panel: #1c1c1e;
-    --hover: #2b2b2f;
-    --gold: #efc95e;
-    --highlight: #ffcf3940;
-  }
 }
 html {
   background: var(--bg);
@@ -408,9 +395,6 @@ code {
     font-size: 14px;
     min-height: 40px;
   }
-  .nav :is([href="/privacy"], [href="/terms"]) {
-    display: none;
-  }
 }
 @media (max-width: 639px) {
   :root {
@@ -457,10 +441,11 @@ code {
   }
 }
 @media (max-width: 380px) {
+  .topbar-inner { column-gap: 10px; }
   .nav {
     gap: 0 12px;
   }
-  .nav a {
+  .nav a, .nav a:hover {
     font-size: 13px;
   }
   .lead {
@@ -484,4 +469,27 @@ p code {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+/* Keep the help index short. Native disclosures also open on fragment links. */
+.topic {border-bottom:1px solid var(--line)}
+.topic summary {cursor:pointer;padding:18px 0;font-size:17px;line-height:1.4;font-weight:540;letter-spacing:-.02em}
+.topic summary::marker {color:var(--gold)}
+.topic[open] {padding-bottom:18px}
+.topic summary:focus-visible {outline:2px solid var(--gold)}
+
+.content { overflow-wrap: anywhere; }
+.content > h2:is(#privacy, #terms) { font-size: 26px; border: 0; padding: 0; }
+.nav a, .foot-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.topic :target { color: var(--gold); }
+.topic label { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.content .topic label, .topic #usage-state {
+  --pv-bg: var(--bg);
+  --pv-fg: var(--fg);
+  --pv-mid: var(--mid);
+  --pv-dim: var(--dim);
+  --pv-line: var(--line);
+  --pv-panel: var(--panel);
+  --pv-hover: var(--hover);
+  --pv-highlight: var(--highlight);
 }

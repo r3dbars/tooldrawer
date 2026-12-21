@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { ARCHIVE_PATHS, plan, playwrightArgs, score, suites, validateReceipt, selection } from "../scripts/fleet/plan.mjs";
+import { ARCHIVE_PATHS, gpuLaunchOptions, plan, playwrightArgs, score, suites, validateReceipt, selection } from "../scripts/fleet/plan.mjs";
 
 function report(names, backend) {
   const attachments = backend
@@ -107,9 +107,22 @@ test("different sources, duplicate seeds and partial or software-only GPU runs n
     { runs: [r.runs[0], r.runs[0]] },
     { hardware: { os: "linux", adapter: { fallback: true } } },
     { hardware: { os: "linux", adapter: { fallback: false, description: "SwiftShader Device" } } },
+    { hardware: { os: "linux", adapter: { fallback: false, vendor: "mesa", description: "llvmpipe (LLVM 19)" } } },
+    { hardware: { os: "linux", adapter: { fallback: true, vendor: "mesa", architecture: "software" } } },
+    { hardware: { os: "linux", adapter: { fallback: false, vendor: "google", architecture: "software" } } },
   ])
     assert.throws(() => validateReceipt(job, { ...r, ...wrong }, 0));
   assert.throws(() => validateReceipt(job, r, 1));
+  // Asahi Linux: an Apple GPU through Mesa reports device ID 0, which Chrome labels "software".
+  const asahi = { fallback: false, vendor: "mesa", architecture: "software", description: "" };
+  assert.equal(validateReceipt(job, { ...r, hardware: { os: "linux", adapter: asahi } }, 0).status, "passed");
+});
+
+test("the worker's GPU probe launches Chrome like the GPU suite", () => {
+  const linux = gpuLaunchOptions("linux");
+  assert.equal(linux.headless, false);
+  assert.ok(linux.args.includes("--enable-features=Vulkan"));
+  assert.ok(!gpuLaunchOptions("darwin").args.some((a) => a.includes("Vulkan")));
 });
 
 test("selection tolerates reordering but catches missing, replaced and duplicated cases", () => {

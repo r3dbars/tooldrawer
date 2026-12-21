@@ -1,19 +1,13 @@
-/* The file and microphone are the only primary actions on the web tool. */
-body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]):not([hidden])) {
-  --page-width: 624px;
-  :is(#allToolsLink, #toolSwitchKbd, #td-actions, .sb-add, .tb-link) {
+/* Shared frame for the five standalone website tools. */
+body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"]):not([hidden])) {
+  --page-width: 648px;
+  :is(#allToolsLink, #toolSwitchKbd, .sb-add) {
     display: none;
   }
   #topbar {
     border: none;
-    margin-bottom: clamp(12px, 12vh - 42px, 100px);
+    margin-bottom: clamp(16px, 4vh, 40px);
   }
-  #topbar .add-btn {
-    background: transparent;
-    border: 1px solid var(--td-line);
-    color: var(--soft);
-  }
-  #topbar .add-btn:hover { background: var(--td-soft) }
   #app {
     --pad: clamp(16px, 4vw, 28px);
     max-width: var(--page-width);
@@ -23,26 +17,37 @@ body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]
     box-shadow: 0 2px 4px #00000004, 0 8px 28px light-dark(#15152108, #0002);
   }
   #app .hd {
-    align-items: center;
-    padding: calc(var(--pad) - 6px) var(--pad) 8px;
+    align-items: flex-start;
+    padding: var(--pad) var(--pad) 12px;
   }
   #intro :is(h1, h2) {
     font-size: clamp(17px, 4vw, 21px);
     font-weight: 610;
     letter-spacing: -.035em;
   }
-  #toolSwitchIcon {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    color: var(--td-accent);
-    background: color-mix(in srgb, var(--td-gold) 12%, transparent);
+  #intro { padding: 0; flex: 1; min-width: 0 }
+  #intro #toolSwitchIcon { display: flex; flex: none; width: 60px; height: 44px; background: none }
+  #intro #toolSwitchIcon img { position: static; width: 100%; height: 100%; object-fit: contain; filter: none }
+  #intro #toolSwitchName { white-space: normal; text-align: left; line-height: 1.15 }
+  #intro p:not(:empty), #tx-formats, #app .clean-line {
+    font: 400 15px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
   }
-  /* Keep the file tool artwork inside its tile even at desktop widths. */
-  #intro:has(#toolSwitchIcon img) { padding-left: 0 }
-  #toolSwitchIcon > :is(svg, img) { position: static; width: 26px; height: 26px }
+  #intro p:not(:empty) { display: block; margin-top: 14px; margin-right: -32px }
+  #app .studio .pick:has(strong) {
+    display: flex; flex-direction: column; gap: 10px; padding: 5px;
+    background: transparent; border: none; min-height: 0; height: auto;
+  }
+  #app .studio .pick strong { width: 100%; min-height: 60px; justify-content: center; border-radius: 12px }
+  #app .studio .example { font-size: 14px; font-weight: 500; color: var(--soft) }
+  #app .studio .example::before { display: none }
+  #app .studio .pick:hover strong { background:var(--action-hover) }
+  #app .studio .pick strong { font-weight: 600; font-size: 16px }
+
+  @media (max-width: 480px) {
+    #intro #toolSwitchIcon { width: 42px }
+    #intro #toolSwitch { gap: 7px }
+    #app .hd { gap: 2px }
+  }
   #sound { margin-right: -10px }
   #standaloneBar {
     margin-top: 10px;
@@ -51,6 +56,9 @@ body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]
   }
   #standaloneBar .sb-link { line-height: 32px; padding-block: 6px }
   #standaloneBar .sb-right { gap: 16px }
+  #standaloneBar { flex-wrap: wrap; gap: 4px 12px }
+  #standaloneBar #td-actions { display: flex; min-height: 44px; color: var(--mute) }
+  #td-actions kbd { display:none }
 }
 
 .standalone [data-panel="transcribe"] {

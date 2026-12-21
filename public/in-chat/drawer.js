@@ -4,7 +4,7 @@
 //
 //   import { loadCatalog, createDrawer, bestMatch, matchTool, ASKS } from './drawer.js';
 //   const drawer = createDrawer(mountEl, { onOpen: ({ id, name }) => story.openTool({ id, name }) });
-//   drawer.start();   // the self-typing search ("audio", "photo", "youtube") until the visitor touches it
+//   drawer.start();   // the self-typing search ("audio", "photo") until the visitor touches it
 //   drawer.stop();
 //   await drawer.ready;   // true once the real catalog and drawer.css are in (the box stays hidden until the CSS is)
 //   await bestMatch('enlarge this photo');   // { id: 'upscale', name: 'Image Upscaler' }; null for 'hi there'
@@ -19,8 +19,8 @@ import { rank } from './rank.js';
 
 // The five tools the story shows first carry a gold dot, as in the rest of the page.
 const FEATURED = ['voice', 'transcribe', 'clean-audio', 'cutout', 'upscale'];
-const CHIPS = [['audio', 'Audio'], ['photo', 'Photos'], ['youtube', 'YouTube']];
-const WORDS = ['audio', 'photo', 'youtube'];
+const CHIPS = [['audio', 'Audio'], ['photo', 'Photos']];
+const WORDS = ['audio', 'photo'];
 // The self-typing search, in ms.
 const TYPING = { first: 1400, key: 90, hold: 2200, erase: 40, next: 900 };
 
@@ -32,7 +32,6 @@ export const ASKS = [
   { text: 'Use ToolDrawer to remove the background from my photo.', tool: 'cutout' },
   { text: 'Use ToolDrawer to remove background noise from my recording.', tool: 'clean-audio' },
   { text: 'Use ToolDrawer to enlarge this photo.', tool: 'upscale' },
-  { text: 'Use ToolDrawer to transcribe this YouTube video.', tool: 'youtube' },
 ];
 
 /* ------------------------------------------------------------------ */

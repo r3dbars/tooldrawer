@@ -16,7 +16,7 @@ test("@site SSR standalone routes render each route's real header and switcher t
     const routes = [
       ["/transcribe", "Speech to Text"],
       ["/cutout", "Background Remover"],
-      ["/clean-audio", "Audio Enhancer"],
+      ["/clean-audio", "Clean Up Audio"],
       ["/upscale", "Image Upscaler"],
       ["/redact", "Redact"],
       ["/voice", "Text to Speech"],

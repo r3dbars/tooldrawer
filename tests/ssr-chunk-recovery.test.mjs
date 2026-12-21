@@ -142,7 +142,7 @@ function makeFakeDoc() {
 }
 
 test("SSR standalone routes render each tool's real title, heading, and switcher label (never default Text to Speech on non-voice routes)", async () => {
-  assert.ok(LIVE_TOOLS.length >= 40);
+  assert.equal(LIVE_TOOLS.length, 5);
   for (const tool of LIVE_TOOLS) {
     const expectedName = websiteApps[tool.id] || tool.name;
     const expectedTitle = pageData(tool.id, ORIGIN).title;

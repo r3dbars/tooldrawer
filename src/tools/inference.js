@@ -1,44 +1,23 @@
-import {workflowModels} from "./workflow-models.js";
-import {compactScript} from "./compact-worker.js";
+import { compactScript } from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
-import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
-import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS } from "../telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, modelLabels } from "../telemetry/vocab.js";
 
 // A worker's delivery switched download hosts: the fixed reason, for the
 // load's ready mark. Anything unexpected becomes "other".
 export const fallbackFields = reason => reason === undefined ? {}
   : { mirror_fallback: true, fallback_reason: FALLBACK_REASONS.includes(reason) ? reason : "other" };
-import { modelLabels } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
-const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
-  "client-check": "ner", "private-copy": "ner", upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
+const MODEL_OF = { cutout: "segment", upscale: "upscale" };
 const modelOf = type => MODEL_OF[type] || "other";
-// Pinned file, weights and library per worker type: inference() runs
-// Transformers, compactWorker runs onnxruntime-web (compact-worker.js pins
-// each repo at a commit). Precision is the file the session opens: the
-// `_quantized` files are Q8, Ettin is `model_fp16`, and the upscale, trace and
-// Erase graphs hold only FP32 weights. Erase can also be served a decoded
-// compact file; its worker says which when the model is ready.
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
 export const LABELS_OF = {
-  speech: modelLabels("whisper-tiny.en", "q8", TRANSFORMERS), cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
-  cluster: modelLabels("TaylorAI/bge-micro-v2", "q8", ORT),
-  compare: modelLabels("Xenova/all-MiniLM-L6-v2", "q8", ORT),
-  "fit-thread": modelLabels("onnx-community/granite-embedding-30m-english-ONNX", "q8", ORT),
-  "client-check": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
-  "private-copy": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
+  cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
   upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
-  trace: modelLabels("Shaboomi/teed-onnx", "fp32", ORT),
-  erase: modelLabels("migan", "fp32", ORT),
 };
-// Jobs whose cold model load infer() times itself. Workflow models are timed by
-// their caller (timeModel), and speech by its own tools. The review tools
-// (What Changed?, Wrong Client Check, Fit This Thread) and Private Copy load
-// their embedding or name model here too.
-export const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster", "compare", "fit-thread", "client-check", "private-copy"]);
+export const TIMED = new Set(["cutout", "upscale"]);
 // A delivered file's variant, from the worker's `compact` note.
 const variantOf = compact => compact === true ? { model_variant: "compact" } : {};
 const REPORTED = Symbol.for("td.reported");
@@ -302,37 +281,22 @@ export function inference(model, photo, align, chunkWords) {
     }
   };
 }
-// Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
-// The program of a workflow model worker (Handwriting, Translate Subtitles, Who Said What).
-// Weights come from the pinned mirror, gzip first, with the source as the fallback. Tokenizer
-// and config files still load from the pinned Hugging Face revision. The library keeps its own
-// cache keys.
-export function workflowScript(type, models) {
-  const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
-    "speaker-turns": "pyannote-segmentation-3.0" }[type];
-  const entry = models?.[key];
-  const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
-  return delivery + "(" + workflowModels.toString() + ")()";
-}
 function workerScript(type, models) {
-  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
-    return new Blob([workflowScript(type, models)],{type:"text/javascript"});
-  if (type !== "speech" && type !== "cutout") {
+  if (type !== "cutout") {
     return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
-  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  const key = "ormbg-ONNX";
   if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
   return scripts.get(key);
 }
-// The worker program for the cutout and speech pipelines, through verified delivery. The
-// quality benchmark runs the same program (scripts/bench/run.mjs).
+// The worker program for the cutout pipeline, through verified delivery.
 export function pipelineScript(type, models) {
-  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  const key = "ormbg-ONNX";
   const entry = models[key];
   const model = entry.repo || "onnx-community/" + key;
   return `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()}, ${chunkWords.toString()});`;
+      (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()});`;
 }
 
 export function executionBlocked(error) {
@@ -369,7 +333,7 @@ function watchWorker(worker, type, tool) {
 }
 
 // Workers that download through verified delivery need the pinned hashes.
-const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns"].includes(type)
+const manifest = type => type === "cutout"
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 // `tool` is the open tool that asked, for its reports.

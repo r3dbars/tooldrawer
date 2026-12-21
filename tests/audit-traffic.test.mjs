@@ -241,7 +241,7 @@ test("the adoption rule drops every captured audit row", () => {
 // Synthetic MCP calls: n sessions, each calling every tool once; `failing` fails that tool.
 function mcpRun(run, n, failing, t0) {
   const out = [];
-  for (let s = 0; s < n; s++) for (const [j, tool] of ["read_aloud", "transcribe_audio", "redact", "cutout"].entries()) {
+  for (let s = 0; s < n; s++) for (const [j, tool] of ["read_aloud", "transcribe_audio", "clean_audio", "cutout"].entries()) {
     const failed = tool === failing && s % 2 === 0;
     out.push(row("$mcp_tool_call", props({ qa_run: run, distinct_id: `session-${run}-${s}`, $session_id: `session-${run}-${s}`,
       $mcp_tool_name: tool, $mcp_is_error: failed, ...(failed && { $mcp_error_type: "internal" }), outcome: failed ? "-32603" : "panel_offered",
@@ -252,13 +252,13 @@ function mcpRun(run, n, failing, t0) {
 
 test("converted audit runs go through the report and find the one faulted tool", () => {
   const base = toExport(mcpRun(BASE_RUN, 36, null, Date.parse("2026-12-18T09:00:00Z")), { qaRuns: [BASE_RUN] });
-  const cur = toExport(mcpRun(RUN, 36, "redact", Date.parse("2026-12-18T10:00:00Z")), { qaRuns: [RUN] });
+  const cur = toExport(mcpRun(RUN, 36, "clean_audio", Date.parse("2026-12-18T10:00:00Z")), { qaRuns: [RUN] });
   const r = report({ cohort: "audit", results: cur.rows }, { cohort: "audit", results: base.rows });
   assert.equal(r.coverage.accepted, 144);
   const regressed = r.findings.filter(f => f.direction === "regressed");
-  assert.deepEqual(regressed.map(f => [f.metric, f.cohort.tool, f.cohort.surface]), [["failed_rate", "redact", "mcp"]]);
+  assert.deepEqual(regressed.map(f => [f.metric, f.cohort.tool, f.cohort.surface]), [["failed_rate", "clean-audio", "mcp"]]);
   // Unconverted rows are test traffic and the report drops all of them.
-  const raw = report(mcpRun(RUN, 36, "redact", Date.parse("2026-12-18T10:00:00Z")).map((x, i) =>
+  const raw = report(mcpRun(RUN, 36, "clean_audio", Date.parse("2026-12-18T10:00:00Z")).map((x, i) =>
     ({ uuid: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, event: x.event, timestamp: x.received_at, distinct_id: x.properties.distinct_id, properties: x.properties })));
   assert.equal(raw.coverage.accepted, 0);
 });

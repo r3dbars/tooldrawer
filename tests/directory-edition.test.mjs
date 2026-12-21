@@ -63,19 +63,21 @@ test("full /mcp edition omits YouTube from its calls, search and instructions", 
   for (const call of [
     { name: "youtube_transcript", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
     { name: "youtube_transcript" },
-    { name: "open_tool", arguments: { tool_id: "youtube" } },
-    { name: "open_tool", arguments: { tool_id: "YouTube Transcript" } },
     { name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
   ]) assert.equal((await full("tools/call", call)).error?.code, -32602, `/mcp rejects ${call.name} ${JSON.stringify(call.arguments ?? {})}`);
+  for (const tool_id of ["youtube", "YouTube Transcript"]) {
+    const res = await full("tools/call", { name: "open_tool", arguments: { tool_id } });
+    assert.equal(res.result?.structuredContent?.status, "not_found", `/mcp does not open ${tool_id}`);
+  }
   for (const query of ["", "video link captions", "unknown thing"]) {
     const found = (await full("tools/call", { name: "find_tool", arguments: { query } })).result.structuredContent;
     assert(!JSON.stringify([found.readyNow, found.comingSoon, found.instead ?? []]).toLowerCase().includes("youtube"), `find_tool ${JSON.stringify(query)} offers YouTube`);
   }
   const missing = (await full("tools/call", { name: "open_tool", arguments: { tool_id: "nope" } })).result.structuredContent;
   assert(!JSON.stringify(missing).toLowerCase().includes("youtube"), "open_tool suggestions offer YouTube");
-  // The website keeps it.
+  // YouTube route is removed everywhere.
   const { default: worker } = await import("../src/worker/index.js");
-  assert.equal((await worker.fetch(new Request(ORIGIN + "/youtube"), {}, { waitUntil() {}, passThroughOnException() {} })).status, 200);
+  assert.equal((await worker.fetch(new Request(ORIGIN + "/youtube"), {}, { waitUntil() {}, passThroughOnException() {} })).status, 404);
 });
 
 test("Claude edition bundle ships no YouTube lookup or tab audio", { skip }, async () => {

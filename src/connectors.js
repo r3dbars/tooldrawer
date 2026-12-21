@@ -32,11 +32,11 @@ export const SETUP = {
     href: CLAUDE_CONNECTORS_URL,
     action: "Connect Claude",
     steps: [
-      "Sign in to Claude. The Add custom connector form opens with ToolDrawer’s name and URL filled in. If it doesn’t, open Customize → Connectors, choose Add → Add custom connector and paste the URL.",
+      "Sign in to Claude. Check that the form says ToolDrawer. If it doesn’t open, go to Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste the URL above.",
       "Choose Continue. Keep No sign-in, then choose Add.",
       "In a chat, select + → Connectors and turn on ToolDrawer.",
     ],
-    phone: "On a phone, add it once on claude.ai or in the desktop app. It then appears in the Claude app for iPhone and Android under + → Connectors.",
+    phone: "On a phone, add ToolDrawer on claude.ai first. Then open + → Connectors in the Claude app for iPhone and Android.",
     limits: "Claude Free allows one custom connector. On Team and Enterprise plans, an Owner adds it under Organization settings → Connectors.",
   },
   chatgpt: listed("chatgpt") ? {
@@ -53,10 +53,10 @@ export const SETUP = {
     action: "Open ChatGPT",
     steps: [
       "In Plugins on chatgpt.com, choose + → Add custom MCP server.",
-      "Name it ToolDrawer, paste the URL and choose no authentication. Read the warning, then choose Create as a plugin and Install.",
+      "Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install.",
       "In a new chat, type @ and select ToolDrawer.",
     ],
-    phone: "On a phone, the ChatGPT app can’t add custom servers. Add it on chatgpt.com in a browser.",
+    phone: "On a phone, use chatgpt.com in your browser. The ChatGPT app can’t add custom servers.",
     limits: "Custom servers depend on your plan. In a work or school workspace, an admin may need to allow them.",
   },
 };
@@ -108,9 +108,6 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
   upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
-  extract: "npx -y tooldrawer ocr ./screenshot.png --json",
-  redact: "npx -y tooldrawer redact ./screenshot.png -o redacted.png --json",
-  youtube: 'npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json',
 });
 
 // Coding agents run the published package on the person's computer, so files never leave it.
@@ -129,14 +126,8 @@ export function firstRun(host, tool, { mention = true } = {}) {
     return prefix + "Ask “Open ToolDrawer Text to Speech to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
   const action = {
     upscale: "Choose a small image, compare Original and Enhanced, then choose Save PNG.",
-    youtube: "Paste a public YouTube link or copied captions, then save the transcript.",
     cutout: "Try a sample, then choose Save transparent PNG.",
-    spreadsheet: "Select receipts together, check the totals, then choose Save CSV.",
-    caption: "Try a sample, edit a line, then choose Save SRT.",
-    redact: "Try a sample and check every mask before saving.",
     "clean-audio": "Try a sample and compare Original with Cleaned.",
-    audiobook: "Try a sample, choose a narrator and select Make audiobook.",
-    clip: "Try a sample, find a quote and choose Save clip WAV.",
   }[tool.id] ?? "Try a sample" + (tool.pick ? " or select “" + tool.pick + "”." : ".");
   return prefix + "Ask “Open ToolDrawer " + tool.label + ".” " + action;
 }

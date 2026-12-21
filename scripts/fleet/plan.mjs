@@ -170,8 +170,26 @@ export function score(report, exit, suite) {
   };
 }
 
+// The GPU suite and the worker's adapter probe launch Chrome the same way, so the probe sees the test's adapter.
+// Linux Chrome exposes WebGPU only through Vulkan.
+export function gpuLaunchOptions(os = process.platform) {
+  return {
+    headless: false,
+    executablePath: process.env.QA_CHROME_PATH || undefined,
+    ignoreDefaultArgs: ["--enable-unsafe-swiftshader"],
+    args: ["--mute-audio", "--enable-gpu", ...(os === "linux"
+      ? ["--enable-features=Vulkan", "--use-angle=vulkan", "--ozone-platform=x11"]
+      : [])],
+  };
+}
+
+// Chrome labels every Mesa adapter with device ID 0 "software", including Apple GPUs under Asahi Linux.
+// For Mesa the fallback flag (a CPU device) decides; named software renderers never pass.
 export function hardwareGpu(adapter) {
-  return adapter?.fallback === false && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter));
+  if (adapter?.fallback !== false) return false;
+  const { architecture, ...rest } = adapter;
+  if (/swiftshader|llvmpipe|lavapipe|software/i.test(JSON.stringify(rest))) return false;
+  return adapter.vendor === "mesa" || !/software/i.test(architecture ?? "");
 }
 
 // The QA run one host uses: the job's id plus a suffix from the host alias, or

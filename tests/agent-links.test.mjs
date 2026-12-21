@@ -36,9 +36,8 @@ test("the link section uses the requesting origin and appears only on tools that
   const origin = "https://preview.example";
   const index = agentIndex(origin);
   assert.ok(index.includes("## Open a tool from a link"));
-  assert.ok(index.includes("`" + origin + "/youtube#youtube=<11-character video ID>`"));
+  assert.ok(index.includes("`" + origin + "/voice#text=<percent-encoded text>`"));
   assert.ok(index.indexOf("## Open a tool from a link") < index.indexOf("## Tools"));
-  assert.ok(toolMarkdown(tool("youtube"), origin).includes("`" + origin + "/youtube#youtube=<11-character video ID>`"));
   assert.ok(!toolMarkdown(tool("cutout"), origin).includes("Open from a link"));
   assert.ok(fullReference(origin).includes("### Open from a link, with nothing installed"));
 });

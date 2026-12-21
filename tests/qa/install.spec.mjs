@@ -1,31 +1,92 @@
 import { test, expect } from "@playwright/test";
 
-test("website install link, client instructions and copy on small screens", async ({page}) => {
-  const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {value:{
-    writeText: async text => {window.lastCopy = text;}
-  }}));
-  await page.goto("/");
-  await expect(page.locator('a[href="/install"]').first()).toBeAttached();
-  await page.goto("/install#codex");
-  await expect(page.locator("#codex")).toBeVisible();
-  const tabs = page.getByRole("tab");
-  await expect(tabs).toHaveCount(8);
-  for (const width of [360, 1440]) {
-    await page.setViewportSize({width, height:840});
-    for (const tab of await tabs.all()) {
-      await tab.click();
-      const panel = page.getByRole("tabpanel");
-      await expect(panel).toHaveCount(1);
-      const command = await panel.locator("pre").first().textContent();
+for (const width of [320, 390, 1440]) {
+  test(`@site install setup and clipboard at ${width}px`, async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async text => { window.lastCopy = text; },
+    }}));
+    const tabs = page.getByRole("tab");
+    const panel = page.getByRole("tabpanel");
+    async function checkCopy() {
+      const box = panel.locator(".code:visible").first();
+      const command = await box.locator("pre").textContent();
       expect(command).toContain("tooldrawer");
-      await panel.locator("button.copy").first().click();
+      await page.evaluate(() => { window.lastCopy = null; });
+      await box.locator(".copy").click();
       await expect.poll(() => page.evaluate(() => window.lastCopy)).toBe(command.trim());
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
-  }
-  await page.reload();
-  await expect(page.locator("#cli")).toBeVisible();
-  expect(errors).toEqual([]);
+    for (const id of ["chatgpt", "claude", "agents"]) {
+      await page.goto("/install#" + id);
+      await expect(tabs).toHaveText(["ChatGPT", "Claude", "Agents & terminal"]);
+      await expect(panel).toHaveCount(1);
+      await expect(panel).toHaveAttribute("id", id);
+      await expect(page.locator("#tab-" + id)).toBeInViewport();
+      if (id === "chatgpt") await panel.locator("#chat-steps summary").click();
+      if (id === "claude") await panel.locator("summary").click();
+      if (id === "agents") {
+        await page.locator("#copy-prompt").click();
+        const prompt = await page.locator("#setup-prompt").textContent();
+        expect(prompt).toContain('["-y", "tooldrawer", "mcp"]');
+        expect(prompt).toContain("Preserve all other settings");
+        expect(prompt).toContain("listing its tools");
+        await expect.poll(() => page.evaluate(() => window.lastCopy)).toBe(prompt);
+        await page.locator("#manual > summary").click();
+        const picker = page.getByRole("combobox");
+        for (const agent of await picker.locator("option").evaluateAll(options => options.map(o => o.value))) {
+          await picker.selectOption(agent);
+          await expect(panel.locator(".panel:visible")).toHaveCount(1);
+          await expect(page.locator("#" + agent)).toBeVisible();
+          await checkCopy();
+        }
+      } else await checkCopy();
+    }
+    await page.goto("/install#codex");
+    await expect(page.locator("#codex")).toBeVisible();
+    await page.goto("/install#terminal");
+    await page.reload();
+    await expect(page.locator("#terminal")).toBeVisible();
+    await tabs.last().press("ArrowRight");
+    await expect(page.locator("#chatgpt")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("@site blocked clipboard leaves the server URL selected", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await page.goto("/install");
+  await page.locator("#chat-steps summary").click();
+  await page.getByRole("button", { name: "Copy" }).click();
+  await expect(page.getByRole("status")).toContainText("Copy was blocked");
+  expect(await page.evaluate(() => getSelection().toString())).toBe("https://tooldrawer.app/mcp");
+});
+
+test("@site ChatGPT copies the URL and opens Plugins in one click", async ({ page, context }) => {
+  await context.route("https://chatgpt.com/**", route => route.fulfill({ contentType:"text/html", body:"Plugins" }));
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: async text => { window.lastCopy = text; },
+  }}));
+  await page.goto("/install#chatgpt");
+  const opened = page.waitForEvent("popup");
+  await page.locator("#open-chatgpt").click();
+  const popup = await opened;
+  await expect(popup).toHaveURL("https://chatgpt.com/plugins");
+  await popup.close();
+  expect(await page.evaluate(() => window.lastCopy)).toBe("https://tooldrawer.app/mcp");
+  await expect(page.locator("#mcp-url")).toBeVisible();
+});
+
+test("@site blocked agent copy reveals and selects the prompt", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: async () => { throw new Error("blocked"); },
+  }}));
+  await page.goto("/install#agents");
+  await page.locator("#copy-prompt").click();
+  await expect(page.locator("#setup-prompt")).toBeVisible();
+  expect(await page.evaluate(() => getSelection().toString())).toBe(await page.locator("#setup-prompt").textContent());
+  await page.goto("/install#cli");
+  await expect(page.locator("#terminal")).toBeVisible();
 });

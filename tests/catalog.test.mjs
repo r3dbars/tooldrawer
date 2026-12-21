@@ -2,55 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getToolById, searchCatalog, TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { resolveTool } from "../src/tools/registry.js";
-import { listedCall } from "../src/tools/call-modes.js";
 
 const calls = {
   read_aloud: "voice",
   transcribe_audio: "transcribe",
-  youtube_transcript: "youtube",
-  redact: "redact",
   clean_audio: "clean-audio",
   cutout: "cutout",
-  extract: "extract",
-  spreadsheet: "spreadsheet",
-  caption: "caption",
-  audiobook: "audiobook",
-  clip: "clip",
-  trace: "trace",
-  erase: "erase",
-  compare: "compare",
-  client_check: "client-check",
-  fit_thread: "fit-thread",
-  dumpling: "dumpling",
-  attention: "attention",
-  charts: "charts",
-  grab: "grab",
-  whiteboard: "whiteboard",
-  takes: "takes",
   upscale: "upscale",
-  cluster: "cluster",
-  find_source: "find-source",
-  private_copy: "private-copy",
-  clip_proof: "clip-proof",
-  missing_receipts: "missing-receipts",
-  blur_faces: "blur-faces",
-  support_ticket: "support-ticket",
-  compare_estimates: "compare-estimates",
-  speaker_turns: "speaker-turns",
-  product_photos: "product-photos",
-  searchable_pdf: "searchable-pdf",
-  bleep: "bleep",
-  clean_contacts: "clean-contacts",
-  feedback: "feedback",
-  translate_subtitles: "translate-subtitles",
-  edit_audio: "edit-audio",
-  fill_forms: "fill-forms",
-  find_screenshot: "find-screenshot",
-  handwriting: "handwriting",
-  listening_queue: "listening-queue",
-  find_sound: "find-sound",
-  depth_pop: "depth-pop",
-  split_song: "split-song",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {
@@ -71,26 +29,6 @@ test("each live tool has one direct MCP call and one catalog entry", () => {
   }
 });
 
-// Seven tools share a hosted call with a close sibling (src/tools/call-modes.js).
-// Their names above stay callable aliases; tools/list offers the call and a mode.
-const absorbed = {
-  clip_proof: ["clip", "context"],
-  grab: ["cutout", "object"],
-  handwriting: ["extract", "handwriting"],
-  compare_estimates: ["compare", "estimates"],
-  feedback: ["cluster", "feedback"],
-  find_screenshot: ["find_source", "screenshots"],
-  bleep: ["edit_audio", "mute"],
-};
-
-test("seven tools are listed as a sibling call with a mode", () => {
-  for (const [name, id] of Object.entries(calls)) {
-    const [call, mode] = absorbed[name] ?? [name];
-    assert.deepEqual(listedCall(getToolById(id)), { name: call, args: mode ? { mode } : {} }, name);
-  }
-  assert.equal(new Set(Object.values(calls).map((id) => listedCall(getToolById(id)).name)).size, Object.keys(calls).length - 7);
-});
-
 test("every live example prompt finds its own tool first", () => {
   for (const entry of searchCatalog("").liveMatches) {
     assert.equal(searchCatalog(entry.examplePrompt).liveMatches[0]?.id, entry.id, entry.examplePrompt);
@@ -100,36 +38,24 @@ test("every live example prompt finds its own tool first", () => {
 for (const [query, expected] of [
   ["Can you read this email out loud before I send it?", "read_aloud"],
   ["Turn my meeting recording into a written transcript", "transcribe_audio"],
-  ["Black out my phone number on this PDF", "redact"],
   ["Remove the hiss from my voice memo", "clean_audio"],
   ["Make the background of my headshot transparent", "cutout"],
-  ["I need the words in this screenshot as editable text", "extract"],
-  ["Put the line items from this receipt photo into Excel", "spreadsheet"],
-  ["Make an SRT subtitle file for my interview recording", "caption"],
-  ["I want to listen to this Markdown book chapter by chapter", "audiobook"],
-  ["Save just the part of the meeting where we discussed pricing", "clip"],
+  ["Enlarge this tiny image 3x", "upscale"],
 ]) {
   test(`top discovery match for "${query}"`, () => {
     assert.equal(searchCatalog(query).liveMatches[0]?.mcpToolName, expected);
   });
 }
 
-test("outcome searches distinguish similar audio and document tasks", () => {
+test("outcome searches distinguish similar audio and image tasks", () => {
   for (const [query, name] of [
     ["read", "read_aloud"],
     ["turn text into speech", "read_aloud"],
     ["dictation", "transcribe_audio"],
-    ["mask personal information", "redact"],
     ["Extract the spoken words from my MP4", "transcribe_audio"],
-    ["Extract words from a video screenshot", "extract"],
     ["remove background noise", "clean_audio"],
     ["remove the background from a picture", "cutout"],
-    ["copy text from a scanned PDF", "extract"],
-    ["extract a table from a PDF", "spreadsheet"],
-    ["convert an invoice to CSV", "spreadsheet"],
-    ["closed captions for a video", "caption"],
-    ["read a PDF aloud", "audiobook"],
-    ["save an audio snippet", "clip"],
+    ["enlarge a small photo", "upscale"],
   ]) {
     const { liveMatches } = searchCatalog(query);
     assert.equal(liveMatches[0]?.mcpToolName, name, query);
@@ -145,32 +71,18 @@ test("natural discovery questions list the drawer and prioritize the requested o
   }
   for (const [query, id] of [
     ["Read this quote aloud", "voice"],
-    ["Read this ebook aloud", "audiobook"],
     ["Remove background chatter from my voice memo", "clean-audio"],
-    ["Make subtitles for my meeting recording", "caption"],
-    ["Make an SRT from a voice memo", "caption"],
-    ["Subtitle my clip", "caption"],
-    ["Extract the totals from these receipt photos", "spreadsheet"],
-    ["Extract this spreadsheet from a photo", "spreadsheet"],
-    ["Read the text in this image", "extract"],
-    ["Trim the first ten seconds from my voice memo", "clip"],
-    ["Can you find a quote in my voice memo?", "clip"],
     ["Turn this voice memo into a transcript", "transcribe"],
     ["Remove background noise from my video", "clean-audio"],
-    ["Open ToolDrawer to subtitle an English video", "caption"],
     ["Can you read this draft aloud?", "voice"],
-    ["Read my PDF aloud in chapters", "audiobook"],
     ["Make a transparent PNG from this photo", "cutout"],
-    ["Hide contact details in my screenshot", "redact"],
-    ["Turn scanned receipts into a CSV", "spreadsheet"],
-    ["Extract this text from a screenshot", "extract"],
+    ["Upscale a small photo", "upscale"],
   ]) assert.equal(searchCatalog(query).liveMatches[0]?.id, id, query);
 });
 
-test("spoken words from a video route to speech recognition, scanned text to Extract", () => {
+test("spoken words from a video route to speech recognition and former names resolve", () => {
   for (const query of ["Extract spoken words from an MP4", "Extract spoken words from a video", "Transcribe a voice memo"])
     assert.equal(searchCatalog(query).liveMatches[0]?.id, "transcribe", query);
-  assert.equal(searchCatalog("Extract text from a PDF").liveMatches[0]?.id, "extract");
   for (const id of ["Clean Audio", "clean audio", "clean_audio", "clean-audio"])
     assert.equal(getToolById(id)?.id, "clean-audio", id);
 });
@@ -183,7 +95,7 @@ test("the site, chat and MCP share one name per tool, and former names still res
     assert.equal(TOOL_REGISTRY.find(t => t.id === id)?.label, name, id);
   }
   for (const [former, id] of [
-    ["Transcribe", "transcribe"], ["Audio Transcriber", "transcribe"], ["Clean Audio", "clean-audio"],
+    ["Transcribe", "transcribe"], ["Audio Transcriber", "transcribe"], ["Clean Audio", "clean-audio"], ["Audio Enhancer", "clean-audio"],
     ["Cutout", "cutout"], ["photo upscaler", "upscale"],
   ]) {
     assert.equal(getToolById(former)?.id, id, former);
@@ -211,5 +123,4 @@ test("entry screens describe privacy and download size without model names", asy
   assert.equal(privacyLine(getToolById("cutout")), "Your photo stays on this device");
   assert.equal(privacyLine(getToolById("clean-audio")), "Your recording stays on this device");
   assert.equal(downloadHint(getToolById("cutout")), "First use downloads about 44 MB");
-  assert.equal(downloadHint(TOOL_REGISTRY.find(t => t.id === "youtube")), "No download needed");
 });

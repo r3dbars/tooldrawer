@@ -278,21 +278,21 @@ test("copyMeasurements drops guard records and guard outputs", () => {
 test("loop:auto passes a guarded target through to loop:fix and its brief names no guard value", () => {
   const latest = new Map();
   const cands = targetCandidates(latest, TARGETS);
-  const receipts = cands.find(c => c.target === "receipts-small-f1");
-  assert.equal(receipts.guards, 1);
-  const args = fixArgs(receipts, {}, 9172);
-  assert.deepEqual(args.slice(args.indexOf("--guard"), args.indexOf("--guard") + 2), ["--guard", "receipts-small-f1"]);
-  const caption = cands.find(c => c.target === "caption-word-timing");
-  assert.equal(caption.guards, 2);
-  const brief = renderTargetBrief(caption);
-  assert.match(brief, /6\. Held out: 2 guard checks built from other cases/);
+  const transcribe = cands.find(c => c.target === "transcribe-hard-wer");
+  assert.equal(transcribe.guards, 1);
+  const args = fixArgs(transcribe, {}, 9172);
+  assert.deepEqual(args.slice(args.indexOf("--guard"), args.indexOf("--guard") + 2), ["--guard", "transcribe-hard-wer"]);
+  const cutout = cands.find(c => c.target === "cutout-discovery");
+  assert.equal(cutout.guards, 4);
+  const brief = renderTargetBrief(cutout);
+  assert.match(brief, /6\. Held out: 4 guard checks built from other cases/);
   assert.doesNotMatch(brief, /guard\.bench|--guard|guards\.mjs|114\.9|0\.767/);
   // A target without guards passes none.
   const bytes = cands.find(c => c.target === "voice-page-bytes");
   assert.equal(bytes.guards, 0);
   assert.ok(!fixArgs(bytes, {}, 9172).includes("--guard"));
   // loop:fix seals exactly the target's guard paths and protects its measuring stick.
-  const t = TARGETS.find(x => x.id === "receipts-small-f1");
+  const t = TARGETS.find(x => x.id === "transcribe-hard-wer");
   assert.deepEqual(guardPaths(t), [GUARD_FILE]);
   assert.ok(protectedPaths(t).includes("scripts/bench/run.mjs"));
 });

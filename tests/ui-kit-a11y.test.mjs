@@ -15,7 +15,7 @@ test("one media clock formats minutes and seconds", () => {
   assert.equal(formatTime(4320), "72:00");
   assert.equal(formatTime(-3), "0:00");
   assert.equal(formatTime(NaN), "0:00");
-  for (const file of ["src/tools/transport.js", "src/ui/tab-audio.js", "src/ui/atelier/home.client.js", "src/ui/components/review.js"]) {
+  for (const file of ["src/tools/transport.js", "src/ui/atelier/home.client.js", "src/ui/components/review.js"]) {
     assert.match(read(file), /components\/clock\.js|"\.\/clock\.js"/, file);
     assert.doesNotMatch(read(file), /padStart\(2, "0"\)/, file + " has its own clock");
   }
@@ -38,10 +38,6 @@ test("command menu names each shortcut the label hides", () => {
   assert.equal(ariaKeys("Ctrl K"), "Control+K");
   assert.equal(ariaKeys("Space"), "Space");
   assert.match(read("src/ui/craft/commands.js"), /aria-keyshortcuts", ariaKeys\(keys\)/);
-});
-
-test("the recording timer does not announce every second", () => {
-  assert.match(read("src/ui/tab-audio.js"), /<span role="timer" aria-live="off"><\/span>/);
 });
 
 test("removed outlines keep a visible keyboard focus", () => {

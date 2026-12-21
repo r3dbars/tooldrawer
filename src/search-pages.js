@@ -14,7 +14,7 @@ export const SEARCH_PAGES = [
     description:
       "Paste text, pick one of 12 natural English voices and download the speech as a WAV file. Free, no account, and your text stays in your browser.",
     h1: "Free text to speech with WAV download",
-    lede: "Paste any text, choose a voice and press Play. Save it as a WAV file. No sign-up, and your text stays on this device.",
+    lede: "Paste your text, pick a voice and press Play. Save the audio as a WAV. Your text stays on this device.",
     sections: [
       {
         h: "Check a one-word change in a voiceover",
@@ -72,7 +72,7 @@ export const SEARCH_PAGES = [
     description:
       "Turn a video script into a natural AI voiceover and download a WAV for your editor. 12 English voices, no sign-up, and the script stays in your browser.",
     h1: "Free AI voiceover for your videos",
-    lede: "Paste your script, listen to the voices and save the narration as a WAV you can drop into any video editor.",
+    lede: "Paste your script and try a few voices. Save the take you like as a WAV for your video editor.",
     sections: [
       {
         h: "From script to voiceover",
@@ -123,7 +123,7 @@ export const SEARCH_PAGES = [
     description:
       "Transcribe English speech from MP3, M4A, WAV or video for free in your browser. Replay the original to check a quote, then copy the words or save a TXT file.",
     h1: "Free transcription that never uploads your file",
-    lede: "Choose an English voice memo, interview or video. Check the words against the recording and save a TXT file. No account or upload needed.",
+    lede: "Choose a recording in English. Replay names and numbers to check the transcript, then copy it or save a TXT file.",
     sections: [
       {
         h: "Check a quote from a podcast",
@@ -156,7 +156,7 @@ export const SEARCH_PAGES = [
         h: "Limits",
         list: [
           "English speech only.",
-          "Background noise lowers accuracy. Clean the recording first with [Audio Enhancer](/remove-background-noise).",
+          "Background noise lowers accuracy. Clean the recording first with [Clean Up Audio](/remove-background-noise).",
           "Check names and numbers against the recording before you quote them.",
         ],
       },
@@ -172,9 +172,8 @@ export const SEARCH_PAGES = [
       { q: "Is my audio uploaded?", a: "No. The speech model runs in your browser, and your recording stays on this device." },
       { q: "Which languages does it transcribe?", a: "English only." },
       { q: "What do I get at the end?", a: "Text you can select and copy, or a TXT file." },
-      { q: "Can I get the words from a YouTube video?", a: "Yes, with [YouTube Transcript](/youtube-transcript). Paste the link to read the video’s public captions with timestamps." },
     ],
-    related: ["/remove-background-noise", "/youtube-transcript", "/free-text-to-speech"],
+    related: ["/remove-background-noise", "/free-text-to-speech"],
   },
   {
     path: "/remove-background",
@@ -183,7 +182,7 @@ export const SEARCH_PAGES = [
     description:
       "Remove a photo background for free in your browser and save a transparent PNG. No sign-up, and the photo never leaves your device.",
     h1: "Remove a photo background for free",
-    lede: "Choose a photo and save a transparent PNG. The photo is processed in your browser and never uploaded.",
+    lede: "Choose a photo. Check the edges against a dark background, then switch back to Transparent and save the PNG. Your photo stays in your browser.",
     sections: [
       {
         h: "How to check a cutout before using it on a product page",
@@ -226,12 +225,12 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a voice memo, interview or video up to 10 minutes long. You can start even if someone speaks from the first second. No upload or account needed.",
+    lede: "Choose a recording up to 10 minutes long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
     sections: [
       {
         h: "How to check a voice recording for fan noise",
         steps: [
-          "Open [Audio Enhancer with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
+          "Open [Clean Up Audio with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
           "Press Play. Switch between Original and Cleaned as the speaker talks. Listen for the fan between words and for the first syllable after a pause.",
           "If a soft word fades or sounds muffled, keep the original. Otherwise select Cleaned, choose Save clean WAV and replay the file.",
         ],
@@ -255,10 +254,10 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
-      { q: "Do I need a separate noise sample?", a: "No. Audio Enhancer works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
+      { q: "Do I need a separate noise sample?", a: "No. Clean Up Audio works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
       { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
-      { q: "Will my recording stay in stereo?", a: "No. Audio Enhancer exports one channel. Keep the original stereo file if you need separate channels for editing." },
+      { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
     ],
     related: ["/free-transcription", "/free-text-to-speech"],
@@ -270,7 +269,7 @@ export const SEARCH_PAGES = [
     description:
       "Enlarge a small logo, icon or thumbnail up to 3× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
     h1: "Enlarge a small image up to 3×",
-    lede: "Turn a 128 × 128 icon into a 384 × 384 PNG. Start with a JPG, PNG or WebP up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
+    lede: "Try a small JPG, PNG or WebP. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
         h: "Enlarge a 240 × 160 photo for a slide",
@@ -308,50 +307,6 @@ export const SEARCH_PAGES = [
       { q: "Can I double the size instead?", a: "Yes. For a 320 × 180 image, enter 640 in Export width. The height adjusts to 360 pixels." },
     ],
     related: ["/remove-background"],
-  },
-  {
-    path: "/youtube-transcript",
-    tool: "youtube",
-    title: "Free YouTube Transcript With Timestamps, No Sign-Up | ToolDrawer",
-    description:
-      "Paste a YouTube link to read the video’s transcript with timestamps. Search it, jump to any moment and save a TXT file. Free, no account and no extension.",
-    h1: "Get a YouTube transcript for free",
-    lede: "Paste a video link to read its captions with timestamps. Search for a phrase, jump to that moment, then copy the text or save a TXT file.",
-    sections: [
-      {
-        h: "How it works",
-        steps: [
-          "Paste the video link to look for public captions.",
-          "Search for a phrase or select a timestamp to open the video there.",
-          "Copy the transcript or save it as a TXT file.",
-        ],
-      },
-      {
-        h: "What is sent",
-        p: [
-          "To look up captions, ToolDrawer sends only the video ID to YouTube. Captions you paste yourself stay on your device. See the [privacy policy](/privacy).",
-        ],
-      },
-      {
-        h: "When a video has no captions",
-        p: [
-          "Copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also share a tab’s audio: play the part you want, then stop sharing. Your device transcribes the English speech.",
-        ],
-      },
-      {
-        h: "Limits",
-        list: [
-          "Only public captions can be looked up, and some videos have none.",
-          "Automatic captions can mishear names and numbers. Check a quote against the video before you use it.",
-        ],
-      },
-    ],
-    faq: [
-      { q: "Is it free?", a: "Yes. There is no account to create and no extension to install. It works in your browser." },
-      { q: "Does it work for every video?", a: "Only for videos with public captions. Otherwise paste captions you copied, or on desktop Chrome or Edge transcribe the tab’s audio on your device." },
-      { q: "What do I get?", a: "A searchable transcript with timestamps that you can copy or save as a TXT file." },
-    ],
-    related: ["/free-transcription", "/free-text-to-speech"],
   },
 ];
 

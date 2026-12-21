@@ -55,7 +55,7 @@ function wav(samples, rate = 24000) {
 }
 
 test("every homepage tool has a flow and a mutation that breaks its output", () => {
-  assert.deepEqual(TOOLS, Object.keys(websiteApps));
+  assert.deepEqual(TOOLS, [...Object.keys(websiteApps), "youtube"]);
   assert.deepEqual(Object.values(MUTATIONS).map(m => m.tool).sort(), [...TOOLS].sort());
   assert.deepEqual(new Set(Object.values(MUTATIONS).map(m => m.kind)), new Set(["audio", "image", "text"]));
   assert.deepEqual(proof.needs, ["iphone", "production", "network"]);

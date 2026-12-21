@@ -44,12 +44,12 @@ export const cardPreviews = {
     ${recording("podcast", "transcript recording", podcast, "0:05")}
     <p class="clip-transcript"><span><time>00:00</time>We started this podcast in a closet.</span><span><time>00:03</time>Now we have a studio.</span></p>
   </div>`),
-  cutout: comparison("/examples/headphones.webp", "/examples/headphones-cutout.webp",
+  cutout: comparison(`/examples/headphones.webp`, `/examples/headphones-cutout.webp`,
     "Original", "Cutout", "Compare headphones with and without the background"),
   "clean-audio": scene("cassette", "Purple cassette recorder with orange keys", `<div class="clip-panel cleanup">
     ${recording("original", "original noisy audio", street, "Original")}
     ${recording("clean", "enhanced audio", cleaned, "Cleaned")}
   </div>`),
-  upscale: comparison("/examples/macaw.webp", "/examples/macaw-3x.webp",
-    "Original · 224 px", "3× · 672 px", "Compare the original macaw with the 3× enlargement", true),
+  upscale: comparison(`/examples/macaw.webp`, `/examples/macaw-3x.webp`,
+    "Original · 224 px", "3× · 672 px", `Compare the original macaw with the 3× enlargement`, true),
 };

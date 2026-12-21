@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import {
   REJECT_REASONS, SERVER_ROUTES, collect, collectorRejectStats, observeServerError, serverRoute,
 } from "../src/worker/observability.js";
-import { youtubeResponse } from "../src/worker/youtube.js";
 import { ERROR_CODES, ERROR_NAMES } from "../src/telemetry/vocab.js";
 
 const SITE = "https://tooldrawer.app";
@@ -160,42 +159,6 @@ test("the Worker records a non-MCP exception and rethrows it unchanged", async (
   await assert.rejects(worker.fetch(new Request(SITE + "/.well-known/agent-skills/x", { headers: { "X-ToolDrawer-Probe": "smoke" } }),
     { ...env, MCP_USAGE: quiet }, { waitUntil() {} }));
   assert.equal(quiet.points.length, 0);
-});
-
-test("YouTube lookups report unexpected failures with a fixed code and keep the reply", async (t) => {
-  const seen = [];
-  const failing = async () => { throw privateError(); };
-  const res = await youtubeResponse("abcDE123_-4", failing, {}, (err) => seen.push(err));
-  assert.equal(res.status, 503);
-  assert.deepEqual(await res.json(), { error: "unavailable" });
-  assert.equal(seen.length, 1);
-
-  const upstream = async () => new Response("nope", { status: 502 });
-  seen.length = 0;
-  await youtubeResponse("abcDE123_-4", upstream, {}, (err) => seen.push(err));
-  assert.equal(seen[0].status, 502);
-
-  // A known caption outcome is not a server failure.
-  seen.length = 0;
-  const blocked = async () => new Response("", { status: 429 });
-  const r2 = await youtubeResponse("abcDE123_-4", blocked, {}, (err) => seen.push(err));
-  assert.equal(r2.status, 503);
-  assert.equal(seen.length, 0);
-
-  // A throwing hook never changes the reply.
-  const r3 = await youtubeResponse("abcDE123_-4", failing, {}, () => { throw Error("hook"); });
-  assert.equal(r3.status, 503);
-
-  // Through the Worker the failure lands in Analytics Engine as route youtube, status 503.
-  t.mock.method(globalThis, "fetch", async () => new Response("bad gateway", { status: 502 }));
-  const { default: worker } = await import("../src/worker/index.js");
-  const ae = usage();
-  const reply = await worker.fetch(new Request(SITE + "/api/youtube/abcDE123_-4"), { MCP_METRICS: "on", MCP_USAGE: ae }, { waitUntil() {} });
-  assert.equal(reply.status, 503);
-  const point = ae.points.find((p) => p.blobs[0] === "server_error");
-  assert.equal(point.blobs[1], "youtube");
-  assert.equal(point.blobs[3], "http_502");
-  assert.equal(point.doubles[2], 503);
 });
 
 function eventsRequest(body, headers = {}) {

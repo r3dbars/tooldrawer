@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { syncBars } from "../src/ui/tour-clip.js";
 import { pageTimeline } from "../src/ui/scroll-motion.js";
-import { mountTabAudio } from "../src/ui/tab-audio.js";
 
 // A fresh module instance per import, numbered so runs repeat exactly.
 let freshImports = 0;
@@ -195,43 +194,5 @@ test("sfx keeps fresh noise per play and caches only the deterministic chime", a
     globalThis.document = prevDoc;
     if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
     globalThis.localStorage = prevStorage;
-  }
-});
-
-test("tab-audio trim matches reference audible slice on all edge cases", () => {
-  const prevDoc = globalThis.document;
-  const fakeEl = () => ({
-    className: "",
-    set innerHTML(_) {},
-    after() {},
-    querySelector() { return { disabled: false, hidden: false, open: false, removeAttribute() {} }; },
-  });
-  globalThis.document = { createElement: fakeEl };
-  try {
-    const tab = mountTabAudio({ form: {}, importer: fakeEl(), canStart: () => true, lock() {}, ready() {}, announce() {}, videoUrl: id => id });
-    const refTrim = (samples, rate) => {
-      const audible = x => Math.abs(x) > 0.0005;
-      const first = samples.findIndex(audible);
-      if (first === -1) return null;
-      const last = samples.findLastIndex(audible);
-      const pad = Math.round(0.12 * rate);
-      return samples.subarray(Math.max(0, first - pad), last + pad + 1);
-    };
-
-    const cases = [
-      new Float32Array(0),
-      new Float32Array(1000),
-      (() => { const a = new Float32Array(2000); a[500] = 0.001; return a; })(),
-      (() => { const a = new Float32Array(5000); a[1200] = -0.002; a[3400] = 0.01; return a; })(),
-      (() => { const a = new Float32Array(500); a[0] = 0.5; a[499] = -0.5; return a; })(),
-    ];
-    for (const pcm of cases) {
-      const got = tab.trim(pcm, 16000);
-      const exp = refTrim(pcm, 16000);
-      if (exp === null) assert.equal(got, null);
-      else assert.deepEqual([...got], [...exp]);
-    }
-  } finally {
-    globalThis.document = prevDoc;
   }
 });

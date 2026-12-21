@@ -8,7 +8,6 @@ export const SEARCH_PATHS = Object.freeze({
   "/remove-background": ["cutout", "Remove a background without uploading"],
   "/remove-background-noise": ["clean-audio", "Remove background noise from a recording"],
   "/upscale-small-image": ["upscale", "Enlarge a small image up to 3×"],
-  "/youtube-transcript": ["youtube", "Get a YouTube transcript with timestamps"],
 });
 
 /** The tool id a task page opens, or undefined for any other path. */

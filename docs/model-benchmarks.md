@@ -1,6 +1,6 @@
 # Local model scorecard
 
-Keep the defaults. **Test Tesseract Fast on more receipts and screenshots first.** It read the small email address correctly where the shipped recognizer missed two characters. Kitten is worth a listening test for smaller downloads. Neither has passed the device or quality gates below.
+This scorecard includes historical model trials. The current runner covers the five jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
 
 See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
 
@@ -10,12 +10,13 @@ Use Node 24, npm and installed Google Chrome. From the repository root run these
 
 ```sh
 npm ci
+npm ci --prefix packages/tooldrawer
 npm run check
 QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-Replace `all` with one or more of `voice transcribe ocr cutout cleanup`, or the [tool quality tasks](#tool-quality-metrics) `caption spreadsheet missing-receipts blur-faces translate-subtitles transcribe-hard cutout-hard`, and the text tasks `compare client-check private-copy fit-thread cluster feedback find-source`. Voice now runs three adapters: `kokoro`, `kitten` and `kitten08` (KittenTTS Nano 0.8 int8, added after the December 11 table). Voice includes Moonshine grading. Without `--run` the command only prints usage. `QA_PORT` defaults to 8978 here, so it does not clash with browser QA on 8937. No server or account is needed. Playwright intercepts the loopback origin, loads synthetic fixtures locally and downloads public model and runtime files over HTTPS. No input goes to a hosted inference service.
+For one job, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
@@ -112,7 +113,7 @@ Each tool's test (`tests/tool-quality-<family>.test.mjs`, with helpers in `tests
 | `audiobook` | Audiobook | Seeded articles: three short chapters with plain headings, and a hard article with numbers, abbreviations, a Markdown heading, an unpunctuated list and a chapter over 2,400 characters | Chapters matched one to one, chapter-start F1, sentences narrated as one, dropped and extra words, and Moonshine round-trip word error rate of each narrated chapter. Only the error rate hears audio, narrated by kokoro-js (Q8) loaded directly rather than through the app's voice engine; the chapter and sentence scores are text only |
 | `listening-queue` | Listening Queue | Three sections of two sentences, and nine short sections, some without end punctuation or starting with a number or the word "chapter" | The Audiobook scores for the sections in order, plus the silence at each join of the saved book (1000 ms for a join the book lacks) |
 
-The newer tasks run the app's own worker programs, built as `infer()` builds them (`compactScript` for ESPCN, TEED and BGE Micro, `workflowModels` for Pyannote), and score the panel's own post-processing from small shared modules: the luminance merge and trace threshold in [photo-detail.js](../src/tools/photo-detail.js), the duplicate rule in [contact-match.js](../src/tools/contact-match.js), the search in [passage-search.js](../src/tools/passage-search.js) and the A/B labels in [speaker-labels.js](../src/tools/speaker-labels.js). Clean Contacts has no model: it lists every pair the rule would suggest if the person kept each pair separate. Find the Source uses the same search and model, so `find-screenshot` covers it. The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match [workflow-images.js](../src/tools/workflow-images.js). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
+The newer tasks run the app's own worker programs, built as `infer()` builds them (`compactScript` for ESPCN, TEED and BGE Micro, `workflowModels` for Pyannote), and score the panel's own post-processing from small shared modules: the luminance merge and trace threshold in [photo-detail.js](../src/tools/photo-detail.js), the duplicate rule in `src/tools/contact-match.js` (retired), the search in `src/tools/passage-search.js` (retired) and the A/B labels in `src/tools/speaker-labels.js` (retired). Clean Contacts has no model: it lists every pair the rule would suggest if the person kept each pair separate. Find the Source uses the same search and model, so `find-screenshot` covers it. The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match `src/tools/workflow-images.js` (retired). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
 
 Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, application base `8b97679`, `QA_PORT=9117`, under load from other work. Shipped adapter first. Two earlier runs that day gave the same quality numbers.
 
@@ -169,7 +170,7 @@ What this shows:
 - **Audiobook's chapter split breaks on ordinary formatting.** A Markdown `## Chapter 2` heading does not start a chapter, an unpunctuated list swallows the next heading, a chapter over 2,400 characters is split, and "approx." and "etc." end sentences early.
 - **Listening Queue merges short sections.** A section with no end punctuation pulls the next "Chapter N." into it, and a section starting with "Chapter notes" adds a chapter.
 
-The text tasks run the app's own worker programs for MiniLM, Ettin, Granite and BGE Micro (`compactScript`) and the panels' own steps from small shared modules: the line split, change pairing, name flags and excerpt budget in [review-rules.js](../src/tools/review-rules.js), grouping, reply reading and the theme report in [note-groups.js](../src/tools/note-groups.js) with [csv-rows.js](../src/tools/csv-rows.js), the replacement in [private-names.js](../src/tools/private-names.js), and the PDF page text and search in [passage-search.js](../src/tools/passage-search.js). Fixtures and scorers are in [text-references.mjs](../scripts/bench/text-references.mjs) and [text-quality.mjs](../scripts/bench/text-quality.mjs). Every name, company, address and number is fictional; emails use example domains and phones the 555-01xx range.
+The text tasks run the app's own worker programs for MiniLM, Ettin, Granite and BGE Micro (`compactScript`) and the panels' own steps from small shared modules: the line split, change pairing, name flags and excerpt budget in `src/tools/review-rules.js` (retired), grouping, reply reading and the theme report in `src/tools/note-groups.js` (retired) with `src/tools/csv-rows.js` (retired), the replacement in `src/tools/private-names.js` (retired), and the PDF page text and search in `src/tools/passage-search.js` (retired). Fixtures and scorers are in [text-references.mjs](../scripts/bench/text-references.mjs) and [text-quality.mjs](../scripts/bench/text-quality.mjs). Every name, company, address and number is fictional; emails use example domains and phones the 555-01xx range.
 
 The text tasks were measured December 18, 2026 on the same machine with Chrome 159, `QA_PORT` 9321–9329, each run inside a heavy-job slot. Five separate `bench:models` runs at one commit gave the same quality numbers (spread 0). Times are from one run under load from other work.
 
@@ -193,7 +194,7 @@ What this shows:
 - **Feedback Themes never changes a quote.** Every reply, including ones with commas, quotes and line breaks, appeared once with its spreadsheet row. Grouping is the weak part: six themes for four, and a reply that starts with the same words lands with others that do.
 - **Find the Source finds remembered words but not always the reworded question.** Words found the right page every time, even when a line break fell inside the phrase. Related wording found 5 of 8 first when a same-topic look-alike was on another page.
 
-The seven image tasks run each panel's own model and post-processing. Erase runs MI-GAN through the app's delivered worker program (`compactScript("erase", models)`), and Product Photos runs OR-MBG through the app's cutout worker (`pipelineScript`), both as `infer()` builds them. Attention, Grab, Whiteboard and Takes run the app's visual worker ([visual-model.js](../src/tools/visual-model.js)) with its pinned files, and Dumpling loads the pinned Face Landmarker with the panel's options. The panel logic they score moved, unchanged, into small modules both import: the brush marks, keep mask and composite in [erase-mask.js](../src/tools/erase-mask.js), the product box and square in [product-layout.js](../src/tools/product-layout.js), the corner picker and Straighten in [board-geometry.js](../src/tools/board-geometry.js), the focus peak, Grab cut and take markers in [visual-post.js](../src/tools/visual-post.js), and the landmarker and expression mapping in [sticker-face.js](../src/tools/sticker-face.js). [tests/tool-quality-images.test.mjs](../tests/tool-quality-images.test.mjs) fails if a panel or the bench stops importing them.
+The seven image tasks run each panel's own model and post-processing. Erase runs MI-GAN through the app's delivered worker program (`compactScript("erase", models)`), and Product Photos runs OR-MBG through the app's cutout worker (`pipelineScript`), both as `infer()` builds them. Attention, Grab, Whiteboard and Takes run the app's visual worker (`src/tools/visual-model.js` (retired)) with its pinned files, and Dumpling loads the pinned Face Landmarker with the panel's options. The panel logic they score moved, unchanged, into small modules both import: the brush marks, keep mask and composite in `src/tools/erase-mask.js` (retired), the product box and square in `src/tools/product-layout.js` (retired), the corner picker and Straighten in `src/tools/board-geometry.js` (retired), the focus peak, Grab cut and take markers in `src/tools/visual-post.js` (retired), and the landmarker and expression mapping in `src/tools/sticker-face.js` (retired). `tests/tool-quality-images.test.mjs` (retired) fails if a panel or the bench stops importing them.
 
 `takes` scores the part of Takes the app decides: its 0.55 cut, its 0.75 s marker merge and its cut into takes, on Thumb_Up scores seeded the way a real held thumbs-up scores. `takes-camera` runs the recognizer itself on drawn frames. Flat and boxy hands were never found; a hand shaded on the recognizer's own landmark layout (each bone a lit, tapered limb over a filled palm) is. Of 288 trial frames (two styles, four sizes, three backgrounds, two skin tones, three tilts), 121 were found as a hand and 12 read as Thumb_Up over 0.55, best when large on a plain wall (0.71). That layout is the fixture, and its tiers are gated. Attention has no eye-tracking ground truth; a single saturated element among grey bars is the standard pop-out target, so the planted element is where the first look goes, and the rivals tier asks the map to rank it above duller ones.
 
@@ -223,7 +224,7 @@ The tool tasks download about 300 MB, plus about 100 MB of Kokoro to synthesize 
 
 ### Document, OCR and data tools
 
-Eight tasks cover Searchable PDF, Support Ticket, Compare Estimates, Handwriting, Fill Forms, Charts, Redact and YouTube. Redact had shared the OCR task, which measures reading only; it now has its own. Each adapter runs the panel's own code, moved into small modules the panel imports: the PDF assembly in [searchable-pdf.js](../src/tools/searchable-pdf.js), the report in [ticket-report.js](../src/tools/ticket-report.js), the suggested items and matching in [estimate-compare.js](../src/tools/estimate-compare.js), the field matching and filling in [form-fill.js](../src/tools/form-fill.js), the crops in [figure-crops.js](../src/tools/figure-crops.js), the masks and flattened export in [redact-masks.js](../src/tools/redact-masks.js) and the transcript text in [caption-transcript.js](../src/tools/caption-transcript.js). OCR uses the app's Tesseract file and settings, with word boxes where `scanFiles` asks for them. Handwriting runs the app's worker program as `infer()` builds it (`workflowScript`), and Charts the app's layout worker (`visualWorker`, PP-DocLayout-S). The PDF tasks use the panels' pinned pdf-lib and pdf.js. Fill Forms has no model, and YouTube runs in Node with no network, through the server's and the CLI's json3 parsers and the panel's paste parser. Fixtures, scorers and adapters are in [tasks/docs.mjs](../scripts/bench/tasks/docs.mjs), [tasks/youtube.mjs](../scripts/bench/tasks/youtube.mjs), [references-docs.mjs](../scripts/bench/references-docs.mjs) and [quality-docs.mjs](../scripts/bench/quality-docs.mjs); gates and their measured numbers are in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs).
+Eight tasks cover Searchable PDF, Support Ticket, Compare Estimates, Handwriting, Fill Forms, Charts, Redact and YouTube. Redact had shared the OCR task, which measures reading only; it now has its own. Each adapter runs the panel's own code, moved into small modules the panel imports: the PDF assembly in `src/tools/searchable-pdf.js` (retired), the report in `src/tools/ticket-report.js` (retired), the suggested items and matching in `src/tools/estimate-compare.js` (retired), the field matching and filling in `src/tools/form-fill.js` (retired), the crops in `src/tools/figure-crops.js` (retired), the masks and flattened export in `src/tools/redact-masks.js` (retired) and the transcript text in `src/tools/caption-transcript.js` (retired). OCR uses the app's Tesseract file and settings, with word boxes where `scanFiles` asks for them. Handwriting runs the app's worker program as `infer()` builds it (`workflowScript`), and Charts the app's layout worker (`visualWorker`, PP-DocLayout-S). The PDF tasks use the panels' pinned pdf-lib and pdf.js. Fill Forms has no model, and YouTube runs in Node with no network, through the server's and the CLI's json3 parsers and the panel's paste parser. Fixtures, scorers and adapters are in [tasks/docs.mjs](../scripts/bench/tasks/docs.mjs), [tasks/youtube.mjs](../scripts/bench/tasks/youtube.mjs), [references-docs.mjs](../scripts/bench/references-docs.mjs) and [quality-docs.mjs](../scripts/bench/quality-docs.mjs); gates and their measured numbers are in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs).
 
 Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, from this change, `QA_PORT=9311`, inside a heavy-job slot. Five separate `bench:models` runs gave the same quality numbers every time (spread 0 on all 126 quality metrics); times are medians. Easy tier first, then the hard tier.
 
@@ -259,8 +260,8 @@ Text to Speech, Transcribe, Background Remover, Extract Text and Translate Subti
 - **Text to Speech:** the panel's `splitSentences`, then one request per sentence, in the chosen voice, to the engine worker program that `engine.js` starts (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)). The program carries the verified and compact Kokoro delivery, so the bench hears the compact model people download. Moonshine grades the audio through the same engine and the Transcribe panel's cuts. Seeded passages from [references-legacy.mjs](../scripts/bench/references-legacy.mjs) are scored on the words a listener hears (`speakable`: "$42.50" and "forty two dollars fifty cents" match).
 - **Transcribe:** the panel's `speechCuts`, then each chunk through the engine worker, trimmed.
 - **Background Remover:** the cutout worker (`pipelineScript`) on the photo as PNG, scored on the alpha of the PNG it returns. That PNG snaps faint alpha to 0 and 255, so `alpha_mae` fell from 0.0025 to 0.0012 with no change to the model. IoU did not change.
-- **Extract Text:** the Tesseract library, language file, parameters and page text in [ocr-setup.js](../src/tools/ocr-setup.js), which the panel imports too.
-- **Translate Subtitles:** an SRT file through the panel's `parseCues` ([subtitle-cues.js](../src/tools/subtitle-cues.js)), the translation worker (`workflowScript`), then `exportCues`, read back.
+- **Extract Text:** the Tesseract library, language file, parameters and page text in `src/tools/ocr-setup.js` (retired), which the panel imports too.
+- **Translate Subtitles:** an SRT file through the panel's `parseCues` (`src/tools/subtitle-cues.js` (retired)), the translation worker (`workflowScript`), then `exportCues`, read back.
 
 Old keys keep their meaning: `roundtrip_wer` pools the three fixed sentences, `cer` the fixed invoice at two scales, `empty_cues` the committed cues. Each seeded case has its own key, with its seed. [tool-quality-legacy.test.mjs](../tests/tool-quality-legacy.test.mjs) fails if a panel and the bench stop sharing a call site or a setting. Changing the engine's CPU weights, the panel's sentence requests, chunk trimming, the cutout alpha snap, the panel's Tesseract parameters, the translation token cap or the cue parsing each failed it.
 
@@ -302,56 +303,15 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 
 <!-- metric-bar:start (generated by node scripts/bench/metric-bar.mjs --write) -->
 
-46 of 46 tools meet the bar.
+5 of 5 tools meet the bar.
 
 | Tool | Task(s) | Tiers measured (hard in bold) | Gates | Shipped adapter | Shared module (import check only) | Noise n | Status |
 | --- | --- | --- | ---: | --- | --- | ---: | --- |
 | voice | voice | voice, voice:everyday, **voice:hard**, voice:hard-second-voice | 4 | kokoro | engine-runtime.js, voice-sentences.js | 5 | Meets the bar |
 | transcribe | transcribe, transcribe-hard | transcribe-hard, transcribe-hard:four-voices-babble-3db, **transcribe-hard:small-voices-0db**, transcribe-hard:two-voices-5db, transcribe:0db, transcribe:10db, transcribe:clean | 3 | moonshine, moonshine | engine-runtime.js, transcribe-chunks.js | 5 | Meets the bar |
-| youtube | youtube | youtube:easy-json3-cli, youtube:easy-json3-web, youtube:easy-srt, youtube:easy-transcript, youtube:easy-vtt, youtube:hard-json3-cli, youtube:hard-json3-web, **youtube:hard-srt**, youtube:hard-transcript, **youtube:hard-vtt** | 13 | parsers | pasted-captions.js, caption-transcript.js | 5 | Meets the bar |
-| redact | redact | redact:labeled, **redact:small-mixed** | 5 | tesseract-redact | redact-masks.js | 5 | Meets the bar |
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
 | cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
-| extract | ocr | ocr, ocr:notice, ocr:small-skewed, **ocr:two-column** | 4 | best-int | ocr-setup.js, ocr-setup.js | 5 | Meets the bar |
-| spreadsheet | spreadsheet | spreadsheet:clean, **spreadsheet:dense** | 2 | best-int | formats.js | 5 | Meets the bar |
-| caption | caption | **caption:10db**, **caption:clean** | 3 | whisper-words | inference.js | 5 | Meets the bar |
-| audiobook | audiobook | **audiobook:hard**, audiobook:plain | 5 | kokoro | book-chapters.js | 5 | Meets the bar |
-| clip | clip | **clip:10db**, clip:clean | 4 | whisper-words | quote-search.js | 5 | Meets the bar |
-| trace | trace | trace:plain, **trace:soft** | 2 | teed | photo-detail.js | 5 | Meets the bar |
-| erase | erase | **erase:large-busy**, erase:small-plain | 6 | migan | erase-mask.js | 5 | Meets the bar |
-| compare | compare | **compare:easy**, **compare:hard**, compare:paraphrase | 6 | minilm | review-rules.js | 5 | Meets the bar |
-| client-check | client-check | client-check:easy, **client-check:hard** | 3 | ettin | review-rules.js | 5 | Meets the bar |
-| fit-thread | fit-thread | **fit-thread:long-reversals**, fit-thread:short | 3 | granite | review-rules.js | 5 | Meets the bar |
-| dumpling | dumpling | **dumpling:front**, **dumpling:held-out**, dumpling:small-dim-tilted | 5 | face-landmarker | sticker-face.js | 5 | Meets the bar |
 | upscale | upscale | upscale:shapes, **upscale:text** | 2 | espcn | photo-detail.js | 5 | Meets the bar |
-| cluster | cluster | **cluster:distinct**, cluster:overlapping | 4 | bge-micro | note-groups.js | 5 | Meets the bar |
-| depth-pop | depth-pop | depth-pop:foreground-card, **depth-pop:two-planes** | 2 | depth-anything-v2-small | depth-map.js | 5 | Meets the bar |
-| split-song | split-song | **split-song:crowded**, **split-song:synthetic-groove** | 12 | htdemucs-fp16 | split-song.js | 5 | Meets the bar |
-| find-source | find-source | **find-source:lookalikes-wrapped**, find-source:plain | 4 | bge-micro | passage-search.js | 5 | Meets the bar |
-| private-copy | private-copy | private-copy:easy, **private-copy:hard** | 6 | ettin | private-names.js | 5 | Meets the bar |
-| clip-proof | clip-proof | **clip-proof:10db**, clip-proof:clean | 4 | whisper-words | quote-search.js | 5 | Meets the bar |
-| missing-receipts | missing-receipts | missing-receipts:clean, **missing-receipts:small** | 1 | best-int | formats.js | 5 | Meets the bar |
-| blur-faces | blur-faces | blur-faces, blur-faces:group, blur-faces:one, **blur-faces:small-tilted** | 2 | blazeface | face-tiles.js | 5 | Meets the bar |
-| support-ticket | support-ticket | support-ticket:light, **support-ticket:mixed-small** | 5 | tesseract-ticket | ticket-report.js | 5 | Meets the bar |
-| compare-estimates | compare-estimates | **compare-estimates:clean**, **compare-estimates:reworded-small** | 5 | tesseract-bids | estimate-compare.js | 5 | Meets the bar |
-| speaker-turns | speaker-turns | **speaker-turns:similar-voices-10db**, speaker-turns:two-voices | 2 | pyannote | speaker-labels.js | 5 | Meets the bar |
-| product-photos | product-photos | product-photos:bottle, **product-photos:pale-on-white** | 6 | ormbg-square | product-layout.js | 5 | Meets the bar |
-| searchable-pdf | searchable-pdf | searchable-pdf:clean, **searchable-pdf:small-skewed** | 6 | tesseract-pdf | searchable-pdf.js | 5 | Meets the bar |
-| bleep | bleep | **bleep:10db**, bleep:clean | 4 | whisper-words | word-edit.js | 5 | Meets the bar |
-| clean-contacts | clean-contacts | clean-contacts:easy, **clean-contacts:messy** | 2 | rules | contact-match.js | 5 | Meets the bar |
-| feedback | feedback | feedback:easy, **feedback:short-mixed** | 5 | bge-micro | note-groups.js, csv-rows.js | 5 | Meets the bar |
-| translate-subtitles | translate-subtitles | translate-subtitles, translate-subtitles:everyday, translate-subtitles:hard, translate-subtitles:seeded, **translate-subtitles:seeded-hard** | 4 | opus-mt | subtitle-cues.js, workflow-models.js | 5 | Meets the bar |
-| edit-audio | edit-audio | **edit-audio:10db**, **edit-audio:clean** | 5 | whisper-words | word-edit.js | 5 | Meets the bar |
-| fill-forms | fill-forms | **fill-forms:renamed**, fill-forms:same-names | 7 | pdf-lib | form-fill.js | 5 | Meets the bar |
-| find-screenshot | find-screenshot | **find-screenshot:crowded-dark**, find-screenshot:light | 4 | bge-micro | passage-search.js | 5 | Meets the bar |
-| handwriting | handwriting | **handwriting:blue-ink**, handwriting:neat, handwriting:ruled-slanted | 2 | trocr | inference.js | 5 | Meets the bar |
-| listening-queue | listening-queue | **listening-queue:plain**, **listening-queue:short** | 4 | kokoro | book-chapters.js | 5 | Meets the bar |
-| find-sound | find-sound | **find-sound:clear**, **find-sound:under-speech** | 4 | yamnet | sound-labels.js | 5 | Meets the bar |
-| attention | attention | **attention:competing**, attention:one-focal | 3 | unisal | visual-post.js | 5 | Meets the bar |
-| charts | charts | **charts:one-column**, **charts:three-column-small** | 3 | doclayout | figure-crops.js | 5 | Meets the bar |
-| grab | grab | grab:separate, **grab:touching-thin** | 3 | edgetam | visual-post.js | 5 | Meets the bar |
-| whiteboard | whiteboard | whiteboard:mild, **whiteboard:steep-cluttered** | 4 | mlsd | board-geometry.js | 5 | Meets the bar |
-| takes | takes, takes-camera | takes-camera:drawn-hand, **takes-camera:drawn-hand-small**, takes-camera:fists-tilted, takes:clear, **takes:noisy** | 6 | take-rules, gesture | visual-post.js | 5 | Meets the bar |
 
 <!-- metric-bar:end -->
 

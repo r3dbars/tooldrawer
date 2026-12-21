@@ -41,7 +41,6 @@ function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [] }
 const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
 const options = (over = {}) => ({
   version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
-  findTesseract: async () => ({ path: "/cache/eng", sha256: "b", source: "cache" }),
   nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com", ...over,
 });
 
@@ -59,7 +58,7 @@ describe("doctor checks", () => {
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean-audio", "convert-image", "image-info"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
@@ -115,13 +114,12 @@ describe("doctor checks", () => {
 
   it("warns about missing models and names the prepare command", async () => {
     const findAsset = async (key, file) => file.startsWith("voices/") ? null : allCached(key, file);
-    const report = await runDoctor(options({ findAsset, findTesseract: async () => null, offline: true }));
+    const report = await runDoctor(options({ findAsset, offline: true }));
     assert.equal(report.ok, true);
     assert.equal(report.checks.models.status, "warn");
     const speak = report.checks.models.tools.find(t => t.tool === "speak");
     assert.deepEqual([speak.status, speak.verified, speak.files], ["missing", 2, 3]);
     assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare speak")));
-    assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare ocr")));
   });
 
   it("asks the asset lookup for compact Kokoro only for speak", async () => {
@@ -137,7 +135,7 @@ describe("doctor checks", () => {
     assert.equal(cached.checks.site.status, "warn");
     assert.equal(cached.exitCode, EXIT_CODES.OK);
 
-    const missing = await runDoctor(options({ findTesseract: async () => null, fetch: fakeFetch({ mirror: 503 }) }));
+    const missing = await runDoctor(options({ findAsset: async () => null, fetch: fakeFetch({ mirror: 503 }) }));
     assert.equal(missing.checks.network.status, "fail");
     assert.equal(missing.exitCode, EXIT_CODES.NETWORK);
   });
@@ -258,7 +256,7 @@ describe("tooldrawer doctor command", () => {
 
 describe("read-only cache lookups", () => {
   it("find only verified files and never write", async () => {
-    const { findCachedAsset, findCachedTesseract } = await import("../src/core/assets.mjs");
+    const { findCachedAsset } = await import("../src/core/assets.mjs");
     const { writeFile, readdir } = await import("node:fs/promises");
     const dir = await mkdtemp(path.join(os.tmpdir(), "td-doctor-cache-"));
     const saved = { cache: process.env.TOOLDRAWER_CACHE_DIR, qa: process.env.QA_MODEL_DIR };
@@ -268,23 +266,18 @@ describe("read-only cache lookups", () => {
     // digest so those verified fallback files cannot mask a missing/bad file.
     const bytes = Buffer.from(dir);
     const file = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
-    const tess = manifest.tesseract;
     manifest.fixture = { files: { "config.json": file } };
-    manifest.tesseract = { files: { "eng.traineddata.gz": file } };
     try {
       assert.equal(await findCachedAsset("fixture", "config.json"), null);
       const target = path.join(dir, file.sha256 + ".bin");
       await writeFile(target, "x".repeat(file.bytes));
       assert.equal(await findCachedAsset("fixture", "config.json"), null, "wrong bytes are not verified");
       await assert.rejects(findCachedAsset("fixture", "nope.json"), { code: "invalid_input" });
-      assert.equal(await findCachedTesseract(), null);
       await writeFile(target, bytes);
       assert.equal((await findCachedAsset("fixture", "config.json")).path, target);
-      assert.equal((await findCachedTesseract()).path, target);
       assert.deepEqual(await readdir(dir), [file.sha256 + ".bin"], "lookups create nothing");
     } finally {
       delete manifest.fixture;
-      manifest.tesseract = tess;
       for (const [k, v] of [["TOOLDRAWER_CACHE_DIR", saved.cache], ["QA_MODEL_DIR", saved.qa]]) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }

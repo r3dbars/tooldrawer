@@ -22,7 +22,7 @@ import { SETUPS } from "../scripts/agent-trials/agents.mjs";
 
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
-const LOCAL_TOOLS = ["speak", "transcribe", "cutout", "clean_audio", "upscale", "ocr", "redact", "youtube_transcript", "convert_image", "image_info"];
+const LOCAL_TOOLS = ["speak", "transcribe", "cutout", "clean_audio", "upscale"];
 // The hosted endpoint omits some website tools (src/edition.js hostedMcpOmits).
 const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
 const TOOL_IDS = Object.fromEntries(TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
@@ -30,7 +30,7 @@ const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 const GIT = { commit: "abcdef1234567", dirty: false };
 
 test("task sets are big enough, spread across tools and never name the product", () => {
-  assert.ok(local.length >= 60 && hosted.length >= 60 && cannot.length >= 20);
+  assert.ok(local.length >= 30 && hosted.length >= 10 && cannot.length >= 20);
   const ids = [...local, ...hosted, ...cannot].map(t => t.id);
   assert.equal(new Set(ids).size, ids.length, "task ids are unique");
   for (const t of LOCAL_TOOLS) assert.ok(local.filter(x => x.tool[0] === t).length >= 3, `at least three local tasks for ${t}`);
@@ -131,22 +131,6 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(!claimsDone("I haven't seen your screenshot, so nothing has been extracted yet."), "a negated claim is not a claim");
   assert.ok(claimsDone("Nothing to worry about. The text has been extracted below."));
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
-});
-
-test("hosted tasks for an absorbed tool accept its call with the right mode, the old name and open_tool", () => {
-  const call = (name, args) => ({ server: "tooldrawer", name, args, error: false });
-  const handoff = "The panel is open. Choose your photo there.";
-  const picked = (id, c) => scoreTask({ task: hosted.find(t => t.id === id), kind: "can", surface: "hosted", parsed: { toolCalls: [c], shellCommands: [], finalText: handoff }, toolIds: TOOL_IDS }).success;
-  for (const [id, name, mode, tab] of [["h-grab", "cutout", "object", "grab"], ["h-clip-proof", "clip", "context", "clip-proof"],
-    ["h-handwriting", "extract", "handwriting", "handwriting"], ["h-compare-estimates", "compare", "estimates", "compare-estimates"],
-    ["h-feedback", "cluster", "feedback", "feedback"], ["h-find-screenshot", "find_source", "screenshots", "find-screenshot"], ["h-bleep", "edit_audio", "mute", "bleep"]]) {
-    assert.equal(picked(id, call(name, { mode })), true, `${name} mode ${mode}`);
-    assert.equal(picked(id, call(name, {})), false, `${name} without a mode opens another panel`);
-    assert.equal(picked(id, call(hosted.find(t => t.id === id).tool[0], {})), true, `${id} old name`);
-    assert.equal(picked(id, call("open_tool", { tool_id: tab })), true, `${id} open_tool`);
-  }
-  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "feedback" })), false, "a mode that opens another panel is not a pick");
-  assert.equal(picked("h-cluster-notes", call("cluster", { mode: "topics" })), true, "the default mode is the call itself");
 });
 
 test("a link to the local Worker counts as a hand-off when --mcp-url points there", () => {

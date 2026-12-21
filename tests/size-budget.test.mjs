@@ -54,6 +54,11 @@ test("sample and card images stay inside their size budget", () => {
   const budgets = {
     "art/drawer.webp": 73_000,
     "art/minimal/share.jpg": 50_000,
+    "examples/audio-objects.webp": 140_000,
+    "examples/studio.webp": 60_000,
+    "examples/studio-cutout.webp": 64_000,
+    "examples/dial.webp": 64_000,
+    "examples/dial-3x.webp": 88_000,
     "examples/radio.webp": 131_000,
     "examples/podcast.webp": 83_000,
     "examples/headphones.webp": 68_000,

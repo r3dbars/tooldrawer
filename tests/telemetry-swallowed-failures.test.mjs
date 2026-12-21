@@ -84,30 +84,30 @@ test("a prewarm whose session fails is one model_load failure at its stage, and 
 test("a prepared load is timed as a cache hit, and the first job result marks first_infer", async (t) => {
   const log = capture(t);
   const made = workers(t);
-  prepareModel("erase", "erase");
+  prepareModel("cutout", "cutout");
   await tick();
   const [worker] = made;
-  worker.reply({ prepare: true, loaded: true, compact: true });
+  worker.reply({ prepare: true, loaded: true });
   assert.deepEqual(log.loads().map((e) => e.action), ["start", "cache_hit", "session_created", "ready"]);
   const ready = log.loads().at(-1).fields;
-  assert.deepEqual([ready.tool, ready.backend, ready.cache, ready.model_variant], ["erase", "wasm", true, "compact"]);
+  assert.deepEqual([ready.tool, ready.backend, ready.cache, ready.model_variant], ["cutout", "wasm", true, "q8"]);
   assert.equal(typeof ready.session_ms, "number");
   // A job claims the prepared worker; its first result times the first inference.
-  const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "erase" } };
-  const job = infer({ ...ctx }, "erase", new Uint8Array(4));
+  const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "cutout" } };
+  const job = infer({ ...ctx }, "cutout", new Uint8Array(4));
   await tick();
   worker.reply({ result: "done" });
   assert.equal(await job, "done");
   const first = log.loads().filter((e) => e.action === "first_infer");
   assert.equal(first.length, 1);
   assert.equal(first[0].fields.load, ready.load);
-  release("erase");
+  release("cutout");
 });
 
 test("a prewarm that found nothing cached sends nothing, and a parked crash names its tool and model", async (t) => {
   const log = capture(t);
   const made = workers(t);
-  prepareModel("trace", "trace");
+  prepareModel("upscale", "upscale");
   await tick();
   const [worker] = made;
   // The worker posts nothing for an empty cache (compactWorker below).
@@ -116,19 +116,23 @@ test("a prewarm that found nothing cached sends nothing, and a parked crash name
   const [crash] = log.errors();
   assert.equal(crash.action, "worker");
   assert.deepEqual([crash.fields.err_code, crash.fields.tool, crash.fields.model_id, crash.fields.fallback],
-    ["worker_crashed", "trace", "vision", true]);
+    ["worker_crashed", "upscale", "upscale", true]);
   assert.equal(worker.terminated, true);
-  release("trace");
+  release("upscale");
 });
 
 // Run a serialized worker with mocked imports, cache and network.
 function harness(fn, imports, { cache }) {
   const posted = [], self = {};
   self.postMessage = (message) => posted.push(message);
+  const enlargeTiles = async (inp, ort, sess) => {
+    await sess.run(inp);
+    return new Uint8ClampedArray(16);
+  };
   const source = fn.toString().replace(/await import\([^)]+\)/g, "await __imports()");
-  new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "return (" + source + ")()")(
+  new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "enlargeTiles", "return (" + source + ")(null, undefined, enlargeTiles)")(
     async () => imports, self, { open: async () => cache },
-    async () => new Response(new Uint8Array([1, 2, 3])), globalThis.crypto, Response);
+    async () => new Response(new Uint8Array([1, 2, 3])), globalThis.crypto, Response, enlargeTiles);
   return { self, posted };
 }
 const ort = (create) => ({
@@ -136,7 +140,7 @@ const ort = (create) => ({
   Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
   InferenceSession: { create },
 });
-const session = async () => ({ run: async (feeds) => ({ edges: { data: Float32Array.from(feeds.image.data.slice(0, 4)) } }) });
+const session = async () => ({ run: async () => ({ output: { data: new Float32Array(4) } }) });
 const input = { width: 2, height: 2, rgb: new Uint8ClampedArray(16).fill(9) };
 
 test("an image worker says when its cache write fails, once, and still returns the result", async () => {
@@ -145,8 +149,8 @@ test("an image worker says when its cache write fails, once, and still returns t
     put: async () => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); },
   };
   const w = harness(compactWorker, ort(session), { cache });
-  await w.self.onmessage({ data: { type: "trace", input } });
-  await w.self.onmessage({ data: { type: "trace", input } });
+  await w.self.onmessage({ data: { type: "upscale", input } });
+  await w.self.onmessage({ data: { type: "upscale", input } });
   assert.deepEqual(w.posted.filter((m) => m.recovered), [{ recovered: { stage: "model_cache", code: "quota_exceeded", name: "QuotaExceededError" } }]);
   assert.ok(w.posted.some((m) => m.result), "the job still finishes");
 });
@@ -154,17 +158,17 @@ test("an image worker says when its cache write fails, once, and still returns t
 test("an image worker reports a prepare that fails in the session, not one that found nothing cached", async () => {
   // Nothing cached: nothing posted.
   const empty = harness(compactWorker, ort(session), { cache: { match: async () => undefined, put: async () => {} } });
-  await empty.self.onmessage({ data: { type: "trace", prepare: true } });
+  await empty.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(empty.posted, []);
   // Cached, but the session cannot start: a prepare failure at model_session.
   const broken = harness(compactWorker, ort(async () => { throw new RangeError("could not allocate memory"); }),
     { cache: { match: async () => new Response(new Uint8Array([1])), put: async () => {} } });
-  await broken.self.onmessage({ data: { type: "trace", prepare: true } });
+  await broken.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.equal(broken.posted.length, 1);
   assert.deepEqual([broken.posted[0].prepare, broken.posted[0].errorStage, broken.posted[0].errorName], [true, "model_session", "RangeError"]);
   // A ready prepare says so.
   const ready = harness(compactWorker, ort(session), { cache: { match: async () => new Response(new Uint8Array([1])), put: async () => {} } });
-  await ready.self.onmessage({ data: { type: "trace", prepare: true } });
+  await ready.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(ready.posted, [{ prepare: true, loaded: true }]);
 });
 
@@ -190,7 +194,7 @@ test("a reply the worker cannot send fails the job at once with worker_failed, f
   for (const type of ["upscale", "speech"]) {
     const log = capture(t);
     const made = workers(t);
-    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: type === "speech" ? "caption" : "upscale" } };
+    const ctx = { signal: new AbortController().signal, status() {}, tool: { id: type === "speech" ? "transcribe" : "upscale" } };
     const job = infer(ctx, type, type === "speech" ? new Float32Array(16000) : new Uint8Array(4));
     for (let i = 0; i < 50 && !made.length; i++) await tick();
     const worker = made.at(-1);

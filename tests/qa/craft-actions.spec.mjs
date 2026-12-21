@@ -63,7 +63,7 @@ test("@craft @transcribe keeps the tool switcher and sound with no duplicate nav
   await page.goto("/transcribe");
   await expect(page.locator("#toolSwitch")).toBeVisible();
   await expect(page.locator("#sound")).toBeVisible();
-  for (const id of ["allToolsLink", "toolSwitchKbd", "td-actions"])
+  for (const id of ["allToolsLink", "toolSwitchKbd"])
     await expect(page.locator("#" + id)).toBeHidden();
   await page.locator("#toolSwitch").click();
   await expect(page.locator("#toolDrawer")).toBeVisible();

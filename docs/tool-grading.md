@@ -81,7 +81,7 @@ Three rounds. The first ([#26](https://github.com/r3dbars/tooldrawer-dev/pull/26
 | `/mcp/claude` (18, now 16) | 4.3 / 3.4, 8 of 18 | 4.0 / 3.5, 0 of 18 | 4.3 / 3.9, 11 of 18 | 4.5 / 4.2, 11 of 18 | 5.0 / 4.8, 16 of 16 | 4.7 / 4.5, 16 of 16 | 2 → 0 → 0 → 0 |
 | local stdio (10) | 4.7 / 4.2, 8 | 4.8 / 4.5, 10 | 4.7 / 4.5, 10 | 4.7 / 4.5, 10 | 4.9 / 4.5, 10 | 4.7 / 4.6, 10 | 4 → 0 → 0 → 0 |
 
-After the seven merges ([calls with a mode](mcp-tools.md#calls-with-a-mode)), `/mcp` has 29 near pairs to tell apart instead of 40, and `/mcp/claude` 9 instead of 10. Every description stays within the length allowance.
+After the seven merges (earlier catalog with modes), `/mcp` has 29 near pairs to tell apart instead of 40, and `/mcp/claude` 9 instead of 10. Every description stays within the length allowance.
 
 The #26 judge numbers came from a prompt that never showed the judge a tool's input schema (see [The judge](#the-judge)), so they are not directly comparable. The #36 numbers on `/mcp/claude` were partly answers the judge gave with the `/mcp` sibling list (see [The judge](#the-judge)). The current numbers use the fixed prompt and cache.
 
@@ -220,4 +220,4 @@ The spec's template has a placeholder with braces inside it, `{inputSchema JSON 
 ## What the rules cannot see
 
 - Rules can be satisfied by wording that a reader would not find helpful. The judge is the check on that: run it after a large rewording.
-- Completeness of the tool set and tool count are not description problems. 46 calls on `/mcp` cost a point of coherence that no wording can win back. Seven merges cut it to 39 ([calls with a mode](mcp-tools.md#calls-with-a-mode)), still in the spec's 26 to 49 band, so the count score stays 2 until `/mcp` lists 25 calls or fewer. The focused edition went from 18 to 16, in the 16 to 25 band (3).
+- Completeness of the tool set and tool count are not description problems. 46 calls on `/mcp` cost a point of coherence that no wording can win back. Seven merges cut it to 39 (earlier catalog with modes), still in the spec's 26 to 49 band, so the count score stays 2 until `/mcp` lists 25 calls or fewer. The focused edition went from 18 to 16, in the 16 to 25 band (3).

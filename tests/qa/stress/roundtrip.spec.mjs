@@ -1,6 +1,7 @@
 import { test, expect, download, wav } from "../fixture.mjs";
 import { capture } from "../capture-metrics.mjs";
 import { inspectWav } from "../../../scripts/voice-wav.mjs";
+import { gpuLaunchOptions } from "../../../scripts/fleet/plan.mjs";
 
 test("@voice @transcribe CPU Voice WAV roundtrips through the audio picker", { tag: "@lab" }, async ({ page }) => {
   await roundtrip(page, "WASM");
@@ -8,15 +9,9 @@ test("@voice @transcribe CPU Voice WAV roundtrips through the audio picker", { t
 
 if (process.env.QA_WEBGPU === "1") {
   // Run both routes in the same browser configuration for hardware comparisons.
-  test.use({
-    headless: false,
-    launchOptions: {
-      ignoreDefaultArgs: ["--enable-unsafe-swiftshader"],
-      args: ["--mute-audio", "--enable-gpu", ...(process.platform === "linux"
-        ? ["--enable-features=Vulkan", "--use-angle=vulkan", "--ozone-platform=x11"]
-        : [])],
-    },
-  });
+  // Keep the custom browser path; launchOptions here replaces the config's.
+  const { headless, ...launchOptions } = gpuLaunchOptions();
+  test.use({ headless, launchOptions });
 
   test("@voice @transcribe @webgpu GPU Voice WAV roundtrips through the audio picker", { tag: "@lab" }, async ({ page }) => {
     await roundtrip(page, "WebGPU");

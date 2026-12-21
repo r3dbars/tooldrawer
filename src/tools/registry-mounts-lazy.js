@@ -11,7 +11,7 @@ const loads = new Map();
 export function loadTool(id) {
   const def = toolById(id);
   if (!def || def.mount) return Promise.resolve();
-  const kind = id === "voice" ? "voice" : id === "transcribe" || id === "youtube" ? "transcribe" : "studio";
+  const kind = id === "voice" ? "voice" : id === "transcribe" ? "transcribe" : "studio";
   if (!loads.has(kind)) {
     const p =
       kind === "voice"
@@ -21,14 +21,12 @@ export function loadTool(id) {
           })
         : kind === "transcribe"
           ? import("./transcribe.js").then((m) => {
-              for (const k of ["transcribe", "youtube"]) {
-                const t = toolById(k);
-                if (t) t.mount = m.createTranscribeTool;
-              }
+              const t = toolById("transcribe");
+              if (t) t.mount = m.createTranscribeTool;
             })
           : import("./studio.js").then((m) => {
               for (const t of TOOL_REGISTRY) {
-                if (t.id !== "voice" && t.id !== "transcribe" && t.id !== "youtube") t.mount = (opts) => m.mountDrawer(t, opts);
+                if (t.id !== "voice" && t.id !== "transcribe") t.mount = (opts) => m.mountDrawer(t, opts);
               }
             });
     loads.set(

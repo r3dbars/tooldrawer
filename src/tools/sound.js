@@ -1,26 +1,23 @@
 import { mixMono } from "./mono.js";
+import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
-import { createEngine, deferVoiceDownload } from "./engine.js";
-import { canCompile } from "./capabilities.js";
-import { ChapterStream, continuity, onChapterProgress } from "./chapter-stream.js";
-import { Forecast } from "./voice-stream.mjs";
 import { encodeWav } from "./encode-wav.js";
-import { KOKORO_VOICES } from "./kokoro-voices.js";
-import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
-import { ctl, editSession, markReported as reported } from "./workflow-kit.js";
-import { phrases, subtitles, timestamp } from "./formats.js";
-import { infer, fallbackFields } from "./inference.js";
-import { recordCaptions } from "./video.js";
-import { watchPlayback } from "./playback.js";
+import { el, line, button, save } from "./controls.js";
+import { fallbackFields } from "./inference.js";
 import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
-import { quoteKey, indexTranscript, clipBounds } from "./quote-search.js";
-import { bookChapters, BOOK_CHARS, SENTENCE_PAUSE_S } from "./book-chapters.js";
-import { control, firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
+import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
-import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport } from "./verified-import.js";
+
+const REPORTED = Symbol.for("td.reported");
+function reported(err) {
+  try {
+    if (err && typeof err === "object" && !err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
+  } catch {}
+  return err;
+}
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -35,13 +32,20 @@ function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
     target.click();
   };
 }
-function seekTo(media, time) {
+function seekTo(media, time, afterLoad = false) {
   // Some mobile players discard seeks made before metadata loads.
-  media.onloadedmetadata = media.readyState ? null : () => {
+  // When swapping src, readyState can still reflect the previous source until
+  // the async load starts, so attach loadedmetadata before swapping src.
+  if (afterLoad || media.readyState < 1) {
+    media.onloadedmetadata = () => {
+      media.onloadedmetadata = null;
+      media.currentTime = time;
+    };
+    if (!afterLoad) media.currentTime = time;
+  } else {
     media.onloadedmetadata = null;
     media.currentTime = time;
-  };
-  media.currentTime = time;
+  }
 }
 function play(media) {
   media.play().catch((e) => {
@@ -52,20 +56,7 @@ function play(media) {
   });
 }
 const CLEAN = "clean-audio";
-// Telemetry for Caption and Clip presses (ctl): fixed control labels, counts,
-// lengths and positions only, never the words. An error reported here is marked
-// (reported) so studio.js skips it instead of reporting it again.
 const since = (start) => Math.round(performance.now() - start);
-function clearMedia(output) {
-  for (const media of output.querySelectorAll("audio,video")) {
-    media.onended = null;
-    media.pause();
-    URL.revokeObjectURL(media.src);
-    media.removeAttribute("src");
-    media.load();
-  }
-  output.replaceChildren();
-}
 function quantize(sample) {
   return Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
 }
@@ -75,11 +66,49 @@ export function wav(samples, rate) {
   return encodeWav([out], rate);
 }
 
+// Match Original preview loudness to Cleaned across voiced speech frames so A/B
+// comparison does not jump louder on noisy Original. Clamped to [0.25, 2.5]
+// with a soft peak ceiling so previews never clip; exported WAVs stay untouched.
+export function compareGain(clean, original, voice, frameSize) {
+  if (!clean?.length || !original?.length || !voice?.length || !frameSize) return 1;
+  const n = Math.min(clean.length, original.length);
+  let cleanPower = 0, origPower = 0, count = 0;
+  for (let k = 0; k < voice.length; k++) {
+    if (voice[k] <= 0.5) continue;
+    const start = k * frameSize;
+    const end = Math.min(start + frameSize, n);
+    if (end <= start) break;
+    let frameClean = 0, frameOrig = 0;
+    for (let i = start; i < end; i++) {
+      const c = clean[i], o = original[i];
+      if (!Number.isFinite(c) || !Number.isFinite(o)) continue;
+      frameClean += c * c;
+      frameOrig += o * o;
+    }
+    const len = end - start;
+    // Skip frames RNNoise silenced so pauses do not skew speech loudness.
+    if (Math.sqrt(frameClean / len) < 0.002) continue;
+    cleanPower += frameClean;
+    origPower += frameOrig;
+    count += len;
+  }
+  if (!count || origPower <= 0 || cleanPower <= 0) return 1;
+  const ratio = Math.sqrt(cleanPower / origPower);
+  const clamped = Math.max(0.25, Math.min(2.5, ratio));
+  let origPeak = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(original[i]);
+    if (Number.isFinite(a) && a > origPeak) origPeak = a;
+  }
+  const peakCeiling = origPeak > 0 ? (clamped > 1 || origPeak > 1 ? 0.99 / origPeak : 1) : 2.5;
+  return Math.min(clamped, peakCeiling);
+}
+
 // Hosts whose CSP blocks blob: media (ChatGPT, Grok) cannot play <audio src="blob:...">
 // and emit MEDIA_ERR_SRC_NOT_SUPPORTED (4) on load or NotSupportedError on play().
 // Fall back to direct Web Audio PCM playback using the 48 kHz samples already in memory,
 // keeping Original/Cleaned mid-word switching and Shortened playback intact.
-function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
+function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, originalGain = 1) {
   const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
   const hasWebAudio = () => typeof AudioCtx() === "function";
   let active = false, mediaReady = false, clearing = false;
@@ -128,7 +157,15 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
     if (!pairBuf) {
       pairBuf = audioCtx.createBuffer(2, cleanSamples.length, rate);
       pairBuf.copyToChannel(cleanSamples, 0);
-      pairBuf.copyToChannel(originalSamples, 1);
+      if (originalGain === 1) {
+        pairBuf.copyToChannel(originalSamples, 1);
+      } else {
+        const matched = new Float32Array(originalSamples.length);
+        for (let i = 0; i < originalSamples.length; i++) {
+          matched[i] = Math.max(-1, Math.min(1, originalSamples[i] * originalGain));
+        }
+        pairBuf.copyToChannel(matched, 1);
+      }
     }
     if (mode === "shortened" && shortSamples && (!shortBuf || shortBuf.length !== shortSamples.length)) {
       shortBuf = audioCtx.createBuffer(1, shortSamples.length, rate);
@@ -320,11 +357,12 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000) {
 
 // Both versions travel through the same decoder and clock. Split the preview
 // into two mono signals so a comparison changes only the mix, even mid-word.
-function comparison(ctx, player, clean, original) {
+function comparison(ctx, player, clean, original, originalGain = 1) {
   let audio;
   try {
     audio = new AudioContext();
     const splitter = audio.createChannelSplitter(2);
+    const active = [1, originalGain];
     const levels = [1, 0].map((value, channel) => {
       const node = audio.createGain();
       node.gain.value = value;
@@ -358,7 +396,7 @@ function comparison(ctx, player, clean, original) {
         // Complementary gains avoid a volume bump on correlated speech.
         const now = audio.currentTime;
         levels.forEach((gain, i) => {
-          const target = Number(channel === i);
+          const target = channel === i ? active[i] : 0;
           if (player.paused) gain.setValueAtTime(target, now);
           else gain.setTargetAtTime(target, now, 0.003);
         });
@@ -370,14 +408,28 @@ function comparison(ctx, player, clean, original) {
     audio?.close();
   }
 }
+export const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
 // A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
 // holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
 export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
+  if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
+    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+  }
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer, data;
   try {
     data = await file.arrayBuffer();
-    buffer = await decoder.decodeAudioData(data);
+    try {
+      buffer = await decoder.decodeAudioData(data);
+    } catch (decodeError) {
+      // WebKit rejects some iPhone .mov/.mp4 containers in decodeAudioData but
+      // decodes their AAC track as standalone ADTS. Re-read only on failure so
+      // normal decoding never doubles the file buffer in memory.
+      const retry = await file.arrayBuffer().catch(() => null);
+      const adts = retry ? mp4AudioToAdts(retry) : null;
+      if (!adts) throw decodeError;
+      buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(adts);
+    }
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
@@ -476,6 +528,7 @@ async function denoise(ctx, pcm, model) {
     state.destroy();
   }
   keepVoice(out, pcm, voice, size);
+  const originalGain = compareGain(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
@@ -508,7 +561,7 @@ async function denoise(ctx, pcm, model) {
   player.playsInline = true;
   // Attach the Web Audio fallback before transport() so a CSP-blocked blob:
   // load switches cleanly without emitting a spurious unsupported_format error.
-  const fallback = pcmFallback(ctx, player, out, pcm, 48000);
+  const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain);
   // The interleaved comparison doubles the preview's memory. Build it the first time
   // someone asks for Original, so a listen-and-save run never holds it.
   let mix, mixed = false;
@@ -537,15 +590,27 @@ async function denoise(ctx, pcm, model) {
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
+  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
+  const result = el("span", "note", hint);
+  result.setAttribute("aria-live", "polite");
+  function syncResult(next) {
+    if (next === shortened && shortened?.summary) {
+      result.textContent = hint ? `${shortened.summary}. ${hint}` : shortened.summary;
+    } else {
+      result.textContent = hint;
+    }
+  }
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
     if (!fallback.select(next.name, next.samples)) {
       const playing = selected.src;
+      let staleSrc = null;
       if (next === original && !mixed) {
         mixed = true;
-        mix = comparison(ctx, player, out, pcm);
+        mix = comparison(ctx, player, out, pcm, originalGain);
         if (mix) {
+          if (clean.src && clean.src !== mix.src) staleSrc = clean.src;
           original.src = clean.src = mix.src;
           // Safari needs resume inside the tap, before the asynchronous play event.
           if (!player.paused) mix.resume();
@@ -556,11 +621,16 @@ async function denoise(ctx, pcm, model) {
       if (next.src !== playing) {
         const from = pending ?? { time: player.currentTime, playing: !player.paused };
         const time = selected === shortened || next === shortened ? 0 : from.time;
-        player.src = next.src ??= ctx.url(next.file);
+        const nextSrc = next.src ??= ctx.url(next.file);
         pending = { time, playing: from.playing };
-        if (time) seekTo(player, time);
+        // Attach loadedmetadata before swapping src so readyState from the old
+        // source cannot skip the pending seek.
+        if (time) seekTo(player, time, true);
+        else player.onloadedmetadata = null;
+        player.src = nextSrc;
         if (from.playing) play(player);
       }
+      if (staleSrc?.startsWith("blob:")) URL.revokeObjectURL?.(staleSrc);
       mix?.select(next === original ? 1 : 0);
     }
     selected = next;
@@ -570,17 +640,15 @@ async function denoise(ctx, pcm, model) {
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
+    syncResult(next);
   }
-  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
-  const result = el("span", "note", hint);
-  result.setAttribute("aria-live", "polite");
   const edit = button("Shorten pauses", () => {
     if (shorter.parentNode) {
       report("undo_shorten");
       choose(clean);
       shorter.remove();
       edit.textContent = "Shorten pauses";
-      result.textContent = hint;
+      syncResult(clean);
       return;
     }
     if (!shortened) {
@@ -595,7 +663,7 @@ async function denoise(ctx, pcm, model) {
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
-        result.textContent = "No long pauses found.";
+        result.textContent = hint ? `${hint} No long pauses found.` : "No long pauses found.";
         edit.disabled = true;
         return;
       }
@@ -605,7 +673,7 @@ async function denoise(ctx, pcm, model) {
     compare.append(shorter);
     choose(shortened);
     edit.textContent = "Undo";
-    result.textContent = shortened.summary;
+    syncResult(shortened);
   });
   const plot = el("div", "plot");
   plot.append(display);
@@ -633,576 +701,18 @@ async function denoise(ctx, pcm, model) {
   ctx.show(compare, deck, keys, more);
 }
 // Cleaning keeps the original, the result and a comparison at 48 kHz in memory.
-// Same length limit as the audio edits in workflow-audio.js.
 export const CLEAN_MAX_SECONDS = 600;
 export async function soundTool(ctx, file) {
-  const clean = ctx.tool.id === "clean-audio";
   // RNNoise runs in Wasm on every path, cold or with the model already loaded,
   // so the run names its backend either way.
-  if (clean) setBackend("wasm", undefined, CLEAN);
+  setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
-    clean ? mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean.") : mono(file, 16000),
-    clean && (noiseModel ??= loadNoiseModel().catch(error => {
+    mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 10 minutes long to clean."),
+    noiseModel ??= loadNoiseModel().catch(error => {
       noiseModel = null;
       throw error;
-    })),
+    }),
   ]);
   ctx.signal.throwIfAborted();
-  if (clean) return denoise(ctx, pcm, model);
-  const words = await infer(ctx, "speech", pcm.slice());
-  if (!words.length) throw new Error("No English speech found. Try a clearer recording.");
-  if (ctx.tool.id === "caption") captions(ctx, file, phrases(words), pcm.length / 16000);
-  else clip(ctx, pcm, words);
-}
-
-// Keep every row available for keyboard navigation and find, but let the
-// browser defer layout outside the scrollport and remember measured heights.
-function deferRow(row, height) {
-  row.style.contentVisibility = "auto";
-  row.style.containIntrinsicBlockSize = "auto " + height + "px";
-}
-
-function clip(ctx, pcm, words) {
-  ctx.measure?.("clip_words", words.length, badTimes(words, pcm.length / 16000));
-  const player = playFile(ctx, wav(pcm, 16000));
-  const search = el("input");
-  search.type = "search";
-  search.placeholder = "Find a word or phrase…";
-  search.setAttribute("aria-label", "Search transcript");
-  const list = el("div", "quotes"),
-    duration = pcm.length / 16000;
-  const start = el("input"),
-    end = el("input"),
-    plot = el("div", "plot"),
-    band = el("div", "band");
-  plot.append(waveform(pcm), band);
-  for (const [field, label] of [
-    [start, "Start in seconds"],
-    [end, "End in seconds"],
-  ]) {
-    // Keep the keyboard's decimal separator intact until we parse it.
-    field.type = "text";
-    field.inputMode = "decimal";
-    field.style.font = "17px var(--mono)";
-    field.style.textAlign = "center";
-    field.style.paddingInline = "7px";
-    field.setAttribute("aria-label", label);
-    // One event per typed change or run of arrow steps, with the new position.
-    const id = field === start ? "studio.clip_start" : "studio.clip_end";
-    let nudged = 0;
-    const report = (data) => {
-      const s = seconds(field);
-      ctl(ctx, id, { ...(Number.isFinite(s) && s >= 0 ? { position_s: s } : {}), ...data });
-    };
-    field.addEventListener("change", () => {
-      nudged = 0;
-      report();
-    });
-    field.addEventListener("blur", () => {
-      if (nudged) report({ count: nudged });
-      nudged = 0;
-    });
-    field.onkeydown = (event) => {
-      if (event.isComposing || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-      const value = seconds(field);
-      if (!Number.isFinite(value)) return;
-      event.preventDefault();
-      nudged++;
-      const next = Math.round(value * 100) + (event.key === "ArrowUp" ? 1 : -1);
-      field.value = (Math.max(0, Math.min(next, Math.floor(duration * 100))) / 100).toFixed(2);
-      field.oninput();
-    };
-    field.oninput = () => {
-      if (selected) selected.ariaPressed = "false";
-      player.pause();
-      sync();
-    };
-  }
-  function seconds(field) {
-    const value = field.value.trim().replace(",", ".");
-    return /^(?:\d*\.)?\d+$/.test(value) ? Number(value) : NaN;
-  }
-  let frame, from, to;
-  function checkEnd() {
-    if (!player.paused && player.currentTime >= to) player.pause();
-  }
-  function tick() {
-    checkEnd();
-    if (!player.paused) frame = requestAnimationFrame(tick);
-  }
-  const preview = button("Play clip", () => {
-    ctl(ctx, "video.clip_play", { position_s: from });
-    seekTo(player, from);
-    play(player);
-    player.ontimeupdate = checkEnd;
-    cancelAnimationFrame(frame);
-    tick();
-  });
-  const download = button(
-    "Save clip WAV",
-    () => {
-      ctl(ctx, "studio.save_wav", { position_s: from });
-      return save(wav(pcm.subarray(Math.floor(from * 16000), Math.ceil(to * 16000)), 16000), "clip.wav");
-    },
-    true,
-  );
-  function sync() {
-    from = seconds(start);
-    to = seconds(end);
-    preview.disabled = download.disabled = !(from >= 0 && to > from && to <= duration + 0.001);
-    start.ariaInvalid = String(preview.disabled && !(from >= 0 && from < duration));
-    end.ariaInvalid = String(!(to > 0 && to <= duration + 0.001) || to <= from);
-    band.hidden = preview.disabled;
-    if (band.hidden) return;
-    band.style.left = (from / duration) * 100 + "%";
-    band.style.width = ((to - from) / duration) * 100 + "%";
-  }
-  function choose(a, b) {
-    player.pause();
-    const span = clipBounds(a, b, duration);
-    start.value = span.start;
-    end.value = span.end;
-    sync();
-    seekTo(player, from);
-  }
-  player.onpause = () => {
-    if (!player.paused) return;
-    cancelAnimationFrame(frame);
-    player.ontimeupdate = null;
-  };
-  arrows(list);
-  const groups = phrases(words);
-  const buttons = [];
-  const empty = el("p", "note", "No match. Try a shorter phrase.");
-  let find, selected, lastQuery;
-  let hits = [];
-  function mark(row, active) {
-    row.ariaPressed = String(active);
-    row.tabIndex = active ? 0 : -1;
-  }
-  function selectHit(i) {
-    choose(hits[i].start, hits[i].end);
-    if (selected === buttons[i] && selected.ariaPressed === "true") return;
-    if (selected) mark(selected, false);
-    selected = buttons[i];
-    mark(selected, true);
-  }
-  function render() {
-    const q = quoteKey(search.value).trim();
-    list.scrollTop = 0;
-    const previous = hits;
-    if (q !== lastQuery) {
-      if (q) find ??= indexTranscript(words);
-      hits = q ? find(q) : groups;
-      lastQuery = q;
-    }
-    while (buttons.length > hits.length) buttons.pop().remove();
-    if (!hits.length) {
-      selected = null;
-      if (!empty.parentNode) list.append(empty);
-      player.pause();
-      start.value = end.value = "";
-      sync();
-      return;
-    }
-    if (hits === previous) return selectHit(0);
-    empty.remove();
-    const added = document.createDocumentFragment();
-    for (let i = 0; i < hits.length; i++) {
-      let row = buttons[i];
-      if (!row) {
-        row = button("", () => {
-          ctl(ctx, "studio.clip_pick", { index: i, count: hits.length, position_s: hits[i]?.start });
-          selectHit(i);
-        });
-        mark(row, false);
-        row.append(el("small"), el("span"));
-        if (i >= 20) deferRow(row, 54);
-        buttons.push(row);
-        added.append(row);
-      }
-      if (previous[i]?.start !== hits[i].start)
-        row.firstChild.textContent = timestamp(hits[i].start).slice(0, 8);
-      if (previous[i]?.text !== hits[i].text) row.lastChild.textContent = hits[i].text;
-    }
-    list.append(added);
-    selectHit(0);
-  }
-  search.oninput = render;
-  editSession(search, (shape) => ctl(ctx, "studio.clip_search", { ...shape, count: hits.length }));
-  render();
-  const trim = el("div", "trim");
-  for (const [label, field] of [
-    ["Start", start],
-    ["End", end],
-  ]) {
-    const set = button("Set " + label.toLowerCase(), () => {
-      ctl(ctx, field === start ? "video.clip_set_start" : "video.clip_set_end", { position_s: player.currentTime });
-      player.pause();
-      field.value = Math.min(player.currentTime, Math.floor(duration * 100) / 100).toFixed(2);
-      sync();
-    });
-    set.title = "Use the playhead position";
-    const control = el("div", "point");
-    control.append(el("small", "", label + " · seconds"), field, set);
-    trim.append(control);
-  }
-  ctx.show(search, list, transport(player, plot), trim, line(preview, download));
-}
-// Count rows with no text or a time range outside the recording.
-function badTimes(rows, duration = Infinity) {
-  return rows.filter((r) => !r.text?.trim() || !(r.end > r.start) || r.start < 0 || r.end > duration + 0.5).length;
-}
-function captions(ctx, file, rows, duration) {
-  ctx.measure?.("caption_rows", rows.length, badTimes(rows, duration));
-  const video = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name);
-  const player = playFile(ctx, file, video);
-  watchPlayback(player, ctx.tool.id);
-  const list = el("div", "quotes"),
-    track = player.addTextTrack("captions", "English", "en");
-  arrows(list);
-  track.mode = "showing";
-  const result = el("div"),
-    label = "Send to chat";
-  const saveText = button("Save TXT", () => {
-    ctl(ctx, "video.caption_save_txt", { count: rows.length });
-    const text = rows.map((row) => row.text.trim()).filter(Boolean).join("\n");
-    if (text) return save(new Blob([text], { type: "text/plain" }), "captions.txt");
-  });
-  const timed = ["srt", "vtt"].map((ext) =>
-    button("Save " + ext.toUpperCase(), () => {
-      ctl(ctx, "studio.save_" + ext, { count: rows.length });
-      return save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext);
-    }),
-  );
-  const updateExports = () => {
-    const empty = !rows.some((row) => row.text.trim());
-    for (const control of [...timed, saveText]) control.disabled = empty;
-  };
-  updateExports();
-  let send;
-  for (const [i, row] of rows.entries()) {
-    const time = timestamp(row.start);
-    const cue = new VTTCue(row.start, row.end, row.text);
-    track.addCue(cue);
-    const input = el("textarea", "cue");
-    input.rows = 2;
-    input.spellcheck = false;
-    input.value = row.text;
-    input.setAttribute("aria-label", "Caption at " + time);
-    editSession(input, (shape) => ctl(ctx, "studio.cue_edit", { ...shape, index: i, count: rows.length }));
-    input.oninput = () => {
-      const text = input.value.replace(/\s+/g, " ");
-      if (row.text !== text) cue.text = row.text = text;
-      updateExports();
-      if (send && send.textContent !== label) send.textContent = label;
-      if (result.firstElementChild?.tagName === "VIDEO") clearMedia(result);
-    };
-    const seek = button(time.slice(0, 8), () => {
-      ctl(ctx, "video.cue_seek", { index: i, position_s: row.start });
-      seekTo(player, row.start);
-      play(player);
-    });
-    const entry = line(seek, input);
-    if (i >= 20) deferRow(entry, 66);
-    list.append(entry);
-    cue.onenter = () => {
-      seek.ariaCurrent = "time";
-      entry.classList.add("current");
-    };
-    cue.onexit = () => {
-      seek.ariaCurrent = null;
-      entry.classList.remove("current");
-    };
-  }
-  const bar = line(...timed, saveText);
-  if (!ctx.isStandalone()) {
-    send = button(label, async () => {
-      const text = subtitles(rows);
-      ctl(ctx, "host.send_context");
-      if (!text) return (send.textContent = "No captions");
-      send.disabled = true;
-      let ok;
-      try {
-        ok = await ctx.onSendToHost({ summary: text, structured: { text } });
-      } catch {
-        ok = false;
-      }
-      send.disabled = false;
-      if (text === subtitles(rows)) send.textContent = ok ? "Sent" : "Retry send";
-    });
-    appendShare(ctx, bar, send);
-  }
-  if (video && window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
-    bar.prepend(
-      button(
-        "Create video",
-        () => {
-          ctl(ctx, "video.render", { count: rows.length });
-          return ctx.run(async (job) => {
-            player.pause();
-            clearMedia(result);
-            const blob = await recordCaptions(job, player.src, rows);
-            job.signal.throwIfAborted();
-            const ext = blob.type.includes("mp4") ? "mp4" : "webm";
-            const rendered = playFile(job, blob, true);
-            watchPlayback(rendered, ctx.tool.id);
-            rendered.onplay = () => player.pause();
-            result.append(
-              rendered,
-              button("Save " + ext.toUpperCase(), () => {
-                ctl(ctx, "video.save_video");
-                return save(blob, "captioned." + ext);
-              }, true),
-            );
-          });
-        },
-        true,
-      ),
-    );
-  } else if (video)
-    result.append(el("p", "note", "Video rendering is unavailable here. Use Chrome or save the subtitles."));
-  player.onplay = () => result.querySelector("video")?.pause();
-  firstValue(ctx.tool.id, "captions_ready", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
-  ctx.show(
-    player,
-    el("div", "note", "Tap a time to listen. Edit each caption before export."),
-    list,
-    bar,
-    result,
-  );
-}
-export function narrate(ctx, text) {
-  const area = editor(text, "Book text"),
-    voice = select("Narrator", Object.fromEntries(KOKORO_VOICES.map(v => [v.id, v.name])));
-  const output = el("div", "chapters"),
-    count = el("div", "note");
-  // The narrator's model loads belong to the tool that narrates (Audiobook or Listening Queue).
-  const engine = createEngine("voice", { tool: ctx.tool?.id === "listening-queue" ? "listening-queue" : "audiobook" });
-  engine.setSmallModel(true);
-  // One audio clock for every chapter that plays before its WAV is ready.
-  const sound = {};
-  let chapters, audible = false, streams = [], narrating = false;
-  // Before Make audiobook: load the narrator and render the start of chapter
-  // 1, as Text to Speech does before Play. Stop once the forecast shows the
-  // chapter can start at once and continue without a gap, or after
-  // LOOKAHEAD_S of speech. Kept in memory for the same sentences and narrator.
-  const LOOKAHEAD_S = 30;
-  let ahead = null, aheadTimer, aheadFailed = false;
-  ctx.cleanup?.(() => {
-    clearTimeout(aheadTimer);
-    stopStreams();
-    engine.clear();
-    sound.ctx?.close().catch(() => {});
-  });
-  function stopStreams() {
-    for (const stream of streams) stream.release();
-    streams = [];
-  }
-  function lookAhead() {
-    clearTimeout(aheadTimer);
-    aheadTimer = setTimeout(() => {
-      if (narrating || aheadFailed || !chapters?.length || generate.disabled || deferVoiceDownload() ||
-          document.hidden || !output.isConnected || (self !== top && !canCompile())) return;
-      const texts = chapters[0], voiceId = voice.value;
-      // Still current: the same narrator and the same opening sentences.
-      const matches = (entry, n) => entry.voice === voice.value && chapters?.length &&
-        entry.texts.slice(0, n).every((text, k) => chapters[0][k] === text);
-      if (ahead && (!ahead.settled || matches(ahead, ahead.parts.length + 1))) return;
-      const entry = ahead = { texts, voice: voiceId, parts: [] };
-      const plan = new Forecast(texts.map((text) => text.length));
-      entry.done = (async () => {
-        let seconds = 0;
-        for (let k = 0; k < texts.length; k++) {
-          if (k && (ahead !== entry || entry.stop || narrating || !matches(entry, k + 1) ||
-              seconds >= LOOKAHEAD_S || plan.canStart(seconds, 1, 0))) return;
-          const part = await rendered(texts[k], voiceId, (e) => entry.report?.(e));
-          const rate = part.out.sampling_rate, length = (part.out.audio.byteLength / 2 + Math.round(rate * SENTENCE_PAUSE_S)) / rate;
-          plan.record(length, part.compute / 1000, false);
-          entry.parts.push(part);
-          seconds += length;
-        }
-      })().catch((error) => {
-        // A failed load is not retried before Make audiobook, which reports it.
-        if (error?.name !== "AbortError") aheadFailed = true;
-      }).finally(() => {
-        entry.settled = true;
-        if (ahead !== entry) return;
-        if (!entry.parts.length) ahead = null;
-        if (!aheadFailed) lookAhead();
-      });
-    }, 400);
-  }
-  // One sentence of speech and the time spent synthesizing it, model loading excluded.
-  async function rendered(text, voiceId, report) {
-    const started = performance.now();
-    let loaded = 0;
-    const out = await engine.run({ text, voice: voiceId }, (e) => {
-      if (e.phase === "ready") loaded = performance.now();
-      report?.(e);
-    });
-    return { out, compute: performance.now() - Math.max(started, loaded) };
-  }
-  // Time to first value: narration is audible (a chapter's clock moved past
-  // its start while playing). The input's clock started at paste, prefill or
-  // file; the chapter list before it is setup. Never throws.
-  function heard() {
-    if (audible) return;
-    audible = true;
-    try { firstValue(ctx.tool.id, "first_audio"); } catch {}
-  }
-  const generate = button(
-    "Make audiobook",
-    () =>
-      ctx.run(async (job) => {
-        stopStreams();
-        clearMedia(output);
-        // The chapters stay playable during this run. The book and narrator wait.
-        narrating = area.readOnly = voice.disabled = generate.disabled = true;
-        clearTimeout(aheadTimer);
-        // Let a look-ahead finish only the sentence it is rendering.
-        let head = ahead;
-        ahead = null;
-        if (head) head.stop = true;
-        job.signal.addEventListener("abort", () => {
-          engine.cancel();
-          stopStreams();
-          clearMedia(output);
-        }, { once: true });
-        const book = chapters, voiceId = voice.value,
-          total = book.reduce((n, sentences) => n + sentences.length, 0);
-        // Every chapter gets its player at once. Play on a chapter that is not
-        // rendered yet streams its sentences as they arrive, and rendering
-        // moves to that chapter.
-        let focus = 0;
-        const players = [];
-        const items = book.map((sentences, i) => {
-          const media = el("audio");
-          media.playsInline = true;
-          const stream = new ChapterStream(media, sentences.map((s) => s.length), sound);
-          streams.push(stream);
-          players.push(media);
-          const item = { sentences, next: 0, audio: [], stream, media };
-          media.onended = () => {
-            const next = players[i + 1];
-            if (next) {
-              items[i + 1].stream.joining = true;
-              next.currentTime = 0;
-              play(next);
-            }
-          };
-          const deck = transport(media, undefined, { speed: true });
-          deck.role = "group";
-          deck.ariaLabel = "Chapter " + (i + 1);
-          media.onplay = () => {
-            focus = i;
-            deck.ariaCurrent = "true";
-            players.forEach((other) => {
-              if (media !== other) other.pause();
-            });
-          };
-          media.onpause = () => (deck.ariaCurrent = null);
-          onChapterProgress(media, heard);
-          item.save = button("Save WAV", () => save(item.blob, "chapter-" + (i + 1) + ".wav"));
-          item.save.disabled = true;
-          item.nodes = [line(el("b", "", deck.ariaLabel), item.save), deck];
-          output.append(...item.nodes);
-          return item;
-        });
-        // Gaps heard while chapters streamed, for this run's finish report.
-        job.continuity = () => {
-          try { return continuity(items.map((item) => item.stream)); } catch { return {}; }
-        };
-        // The chapter being heard first, then the ones after it, then the rest.
-        const pick = () => {
-          for (let k = 0; k < items.length; k++) {
-            const i = (focus + k) % items.length;
-            if (items[i].next < items[i].sentences.length) return i;
-          }
-        };
-        let rate, empty = 0, done = 0;
-        try {
-          while (done < total) {
-            const i = pick(), item = items[i], j = item.next++;
-            const status = () => job.status(
-              "Chapter " + (i + 1) + " of " + items.length + " · " + (j + 1) + " / " + item.sentences.length, done / total);
-            const loading = (e) => {
-              if (e.mb && !job.signal.aborted) job.status("Loading narrator · " + Math.round(e.mb) + " MB");
-              else if (e.phase === "ready" && !job.signal.aborted) status();
-            };
-            status();
-            if (head && !head.settled) {
-              // The engine runs one request at a time: finish the look-ahead first.
-              head.report = loading;
-              await head.done;
-              job.signal.throwIfAborted();
-            }
-            // Use each look-ahead sentence that still matches.
-            let part = head?.voice === voiceId && i === 0 && head.texts[j] === item.sentences[j] ? head.parts[j] : undefined;
-            part ??= await rendered(item.sentences[j], voiceId, loading);
-            job.signal.throwIfAborted();
-            const { out } = part;
-            rate = out.sampling_rate;
-            const pause = new Uint8Array(Math.round(rate * SENTENCE_PAUSE_S) * 2);
-            item.audio.push(out.audio, pause);
-            // The sentence queue plays 24 kHz. Anything else waits for its WAV.
-            if (rate === 24000) item.stream.add(out.audio, pause.byteLength / 2, part.compute / 1000);
-            done++;
-            if (item.next < item.sentences.length) continue;
-            if (!item.audio.some((a, k) => k % 2 === 0 && a?.length)) empty++;
-            item.blob = encodeWav(item.audio, rate);
-            item.save.disabled = false;
-            item.stream.finish(job.url(item.blob));
-          }
-        } catch (error) {
-          // Keep finished chapters. Drop players that can never finish.
-          if (!job.signal.aborted) for (const item of items) {
-            if (item.blob) continue;
-            item.stream.release();
-            item.media.removeAttribute("src");
-            for (const node of item.nodes) node.remove();
-          }
-          throw error;
-        } finally {
-          narrating = area.readOnly = voice.disabled = false;
-          generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
-        }
-        if (items.length > 1)
-          output.prepend(
-            button("Save full audiobook", () => save(encodeWav(items.flatMap((item) => item.audio), rate), "audiobook.wav"), true),
-          );
-        job.measure?.("audiobook_chapters", items.length, empty);
-        engine.deactivate();
-      }, "step", undefined, { live: true }),
-    true,
-  );
-  const update = () => {
-    chapters = bookChapters(area.value);
-    generate.disabled = !chapters.length || area.value.length > BOOK_CHARS;
-    count.textContent =
-      area.value.length > BOOK_CHARS
-        ? "Select up to 30,000 characters per book part."
-        : chapters.length +
-          (chapters.length === 1 ? " chapter" : " chapters") +
-          " · about " +
-          Math.ceil(area.value.split(/\s+/).length / 150) +
-          " min";
-    stopStreams();
-    clearMedia(output);
-    lookAhead();
-  };
-  area.oninput = voice.onchange = update;
-  // Telemetry: which narrator and how much the text changed, never the text.
-  // One event per pick and one per editing session (focus to change).
-  voice.addEventListener("change", () => {
-    try { control("studio.narrator", { tool: ctx.tool.id, voice_id: voice.value }); } catch {}
-  });
-  let before = area.value;
-  area.addEventListener("focus", () => (before = area.value));
-  area.addEventListener("change", () => {
-    try { control("studio.book_edit", { tool: ctx.tool.id, ...editShape(before, area.value) }); } catch {}
-    before = area.value;
-  });
-  update();
-  ctx.show(count, area, line(voice, generate), output);
+  return denoise(ctx, pcm, model);
 }

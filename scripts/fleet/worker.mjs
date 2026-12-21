@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { cpus, totalmem, arch, platform, release } from "node:os";
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
-import { hardwareGpu, playwrightArgs, score, selection } from "./plan.mjs";
+import { gpuLaunchOptions, hardwareGpu, playwrightArgs, score, selection } from "./plan.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
 
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -45,8 +45,9 @@ async function probe() {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({
     channel: "chrome",
-    executablePath: process.env.QA_CHROME_PATH || undefined,
-    headless: !job.headed,
+    ...(job.suite === "gpu"
+      ? gpuLaunchOptions()
+      : { executablePath: process.env.QA_CHROME_PATH || undefined, headless: !job.headed }),
   });
   try {
     hardware.browser = browser.version();

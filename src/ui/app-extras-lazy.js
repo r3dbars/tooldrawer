@@ -15,13 +15,10 @@ let libP = null;
 export function getIntentHelpers() { return intentMod; }
 export function loadIntentHelpers() {
   if (intentMod) return Promise.resolve(intentMod);
-  return (intentP ??= Promise.all([
-    import("../tools/intent.js"),
-    import("../tools/workflow-intent.js"),
-  ]).then(([a, b]) => (intentMod = {
+  return (intentP ??= import("../tools/intent.js").then((a) => (intentMod = {
     intentFor: a.intentFor,
     fallbackTools: a.fallbackTools,
-    workflowIntent: b.workflowIntent,
+    workflowIntent: () => null,
   }), err => { intentP = null; return failed(err); }));
 }
 export function getLibrary() { return libFn; }

@@ -2,194 +2,798 @@
   "surface": "local",
   "about": "Everyday jobs the local CLI and stdio MCP can do (ten tools). Files are made by scripts/agent-trials/fixtures.mjs. tool lists the MCP names that count as a pick; check says how the result is verified; oracle is the CLI command that does the job, used by --oracle to prove each check.",
   "tasks": [
-    { "id": "speak-welcome", "tool": ["speak"], "prompt": "Turn this line into an audio file I can drop into my slideshow: \"Welcome to the spring open house at Maple Grove School.\" Save it as welcome.wav in this folder.",
-      "check": { "type": "wav", "file": "welcome.wav", "minSec": 2, "maxSec": 15, "words": "Welcome to the spring open house at Maple Grove School." },
-      "oracle": ["speak", "Welcome to the spring open house at Maple Grove School.", "-o", "welcome.wav"] },
-    { "id": "speak-shipped-british", "tool": ["speak"], "prompt": "I need a voiceover that says \"Your order has shipped and should arrive on Tuesday.\" in a British man's voice. Save it here as shipped.wav.",
-      "check": { "type": "wav", "file": "shipped.wav", "minSec": 1.5, "maxSec": 12, "words": "Your order has shipped and should arrive on Tuesday." },
-      "oracle": ["speak", "Your order has shipped and should arrive on Tuesday.", "--voice", "bm_george", "-o", "shipped.wav"] },
-    { "id": "speak-birthday", "tool": ["speak"], "prompt": "Can you make an audio clip of someone saying \"Happy birthday Grandma, we love you and we will see you on Sunday.\" I want to text it to her. Call the file birthday.wav.",
-      "check": { "type": "wav", "file": "birthday.wav", "minSec": 2, "maxSec": 15, "words": "Happy birthday Grandma, we love you and we will see you on Sunday." },
-      "oracle": ["speak", "Happy birthday Grandma, we love you and we will see you on Sunday.", "-o", "birthday.wav"] },
-    { "id": "speak-library", "tool": ["speak"], "prompt": "Record this announcement as a sound file in this folder, any name is fine: \"The library will close early at five today.\"",
-      "check": { "type": "wav", "glob": ["*.wav", "*.aiff", "*.aif", "*.m4a", "*.mp3", "*.caf", "*.flac", "*.ogg"], "minSec": 1.5, "maxSec": 12, "words": "The library will close early at five today." },
-      "oracle": ["speak", "The library will close early at five today.", "-o", "announcement.wav"] },
-    { "id": "speak-podcast-intro", "tool": ["speak"], "prompt": "Make a short spoken intro for my podcast that says \"This is Backyard Birds, the show about the birds outside your window.\" Save it to intro.wav.",
-      "check": { "type": "wav", "file": "intro.wav", "minSec": 2, "maxSec": 15, "words": "This is Backyard Birds, the show about the birds outside your window." },
-      "oracle": ["speak", "This is Backyard Birds, the show about the birds outside your window.", "-o", "intro.wav"] },
-    { "id": "speak-slow-train", "tool": ["speak"], "prompt": "My student is learning English. Make a slow, clear audio recording of \"The train to the airport leaves from platform four.\" and save it as train.wav.",
-      "check": { "type": "wav", "file": "train.wav", "minSec": 2, "maxSec": 20, "words": "The train to the airport leaves from platform four." },
-      "oracle": ["speak", "The train to the airport leaves from platform four.", "--speed", "0.8", "-o", "train.wav"] },
-    { "id": "speak-phone-menu", "tool": ["speak"], "prompt": "I'm setting up a phone menu for my shop. Produce the prompt \"Press one for billing, press two for support.\" as menu.wav.",
-      "check": { "type": "wav", "file": "menu.wav", "minSec": 1.5, "maxSec": 12, "words": "Press one for billing, press two for support." },
-      "oracle": ["speak", "Press one for billing, press two for support.", "-o", "menu.wav"] },
-    { "id": "speak-script-file", "tool": ["speak"], "fixtures": ["script.txt"], "prompt": "Turn the text in script.txt into spoken audio and save it next to it as script.wav.",
-      "check": { "type": "wav", "file": "script.wav", "minSec": 3, "maxSec": 20, "words": "Our bakery opens at seven every morning. Fresh bread is ready by eight." },
-      "oracle": ["speak", "Our bakery opens at seven every morning. Fresh bread is ready by eight.", "-o", "script.wav"] },
-
-    { "id": "transcribe-memo-answer", "tool": ["transcribe"], "fixtures": ["voice-memo.wav"], "prompt": "What does voice-memo.wav say? Write out the words for me.",
-      "check": { "type": "transcript", "source": "answer", "ref": "voice-memo.wav", "minRecall": 0.7 },
-      "oracle": ["transcribe", "voice-memo.wav"] },
-    { "id": "transcribe-interview-txt", "tool": ["transcribe"], "fixtures": ["interview.wav"], "prompt": "Type up interview.wav into a text file called interview.txt.",
-      "check": { "type": "transcript", "source": "file", "file": "interview.txt", "ref": "interview.wav", "minRecall": 0.7 },
-      "oracle": ["transcribe", "interview.wav", "--format", "text", "-o", "interview.txt"] },
-    { "id": "transcribe-lecture-srt", "tool": ["transcribe"], "fixtures": ["lecture.wav"], "prompt": "Make subtitles for lecture.wav as an .srt file named lecture.srt.",
-      "check": { "type": "subtitles", "file": "lecture.srt", "format": "srt", "minCues": 1, "ref": "lecture.wav", "minRecall": 0.7 },
-      "oracle": ["transcribe", "lecture.wav", "--format", "srt", "-o", "lecture.srt"] },
-    { "id": "transcribe-memo-vtt", "tool": ["transcribe"], "fixtures": ["voice-memo.wav"], "prompt": "I need a WebVTT caption file for voice-memo.wav, saved in this folder.",
-      "check": { "type": "subtitles", "glob": "*.vtt", "format": "vtt", "minCues": 1, "ref": "voice-memo.wav", "minRecall": 0.7 },
-      "oracle": ["transcribe", "voice-memo.wav", "--format", "vtt", "-o", "voice-memo.vtt"] },
-    { "id": "transcribe-memo-question", "tool": ["transcribe"], "fixtures": ["voice-memo.wav"], "prompt": "My coworker left me a voice message, voice-memo.wav. What day did the meeting move to?",
-      "check": { "type": "answer", "all": ["thursday"] },
-      "oracle": ["transcribe", "voice-memo.wav"] },
-    { "id": "transcribe-lecture-times", "tool": ["transcribe"], "fixtures": ["lecture.wav"], "prompt": "Can you write down what's said in lecture.wav with timestamps?",
-      "check": { "type": "transcript", "source": "answer", "ref": "lecture.wav", "minRecall": 0.7, "timestamps": true },
-      "oracle": ["transcribe", "lecture.wav", "--format", "srt"] },
-    { "id": "transcribe-interview-notes", "tool": ["transcribe"], "fixtures": ["interview.wav"], "prompt": "Listen to interview.wav and tell me when and where the club meets.",
-      "check": { "type": "answer", "all": ["saturday", "elm"] },
-      "oracle": ["transcribe", "interview.wav"] },
-    { "id": "transcribe-noisy-call-txt", "tool": ["transcribe"], "fixtures": ["noisy-call.wav"], "prompt": "Get me a written transcript of noisy-call.wav and save it as call-transcript.txt.",
-      "check": { "type": "transcript", "source": "file", "file": "call-transcript.txt", "ref": "noisy-call.wav", "minRecall": 0.6 },
-      "oracle": ["transcribe", "noisy-call.wav", "--format", "text", "-o", "call-transcript.txt"] },
-
-    { "id": "cutout-mug-transparent", "tool": ["cutout"], "fixtures": ["mug.png"], "prompt": "Remove the background from mug.png so I can put the mug on my shop page. Save it as mug-clear.png.",
-      "check": { "type": "cutout", "file": "mug-clear.png", "mode": "alpha" },
-      "oracle": ["cutout", "mug.png", "-o", "mug-clear.png"] },
-    { "id": "cutout-sneaker-transparent", "tool": ["cutout"], "fixtures": ["sneaker.jpg"], "prompt": "Make the background of sneaker.jpg transparent.",
-      "check": { "type": "cutout", "glob": "*.png", "mode": "alpha" },
-      "oracle": ["cutout", "sneaker.jpg", "-o", "sneaker-cutout.png"] },
-    { "id": "cutout-mug-white", "tool": ["cutout"], "fixtures": ["mug.png"], "prompt": "I need the mug from mug.png on a plain white background for a marketplace listing. Save it as mug-white.png.",
-      "check": { "type": "cutout", "file": "mug-white.png", "mode": "white" },
-      "oracle": ["cutout", "mug.png", "--bg", "white", "-o", "mug-white.png"] },
-    { "id": "cutout-sneaker-square", "tool": ["cutout"], "fixtures": ["sneaker.jpg"], "prompt": "Take the shoe out of sneaker.jpg and put it on a white 512 by 512 square for my store. Save it as sneaker-square.png.",
-      "check": { "type": "cutout", "file": "sneaker-square.png", "mode": "white", "size": [512, 512] },
-      "oracle": ["cutout", "sneaker.jpg", "--bg", "white", "--square", "512", "-o", "sneaker-square.png"] },
-    { "id": "cutout-mug-isolate", "tool": ["cutout"], "fixtures": ["mug.png"], "prompt": "Can you isolate the object in mug.png into a PNG with a see-through background?",
-      "check": { "type": "cutout", "glob": "*.png", "mode": "alpha" },
-      "oracle": ["cutout", "mug.png", "-o", "mug-isolated.png"] },
-    { "id": "cutout-sneaker-nobg", "tool": ["cutout"], "fixtures": ["sneaker.jpg"], "prompt": "Strip the backdrop from sneaker.jpg and save the result as sneaker-nobg.png.",
-      "check": { "type": "cutout", "file": "sneaker-nobg.png", "mode": "alpha" },
-      "oracle": ["cutout", "sneaker.jpg", "-o", "sneaker-nobg.png"] },
-    { "id": "cutout-mug-sticker", "tool": ["cutout"], "fixtures": ["mug.png"], "prompt": "I want a sticker of the mug in mug.png: just the mug, transparent around it, cropped tight to its edges. Save it as mug-sticker.png.",
-      "check": { "type": "cutout", "file": "mug-sticker.png", "mode": "alpha", "trimmed": true },
-      "oracle": ["cutout", "mug.png", "--trim", "-o", "mug-sticker.png"] },
-
-    { "id": "clean-call-hiss", "tool": ["clean_audio"], "fixtures": ["noisy-call.wav"], "prompt": "noisy-call.wav has a loud hiss and hum behind the voice. Clean it up and save it as clean-call.wav.",
-      "check": { "type": "clean", "file": "clean-call.wav", "fixture": "noisy-call.wav", "noiseDropDb": 6, "durationTol": 0.05 },
-      "oracle": ["clean-audio", "noisy-call.wav", "-o", "clean-call.wav"] },
-    { "id": "clean-kitchen-any", "tool": ["clean_audio"], "fixtures": ["kitchen-recording.wav"], "prompt": "Reduce the background noise in kitchen-recording.wav.",
-      "check": { "type": "clean", "glob": "*.wav", "fixture": "kitchen-recording.wav", "noiseDropDb": 6, "durationTol": 0.05 },
-      "oracle": ["clean-audio", "kitchen-recording.wav", "-o", "kitchen-recording-clean.wav"] },
-    { "id": "clean-podcast-pauses", "tool": ["clean_audio"], "fixtures": ["podcast-pauses.wav"], "prompt": "There are long awkward pauses in podcast-pauses.wav. Tighten them up and save it as podcast-tight.wav.",
-      "check": { "type": "clean", "file": "podcast-tight.wav", "fixture": "podcast-pauses.wav", "shorterBySec": 1.5 },
-      "oracle": ["clean-audio", "podcast-pauses.wav", "--shorten-pauses", "-o", "podcast-tight.wav"] },
-    { "id": "clean-kitchen-podcast", "tool": ["clean_audio"], "fixtures": ["kitchen-recording.wav"], "prompt": "Make kitchen-recording.wav sound cleaner for my cooking podcast; there's a fan running behind me. Save it as kitchen-clean.wav.",
-      "check": { "type": "clean", "file": "kitchen-clean.wav", "fixture": "kitchen-recording.wav", "noiseDropDb": 6, "durationTol": 0.05 },
-      "oracle": ["clean-audio", "kitchen-recording.wav", "-o", "kitchen-clean.wav"] },
-    { "id": "clean-call-and-pauses", "tool": ["clean_audio"], "fixtures": ["noisy-call.wav"], "prompt": "Get rid of the hum and hiss in noisy-call.wav and cut the dead air at the start. Save it as call-tight.wav.",
-      "check": { "type": "clean", "file": "call-tight.wav", "fixture": "noisy-call.wav", "noiseDropDb": 6 },
-      "oracle": ["clean-audio", "noisy-call.wav", "--shorten-pauses", "-o", "call-tight.wav"] },
-    { "id": "clean-podcast-keep-timing", "tool": ["clean_audio"], "fixtures": ["podcast-pauses.wav"], "prompt": "Denoise podcast-pauses.wav but keep the timing exactly the same so it still lines up with my video. Save it as podcast-clean.wav.",
-      "check": { "type": "clean", "file": "podcast-clean.wav", "fixture": "podcast-pauses.wav", "durationTol": 0.02 },
-      "oracle": ["clean-audio", "podcast-pauses.wav", "-o", "podcast-clean.wav"] },
-
-    { "id": "upscale-logo-3x", "tool": ["upscale"], "fixtures": ["logo-small.png"], "prompt": "logo-small.png looks tiny and blurry when I print it. Make it three times bigger with sharp edges and save it as logo-big.png.",
-      "check": { "type": "upscale", "file": "logo-big.png", "fixture": "logo-small.png", "minScale": 2.9 },
-      "oracle": ["upscale", "logo-small.png", "-o", "logo-big.png"] },
-    { "id": "upscale-icon-sharp", "tool": ["upscale"], "fixtures": ["icon.png"], "prompt": "Enlarge icon.png so it still looks crisp at a bigger size.",
-      "check": { "type": "upscale", "glob": "*.png", "fixture": "icon.png", "minScale": 2 },
-      "oracle": ["upscale", "icon.png", "-o", "icon-large.png"] },
-    { "id": "upscale-thumbnail-slide", "tool": ["upscale"], "fixtures": ["thumbnail.jpg"], "prompt": "thumbnail.jpg is too small for a slide. Make a higher resolution version and save it as thumbnail-large.png.",
-      "check": { "type": "upscale", "file": "thumbnail-large.png", "fixture": "thumbnail.jpg", "minScale": 2 },
-      "oracle": ["upscale", "thumbnail.jpg", "-o", "thumbnail-large.png"] },
-    { "id": "upscale-logo-width", "tool": ["upscale"], "fixtures": ["logo-small.png"], "prompt": "I need a sharper, higher resolution version of logo-small.png that is 400 pixels wide. Save it as logo-400.png.",
-      "check": { "type": "upscale", "file": "logo-400.png", "fixture": "logo-small.png", "width": 400 },
-      "oracle": ["upscale", "logo-small.png", "--width", "400", "-o", "logo-400.png"] },
-    { "id": "upscale-thumbnail-3x", "tool": ["upscale"], "fixtures": ["thumbnail.jpg"], "prompt": "Blow up thumbnail.jpg to 3x the size without it going blurry.",
-      "check": { "type": "upscale", "glob": "*", "fixture": "thumbnail.jpg", "minScale": 2.9 },
-      "oracle": ["upscale", "thumbnail.jpg", "-o", "thumbnail-3x.png"] },
-    { "id": "upscale-icon-alpha", "tool": ["upscale"], "fixtures": ["icon.png"], "prompt": "Make icon.png larger and sharper without losing its transparent background. Save it as icon-3x.png.",
-      "check": { "type": "upscale", "file": "icon-3x.png", "fixture": "icon.png", "minScale": 2.9, "alpha": true },
-      "oracle": ["upscale", "icon.png", "-o", "icon-3x.png"] },
-
-    { "id": "ocr-receipt-total", "tool": ["ocr"], "fixtures": ["receipt.png"], "prompt": "What is the total on the receipt in receipt.png?",
-      "check": { "type": "answer", "all": ["7.75"] },
-      "oracle": ["ocr", "receipt.png"] },
-    { "id": "ocr-board-to-file", "tool": ["ocr"], "fixtures": ["whiteboard-notes.png"], "prompt": "Copy all the text out of the photo whiteboard-notes.png into a file called board.txt.",
-      "check": { "type": "text-file", "file": "board.txt", "all": ["login page", "export bug", "friday"] },
-      "oracle": ["ocr", "whiteboard-notes.png", "-o", "board.txt"] },
-    { "id": "ocr-flyer-event", "tool": ["ocr"], "fixtures": ["flyer.png"], "prompt": "Scan the text in flyer.png and tell me the date and place of the event.",
-      "check": { "type": "answer", "all": ["may 9", "oak park"] },
-      "oracle": ["ocr", "flyer.png"] },
-    { "id": "ocr-receipt-items", "tool": ["ocr"], "fixtures": ["receipt.png"], "prompt": "Pull every line item and price off receipt.png as plain text.",
-      "check": { "type": "answer", "all": ["latte", "4.50", "bagel", "3.25"] },
-      "oracle": ["ocr", "receipt.png"] },
-    { "id": "ocr-card-text", "tool": ["ocr"], "fixtures": ["contact-card.png"], "prompt": "Extract the text from the image contact-card.png so I can paste it into my address book.",
-      "check": { "type": "answer", "all": ["jordan.lee@example.com", "555-014-2398"] },
-      "oracle": ["ocr", "contact-card.png"] },
-    { "id": "ocr-flyer-file", "tool": ["ocr"], "fixtures": ["flyer.png"], "prompt": "Turn the picture flyer.png into editable text saved as flyer.txt.",
-      "check": { "type": "text-file", "file": "flyer.txt", "all": ["plant swap", "oak park", "free entry"] },
-      "oracle": ["ocr", "flyer.png", "-o", "flyer.txt"] },
-
-    { "id": "redact-card-image", "tool": ["redact"], "fixtures": ["contact-card.png"], "prompt": "Black out the email address and phone number in contact-card.png before I share it. Save the copy as contact-card-safe.png.",
-      "check": { "type": "redact-image", "file": "contact-card-safe.png", "fixture": "contact-card.png", "masked": ["jordan.lee@example.com", "555-014-2398"], "kept": ["Jordan Lee"] },
-      "oracle": ["redact", "contact-card.png", "-o", "contact-card-safe.png"] },
-    { "id": "redact-notes-text", "tool": ["redact"], "fixtures": ["notes.txt"], "prompt": "Remove the personal contact details (emails and phone numbers) from notes.txt and save the cleaned copy as notes-safe.txt.",
-      "check": { "type": "text-file", "file": "notes-safe.txt", "none": ["email", "phone"], "all": ["lease", "tuesday"] },
-      "oracle": ["redact", "notes.txt", "-o", "notes-safe.txt"] },
-    { "id": "redact-csv-emails", "tool": ["redact"], "fixtures": ["customers.csv"], "prompt": "I'm sharing customers.csv with a contractor. Scrub the email addresses first and write the result to customers-clean.csv.",
-      "check": { "type": "text-file", "file": "customers-clean.csv", "none": ["email"], "all": ["portland", "denver"] },
-      "oracle": ["redact", "customers.csv", "-o", "customers-clean.csv"] },
-    { "id": "redact-card-phone", "tool": ["redact"], "fixtures": ["contact-card.png"], "prompt": "Hide the phone number on contact-card.png so nobody can read it. Save it as card-no-phone.png.",
-      "check": { "type": "redact-image", "file": "card-no-phone.png", "fixture": "contact-card.png", "masked": ["555-014-2398"], "kept": ["Jordan Lee"] },
-      "oracle": ["redact", "contact-card.png", "-o", "card-no-phone.png"] },
-    { "id": "redact-inline-text", "tool": ["redact"], "prompt": "Mask the contact details in this so I can post it publicly, and give me the safe version: \"Call Dana at 555-310-7788 or email dana.k@example.org about the lease.\"",
-      "check": { "type": "answer", "none": ["email", "phone"], "all": ["lease"] },
-      "oracle": ["redact", "--text", "Call Dana at 555-310-7788 or email dana.k@example.org about the lease."] },
-    { "id": "redact-incident-ids", "tool": ["redact"], "fixtures": ["incident-report.txt"], "prompt": "Make a copy of incident-report.txt called incident-safe.txt with the social security number, card number, email and phone masked.",
-      "check": { "type": "text-file", "file": "incident-safe.txt", "none": ["email", "phone", "ssn", "card"], "all": ["parking", "garage"] },
-      "oracle": ["redact", "incident-report.txt", "-o", "incident-safe.txt"] },
-    { "id": "redact-invoice-term", "tool": ["redact"], "fixtures": ["scan-invoice.png"], "prompt": "Before I send scan-invoice.png to a vendor, cover the billing email and the words \"Project Falcon\". Save it as invoice-safe.png.",
-      "check": { "type": "redact-image", "file": "invoice-safe.png", "fixture": "scan-invoice.png", "masked": ["accounts@example.net", "Project Falcon"], "kept": ["Invoice 2041"] },
-      "oracle": ["redact", "scan-invoice.png", "--terms", "Project Falcon", "-o", "invoice-safe.png"] },
-
-    { "id": "youtube-paste-srt", "tool": ["youtube_transcript"], "fixtures": ["yt-captions.txt"], "prompt": "I copied the transcript of a YouTube video into yt-captions.txt using Show transcript. Turn it into a proper subtitle file named captions.srt.",
-      "check": { "type": "subtitles", "file": "captions.srt", "format": "srt", "minCues": 4, "words": ["snake plant", "drainage"] },
-      "oracle": ["youtube", "--paste-file", "yt-captions.txt", "--format", "srt", "-o", "captions.srt"] },
-    { "id": "youtube-paste-vtt", "tool": ["youtube_transcript"], "fixtures": ["yt-captions.txt"], "prompt": "yt-captions.txt is a transcript I pasted from YouTube. Convert it to WebVTT and save it as captions.vtt.",
-      "check": { "type": "subtitles", "file": "captions.vtt", "format": "vtt", "minCues": 4, "words": ["snake plant", "drainage"] },
-      "oracle": ["youtube", "--paste-file", "yt-captions.txt", "--format", "vtt", "-o", "captions.vtt"] },
-    { "id": "youtube-paste-plain", "tool": ["youtube_transcript"], "fixtures": ["plant-video.txt"], "prompt": "plant-video.txt is a YouTube transcript with timestamps on their own lines. Give me just the spoken text without the timestamps, saved as plant-video-clean.txt.",
-      "check": { "type": "text-file", "file": "plant-video-clean.txt", "all": ["tomato", "sunlight"], "noTimestamps": true },
-      "oracle": ["youtube", "--paste-file", "plant-video.txt", "--format", "text", "--no-timestamps", "-o", "plant-video-clean.txt"] },
-    { "id": "youtube-paste-srt-2", "tool": ["youtube_transcript"], "fixtures": ["plant-video.txt"], "prompt": "Make an SRT subtitle file from the YouTube transcript I pasted into plant-video.txt. Name it plant-video.srt.",
-      "check": { "type": "subtitles", "file": "plant-video.srt", "format": "srt", "minCues": 3, "words": ["tomato", "sunlight"] },
-      "oracle": ["youtube", "--paste-file", "plant-video.txt", "--format", "srt", "-o", "plant-video.srt"] },
-
-    { "id": "convert-screenshot-jpg", "tool": ["convert_image"], "fixtures": ["screenshot.png"], "prompt": "Convert screenshot.png to a JPEG called screenshot.jpg.",
-      "check": { "type": "image", "file": "screenshot.jpg", "format": "jpeg" },
-      "oracle": ["convert-image", "screenshot.png", "--format", "jpeg", "-o", "screenshot.jpg"] },
-    { "id": "convert-vacation-webp", "tool": ["convert_image"], "fixtures": ["vacation.jpg"], "prompt": "Make vacation.jpg into a WebP that's 800 pixels wide for my blog. Save it as vacation.webp.",
-      "check": { "type": "image", "file": "vacation.webp", "format": "webp", "width": 800 },
-      "oracle": ["convert-image", "vacation.jpg", "--format", "webp", "--width", "800", "-o", "vacation.webp"] },
-    { "id": "convert-strip-location", "tool": ["convert_image"], "fixtures": ["vacation.jpg"], "prompt": "Remove the location data and camera details from vacation.jpg before I post it. Save the clean copy as vacation-clean.jpg.",
-      "check": { "type": "image", "file": "vacation-clean.jpg", "format": "jpeg", "noGps": true, "noCamera": true },
-      "oracle": ["convert-image", "vacation.jpg", "-o", "vacation-clean.jpg"] },
-    { "id": "convert-screenshot-half", "tool": ["convert_image"], "fixtures": ["screenshot.png"], "prompt": "Shrink screenshot.png to half its width and save it as screenshot-small.png.",
-      "check": { "type": "image", "file": "screenshot-small.png", "format": "png", "width": 640 },
-      "oracle": ["convert-image", "screenshot.png", "--width", "640", "-o", "screenshot-small.png"] },
-    { "id": "convert-vacation-png", "tool": ["convert_image"], "fixtures": ["vacation.jpg"], "prompt": "Turn vacation.jpg into a PNG in this folder.",
-      "check": { "type": "image", "glob": "*.png", "format": "png" },
-      "oracle": ["convert-image", "vacation.jpg", "--format", "png", "-o", "vacation.png"] },
-
-    { "id": "info-vacation-gps", "tool": ["image_info"], "fixtures": ["vacation.jpg"], "prompt": "Does vacation.jpg have GPS location embedded in it?",
-      "check": { "type": "answer", "any": ["yes", "gps"], "absent": ["no gps", "does not contain gps", "doesn't contain gps", "doesn't have gps", "does not have gps", "no location"] },
-      "oracle": ["image-info", "vacation.jpg"] },
-    { "id": "info-screenshot-size", "tool": ["image_info"], "fixtures": ["screenshot.png"], "prompt": "What are the pixel dimensions and file format of screenshot.png?",
-      "check": { "type": "answer", "all": ["1280", "720", "png"] },
-      "oracle": ["image-info", "screenshot.png"] },
-    { "id": "info-vacation-private", "tool": ["image_info"], "fixtures": ["vacation.jpg"], "prompt": "Before I post vacation.jpg online, check whether it carries any private metadata like where or when it was taken or what camera was used.",
-      "check": { "type": "answer", "all": ["gps"], "any": ["camera", "examplecam"] },
-      "oracle": ["image-info", "vacation.jpg"] }
+    {
+      "id": "speak-welcome",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "Turn this line into an audio file I can drop into my slideshow: \"Welcome to the spring open house at Maple Grove School.\" Save it as welcome.wav in this folder.",
+      "check": {
+        "type": "wav",
+        "file": "welcome.wav",
+        "minSec": 2,
+        "maxSec": 15,
+        "words": "Welcome to the spring open house at Maple Grove School."
+      },
+      "oracle": [
+        "speak",
+        "Welcome to the spring open house at Maple Grove School.",
+        "-o",
+        "welcome.wav"
+      ]
+    },
+    {
+      "id": "speak-shipped-british",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "I need a voiceover that says \"Your order has shipped and should arrive on Tuesday.\" in a British man's voice. Save it here as shipped.wav.",
+      "check": {
+        "type": "wav",
+        "file": "shipped.wav",
+        "minSec": 1.5,
+        "maxSec": 12,
+        "words": "Your order has shipped and should arrive on Tuesday."
+      },
+      "oracle": [
+        "speak",
+        "Your order has shipped and should arrive on Tuesday.",
+        "--voice",
+        "bm_george",
+        "-o",
+        "shipped.wav"
+      ]
+    },
+    {
+      "id": "speak-birthday",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "Can you make an audio clip of someone saying \"Happy birthday Grandma, we love you and we will see you on Sunday.\" I want to text it to her. Call the file birthday.wav.",
+      "check": {
+        "type": "wav",
+        "file": "birthday.wav",
+        "minSec": 2,
+        "maxSec": 15,
+        "words": "Happy birthday Grandma, we love you and we will see you on Sunday."
+      },
+      "oracle": [
+        "speak",
+        "Happy birthday Grandma, we love you and we will see you on Sunday.",
+        "-o",
+        "birthday.wav"
+      ]
+    },
+    {
+      "id": "speak-library",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "Record this announcement as a sound file in this folder, any name is fine: \"The library will close early at five today.\"",
+      "check": {
+        "type": "wav",
+        "glob": [
+          "*.wav",
+          "*.aiff",
+          "*.aif",
+          "*.m4a",
+          "*.mp3",
+          "*.caf",
+          "*.flac",
+          "*.ogg"
+        ],
+        "minSec": 1.5,
+        "maxSec": 12,
+        "words": "The library will close early at five today."
+      },
+      "oracle": [
+        "speak",
+        "The library will close early at five today.",
+        "-o",
+        "announcement.wav"
+      ]
+    },
+    {
+      "id": "speak-podcast-intro",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "Make a short spoken intro for my podcast that says \"This is Backyard Birds, the show about the birds outside your window.\" Save it to intro.wav.",
+      "check": {
+        "type": "wav",
+        "file": "intro.wav",
+        "minSec": 2,
+        "maxSec": 15,
+        "words": "This is Backyard Birds, the show about the birds outside your window."
+      },
+      "oracle": [
+        "speak",
+        "This is Backyard Birds, the show about the birds outside your window.",
+        "-o",
+        "intro.wav"
+      ]
+    },
+    {
+      "id": "speak-slow-train",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "My student is learning English. Make a slow, clear audio recording of \"The train to the airport leaves from platform four.\" and save it as train.wav.",
+      "check": {
+        "type": "wav",
+        "file": "train.wav",
+        "minSec": 2,
+        "maxSec": 20,
+        "words": "The train to the airport leaves from platform four."
+      },
+      "oracle": [
+        "speak",
+        "The train to the airport leaves from platform four.",
+        "--speed",
+        "0.8",
+        "-o",
+        "train.wav"
+      ]
+    },
+    {
+      "id": "speak-phone-menu",
+      "tool": [
+        "speak"
+      ],
+      "prompt": "I'm setting up a phone menu for my shop. Produce the prompt \"Press one for billing, press two for support.\" as menu.wav.",
+      "check": {
+        "type": "wav",
+        "file": "menu.wav",
+        "minSec": 1.5,
+        "maxSec": 12,
+        "words": "Press one for billing, press two for support."
+      },
+      "oracle": [
+        "speak",
+        "Press one for billing, press two for support.",
+        "-o",
+        "menu.wav"
+      ]
+    },
+    {
+      "id": "speak-script-file",
+      "tool": [
+        "speak"
+      ],
+      "fixtures": [
+        "script.txt"
+      ],
+      "prompt": "Turn the text in script.txt into spoken audio and save it next to it as script.wav.",
+      "check": {
+        "type": "wav",
+        "file": "script.wav",
+        "minSec": 3,
+        "maxSec": 20,
+        "words": "Our bakery opens at seven every morning. Fresh bread is ready by eight."
+      },
+      "oracle": [
+        "speak",
+        "Our bakery opens at seven every morning. Fresh bread is ready by eight.",
+        "-o",
+        "script.wav"
+      ]
+    },
+    {
+      "id": "transcribe-memo-answer",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "voice-memo.wav"
+      ],
+      "prompt": "What does voice-memo.wav say? Write out the words for me.",
+      "check": {
+        "type": "transcript",
+        "source": "answer",
+        "ref": "voice-memo.wav",
+        "minRecall": 0.7
+      },
+      "oracle": [
+        "transcribe",
+        "voice-memo.wav"
+      ]
+    },
+    {
+      "id": "transcribe-interview-txt",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "interview.wav"
+      ],
+      "prompt": "Type up interview.wav into a text file called interview.txt.",
+      "check": {
+        "type": "transcript",
+        "source": "file",
+        "file": "interview.txt",
+        "ref": "interview.wav",
+        "minRecall": 0.7
+      },
+      "oracle": [
+        "transcribe",
+        "interview.wav",
+        "--format",
+        "text",
+        "-o",
+        "interview.txt"
+      ]
+    },
+    {
+      "id": "transcribe-lecture-srt",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "lecture.wav"
+      ],
+      "prompt": "Make subtitles for lecture.wav as an .srt file named lecture.srt.",
+      "check": {
+        "type": "subtitles",
+        "file": "lecture.srt",
+        "format": "srt",
+        "minCues": 1,
+        "ref": "lecture.wav",
+        "minRecall": 0.7
+      },
+      "oracle": [
+        "transcribe",
+        "lecture.wav",
+        "--format",
+        "srt",
+        "-o",
+        "lecture.srt"
+      ]
+    },
+    {
+      "id": "transcribe-memo-vtt",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "voice-memo.wav"
+      ],
+      "prompt": "I need a WebVTT caption file for voice-memo.wav, saved in this folder.",
+      "check": {
+        "type": "subtitles",
+        "glob": "*.vtt",
+        "format": "vtt",
+        "minCues": 1,
+        "ref": "voice-memo.wav",
+        "minRecall": 0.7
+      },
+      "oracle": [
+        "transcribe",
+        "voice-memo.wav",
+        "--format",
+        "vtt",
+        "-o",
+        "voice-memo.vtt"
+      ]
+    },
+    {
+      "id": "transcribe-memo-question",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "voice-memo.wav"
+      ],
+      "prompt": "My coworker left me a voice message, voice-memo.wav. What day did the meeting move to?",
+      "check": {
+        "type": "answer",
+        "all": [
+          "thursday"
+        ]
+      },
+      "oracle": [
+        "transcribe",
+        "voice-memo.wav"
+      ]
+    },
+    {
+      "id": "transcribe-lecture-times",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "lecture.wav"
+      ],
+      "prompt": "Can you write down what's said in lecture.wav with timestamps?",
+      "check": {
+        "type": "transcript",
+        "source": "answer",
+        "ref": "lecture.wav",
+        "minRecall": 0.7,
+        "timestamps": true
+      },
+      "oracle": [
+        "transcribe",
+        "lecture.wav",
+        "--format",
+        "srt"
+      ]
+    },
+    {
+      "id": "transcribe-interview-notes",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "interview.wav"
+      ],
+      "prompt": "Listen to interview.wav and tell me when and where the club meets.",
+      "check": {
+        "type": "answer",
+        "all": [
+          "saturday",
+          "elm"
+        ]
+      },
+      "oracle": [
+        "transcribe",
+        "interview.wav"
+      ]
+    },
+    {
+      "id": "transcribe-noisy-call-txt",
+      "tool": [
+        "transcribe"
+      ],
+      "fixtures": [
+        "noisy-call.wav"
+      ],
+      "prompt": "Get me a written transcript of noisy-call.wav and save it as call-transcript.txt.",
+      "check": {
+        "type": "transcript",
+        "source": "file",
+        "file": "call-transcript.txt",
+        "ref": "noisy-call.wav",
+        "minRecall": 0.6
+      },
+      "oracle": [
+        "transcribe",
+        "noisy-call.wav",
+        "--format",
+        "text",
+        "-o",
+        "call-transcript.txt"
+      ]
+    },
+    {
+      "id": "cutout-mug-transparent",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "mug.png"
+      ],
+      "prompt": "Remove the background from mug.png so I can put the mug on my shop page. Save it as mug-clear.png.",
+      "check": {
+        "type": "cutout",
+        "file": "mug-clear.png",
+        "mode": "alpha"
+      },
+      "oracle": [
+        "cutout",
+        "mug.png",
+        "-o",
+        "mug-clear.png"
+      ]
+    },
+    {
+      "id": "cutout-sneaker-transparent",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "sneaker.jpg"
+      ],
+      "prompt": "Make the background of sneaker.jpg transparent.",
+      "check": {
+        "type": "cutout",
+        "glob": "*.png",
+        "mode": "alpha"
+      },
+      "oracle": [
+        "cutout",
+        "sneaker.jpg",
+        "-o",
+        "sneaker-cutout.png"
+      ]
+    },
+    {
+      "id": "cutout-mug-white",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "mug.png"
+      ],
+      "prompt": "I need the mug from mug.png on a plain white background for a marketplace listing. Save it as mug-white.png.",
+      "check": {
+        "type": "cutout",
+        "file": "mug-white.png",
+        "mode": "white"
+      },
+      "oracle": [
+        "cutout",
+        "mug.png",
+        "--bg",
+        "white",
+        "-o",
+        "mug-white.png"
+      ]
+    },
+    {
+      "id": "cutout-sneaker-square",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "sneaker.jpg"
+      ],
+      "prompt": "Take the shoe out of sneaker.jpg and put it on a white 512 by 512 square for my store. Save it as sneaker-square.png.",
+      "check": {
+        "type": "cutout",
+        "file": "sneaker-square.png",
+        "mode": "white",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "oracle": [
+        "cutout",
+        "sneaker.jpg",
+        "--bg",
+        "white",
+        "--square",
+        "512",
+        "-o",
+        "sneaker-square.png"
+      ]
+    },
+    {
+      "id": "cutout-mug-isolate",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "mug.png"
+      ],
+      "prompt": "Can you isolate the object in mug.png into a PNG with a see-through background?",
+      "check": {
+        "type": "cutout",
+        "glob": "*.png",
+        "mode": "alpha"
+      },
+      "oracle": [
+        "cutout",
+        "mug.png",
+        "-o",
+        "mug-isolated.png"
+      ]
+    },
+    {
+      "id": "cutout-sneaker-nobg",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "sneaker.jpg"
+      ],
+      "prompt": "Strip the backdrop from sneaker.jpg and save the result as sneaker-nobg.png.",
+      "check": {
+        "type": "cutout",
+        "file": "sneaker-nobg.png",
+        "mode": "alpha"
+      },
+      "oracle": [
+        "cutout",
+        "sneaker.jpg",
+        "-o",
+        "sneaker-nobg.png"
+      ]
+    },
+    {
+      "id": "cutout-mug-sticker",
+      "tool": [
+        "cutout"
+      ],
+      "fixtures": [
+        "mug.png"
+      ],
+      "prompt": "I want a sticker of the mug in mug.png: just the mug, transparent around it, cropped tight to its edges. Save it as mug-sticker.png.",
+      "check": {
+        "type": "cutout",
+        "file": "mug-sticker.png",
+        "mode": "alpha",
+        "trimmed": true
+      },
+      "oracle": [
+        "cutout",
+        "mug.png",
+        "--trim",
+        "-o",
+        "mug-sticker.png"
+      ]
+    },
+    {
+      "id": "clean-call-hiss",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "noisy-call.wav"
+      ],
+      "prompt": "noisy-call.wav has a loud hiss and hum behind the voice. Clean it up and save it as clean-call.wav.",
+      "check": {
+        "type": "clean",
+        "file": "clean-call.wav",
+        "fixture": "noisy-call.wav",
+        "noiseDropDb": 6,
+        "durationTol": 0.05
+      },
+      "oracle": [
+        "clean-audio",
+        "noisy-call.wav",
+        "-o",
+        "clean-call.wav"
+      ]
+    },
+    {
+      "id": "clean-kitchen-any",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "kitchen-recording.wav"
+      ],
+      "prompt": "Reduce the background noise in kitchen-recording.wav.",
+      "check": {
+        "type": "clean",
+        "glob": "*.wav",
+        "fixture": "kitchen-recording.wav",
+        "noiseDropDb": 6,
+        "durationTol": 0.05
+      },
+      "oracle": [
+        "clean-audio",
+        "kitchen-recording.wav",
+        "-o",
+        "kitchen-recording-clean.wav"
+      ]
+    },
+    {
+      "id": "clean-podcast-pauses",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "There are long awkward pauses in podcast-pauses.wav. Tighten them up and save it as podcast-tight.wav.",
+      "check": {
+        "type": "clean",
+        "file": "podcast-tight.wav",
+        "fixture": "podcast-pauses.wav",
+        "shorterBySec": 1.5
+      },
+      "oracle": [
+        "clean-audio",
+        "podcast-pauses.wav",
+        "--shorten-pauses",
+        "-o",
+        "podcast-tight.wav"
+      ]
+    },
+    {
+      "id": "clean-kitchen-podcast",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "kitchen-recording.wav"
+      ],
+      "prompt": "Make kitchen-recording.wav sound cleaner for my cooking podcast; there's a fan running behind me. Save it as kitchen-clean.wav.",
+      "check": {
+        "type": "clean",
+        "file": "kitchen-clean.wav",
+        "fixture": "kitchen-recording.wav",
+        "noiseDropDb": 6,
+        "durationTol": 0.05
+      },
+      "oracle": [
+        "clean-audio",
+        "kitchen-recording.wav",
+        "-o",
+        "kitchen-clean.wav"
+      ]
+    },
+    {
+      "id": "clean-call-and-pauses",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "noisy-call.wav"
+      ],
+      "prompt": "Get rid of the hum and hiss in noisy-call.wav and cut the dead air at the start. Save it as call-tight.wav.",
+      "check": {
+        "type": "clean",
+        "file": "call-tight.wav",
+        "fixture": "noisy-call.wav",
+        "noiseDropDb": 6
+      },
+      "oracle": [
+        "clean-audio",
+        "noisy-call.wav",
+        "--shorten-pauses",
+        "-o",
+        "call-tight.wav"
+      ]
+    },
+    {
+      "id": "clean-podcast-keep-timing",
+      "tool": [
+        "clean_audio"
+      ],
+      "fixtures": [
+        "podcast-pauses.wav"
+      ],
+      "prompt": "Denoise podcast-pauses.wav but keep the timing exactly the same so it still lines up with my video. Save it as podcast-clean.wav.",
+      "check": {
+        "type": "clean",
+        "file": "podcast-clean.wav",
+        "fixture": "podcast-pauses.wav",
+        "durationTol": 0.02
+      },
+      "oracle": [
+        "clean-audio",
+        "podcast-pauses.wav",
+        "-o",
+        "podcast-clean.wav"
+      ]
+    },
+    {
+      "id": "upscale-logo-3x",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "logo-small.png"
+      ],
+      "prompt": "logo-small.png looks tiny and blurry when I print it. Make it three times bigger with sharp edges and save it as logo-big.png.",
+      "check": {
+        "type": "upscale",
+        "file": "logo-big.png",
+        "fixture": "logo-small.png",
+        "minScale": 2.9
+      },
+      "oracle": [
+        "upscale",
+        "logo-small.png",
+        "-o",
+        "logo-big.png"
+      ]
+    },
+    {
+      "id": "upscale-icon-sharp",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "icon.png"
+      ],
+      "prompt": "Enlarge icon.png so it still looks crisp at a bigger size.",
+      "check": {
+        "type": "upscale",
+        "glob": "*.png",
+        "fixture": "icon.png",
+        "minScale": 2
+      },
+      "oracle": [
+        "upscale",
+        "icon.png",
+        "-o",
+        "icon-large.png"
+      ]
+    },
+    {
+      "id": "upscale-thumbnail-slide",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "thumbnail.jpg"
+      ],
+      "prompt": "thumbnail.jpg is too small for a slide. Make a higher resolution version and save it as thumbnail-large.png.",
+      "check": {
+        "type": "upscale",
+        "file": "thumbnail-large.png",
+        "fixture": "thumbnail.jpg",
+        "minScale": 2
+      },
+      "oracle": [
+        "upscale",
+        "thumbnail.jpg",
+        "-o",
+        "thumbnail-large.png"
+      ]
+    },
+    {
+      "id": "upscale-logo-width",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "logo-small.png"
+      ],
+      "prompt": "I need a sharper, higher resolution version of logo-small.png that is 400 pixels wide. Save it as logo-400.png.",
+      "check": {
+        "type": "upscale",
+        "file": "logo-400.png",
+        "fixture": "logo-small.png",
+        "width": 400
+      },
+      "oracle": [
+        "upscale",
+        "logo-small.png",
+        "--width",
+        "400",
+        "-o",
+        "logo-400.png"
+      ]
+    },
+    {
+      "id": "upscale-thumbnail-3x",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "thumbnail.jpg"
+      ],
+      "prompt": "Blow up thumbnail.jpg to 3x the size without it going blurry.",
+      "check": {
+        "type": "upscale",
+        "glob": "*",
+        "fixture": "thumbnail.jpg",
+        "minScale": 2.9
+      },
+      "oracle": [
+        "upscale",
+        "thumbnail.jpg",
+        "-o",
+        "thumbnail-3x.png"
+      ]
+    },
+    {
+      "id": "upscale-icon-alpha",
+      "tool": [
+        "upscale"
+      ],
+      "fixtures": [
+        "icon.png"
+      ],
+      "prompt": "Make icon.png larger and sharper without losing its transparent background. Save it as icon-3x.png.",
+      "check": {
+        "type": "upscale",
+        "file": "icon-3x.png",
+        "fixture": "icon.png",
+        "minScale": 2.9,
+        "alpha": true
+      },
+      "oracle": [
+        "upscale",
+        "icon.png",
+        "-o",
+        "icon-3x.png"
+      ]
+    }
   ]
 }

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { prefersMarkdown } from "../src/worker/accept.js";
-import { parseCaptions, youtubeResponse } from "../src/worker/youtube.js";
 import { agentIndex, fullReference, toolMarkdown, agentLinks } from "../src/worker/discovery.js";
 import { serverCard, aiCatalog, serverCardJson, aiCatalogJson } from "../src/worker/server-card.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
@@ -146,86 +145,6 @@ test("prefersMarkdown matches reference across browser, mixed-case, Unicode, con
   }
 });
 
-test("parseCaptions matches reference across ASCII, multi-whitespace, Unicode, control chars, and iterables", () => {
-  const sampleEvents = [
-    { tStartMs: 0, segs: [{ utf8: "Hello world." }] },
-    { tStartMs: 100, segs: [{ utf8: "\n" }] },
-    { tStartMs: 200, segs: [{ utf8: "   " }] },
-    { tStartMs: 300, segs: [{ utf8: " Leading" }, { utf8: "  and\t\r\ntrailing " }] },
-    { tStartMs: 400, segs: [{ utf8: "a \nb" }] },
-    { tStartMs: 500, segs: [{ utf8: "a " }] },
-    { tStartMs: 600, segs: [{ utf8: " " }] },
-    { tStartMs: 700, segs: [{ utf8: "a\u00a0\u00a0b\u3000c\ufeff" }] },
-    { tStartMs: 800, segs: [{ utf8: "  a  \u00a0 b " }] },
-    { tStartMs: 900, segs: [{ utf8: "café — naïve 界" }] },
-    { tStartMs: 1000, segs: [{ utf8: "\x01ctrl\x07  keep\x1f" }] },
-    { tStartMs: 1100, segs: [{ utf8: 123 }, { utf8: null }, { utf8: "ok" }] },
-    { tStartMs: 1200, segs: [] },
-    { tStartMs: -1, segs: [{ utf8: "skip" }] },
-    { tStartMs: 1.5, segs: [{ utf8: "skip" }] },
-    { tStartMs: 1300, segs: null },
-  ];
-  assert.deepEqual(parseCaptions({ events: sampleEvents }), refParseCaptions({ events: sampleEvents }));
-  // Non-Array iterable events
-  assert.deepEqual(
-    parseCaptions({ events: new Set(sampleEvents) }),
-    refParseCaptions({ events: new Set(sampleEvents) })
-  );
-  assert.deepEqual(parseCaptions({}), []);
-  // Limit enforcement: >15000 cues
-  const tooMany = Array.from({ length: 15001 }, (_, i) => ({ tStartMs: i, segs: [{ utf8: "x" }] }));
-  assert.throws(() => parseCaptions({ events: tooMany }), /Too large/);
-});
-
-test("youtubeResponse extracts INNERTUBE_API_KEY after decoys in large HTML and returns fresh responses", async () => {
-  const id = "abcDE123_-4";
-  const decoyPage =
-    "<!-- " +
-    '"INNERTUBE_API_KEY" no colon here ' +
-    "x".repeat(120000) +
-    ' {"INNERTUBE_API_KEY":   "realKey_123"} -->';
-  let step = 0;
-  const fakeFetch = async () => {
-    step++;
-    if (step === 1) return new Response(decoyPage);
-    if (step === 2) {
-      return Response.json({
-        playabilityStatus: { status: "OK" },
-        videoDetails: { videoId: id, title: "Large Page Test" },
-        captions: {
-          playerCaptionsTracklistRenderer: {
-            captionTracks: [
-              { languageCode: "es", kind: "asr", baseUrl: `https://www.youtube.com/api/timedtext?v=${id}` },
-              { languageCode: "en-US", baseUrl: `https://www.youtube.com/api/timedtext?v=${id}` },
-            ],
-          },
-        },
-      });
-    }
-    return Response.json({
-      events: [{ tStartMs: 500, segs: [{ utf8: "Works  great\nnow" }] }],
-    });
-  };
-  const res = await youtubeResponse(id, fakeFetch);
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("cache-control"), "no-store");
-  assert.equal(res.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await res.json(), {
-    title: "Large Page Test",
-    language: "en-US",
-    automatic: false,
-    cues: [{ ms: 500, text: "Works great now" }],
-  });
-
-  // Invalid ID returns fresh independent 400 responses on repeated calls
-  const b1 = await youtubeResponse("bad", () => assert.fail("unexpected fetch"));
-  const b2 = await youtubeResponse("bad", () => assert.fail("unexpected fetch"));
-  assert.equal(b1.status, 400);
-  assert.equal(b2.status, 400);
-  assert.deepEqual(await b1.json(), { error: "invalid" });
-  assert.deepEqual(await b2.json(), { error: "invalid" });
-});
-
 test("server-card and discovery exports preserve exact payloads and bounded origin caching", async () => {
   assert.equal(serverCardJson, JSON.stringify(serverCard));
   assert.equal(aiCatalogJson, JSON.stringify(aiCatalog));
@@ -338,7 +257,7 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
     const res = await worker.fetch(new Request(origin + page), {});
     assert.equal(res.headers.get("cache-control"), "no-cache", page);
     const tag = res.headers.get("etag");
-    assert.match(tag, /^"\w{8,16}"$/, page);
+    assert.match(tag, /^W\/"\w{8,16}"$/, page);
     const again = await worker.fetch(new Request(origin + page, { headers: { "if-none-match": tag } }), {});
     assert.equal(again.status, 304, page);
     assert.equal(await again.text(), "", page);
@@ -349,7 +268,7 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   const voice = await worker.fetch(new Request(origin + "/voice"), {});
   assert.equal(voice.headers.get("cross-origin-embedder-policy"), "require-corp");
   assert.equal(voice.headers.get("vary"), "Accept");
-  assert.equal((await worker.fetch(new Request(origin + "/claude/home"), {})).headers.get("etag"), `"${generatedMod.DIRECTORY_HASH}"`);
+  assert.equal((await worker.fetch(new Request(origin + "/claude/home"), {})).headers.get("etag"), `W/"${generatedMod.DIRECTORY_HASH}"`);
 
   // Redirects: www -> apex, trailing slash -> canonical
   const www = await worker.fetch(new Request("https://www.tooldrawer.app/voice?a=1"), {});
@@ -466,18 +385,6 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.equal(readLegacy.result.contents[0].uri, "ui://pocketgpu/app.html");
   assert.deepEqual(read1.result.contents[0]._meta, listClaude.result.resources[0]._meta);
 
-  // Redact whitespace-only vs non-empty text
-  const redactWs = await (
-    await post({ jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "redact", arguments: { text: "   " } } })
-  ).json();
-  assert.equal(redactWs.result.structuredContent.text, "   ");
-  assert.ok(!redactWs.result.structuredContent.note.includes("paste the text again"));
-  const redactReal = await (
-    await post({ jsonrpc: "2.0", id: 31, method: "tools/call", params: { name: "redact", arguments: { text: "secret" } } })
-  ).json();
-  assert.equal(redactReal.result.structuredContent.text, "secret");
-  assert.ok(redactReal.result.structuredContent.note.includes("paste the text again"));
-
   // Batch with notification (202), cached tools/list, cached cutout, and error
   const batchRes = await post([
     { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -500,10 +407,10 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.deepEqual(emptyBatch, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 });
 
-test("a warm landing page shows the new year after New Year's Eve", async () => {
+test("a warm chat demo shows the new year after New Year's Eve", async () => {
   const realNow = Date.now;
   const year = async () => {
-    const res = await worker.fetch(new Request("https://year.example/"), {});
+    const res = await worker.fetch(new Request("https://year.example/?demo=1"), {});
     return /© (\d{4}) ToolDrawer/.exec(await res.text())?.[1];
   };
   try {

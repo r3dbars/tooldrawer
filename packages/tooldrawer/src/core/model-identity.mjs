@@ -29,7 +29,6 @@ const library = (pkg, prefix) => (pinned(pkg) ? label(prefix + "-" + slug(pinned
 
 export const RUNTIMES = Object.freeze({
   onnx: library("onnxruntime-node", "ort-node"),
-  tesseract: library("tesseract.js", "tesseract"),
   rnnoise: library("@shiguredo/rnnoise-wasm", "rnnoise"),
 });
 
@@ -53,8 +52,8 @@ export function modelIdentity(key, fileName, source) {
   const file = entry?.files?.[fileName];
   if (!file) return undefined;
   const compact = source === "compact" || source === "compact-cache";
-  const model_variant = compact ? "compact" : key === "tesseract" || /quantized/.test(fileName) ? "q8" : "fp32";
-  const runtime = key === "tesseract" ? RUNTIMES.tesseract : RUNTIMES.onnx;
+  const model_variant = compact ? "compact" : /quantized/.test(fileName) ? "q8" : "fp32";
+  const runtime = RUNTIMES.onnx;
   return clean({ model_rev: revLabel(key), model_variant, runtime, bytes: Number(file.bytes) || 0 });
 }
 

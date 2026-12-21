@@ -81,15 +81,8 @@ async function pressSetup(page) {
 
 async function pressDirectory(page) {
   await go(page, "/tools");
-  const search = page.locator('input[aria-controls="tools"]');
-  await page.locator("body").click({ position: { x: 1, y: 1 } });
-  await page.keyboard.press("/");
-  await expect(search).toBeFocused();
-  await search.fill(PHRASE);
-  await search.blur();
-  await search.fill("");
-  await search.fill("cutout");
-  await search.press("Escape");
+  await expect(page.locator("#tools a.tool")).toHaveCount(5);
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
   await settle(page);
 }
 
@@ -157,7 +150,6 @@ test("@e2e @telemetry @site detailed opt-in at /privacy#usage records every shel
     "atelier.replay_opening", "atelier.search_open", "atelier.search_close", "atelier.search_shortcut",
     "atelier.add_header", "atelier.back_to_top", "atelier.nav_docs", "atelier.nav_tools", "atelier.footer_privacy",
     "atelier.footer_docs", "atelier.footer_tools", "atelier.footer_support",
-    "atelier.directory_search_shortcut",
   ].filter(id => !controls.includes(id)), "controls missing").toEqual([]);
   const actions = events.filter(e => e.event === "action_taken").map(e => e.action + ":" + (e.target ?? ""));
   expect([

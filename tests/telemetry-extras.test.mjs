@@ -6,7 +6,7 @@ import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.j
 import { diagnosticLog } from "../src/ui/metrics.js";
 
 const files = [
-  "src/ui/tab-audio.js", "src/ui/feedback.js", "src/ui/setup-copy.js", "src/ui/add-modal.js",
+  "src/ui/feedback.js", "src/ui/setup-copy.js", "src/ui/add-modal.js",
   "src/ui/add-modal.html", "src/ui/drawer-play.js", "src/ui/minimal.js", "src/ui/app-extras-lazy.js",
   "src/ui/components/header.js", "src/ui/showcase.js", "src/ui/sfx.js",
 ];
@@ -44,68 +44,9 @@ test("telemetry calls in extras carry no text, labels or URLs", () => {
 
 const since = (n) => diagnosticLog().slice(n).filter((e) => e.event === "error");
 
-function element() {
-  const listeners = {};
-  return {
-    hidden: false, disabled: false, open: false, textContent: "", style: {}, dataset: {},
-    classList: { add() {}, remove() {} },
-    addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
-    dispatch(type) { for (const fn of listeners[type] ?? []) fn({}); },
-    focus() {}, removeAttribute() {}, after() {},
-  };
-}
-
-function fakeTabDom() {
-  const parts = new Map();
-  const box = {
-    set innerHTML(_) {}, className: "",
-    querySelector(selector) {
-      if (!parts.has(selector)) parts.set(selector, element());
-      return parts.get(selector);
-    },
-  };
-  globalThis.document = { createElement: () => box };
-  return parts;
-}
-
 function setNavigator(value) {
   Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
 }
-
-for (const [name, shown] of [
-  ["NotAllowedError", /Nothing was shared/],
-  ["NotFoundError", /unavailable here/],
-  ["NotReadableError", /unavailable here/],
-]) {
-  test(`tab capture ${name} is reported under record with its real name`, async () => {
-    const parts = fakeTabDom();
-    setNavigator({ onLine: true, mediaDevices: { getDisplayMedia: () => Promise.reject(new DOMException("Private Video Title", name)) } });
-    const { mountTabAudio } = await import("../src/ui/tab-audio.js");
-    mountTabAudio({
-      form: element(), importer: element(), canStart: () => true, lock() {}, ready() {}, announce() {},
-      videoUrl: () => "",
-    });
-    const n = diagnosticLog().length;
-    await parts.get("#yt-share").onclick();
-    const errors = since(n);
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].action, "record");
-    assert.equal(errors[0].fields.err_name, name);
-    assert.match(parts.get('[role="alert"]').textContent, shown);
-    assert.equal(parts.get('[role="alert"]').hidden, false);
-  });
-}
-
-test("tab guide toggle records the new state", async () => {
-  const parts = fakeTabDom();
-  const { mountTabAudio } = await import("../src/ui/tab-audio.js");
-  mountTabAudio({ form: element(), importer: element(), canStart: () => true, lock() {}, ready() {}, announce() {}, videoUrl: () => "" });
-  const n = diagnosticLog().length;
-  parts.get("summary").onclick();
-  const [entry] = diagnosticLog().slice(n).filter((e) => e.event === "control");
-  assert.equal(entry.action, "extras.tab_guide");
-  assert.equal(entry.fields.on, true);
-});
 
 test("a blocked clipboard is reported and the selection fallback still copies", async () => {
   setNavigator({ onLine: true, clipboard: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) } });

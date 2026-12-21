@@ -36,6 +36,7 @@ for (const { id, path } of DRAWERS) {
     const save = (name, ext) => download(page, button(p, name), ext);
     await click("Try a sample");
     await ready(p);
+    await expect(page.locator(".result-example")).toBeHidden();
     if (id === "redact") {
       const count = async () => parseInt(await p.locator(".rail .note").innerText());
       const initial = await count();

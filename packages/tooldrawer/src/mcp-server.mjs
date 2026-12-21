@@ -182,18 +182,6 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   openWorldHint: false,
 });
 
-const READ_LOCAL_ANNOTATIONS = Object.freeze({
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-});
-
-const WRITE_NETWORK_ANNOTATIONS = Object.freeze({
-  ...WRITE_LOCAL_ANNOTATIONS,
-  openWorldHint: true,
-});
-
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
@@ -204,13 +192,9 @@ export const LOCAL_INSTRUCTIONS = [
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
   "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
   "- clean_audio denoises speech and saves a mono WAV. Set shortenPauses to true to also shorten quiet gaps between phrases. Leave it off to keep the timing. https://tooldrawer.app/clean-audio",
-  "- youtube_transcript reads public captions from a YouTube link or parses pasted captions with paste or pasteFile. Only link lookups contact YouTube.",
-  "Images and documents",
+  "Images",
   "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
-  "- upscale adds detail when enlarging a small image up to 3x. For ordinary resizing or format changes, convert_image drops metadata from the copy. https://tooldrawer.app/upscale",
-  "- image_info checks dimensions after rotation and flags private metadata without printing its values.",
-  "- ocr reads printed text from a screenshot, scan or image-only PDF.",
-  "- redact masks emails, phone numbers, SSNs, card numbers or custom terms in text, CSV, images and PDFs and reports maskCount.",
+  "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
   "These tools cannot generate music, edit video, convert office documents or write new content.",
 ].join("\n");
 
@@ -422,7 +406,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Transcribe English speech in a local recording into plain text, timed segments or subtitles with Moonshine Tiny. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it for voice memos, interviews or meetings. To save a transcript, set outputPath and format (text, json, srt or vtt). " +
-        "Not for YouTube links (use youtube_transcript), speaker labels, non-English audio or as a step in voice cloning. For a denoised recording use clean_audio. " +
+        "Not for YouTube links, speaker labels, non-English audio or as a step in voice cloning. For a denoised recording use clean_audio. " +
         "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
         "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
       inputSchema: z.strictObject({
@@ -485,7 +469,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Remove the background from a local photo with OR-MBG and save the main subject as a transparent PNG by default. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. It masks the original subject without generating a new one. " +
-        "Not for erasing objects inside the picture or for other edits (use convert_image to resize or change format). Pass background, trim or square only when a filled, tight or square result is wanted. " +
+        "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The first call downloads a ~30 MB model once; the image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, background, transparentRatio, bytes and sha256.",
       inputSchema: z.strictObject({
@@ -551,7 +535,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   server.registerTool(
     "clean_audio",
     {
-      title: "Audio Enhancer",
+      title: "Clean Up Audio",
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
@@ -622,7 +606,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Enlarge a small local still image to 3x its width and height by default and save a PNG that preserves transparency. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
-        "Not for large photos, format conversion or shrinking images (use convert_image), or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
+        "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
         "The first call downloads a small (~1 MB) model once, then runs offline; the image is never uploaded. " +
         "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, detail, bytes and sha256.",
       inputSchema: z.strictObject({
@@ -638,292 +622,6 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     measured("upscale", async (args, { signal }) => {
       const { upscale } = await import("./tools/upscale.mjs");
       return enqueueInference(async () => toolReply(await upscale({ ...args, signal }), "image/png"), signal);
-    }),
-  );
-
-  // youtube_transcript (Public YouTube captions or offline pasted caption parsing)
-  server.registerTool(
-    "youtube_transcript",
-    {
-      title: "YouTube Transcript",
-      description:
-        "Get the transcript of a YouTube video from its public captions, or turn pasted YouTube transcript text into clean text or subtitles. " +
-        "Use it to summarize, quote or subtitle a YouTube video, or to turn a transcript copied from YouTube into SRT, VTT or plain text: it reads timestamps on their own line or beside the words and writes valid cues at any length. Pass one of url, paste or pasteFile; paste and pasteFile are parsed offline and win over url. " +
-        "Not for local audio or video files (use transcribe) or videos without captions. " +
-        "With url it requests the public caption track from youtube.com; nothing else is sent. " +
-        "Returns text, timed cues, cueCount, SRT and WebVTT strings and, for a url, videoId, title and language; when outputPath is given it also writes the chosen format there, replacing an existing file only when overwrite is true.",
-      inputSchema: z.strictObject({
-        url: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("YouTube video URL or 11-character video ID. Makes a direct public caption lookup."),
-        paste: z
-          .string()
-          .min(1)
-          .optional()
-          .describe("Pasted YouTube transcript text to parse locally without network requests. Omit when passing url or pasteFile."),
-        pasteFile: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Path to a local file containing pasted YouTube transcript text."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional path for the transcript in the chosen format, e.g. talk.vtt. Refuses an existing file unless overwrite is true. Omit to only return the transcript."),
-        overwrite: z
-          .boolean()
-          .optional()
-          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        format: z
-          .enum(["json", "text", "srt", "vtt"])
-          .optional()
-          .describe("Output format: text (default), json, srt, or vtt."),
-        timestamps: z
-          .boolean()
-          .optional()
-          .describe("Include timestamps in text output (default true)."),
-      }),
-      annotations: WRITE_NETWORK_ANNOTATIONS,
-    },
-    measured("youtube", async (args, { signal }) => {
-      if (!args.url && !args.paste && !args.pasteFile) {
-        throw inputError("Provide a YouTube url/video ID, paste text, or pasteFile path.");
-      }
-      const { youtubeTranscript } = await import("./tools/youtube.mjs");
-      const result = await youtubeTranscript({
-        url: args.url,
-        paste: args.paste,
-        pasteFile: args.pasteFile,
-        outputPath: args.outputPath,
-        overwrite: args.overwrite,
-        format: args.format,
-        timestamps: args.timestamps,
-        signal,
-      });
-      return await toolReply(result, mimeForTranscriptFormat(args.format));
-    }),
-  );
-
-  // ocr (Tesseract 4 English text extraction)
-  server.registerTool(
-    "ocr",
-    {
-      title: "Extract Text (OCR)",
-      description:
-        "Read printed English text from a local image or PDF with Tesseract, including line and word bounding boxes. " +
-        "Use it to read or copy text from screenshots, scans, receipts or image-only PDFs; it returns the exact printed characters. " +
-        "Not for handwriting, non-English text or hiding private details (use redact). " +
-        "PDFs need Poppler's pdftoppm on PATH. The first call downloads ~3 MB of English language data once; files are never uploaded. " +
-        "Returns text, lines with boxes, lineCount, wordCount and pageCount; when outputPath is given it also writes the plain text there, replacing an existing file only when overwrite is true.",
-      inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .describe("Path to a local image (PNG, JPEG, WebP, TIFF) or PDF file."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional path for a plain-text copy of the extracted text, e.g. scan.txt. Refuses an existing file unless overwrite is true."),
-        overwrite: z
-          .boolean()
-          .optional()
-          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        offline: z
-          .boolean()
-          .optional()
-          .describe("Fail instead of downloading missing Tesseract English language data (default false)."),
-      }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
-    },
-    measured("ocr", async (args, { signal }) => {
-      const { extractText } = await import("./tools/ocr-redact.mjs");
-      return await enqueueInference(async () => {
-        const result = await extractText({
-          inputPath: args.inputPath,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          offline: args.offline,
-          signal,
-        });
-        return await toolReply(result, "text/plain");
-      }, signal);
-    }),
-  );
-
-  // redact (Local PII detection + text or flattened image/PDF redaction)
-  server.registerTool(
-    "redact",
-    {
-      title: "Redact Private Details",
-      description:
-        "Find and mask private details (emails, phone numbers, SSNs, card numbers, labeled fields and custom terms) in pasted text or a local text file, CSV, image or PDF. " +
-        "Use it before sharing any of these, even one pasted line: its fixed patterns treat every line alike and report maskCount, where a hand edit can miss one. Pass exactly one of text or inputPath. " +
-        "Not for copying text out (use ocr), removing photo metadata (use convert_image) or blurring faces. " +
-        "Images and PDFs are flattened with solid boxes; PDFs need Poppler's pdftoppm. Runs locally; images and PDFs download ~3 MB of OCR data once. " +
-        "Text and text files (.txt, .md, .csv, .json, .log) return redactedText and maskCount, written to outputPath when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath (overwrite to replace), and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
-      inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Path to a local text file, image (PNG, JPEG, WebP, TIFF) or PDF to redact, e.g. invoice.pdf. Omit when passing text."),
-        text: z
-          .string()
-          .optional()
-          .describe("Raw text to redact, e.g. a log excerpt or email body. Omit when passing inputPath."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional output path for the redacted PNG, PDF or text file. Default for images and PDFs: <name>-redacted.png, or .pdf for several pages, beside the input; text is written only when this is given. Refuses an existing file unless overwrite is true."),
-        overwrite: z
-          .boolean()
-          .optional()
-          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        terms: z
-          .array(z.string().trim().min(1))
-          .optional()
-          .describe("Extra words or phrases to mask alongside the automatic patterns, e.g. [\"Project Falcon\", \"ACME-1234\"]. Matching ignores case."),
-        color: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Solid mask box hex color for image/PDF redaction (default #000000)."),
-        pad: z
-          .number()
-          .min(0)
-          .max(200)
-          .optional()
-          .describe("Extra padding in pixels around each redacted box (default 4)."),
-        offline: z
-          .boolean()
-          .optional()
-          .describe("Fail instead of downloading missing Tesseract English language data (default false)."),
-      }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
-    },
-    measured("redact", async (args, { signal }) => {
-      const hasFile = typeof args.inputPath === "string" && args.inputPath.length > 0;
-      const hasText = typeof args.text === "string";
-      if (!hasFile && !hasText) {
-        throw inputError("Provide either inputPath (image/PDF) or text to redact.");
-      }
-      if (hasFile && hasText) {
-        throw inputError("Provide either inputPath or text, not both.");
-      }
-
-      const { redact } = await import("./tools/ocr-redact.mjs");
-      const run = () =>
-        redact({
-          inputPath: args.inputPath,
-          text: args.text,
-          outputPath: args.outputPath,
-          overwrite: args.overwrite,
-          terms: args.terms,
-          color: args.color,
-          pad: args.pad,
-          offline: args.offline,
-          signal,
-        });
-
-      const result = hasFile ? await enqueueInference(run, signal) : await run();
-      return await toolReply(result, hasFile ? "image/png" : "text/plain");
-    }),
-  );
-
-  // convert_image (sharp: convert, resize, remove metadata into a new file)
-  server.registerTool(
-    "convert_image",
-    {
-      title: "Convert Image",
-      description:
-        "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, optionally resize it, and remove private metadata such as GPS location, camera and dates (on by default). " +
-        "Use it for any format change or resize, even PNG to JPEG, and to strip location before sharing: sips keeps GPS and camera details in the copy. " +
-        "Not for removing backgrounds (use cutout), enlarging small images (use upscale) or masking visible text (use redact). To check which metadata a file carries use image_info. " +
-        "Pass width or height to resize; the other side keeps the aspect ratio. Runs locally with no model and no network. Never changes the original: it writes <name>-converted.<ext> beside the input, or outputPath, replacing another existing file there only when overwrite is true. " +
-        "Returns path, format, width, height, resized, metadataStripped, removedMetadata, removedGps, bytes and sha256.",
-      inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).describe("Path to a local image file."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Destination path; its extension sets the format when format is omitted. Default: <name>-converted.<ext> beside the input."),
-        overwrite: z
-          .boolean()
-          .optional()
-          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        format: z
-          .enum(["jpeg", "png", "webp", "avif", "tiff", "gif"])
-          .optional()
-          .describe("Output format. Default: from outputPath, else the input format."),
-        width: z.number().int().min(1).max(16384).optional().describe("Target width in pixels, e.g. 1600. Height follows the aspect ratio when omitted."),
-        height: z.number().int().min(1).max(16384).optional().describe("Target height in pixels, e.g. 900. Width follows the aspect ratio when omitted."),
-        fit: z
-          .enum(["inside", "cover", "contain", "fill"])
-          .optional()
-          .describe("How to fit width and height: inside (default) keeps the aspect ratio within the box; cover crops; contain letterboxes; fill stretches. cover, contain and fill need both width and height."),
-        enlarge: z.boolean().optional().describe("Allow upscaling past the original size (default false)."),
-        quality: z.number().int().min(1).max(100).optional().describe("Quality for jpeg (85), webp (82), avif (55) or tiff."),
-        background: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe('Fill for transparency in JPEG and contain borders: "white" (default), "black" or a hex color.'),
-        keepMetadata: z
-          .boolean()
-          .optional()
-          .describe("Keep EXIF, XMP, IPTC and the color profile (default false: removed, including GPS)."),
-      }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
-    },
-    measured("convert-image", async (args, { signal }) => {
-      const { convertImage } = await import("./tools/image.mjs");
-      return await enqueueInference(async () => {
-        const result = await convertImage({ ...args, signal });
-        return await toolReply(result, "image/png");
-      }, signal);
-    }),
-  );
-
-  // image_info (sharp: format, size and which private metadata an image carries)
-  server.registerTool(
-    "image_info",
-    {
-      title: "Image Info",
-      description:
-        "Report a local image's format, displayed size, orientation, frames and which private metadata it carries (GPS, camera, dates, author) without revealing the values. " +
-        "Use it to answer what size or format an image is, or whether it carries location or camera details, before sharing or after convert_image. " +
-        "Not for reading text in the image (use ocr) or changing it (use convert_image). " +
-        "Read-only: no model, no network and no files written. " +
-        "Returns format, width, height, orientation, pages, hasAlpha, hasGps, the metadata blocks present, exifDetails (kinds, never values), bytes and sha256.",
-      inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .describe("Path to a local JPEG, PNG, WebP, AVIF, TIFF or GIF file, e.g. photos/beach.jpg. HEIC is not supported."),
-      }),
-      annotations: READ_LOCAL_ANNOTATIONS,
-    },
-    measured("image-info", async (args, { signal }) => {
-      const { imageInfo } = await import("./tools/image.mjs");
-      const result = await imageInfo({ inputPath: args.inputPath, signal });
-      return await toolReply(result);
     }),
   );
 

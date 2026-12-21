@@ -29,7 +29,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const canvas = listen.querySelector("canvas");
   const unplayed = elapsedTime ? "#89898f" : "#eee5ff";
   let ctx, frame, painted;
-  let blobSource = null, mediaReady = false, clearing = false;
+  let blobSource = null, mediaReady = false, clearing = false, pendingSeek = null;
   let fbActive = false, fbCtx = null, fbBuffer = null, fbDecode = null, fbNode = null;
   let fbPlaying = false, fbStarting = false, fbEnded = false;
   let fbOffset = 0, fbDuration = 0, fbStartCtxTime = 0, fbRate = 1, fbGen = 0;
@@ -38,8 +38,13 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const hasWebAudio = () => typeof AudioCtx() === "function";
   const isPaused = () => fbActive ? !fbPlaying : audio.paused;
   const isEnded = () => fbActive ? fbEnded : audio.ended;
+  function clampTime(t) {
+    const max = fbDuration || Number(seek.max) || 0;
+    const n = Number.isFinite(t) ? t : 0;
+    return max > 0 ? Math.max(0, Math.min(max, n)) : Math.max(0, n);
+  }
   function currentTime() {
-    if (!fbActive) return audio.currentTime || 0;
+    if (!fbActive) return pendingSeek != null ? pendingSeek : (audio.currentTime || 0);
     if (!fbPlaying || !fbCtx) return fbOffset;
     return Math.min(fbDuration, fbOffset + Math.max(0, (fbCtx.currentTime - fbStartCtxTime) * fbRate));
   }
@@ -81,11 +86,12 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   }
   async function decodeBlob(source, audioCtx) {
     const raw = await source.arrayBuffer();
-    const copy = raw.slice(0);
     try {
       return await audioCtx.decodeAudioData(raw);
     } catch (err) {
-      const adts = mp4AudioToAdts(copy);
+      // decodeAudioData detaches raw; re-read from the Blob only for the AAC fallback.
+      const fallbackBytes = await source.arrayBuffer().catch(() => null);
+      const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
       if (!adts) throw err;
       return await audioCtx.decodeAudioData(adts);
     }
@@ -189,12 +195,41 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
       clearing = false;
     }
   }
+  function setNativeTime(t) {
+    const target = clampTime(t);
+    seek.value = target;
+    if (audio.readyState === 0) {
+      pendingSeek = target;
+      updateTime();
+      return;
+    }
+    try {
+      audio.currentTime = target;
+      pendingSeek = !mediaReady && target > 0 && Math.abs((audio.currentTime || 0) - target) > 0.25 ? target : null;
+    } catch {
+      pendingSeek = target;
+    }
+    updateTime();
+  }
+  function applyPendingSeek() {
+    if (fbActive || pendingSeek == null || (!mediaReady && audio.readyState === 0)) return;
+    const target = pendingSeek;
+    pendingSeek = null;
+    try {
+      audio.currentTime = target;
+    } catch {
+      pendingSeek = target;
+    }
+    updateTime();
+  }
   function activateFallback() {
+    const target = pendingSeek != null ? pendingSeek : (Number(seek.valueAsNumber) || 0);
+    pendingSeek = null;
     fbActive = true;
     fbPlaying = false;
     fbStarting = false;
     fbEnded = false;
-    fbOffset = Math.max(0, Math.min(fbDuration || Number(seek.max) || 0, Number(seek.valueAsNumber) || 0));
+    fbOffset = clampTime(target);
     fbBuffer = null;
     fbDecode = null;
     fbGen++;
@@ -203,7 +238,10 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   }
   function startPlayback() {
     if (fbActive) return fbPlay();
-    return audio.play().catch(e => {
+    return audio.play().then(() => {
+      applyPendingSeek();
+    }, e => {
+      if (fbActive) return fbPlay();
       if (!mediaReady && blobSource && e?.name === "NotSupportedError" && hasWebAudio()) {
         activateFallback();
         return fbPlay();
@@ -282,11 +320,15 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     seek.setAttribute("aria-valuetext", elapsed + " of " + total);
   }
   audio.ontimeupdate = updateTime;
-  audio.onloadedmetadata = () => { mediaReady = true; };
+  audio.onloadedmetadata = () => {
+    mediaReady = true;
+    applyPendingSeek();
+  };
   function seekRecording() {
-    if (fbActive) fbSeek(seek.valueAsNumber);
-    else audio.currentTime = seek.valueAsNumber;
-    updateTime();
+    if (fbActive) {
+      fbSeek(seek.valueAsNumber);
+      updateTime();
+    } else setNativeTime(seek.valueAsNumber);
   }
   // One seek event per release or key press, with positions only.
   let gesture = null, pending = null;
@@ -332,14 +374,16 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     fbDecode = null;
     blobSource = null;
     mediaReady = false;
+    pendingSeek = null;
     clearElement();
     syncPlayback();
     listen.hidden = true;
   }
   audio.onerror = () => {
     if (clearing || fbActive || !audio.error || !audio.hasAttribute("src")) return;
-    // MEDIA_ERR_DECODE (3) means blob: loaded and the bytes failed to decode.
-    if (!mediaReady && blobSource && audio.error.code !== 3 && hasWebAudio()) {
+    // Fall back to Web Audio (and its mp4AudioToAdts AAC path) when the native
+    // element cannot load or decode the blob (CSP block or .mov AAC container).
+    if ((!mediaReady || audio.error.code === 3) && blobSource && hasWebAudio()) {
       activateFallback();
       return;
     }
@@ -354,6 +398,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     fbOffset = 0;
     fbEnded = false;
     mediaReady = false;
+    pendingSeek = null;
     audio.src = URL.createObjectURL(source);
     // MediaRecorder files can lack a finite duration in their metadata.
     seek.max = duration;
@@ -362,11 +407,12 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   }
   const player = {
     get paused() { return isPaused(); },
+    get starting() { return fbStarting; },
     get ended() { return isEnded(); },
     get currentTime() { return currentTime(); },
     set currentTime(t) {
       if (fbActive) { fbSeek(t); updateTime(); }
-      else audio.currentTime = t;
+      else setNativeTime(t);
     },
     get playbackRate() { return fbActive ? fbRate : audio.playbackRate; },
     set playbackRate(v) {

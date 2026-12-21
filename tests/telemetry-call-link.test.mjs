@@ -106,7 +106,7 @@ metrics.startMetrics("panel", true);
 metrics.opened("voice", "route");
 metrics.connected("Claude", {});
 let bridge;
-function host({ mounted = ["voice", "transcribe", "redact"] } = {}) {
+function host({ mounted = ["voice", "transcribe", "cutout"] } = {}) {
   bridge?.app.onteardown?.();
   const app = Object.assign(new EventTarget(), { connect: () => new Promise(() => {}), getHostContext: () => ({}) });
   const state = { mountedTools: new Map(), activeTab: "voice" };
@@ -270,17 +270,17 @@ test("reset: diagnostics were turned off and on after the result", async () => {
 
 test("a result for a tool whose code is not loaded yet opens it once loaded and links its run", async () => {
   // Split card builds load each tool family on first use (registry-mounts-lazy.js).
-  const def = toolById("redact");
+  const def = toolById("cutout");
   const mount = def.mount;
   def.mount = null;
   try {
     const { app, state } = host({ mounted: ["voice", "transcribe"] });
-    const result = await call("redact", { text: "Synthetic note" });
+    const result = await call("cutout");
     app.ontoolresult(result);
     def.mount = mount;
     await tick();
-    assert.equal(state.activeTab, "redact", "the requested tool opened after it loaded");
-    const row = await run("redact");
+    assert.equal(state.activeTab, "cutout", "the requested tool opened after it loaded");
+    const row = await run("cutout");
     assert.equal(row.call_link, "linked");
     assert.equal(row.call_id, result._meta["tooldrawer/call"]);
   } finally {
@@ -289,19 +289,18 @@ test("a result for a tool whose code is not loaded yet opens it once loaded and 
 });
 
 test("the same, when the chat's request arrives first and the result lands while the tool loads", async () => {
-  const def = toolById("redact");
+  const def = toolById("cutout");
   const mount = def.mount;
   def.mount = null;
   try {
     const { app, state } = host({ mounted: ["voice", "transcribe"] });
-    const text = "Synthetic memo";
-    const result = await call("redact", { text });
-    app.ontoolinput({ arguments: { tool_id: "redact", text } });
+    const result = await call("cutout");
+    app.ontoolinput({ arguments: { tool_id: "cutout" } });
     app.ontoolresult(result);
     def.mount = mount;
     await tick();
-    assert.equal(state.activeTab, "redact");
-    const row = await run("redact");
+    assert.equal(state.activeTab, "cutout");
+    const row = await run("cutout");
     assert.equal(row.call_link, "linked");
   } finally {
     def.mount = mount;

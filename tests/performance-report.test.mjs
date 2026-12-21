@@ -153,7 +153,7 @@ test("deduplicates by uuid, ignores other events, and excludes non-ready and oth
     finished({ tool: "voice", action: "timeout", ms: 45000 }),
     finished({ tool: "voice", action: "cancelled", ms: 5 }),
     finished({ tool: "transcribe", action: "empty", ms: 10 }),
-    finished({ tool: "redact", action: "ready", ms: 15 }),
+    finished({ tool: "cutout", action: "ready", ms: 15 }),
   ]);
 
   assert.equal(report.rows.length, 1);

@@ -10,7 +10,7 @@
       "interface": {
         "displayName": "ToolDrawer",
         "shortDescription": "Voiceovers and photo edits",
-        "longDescription": "Turn a script into a downloadable voiceover, reduce background noise in a recording or save a product photo as a transparent PNG. The same panel opens more than 40 other document, audio and photo tools, such as transcription, redaction and receipts to CSV. Files you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
+        "longDescription": "Turn a script into a downloadable voiceover, transcribe a recording, reduce background noise, remove a photo background or enlarge a small photo 3x right inside chat. Files you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
         "developerName": "ToolDrawer",
         "category": "Productivity",
         "websiteURL": "https://tooldrawer.app",
@@ -42,10 +42,10 @@
               "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls cutout with no arguments and does not ask for an upload. Cutout opens inline. Select Try a sample: a photo of a drawer loads and its background is removed on the device. Switch the preview background. Select Save transparent PNG and open the file: the drawer is intact and the backdrop around it is transparent."
             },
             {
-              "description": "Turn two sample receipts into a CSV",
-              "prompt": "Open ToolDrawer to turn receipts into a CSV.",
-              "tools_triggered": "spreadsheet",
-              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls spreadsheet with no arguments. Spreadsheet opens inline in Receipts & invoices layout. Select Try a sample: two synthetic receipts, River Market and Lake Books, become rows with totals 32.95 and 18.50. Change one total to 43.21, select Save CSV and open the file: it has a header row and the edited total."
+              "description": "Transcribe a sample voice memo to text",
+              "prompt": "Open ToolDrawer to transcribe an audio recording.",
+              "tools_triggered": "transcribe_audio",
+              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls transcribe_audio with no arguments. Speech to Text opens inline. Select Try a sample: the built-in recording loads and transcribes on the device with timestamps. Copy or save the TXT transcript."
             },
             {
               "description": "Reduce background noise in the sample recording",
@@ -54,10 +54,10 @@
               "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls clean_audio with no arguments. Clean Audio opens inline. Select Try a sample: a short street recording with speech loads and is cleaned on the device. Switch between Original and Cleaned during playback and hear less street noise with the speech still clear. Select Save clean WAV and play the file."
             },
             {
-              "description": "Mask contact details in a sample screenshot",
-              "prompt": "Open ToolDrawer to hide contact details in a screenshot.",
-              "tools_triggered": "redact",
-              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls redact with no arguments, or with {} only. Redact opens inline. Select Try a sample: a synthetic reservation image shows Riley Brooks, riley@example.com and 312-555-0144. The email and phone number are masked for review. Cover the name manually, select Save flattened PNG and open the file: all three are covered and the rest of the reservation is readable."
+              "description": "Enlarge a small sample photo 3x",
+              "prompt": "Open ToolDrawer to upscale a small photo.",
+              "tools_triggered": "upscale",
+              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls upscale with no arguments. Image Upscaler opens inline. Select Try a sample: a small photo loads and enlarges 3x on the device. Compare Original and Enhanced at 100%, then select Save PNG."
             }
           ],
           "negative": [
@@ -77,7 +77,7 @@
         }
       },
       "publication": {
-        "release_notes": "First directory release. Open ToolDrawer's on-device tools inline in chat: Text to Speech, Transcribe, Cutout, Clean Audio, Redact, Spreadsheet and 37 more. Files chosen in the panel stay on the device. No account or API key."
+        "release_notes": "First directory release. Open ToolDrawer's five on-device tools inline in chat: Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler. Files chosen in the panel stay on the device. No account or API key."
       }
     }
   },

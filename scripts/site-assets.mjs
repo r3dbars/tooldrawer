@@ -109,7 +109,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   const inChatDrawerCss = minifyCss(readPublic("in-chat/drawer.css"));
   const inChatDrawerCssVersion = sha12(inChatDrawerCss);
 
-  // All six search icons are already inline for the homepage shortcuts.
+  // The homepage only needs icons for the featured tools.
   const allSymbols = Object.entries(JSON.parse(read("icons.json"))).map(([id, svg]) => [
     id,
     svg.replace("<svg ", '<symbol id="tool-' + id + '" ').replace('width="18" height="18"', "").replace("</svg>", "</symbol>"),
@@ -164,7 +164,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   };
 
   return {
-    body, signature, name, chat, search: await bundle("chat-search.js"),
+    start: css("start","project"), initialSymbols: allSymbols.filter(([id]) => siteTools.some(t => t.id === id)).map(([, svg]) => svg).join(""), body, name, chat, search: await bundle("chat-search.js"),
     // The /tools page runs rank() as a classic script: inline its one import first.
     rank: (await minify(
       fs.readFileSync(path.join(root, "src/tools/search-boundary.js"), "utf8").replace("export function", "function") +
@@ -175,10 +175,10 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
     pagesJsVersion,
     panelHtml: panel.panelHtml || "",
     assets,
-    toolStyles: base + craft("buttons", "options", "fields", "drop", "progress", "drawer", "guide", "voice", "transcript", "commands"),
+    toolStyles: base + craft("buttons", "options", "fields", "drop", "progress", "drawer", "guide", "voice", "transcript", "commands") + css("project"),
     home: shared + css("home", "pictures", "walk") + base + craft("chooser", "search"),
     pages: shared + css("pages", "docs", "privacy") + base,
-    directory: shared + css("directory") + base,
+    directory: shared + css("directory") + base + css("project"),
     compare: read("compare.html").replace("<!--icons-->", () => iconLinks),
     host: await script("host"),
   };

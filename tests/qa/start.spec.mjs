@@ -1,0 +1,183 @@
+import { test, expect } from "@playwright/test";
+import { websiteApps } from "../../src/website.js";
+
+for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
+  test(`@site clean homepage and setup at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const list = page.getByRole("navigation", { name: "Choose a tool" });
+    await expect(list.getByRole("link")).toHaveCount(5);
+    for (const [id, name] of Object.entries(websiteApps)) {
+      const link = list.getByRole("link", { name, exact: true });
+      await expect(link).toHaveAttribute("href", "/" + id);
+      await expect(link).toBeVisible();
+      await link.locator("img").evaluate(image => image.decode());
+    }
+    await expect(page.getByRole("link", {name:"Text to Speech"})).toBeInViewport();
+    await expect(page.locator("main")).not.toContainText(/\b(?:WAV|TXT|PNG)\b/);
+    await expect(page.locator("iframe, #chat-story, .outcomes, [aria-roledescription=carousel], .card-preview")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const header = page.getByRole("banner");
+    const source = header.getByRole("link", { name: "ToolDrawer on GitHub" });
+    await expect(source).toHaveAttribute("href", "https://github.com/r3dbars/tooldrawer");
+    await source.locator("img").evaluate(image => image.decode());
+    const add = header.getByRole("link", { name: "Add to AI" });
+    await expect(add).toBeInViewport();
+    await add.click();
+    await expect(page).toHaveURL(/\/#add-to-ai$/);
+    await expect(page.getByRole("navigation", { name: "Add ToolDrawer" })).toBeInViewport();
+    await page.reload();
+    await expect(page.locator("#add-to-ai")).toBeInViewport();
+    await expect(page.locator("#chat-story")).toHaveCount(0);
+    await expect(header.getByRole("link", { name: "ToolDrawer home" })).toHaveAttribute("href", "/");
+  });
+}
+
+for (const width of [320, 390, 1280]) {
+  test(`@site setup links point to each app at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({width, height: 760});
+    await page.goto("/");
+    await expect(page.locator("main h2")).toHaveText([
+      "Add ToolDrawer to your AI", "One drawer, three ways in", "Why I built it",
+    ]);
+    const how = page.locator(".info").filter({ hasText: "One drawer, three ways in" });
+    await expect(how).toContainText("The tools run on your device.");
+    await expect(how.getByRole("img")).toHaveAccessibleName(/browser.*AI chat.*coding agent/);
+    await how.locator("img").evaluate(img => { img.loading = "eager"; return img.decode(); });
+    const note = page.locator(".founder");
+    await expect(note).toContainText("Hugging Face");
+    await expect(note).toContainText("Ollama");
+    await expect(note).toContainText("MCP server");
+    await expect(note).toContainText("the little apps I wish came with these models");
+    const portrait = note.locator("img");
+    await portrait.scrollIntoViewIfNeeded();
+    await portrait.evaluate(image => image.decode());
+    await expect(portrait).toHaveAccessibleName(/Hi, I’m Justin/);
+    const size = await portrait.boundingBox();
+    expect(size.width).toBeGreaterThanOrEqual(200);
+    expect(size.width / size.height).toBeCloseTo(1.5);
+    const profiles = page.locator('main a[rel="me"]');
+    await expect(profiles).toHaveCount(2);
+    for (const profile of await profiles.all()) {
+      const handle = (await profile.innerText()).split("@")[1];
+      expect(new URL(await profile.getAttribute("href")).pathname).toBe("/" + handle);
+    }
+    const apps = page.getByRole("navigation", { name: "Add ToolDrawer" });
+    for (const [name, hash] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Agents & terminal", "agents"]]) {
+      const link = apps.getByRole("link", { name });
+      const box = await link.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      await expect(link).toHaveText(name);
+      await expect(link.locator("img,svg")).toBeVisible();
+      await expect(link).toHaveAttribute("href", "/install#" + hash);
+    }
+  });
+}
+
+test("@site footer links land on the requested support section", async ({ page }) => {
+  for (const section of ["privacy", "terms"]) {
+    await page.goto("/");
+    await page.locator(`footer a[href="/support#${section}"]`).click();
+    await expect(page.locator("#" + section)).toBeInViewport();
+  }
+});
+
+test("@site homepage anchors stay local and demo bookmarks keep their chapter", async ({ page }) => {
+  await page.goto("/#drawer");
+  await expect(page.getByRole("navigation", { name: "Choose a tool" })).toBeInViewport();
+  await expect(page).toHaveURL(/\/#drawer$/);
+  await page.goto("/#add");
+  await expect(page).toHaveURL(/\/#add-to-ai$/);
+  await expect(page.locator("#add-to-ai")).toBeInViewport();
+  await page.goto("/#why");
+  await expect(page.getByRole("heading", { name: "Why I built it" })).toBeInViewport();
+  await expect(page).toHaveURL(/\/#why$/);
+  await page.goto("/#m-cutout");
+  await expect(page).toHaveURL(/demo=1#m-cutout$/);
+  await expect(page.locator("#chat-story")).toBeVisible();
+});
+
+test("@site @mobile all five tool links open their own panel directly", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [id, name] of Object.entries(websiteApps)) {
+    await page.goto("/");
+    const link = page.locator(".tool-shortcuts").getByRole("link", { name, exact: true });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(48);
+    await link.click();
+    await expect(page.locator(`main[data-panel="${id}"]`)).toBeVisible();
+  }
+});
+
+test("@site result examples load before a job and only one clip plays at a time", async ({ page }) => {
+  await page.setViewportSize({width: 320, height: 680});
+  for (const id of ["clean-audio", "transcribe", "cutout", "upscale"]) {
+    await page.goto("/" + id);
+    const example = page.getByRole("region", { name: "Example result" });
+    await expect(example).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    if (id === "upscale" || id === "cutout") {
+      await expect(example.locator("img")).toHaveCount(2);
+      await example.locator("img").evaluateAll(imgs => Promise.all(imgs.map(img => img.decode())));
+    } else {
+      const audio = example.locator("audio");
+      await expect(audio).toHaveCount(id === "transcribe" ? 1 : 2);
+      for (const player of await audio.all()) {
+        await player.evaluate(node => node.play());
+        await expect.poll(() => player.evaluate(node => node.currentTime)).toBeGreaterThan(0);
+        expect(await audio.evaluateAll(els => els.filter(el => !el.paused).length)).toBe(1);
+      }
+    }
+  }
+});
+
+test("@site All tools matches the five homepage tools and their illustrations", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto("/");
+  const all = page.locator("#drawer + a");
+  await expect(all).toHaveAccessibleName("All tools");
+  await expect(all).toBeInViewport({ratio: 1});
+  const illustrations = selector => page.locator(selector).evaluateAll(links => links.map(link => {
+    const img = link.querySelector("img");
+    return [link.pathname, img.src, img.getBoundingClientRect().width];
+  }));
+  const home = await illustrations("#drawer a");
+  await all.click();
+  await expect(page).toHaveURL(/\/tools$/);
+  await expect(page.locator("#tools .tool")).toHaveCount(5);
+  expect(await illustrations("#tools .tool")).toEqual(home);
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+});
+
+for (const width of [320, 390, 1280]) {
+  test(`@site shared navigation and tool headings at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:844});
+    for (const id of ["", "tools", ...Object.keys(websiteApps)]) {
+      await page.goto("/" + id);
+      const header = page.locator("#topbar, body > header").first();
+      if (!id) await expect(header.getByText("Feedback")).toHaveCount(0);
+      const feedback = page.getByRole("link", { name: "Feedback", exact: true });
+      await expect(feedback).toHaveCount(1);
+      await expect(page.locator(id ? "#topbar, body > header" : "footer").getByText("Feedback")).toBeVisible();
+      await expect(feedback).toHaveAttribute("href","mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback");
+      await expect(header.locator(".github")).toHaveAttribute("href","https://github.com/r3dbars/tooldrawer");
+      await expect(header.getByText("Add to AI",{exact:true})).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      let right = 0;
+      for (const control of await header.locator('a[aria-label="ToolDrawer home"],.github,.feedback-link,.add-ai,.add-btn').all()) {
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(right);
+        right = box.x + box.width;
+      }
+      expect(right).toBeLessThanOrEqual(width);
+      if (!websiteApps[id]) continue;
+      await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[id]);
+      await expect(page.locator("#toolSwitchIcon img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
+      await expect(page.locator("#standaloneBar #td-actions")).toBeVisible();
+      await expect(page.locator("#app .hd #sound")).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    }
+  });
+}

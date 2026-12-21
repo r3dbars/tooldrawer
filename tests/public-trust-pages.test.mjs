@@ -22,15 +22,13 @@ const env = {
 const pages = {
   "/docs": renderDocsPage(ORIGIN),
   "/support": renderSupportPage(ORIGIN),
-  "/privacy": renderPrivacyPage(ORIGIN),
-  "/terms": renderTermsPage(ORIGIN),
 };
 const decode = (s) => s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const ids = (html) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
 const section = (html, id) => {
   const start = html.indexOf(`id="${id}"`);
   assert.ok(start > 0, `section #${id}`);
-  const next = html.indexOf("<h2", start + 1);
+  const next = html.indexOf(html.startsWith("<summary ", start - 9) ? "</details>" : "<h2", start + 1);
   return html.slice(start, next < 0 ? undefined : next);
 };
 
@@ -66,15 +64,28 @@ test("docs list the featured tools and every listed tool is offered by the hoste
   const body = JSON.parse(text.startsWith("{") ? text : text.slice(text.indexOf("{")));
   const served = new Set(body.result.tools.map((t) => t.name));
   const listed = [...pages["/docs"].matchAll(/<span class="tag">([^<]+)<\/span>/g)].map((m) => m[1]).sort();
-  // YouTube Transcript is browser or CLI only (src/edition.js hostedMcpOmits).
-  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "Browser or CLI only"].sort();
+  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"].sort();
   assert.deepEqual(listed, expected);
-  listed.splice(listed.indexOf("Browser or CLI only"), 1);
   for (const name of listed) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
 });
 
+test("Help, Privacy and Terms share one canonical page and unique anchors", () => {
+  const html = pages["/support"];
+  assert.equal(renderPrivacyPage(ORIGIN), html);
+  assert.equal(renderTermsPage(ORIGIN), html);
+  assert.ok(html.includes(`rel="canonical" href="${ORIGIN}/support"`));
+  const targets = ids(html);
+  assert.equal(targets.size, html.match(/\sid="/g).length);
+  for (const id of ["help", "privacy", "terms", "usage", "detailed", "downloads", "diagnostics-log"])
+    assert.ok(targets.has(id), id);
+  const [help, privacy, terms] = html.split(/<h2 id="(?:privacy|terms)">/);
+  assert.ok(help.includes('<h1 id="help">Help</h1>'));
+  assert.equal(privacy.match(/<details class="topic">/g).length, 11);
+  assert.equal(terms.match(/<summary/g).length, 6);
+});
+
 test("privacy names every processor and covers the npm package's opt-in reports", () => {
-  const privacy = pages["/privacy"];
+  const privacy = pages["/support"].split('id="privacy"')[1].split('id="terms"')[0];
   const processors = section(privacy, "processors");
   for (const name of ["Cloudflare", "PostHog", "Sentry"]) assert.ok(processors.includes(`<strong>${name}</strong>`), name);
   const cli = section(privacy, "cli");
@@ -87,15 +98,15 @@ test("support gives contact and steps for connectors, downloads, iPhone and codi
   const support = pages["/support"];
   assert.ok(support.includes('href="mailto:hello@tooldrawer.app"'));
   assert.ok(section(support, "connector").includes(`<code>${HOSTED_MCP_URL}</code>`));
-  assert.ok(section(support, "downloads").includes('href="/privacy#downloads"'));
+  assert.ok(section(support, "download-help").includes('href="#downloads"'));
   assert.ok(section(support, "iphone").includes("chatgpt.com"));
   assert.ok(section(support, "coding-agents").includes("npx -y tooldrawer doctor"));
 });
 
 test("terms link the MIT source and the privacy policy", () => {
-  const terms = pages["/terms"];
+  const terms = pages["/support"].split('id="terms"')[1];
   assert.ok(terms.includes(`href="${server.repository.url}"`));
-  assert.ok(terms.includes('href="/privacy"'));
+  assert.ok(terms.includes('href="#privacy"'));
 });
 
 test("every same-site link and anchor on the trust pages resolves", async () => {

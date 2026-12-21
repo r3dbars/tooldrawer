@@ -16,8 +16,8 @@ const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encod
 
 const cutout = (id, iou, mae, costs = {}) => ({ task: "cutout", id, coldBytes: 30e6, firstMs: 9000, medianMs: 8000, deltaMiB: 300, ...costs,
   scores: [{ name: "plain", iou, alphaMAE: mae }, { name: "striped", iou, alphaMAE: mae }] });
-const ocr = (id, edits, costs = {}) => ({ task: "ocr", id, coldBytes: 4e6, firstMs: 900, medianMs: 300, deltaMiB: 50, ...costs,
-  scores: [{ name: "480", edits, count: 200 }, { name: "240", edits: 0, count: 200 }] });
+const voice = (id, edits, costs = {}) => ({ task: "voice", id, coldBytes: 40e6, firstMs: 1500, medianMs: 600, deltaMiB: 100, ...costs,
+  scores: [{ name: "s0", wer: { edits, count: 100 } }, { name: "s1", wer: { edits: 0, count: 100 } }] });
 
 test("shipped adapters match the first id of each benchmark group", () => {
   const src = readFileSync(RUN, "utf8");
@@ -43,8 +43,8 @@ test("candidates are held to the swap gates against the shipped adapter", () => 
   const report = { results: [
     cutout("ormbg", 0.97, 0.01),
     cutout("modnet", 0.9, 0.05, { firstMs: 3000, medianMs: 2000, coldBytes: 10e6, deltaMiB: 100 }),
-    ocr("best-int", 2),
-    ocr("fast", 3, { medianMs: 200, coldBytes: 4.4e6 }), // CER +0.25 points, 33% faster repeat, 10% more bytes
+    voice("kokoro", 2),
+    voice("kitten", 2, { medianMs: 300, coldBytes: 44e6 }), // same WER, 50% faster repeat, 10% more bytes
   ] };
   const rows = checkBudgets(report, BUDGETS);
   const get = (id, metric) => rows.find(r => r.id === id && r.metric === metric);
@@ -53,25 +53,25 @@ test("candidates are held to the swap gates against the shipped adapter", () => 
   assert.match(get("modnet", "iou").reason, /fails budget >= 0.95/);
   assert.equal(get("modnet", "alpha_mae").status, "regressed");
   assert.equal(get("modnet", "first_ms").status, "improved");
-  assert.equal(get("fast", "cer").status, "unchanged");
-  assert.equal(get("fast", "cold_bytes").status, "unchanged"); // exactly 10%
-  assert.equal(get("fast", "swap_gain").status, "improved");
-  assert.ok(!rows.some(r => r.id === "fast" && ["regressed", "missing"].includes(r.status)));
+  assert.equal(get("kitten", "wer").status, "unchanged");
+  assert.equal(get("kitten", "cold_bytes").status, "unchanged"); // exactly 10%
+  assert.equal(get("kitten", "swap_gain").status, "improved");
+  assert.ok(!rows.some(r => r.id === "kitten" && ["regressed", "missing"].includes(r.status)));
   assert.equal(rows.filter(r => r.metric === "swap_gain").length, 2, "only candidates need a cost gain");
   assert.match(formatBudgets(rows), /Budgets: FAIL \(modnet\)/);
 });
 
 test("a candidate with no cost gain or a missing cost fails", () => {
-  const rows = checkBudgets({ results: [ocr("best-int", 2), ocr("fast", 2, { coldBytes: null })] }, BUDGETS);
+  const rows = checkBudgets({ results: [voice("kokoro", 2), voice("kitten", 2, { coldBytes: null })] }, BUDGETS);
   assert.equal(rows.find(r => r.metric === "swap_gain").status, "regressed");
-  assert.equal(rows.find(r => r.metric === "cold_bytes" && r.id === "fast").status, "missing");
+  assert.equal(rows.find(r => r.metric === "cold_bytes" && r.id === "kitten").status, "missing");
 });
 
 test("scorecard --budgets exits 1 on a failing candidate and 0 when all pass", () => {
   const dir = tmp();
   const bad = join(dir, "bad.json"), good = join(dir, "good.json");
   writeFileSync(bad, JSON.stringify({ results: [cutout("ormbg", 0.97, 0.01), cutout("modnet", 0.9, 0.05, { medianMs: 2000 })] }));
-  writeFileSync(good, JSON.stringify({ results: [ocr("best-int", 2), ocr("fast", 3, { medianMs: 200 })] }));
+  writeFileSync(good, JSON.stringify({ results: [voice("kokoro", 2), voice("kitten", 2, { medianMs: 300 })] }));
   const plain = run(SCORECARD, [bad]);
   assert.equal(plain.status, 0, "without --budgets the table alone prints");
   assert.doesNotMatch(plain.stdout, /Budgets/);

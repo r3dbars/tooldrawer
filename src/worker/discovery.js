@@ -7,12 +7,9 @@ import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 import { hostedMcpOmits } from "../edition.js";
-import { listedCall } from "../tools/call-modes.js";
 
-// The hosted call for a tool, as tools/list offers it: `cutout` with `{"mode":"object"}` for grab.
 function callLabel(tool) {
-  const { name, args } = listedCall(tool);
-  return args.mode ? `\`${name}\` with \`${JSON.stringify(args)}\`` : `\`${name}\``;
+  return `\`${tool.mcpToolName}\``;
 }
 
 const MAX_ORIGINS = 16;
@@ -22,10 +19,10 @@ const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
 // The hosted MCP endpoint omits these (src/edition.js); they run in the browser and the CLI.
 const hostedCall = t => hostedMcpOmits.includes(t.id) ? "Browser or CLI only" : callLabel(t);
-// The six homepage tools lead every agent list. The rest keep catalog order.
+// The homepage tools lead every agent list. The rest keep catalog order.
 const LEAD_IDS = Object.keys(websiteApps);
 const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
-const summary = `Free tools for people and AI agents: voiceovers, transcripts, background removal, audio cleanup, image upscaling and YouTube transcripts, plus OCR, redaction and ${tools.length - LEAD_IDS.length - 2} more. No account, API key or signup. The models run on the person's own device.`;
+const summary = "Free local AI tools for people and AI agents: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account, API key or signup. The models run on the person's own device.";
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
 
@@ -67,13 +64,8 @@ const QUICK_JOBS = [
   ["cutout", "Remove a photo background"],
   ["clean-audio", "Reduce background noise in speech"],
   ["upscale", "Enlarge a small image 3×"],
-  ["youtube", "Transcript of a YouTube video"],
-  ["extract", "Copy text from a screenshot or scan (OCR)"],
-  ["redact", "Redact names, emails and numbers in a PDF or screenshot"],
-  ["audiobook", "Narrate a long PDF or article in chapters"],
-  ["caption", "Subtitles timed to a video (SRT or VTT)"],
 ];
-const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json", caption: "transcribe ./recording.wav --format srt -o subtitles.srt --json" };
+const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json" };
 function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
   const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
@@ -127,7 +119,6 @@ const toolLinks = {
 Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
 
 ${linkRules(site)}`,
-  youtube: site => `Link to \`${site}/youtube#youtube=<11-character video ID>\`. The page opens with the video ready. The person presses Get transcript.`,
 };
 
 const linkSection = site => `## Open a tool from a link
@@ -135,7 +126,6 @@ const linkSection = site => `## Open a tool from a link
 With no connector and no terminal, give the person a link. It opens the tool in their browser with the input loaded. No account or install is needed.
 
 - [Read text aloud](${site}/voice): \`${site}/voice#text=<percent-encoded text>\` opens the script ready to play. The person presses Play and can save a WAV.
-- [YouTube transcript](${site}/youtube): \`${site}/youtube#youtube=<11-character video ID>\` opens the video ready. The person presses Get transcript.
 
 Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
 
@@ -263,7 +253,7 @@ export function agentIndexBytes(site) {
 export function taskMarkdown(page, site) {
   const guide = guides[page.tool];
   const tool = catalogToolById.get(page.tool);
-  const name = websiteApps[page.tool];
+  const name = websiteApps[page.tool] || tool.name;
   const parts = [
     `# ${page.h1}`,
     page.lede,
@@ -272,8 +262,6 @@ export function taskMarkdown(page, site) {
   ];
   if (page.tool === "transcribe") {
     parts.push("Choose a file up to 500 MB. Microphone recording stops after 60 minutes.");
-  } else if (page.tool === "youtube") {
-    parts.push("For pasted captions, enter the video link first. Paste up to 500,000 characters and 15,000 captions.");
   }
   for (const { h, p = [], steps, list } of page.sections) {
     parts.push(`## ${h}`, ...p);
@@ -302,15 +290,7 @@ function renderToolMarkdown(tool, site, level) {
   }
   const localCli = LOCAL_CLI_EXAMPLES[id];
   const localSection = localCli
-    ? `\n${level}# Run locally from a terminal or coding agent\n\n${
-        id === "youtube"
-          ? "Run directly from a terminal with zero API keys, or connect via local stdio MCP (`npx -y tooldrawer mcp`):"
-          : "Run directly on local files with zero API keys or uploads (model weights cache in `~/.cache/tooldrawer`), or connect via local stdio MCP (`npx -y tooldrawer mcp`):"
-      }\n\n\`\`\`sh\n${localCli}\n\`\`\`${
-        id === "youtube"
-          ? `\n\nYou can also fetch public captions directly as JSON via \`GET ${site}/api/youtube/<video_id>\` (returns \`{ title, language, automatic, cues }\`).`
-          : ""
-      }\n`
+    ? `\n${level}# Run locally from a terminal or coding agent\n\nRun directly on local files with zero API keys or uploads (model weights cache in \`~/.cache/tooldrawer\`), or connect via local stdio MCP (\`npx -y tooldrawer mcp\`):\n\n\`\`\`sh\n${localCli}\n\`\`\`\n`
     : "";
   const recipe = localRecipes[id];
   const stdioSection = recipe

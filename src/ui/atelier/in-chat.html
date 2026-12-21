@@ -39,19 +39,16 @@
     <div class="side">
       <div class="lede">
         <h1>Free AI tools <span class="soft">for audio and images.</span></h1>
-        <p class="lede-copy">Open a tool here or in chat. Your files stay on your device. No account needed.</p>
+        <p class="lede-copy">Your files stay on your device. No account needed.</p>
         <nav class="tool-shortcuts" aria-label="Start with one"><!--cards--></nav>
-        <div class="cta">
-          <a class="btn btn-ghost" href="#add" data-td-control="atelier.add_hero">Add to ChatGPT or Claude</a>
-          <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
-        </div>
+        <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
       </div>
       <nav class="rail" id="rail" aria-label="In this chat">
         <p class="rail-h">In this chat</p>
         <ol class="stops">
           <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a data-td-control="atelier.rail_open_tool" href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Speech to Text</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a data-td-control="atelier.rail_open_tool" href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Audio Enhancer</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Clean Up Audio</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Background Remover</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a data-td-control="atelier.rail_open_tool" href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Image Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a data-td-control="atelier.rail_open_tool" href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">Which tools can I use?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
@@ -62,7 +59,7 @@
 
     <div class="stage" id="stage">
       <section class="chat" id="chat" aria-label="Example chat">
-        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Audio Enhancer</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
+        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Clean Up Audio</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
         <div class="view" id="view">
           <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to see them in a chat</span></p>
           <div class="thread" id="thread">
@@ -104,7 +101,7 @@
           </div>
         </div>
       </article>
-      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Audio Enhancer, in chat">
+      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Clean Up Audio, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -114,11 +111,11 @@
           <div class="ai">
             <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Audio Enhancer</span></span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Clean Up Audio</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Audio Enhancer opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Audio Enhancer</a></div>
+              <div class="fallback"><span>Clean Up Audio opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Clean Up Audio</a></div>
             </div>
           </div>
         </div>
@@ -212,15 +209,20 @@
   <!-- ===== questions ===== -->
   <section class="section" id="faq" aria-labelledby="faqTitle">
     <div class="split">
-      <div><h2 id="faqTitle">Questions<span class="soft">Short answers.</span></h2></div>
+      <div>
+        <h2 id="faqTitle">Why I built ToolDrawer</h2>
+        <p class="founder">I love that I can download the weights for a speech model for free. But if I want to hear how a paragraph sounds, why do I have to figure out how to run the thing?</p>
+        <p class="founder">That’s the part I want to take care of. I try different models, shrink the downloads and listen for what gets worse. You paste a paragraph and press Play.</p>
+        <p class="founder">Justin</p>
+      </div>
       <div class="qa">
         <details>
           <summary>Where do my files go?<span class="pm" aria-hidden="true"></span></summary>
-          <p>Files you open inside a tool stay on your device. For captions, ToolDrawer sends the video ID to YouTube. In a chat, ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.</p>
+          <p>Files you open inside a tool stay on your device. In a chat, ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.</p>
         </details>
         <details>
           <summary>Why is it slower the first time?<span class="pm" aria-hidden="true"></span></summary>
-          <p>Your browser downloads the model on first use and can reuse it later. On supported devices, WebGPU lets tools like Text to Speech use your graphics processor.</p>
+          <p>Your browser downloads the model the first time you use a tool. It can reuse that download next time.</p>
         </details>
         <details>
           <summary>Is ToolDrawer free?<span class="pm" aria-hidden="true"></span></summary>
@@ -228,11 +230,11 @@
         </details>
         <details>
           <summary>What is an MCP app?<span class="pm" aria-hidden="true"></span></summary>
-          <p>MCP stands for Model Context Protocol. It lets your AI use tools. An MCP app lets you use the controls yourself, like pressing play, right in chat. The panels on this page are the same ones your AI opens.</p>
+          <p>MCP stands for Model Context Protocol. It lets a chat app open a tool for you. Ask it to read a draft aloud. You can pick a voice, press Play and save the audio right in the chat.</p>
         </details>
         <details>
           <summary>Can I use the tools without a chat app?<span class="pm" aria-hidden="true"></span></summary>
-          <p>Yes. Use them right here, or open any tool on this site. For example, open Text to Speech, paste your text, choose a voice, and save the audio.</p>
+          <p>Yes. Choose a tool at the top of this page. You can start with a sample or use your own file.</p>
         </details>
       </div>
     </div>

@@ -2,7 +2,6 @@ import { verifyTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
-import { modeToolId } from "../tools/call-modes.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
@@ -232,7 +231,7 @@ export function rpcSummary(msg, response) {
     if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
   } else {
     mode = "direct";
-    id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
+    id = toolIdByMcpName.get(name);
   }
 
   let shape = "none";
@@ -285,7 +284,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
       } else {
         mode = "direct";
-        id = modeToolId(name, args?.mode) ?? toolIdByMcpName.get(name);
+        id = toolIdByMcpName.get(name);
       }
       if (id !== undefined && ids.has(id)) tool = id;
       if (!rejected && mode !== "search" && mode !== "browse") {

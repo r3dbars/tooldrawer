@@ -10,8 +10,8 @@ Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordin
 
 | File | Tasks | What they are |
 | --- | --- | --- |
-| `tasks-local.json` | 60 | Jobs for the ten local tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), each with a file check and an `oracle` CLI command |
-| `tasks-hosted.json` | 60 | Jobs for the 45 hosted panels behind `/mcp` (YouTube Transcript is not on it). The file stays on the person's device, so no file is given |
+| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 35 | Jobs for the five local tools. Each has a file check and an `oracle` command to exercise it. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 14 | Requests for the five hosted panels. The person chooses the file after the panel opens. |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.

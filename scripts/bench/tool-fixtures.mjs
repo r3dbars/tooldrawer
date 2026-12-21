@@ -459,6 +459,8 @@ async function guardFixtures(task) {
 
 export async function toolFixtures(task, { guard = false } = {}) {
   if (guard) return guardFixtures(task);
+  // Base cases are built in fixtures.mjs without the retired task adapters.
+  if (["voice", "transcribe", "cleanup", "clean-audio", "cutout"].includes(task)) return null;
   if (task === "caption") return captionCases();
   if (task === "transcribe-hard") return hardSpeechCases();
   if (task === "spreadsheet") return [

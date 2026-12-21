@@ -135,6 +135,7 @@
   .td-keys [data-key=play].play:not(.is-playing) .i-pause,.td-keys [data-key=play].play:not(.is-loading) .i-spin,.td-keys [data-key=play]:is(.is-playing,.is-loading) .i-play{display:none}
   #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(54vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
   @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
+  @media(max-width:330px){#v-keys{grid-template-columns:1fr}}
   .voice-row{display:flex;align-items:center;min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
   .voice-row:has([aria-checked=true]){border-color:var(--purple-ink);background:var(--purple-tint)}
   #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:5px;text-align:left}
@@ -185,7 +186,7 @@
 .tx-actions svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .tx-actions i{width:14px;height:14px;background:#da430c;border-radius:50%}
 .recording .tx-actions i{background:white;border-radius:3px}
-.recording .tx #tx-cancel{color:white;min-height:48px;font:600 15px var(--sans)}
+.recording .tx #tx-cancel{color:var(--ink,var(--text));min-height:48px;font:600 15px var(--sans)}
 .tx-actions .stop,.recording :is(#tx-pickBtn,#tx-formats,.tx-size,.tx-actions .start),
 .app:not(.recording) .tx-sub,.tx:has(#tx-result:not([hidden])) :is(.tx-size,#tx-sampleBtn),
 .app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
@@ -298,6 +299,7 @@
     .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
     .v-avatar{color:var(--gold)}
     #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px;max-height:min(46vh,280px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
+    @container split-voice (max-width:330px){#v-keys{grid-template-columns:repeat(2,minmax(0,1fr))}}
     .voice-row{position:relative;padding:0;border:0;min-width:0;overflow:hidden;background:var(--card-2);color:var(--text);border-radius:13px}
     .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
     #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 4px;min-height:90px;max-width:100%}

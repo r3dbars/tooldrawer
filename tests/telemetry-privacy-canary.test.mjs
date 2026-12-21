@@ -539,7 +539,7 @@ async function card(t, s, opts = {}) {
   const p = await page(t, s, { ...opts, embedded: true });
   p.m.opened("voice", "route");
   p.m.connected(CANARY.client, { downloadFile: {} });
-  p.m.opened("redact", "host");
+  p.m.opened("cutout", "host");
   p.ticket = await issueTicket(KEY, Date.now(), "claude");
   p.m.acceptPanelTicket(p.ticket);
   if (opts.detailed) optIn(p);
@@ -566,7 +566,7 @@ function canaryData(i = 0) {
   return out;
 }
 
-function driveClient(m, id = "redact") {
+function driveClient(m, id = "cutout") {
   const data = canaryData();
   let n = 0;
   for (const [event, actions] of Object.entries(eventSchema.actions)) {
@@ -633,7 +633,7 @@ for (const surface of ["web", "card"]) {
       const s = sinks(t);
       const p = surface === "card" ? await card(t, s, { detailed: level === "detailed" }) : await page(t, s, { detailed: level === "detailed" });
       assert.equal(p.m.diagnosticSummary().reporting, level);
-      if (surface === "web") p.m.opened("redact", "route");
+      if (surface === "web") p.m.opened("cutout", "route");
       const calls = driveClient(p.m);
       p.flush();
       assert.ok(p.posts.length > 0, "the page still reports");
@@ -700,12 +700,12 @@ test("chat host payloads with canaries reach no sink, before and after a detaile
     openLink: async () => { throw new Error(CANARY.long); },
   });
   const state = { connected: false, panelRevision: 0, activeTab: "home", drawerOpen: false, chosePanel: false,
-    mountedTools: new Map([["redact", { applyInput: () => true, changes: 0 }], ["voice", { applyInput: () => true, changes: 0 }]]) };
+    mountedTools: new Map([["cutout", { applyInput: () => true, changes: 0 }], ["voice", { applyInput: () => true, changes: 0 }]]) };
   connectHost(app, { state, setActiveTab: (id) => { state.activeTab = id; }, closeDrawer() {}, stopActiveTool() {}, hostNotice() {},
     drawerBrowse: null });
   handshake();
   await new Promise((r) => setTimeout(r, 0));
-  const payload = () => ({ tool_id: "redact", text: CANARY.long, voice: CANARY.client, youtube_url: CANARY.url,
+  const payload = () => ({ tool_id: "cutout", text: CANARY.long, voice: CANARY.client, youtube_url: CANARY.url,
     filename: CANARY.file, [CANARY.email]: CANARY.sentence });
   const deliver = (tool) => {
     app.ontoolinput({ arguments: { ...payload(), tool_id: tool } });
@@ -722,7 +722,7 @@ test("chat host payloads with canaries reach no sink, before and after a detaile
     reportHostError(CANARY.sentence);
     app.dispatchEvent(new Event("toolcancelled"));
   };
-  deliver("redact");
+  deliver("cutout");
   assert.equal(p.m.diagnosticSummary().reporting, "basic");
   optIn(p);
   deliver("voice");
@@ -835,13 +835,6 @@ test("Worker failures, failed deliveries and refused reports carry no canary in 
     step();
     await hit(workerEnv(s, { ASSETS: assets }), path, { headers: noisyHeaders() }).catch(() => {});
   }
-  // A YouTube lookup whose upstream throws with content in its message.
-  step();
-  s.mode.other = "throw";
-  // A well-formed video ID that is itself content (the ID of the person's link).
-  await hit(workerEnv(s), "/api/youtube/Marisol7Qx1?q=" + encodeURIComponent(CANARY.sentence), { headers: noisyHeaders() });
-  s.mode.other = undefined;
-  assert.ok(s.other.length > 0, "the lookup reached its upstream");
   // Direct calls with content where labels belong.
   step();
   const jobs = [];
@@ -882,7 +875,7 @@ test("Worker failures, failed deliveries and refused reports carry no canary in 
   const names = s.posthog.flatMap((b) => JSON.parse(b).batch.map((i) => i.event));
   for (const ev of ["td_server_error", "td_delivery_failures", "td_collector_rejects"]) assert.ok(names.includes(ev), ev);
   const routes = s.posthog.flatMap((b) => JSON.parse(b).batch.filter((i) => i.event === "td_server_error").map((i) => i.properties.route));
-  for (const r of ["youtube", "discovery", "other"]) assert.ok(routes.includes(r), "td_server_error from route " + r);
+  for (const r of ["discovery", "other"]) assert.ok(routes.includes(r), "td_server_error from route " + r);
   assert.ok(s.sentry.some((b) => b.includes("td_delivery_failures")), "Sentry hears about the PostHog outage");
   assert.ok(s.ae.some((p) => p.blobs[0] === "server_error"), "Analytics Engine records the failures");
   assert.ok(s.logs.length > 0, "the Worker logged the failed deliveries");

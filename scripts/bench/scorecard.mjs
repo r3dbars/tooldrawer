@@ -225,7 +225,7 @@ export function formatScorecard(report) {
 }
 
 // The shipped adapter per task: the first id of each group in scripts/bench/run.mjs.
-export const SHIPPED = { voice: "kokoro", transcribe: "moonshine", ocr: "best-int", cutout: "ormbg", cleanup: "rnnoise" };
+export const SHIPPED = { voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise" };
 const COSTS = [["first_ms", "firstMs", "ms"], ["repeat_ms", "medianMs", "ms"], ["cold_bytes", "coldBytes", "bytes"], ["rss_delta_mib", "deltaMiB", "mib"]];
 const band = name => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "case";
 

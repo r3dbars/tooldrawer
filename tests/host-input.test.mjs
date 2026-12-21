@@ -24,7 +24,7 @@ function simulate(t) {
   });
   const state = { mountedTools: new Map(), activeTab: "voice" };
   const inputs = [], notices = [];
-  for (const id of ["voice", "transcribe", "redact", "audiobook"]) {
+  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
     state.mountedTools.set(id, { applyInput: input => inputs.push({ id, ...input }) });
   }
   connectHost(app, {
@@ -103,7 +103,7 @@ test("a manually chosen panel wins while an ambiguous text result is outstanding
   state.chosePanel = true;
   state.panelRevision = 1;
   state.activeTab = "transcribe";
-  app.ontoolresult({ structuredContent: { tab: "redact", text: "Unidentified" } });
+  app.ontoolresult({ structuredContent: { tab: "voice", text: "Unidentified" } });
   assert.equal(state.activeTab, "transcribe");
   assert.deepEqual(inputs, []);
 });
@@ -121,17 +121,17 @@ test("stale toolInfo cannot route ambiguous text to the previous editor", t => {
   const { app, inputs } = simulate(t);
   app.getHostContext = () => ({ toolInfo: { tool: { name: "read_aloud" } } });
   app.ontoolinput({ arguments: { text: "Read this" } });
-  app.ontoolinput({ arguments: { text: "Private draft" } });
+  app.ontoolinput({ arguments: { text: "Second draft" } });
   assert.deepEqual(inputs.map(item => item.text), ["Read this"]);
-  app.ontoolresult({ structuredContent: { tab: "redact", text: "Private draft" } });
-  assert.deepEqual(inputs.map(item => item.id), ["voice", "redact"]);
+  app.ontoolresult({ structuredContent: { tab: "voice", text: "Second draft" } });
+  assert.deepEqual(inputs.map(item => item.text), ["Read this", "Second draft"]);
 });
 
 test("caller cancellation invalidates pending ambiguous input", t => {
   const { app, inputs } = simulate(t);
   app.ontoolinput({ arguments: { text: "Cancelled" } });
   app.dispatchEvent(new Event("toolcancelled"));
-  app.ontoolresult({ structuredContent: { tab: "audiobook", text: "Cancelled" } });
+  app.ontoolresult({ structuredContent: { tab: "voice", text: "Cancelled" } });
   assert.deepEqual(inputs, []);
 });
 
@@ -282,16 +282,37 @@ test("the bridge borrows the window.openai reference only for the same result", 
   assert.equal(started("voice"), undefined);
 });
 
-// A listed call with a mode opens another tool's panel (src/tools/call-modes.js).
-// Its input names only the call, so the panel must read the mode before the result.
-test("a call's mode picks the panel from the input, before the result arrives", t => {
-  const { app, state } = simulate(t);
-  app.getHostContext = () => ({ toolInfo: { tool: { name: "cutout" } } });
-  app.ontoolinput({ arguments: { mode: "object" } });
-  assert.equal(state.activeTab, "grab");
-  app.ontoolinput({ arguments: {} });
-  assert.equal(state.activeTab, "cutout");
-  app.getHostContext = () => ({ toolInfo: { tool: { name: "edit_audio" } } });
-  app.ontoolinput({ arguments: { mode: "unknown" } });
-  assert.equal(state.activeTab, "edit-audio");
+test("chat panel forwards unhandled file drops to the active drawer without double-firing or bypassing dialogs", t => {
+  const { state } = simulate(t);
+  const dropped = [];
+  state.activeTab = "cutout";
+  state.mountedTools.set("cutout", {
+    acceptFiles(files, sample, pasted, again, via) {
+      dropped.push({ names: files.map(f => f.name), sample, pasted, again, via });
+    },
+  });
+  const file = { name: "pet.png", size: 1200 };
+  const fireDrop = (alreadyPrevented = false) => {
+    const ev = Object.assign(new Event("drop", { cancelable: true }), {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+    if (alreadyPrevented) ev.preventDefault();
+    window.dispatchEvent(ev);
+    return ev;
+  };
+
+  // Unhandled drop outside .studio is forwarded to the active tool.
+  const first = fireDrop(false);
+  assert.equal(first.defaultPrevented, true);
+  assert.deepEqual(dropped, [{ names: ["pet.png"], sample: false, pasted: false, again: false, via: "drop" }]);
+
+  // A drop already handled by .studio (defaultPrevented) is not forwarded twice.
+  fireDrop(true);
+  assert.equal(dropped.length, 1);
+
+  // A drop while a consent dialog is open is prevented but never forwarded.
+  document.querySelector = (sel) => (sel === "dialog[open]" ? {} : null);
+  const behindDialog = fireDrop(false);
+  assert.equal(behindDialog.defaultPrevented, true);
+  assert.equal(dropped.length, 1);
 });

@@ -7,7 +7,6 @@ import { readFileSync } from "node:fs";
 const FILES = [
   "src/tools/engine-runtime.js",
   "src/tools/inference.js",
-  "src/tools/workflow-models.js",
   "scripts/bench/models.mjs",
 ];
 // kokoro-js 1.2.1 bundles Transformers 3.5.1. Its mirror fallback names that

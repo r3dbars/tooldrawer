@@ -77,7 +77,7 @@ function getToolRouteMeta(tool) {
   const escPath = escapeHtml("/" + tool.id);
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
   const [j0, j1, j2, j3, j4] = JSON.stringify(schema).replaceAll("<", "\\u003c").split(ORIGIN_TOKEN);
-  const kind = tool.id === "voice" ? "voice" : (tool.id === "transcribe" || tool.id === "youtube") ? "transcribe" : "studio";
+  const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   const chunkMap = build.SITE_TOOL_CHUNKS;
   const preloads = chunkMap
     ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
@@ -97,7 +97,7 @@ function getToolRouteMeta(tool) {
     pTag: `<p>${escTagline}</p>`,
     switchAria: `aria-label="Switch tool. ${escName} is open."`,
     switchName: `<span class="sw-name" id="toolSwitchName">${escName}</span>`,
-    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
+    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
       <section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
   };
@@ -433,7 +433,7 @@ const searchBodyCache = new Map();
 function searchBody(page) {
   let parts = searchBodyCache.get(page.path);
   if (parts) return parts;
-  const name = escapeHtml(websiteApps[page.tool]);
+  const name = escapeHtml(websiteApps[page.tool] || TOOL_BY_ID.get(page.tool).name);
   const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
   const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(linkLabel(path))}</a>`).join("");
   parts = {
@@ -482,7 +482,7 @@ function searchHead(page, tool, origin) {
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
 <meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
-<meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id])} icon">
+<meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id] || tool.name)} icon">
 <meta name="twitter:card" content="summary">
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
@@ -509,44 +509,24 @@ export function renderSearchPage(html, pathname, origin) {
   if (intro !== -1) out = out.slice(0, intro) + hero + out.slice(intro);
   const guide = out.indexOf(meta.guideBlock);
   if (guide !== -1) {
-    // The tool guide links to every task page for its tool. Drop the link to this one.
-    const self = `<a href="${page.path}">${escapeHtml(SEARCH_PATHS[page.path][1])}</a>`;
+    // Render a single hidden #tool-guide mount for client hydration without
+    // duplicating the full tool guide above the task article.
     const end = guide + meta.guideBlock.length;
-    out = out.slice(0, guide) + meta.guideBlock.replace(self, "") + article + out.slice(end);
+    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
+    out = out.slice(0, guide) + mount + article + out.slice(end);
   }
   return out;
 }
 
-// Pro stays in the footer only. Home and the legal pages collapse on small
-// screens, where the brand and footer already link to them.
 const NAV_ITEMS = [
-  { href: "/", label: "Home", key: "home" },
-  { href: "/voice", label: websiteApps.voice, key: "voice" },
-  { href: "/transcribe", label: websiteApps.transcribe, key: "transcribe" },
-  { href: "/tools", label: "All tools", key: "tools" },
-  { href: "/docs", label: "Docs", key: "docs" },
-  { href: "/privacy", label: "Privacy", key: "privacy" },
-  { href: "/terms", label: "Terms", key: "terms" },
+  ["/support#help", "Help"],
+  ["/support#privacy", "Privacy"],
+  ["/support#terms", "Terms"],
 ];
-
-function buildNavLinks(activeNav) {
-  return NAV_ITEMS.map(
-    (item) =>
-      `<a href="${item.href}"${
-        item.key === activeNav ? ' aria-current="page"' : ""
-      }>${escapeHtml(item.label)}</a>`
-  ).join("");
-}
-
-const DEFAULT_NAV_HTML = buildNavLinks("");
-const NAV_BY_ACTIVE = new Map([
-  ...NAV_ITEMS.map((item) => [item.key, buildNavLinks(item.key)]),
-  ["pro", DEFAULT_NAV_HTML],
-  ["support", DEFAULT_NAV_HTML],
-]);
+const navLinks = NAV_ITEMS.map(([href, label]) => `<a href="${href}">${label}</a>`).join("");
 
 const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
-<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--paper:#fffaf0;--surface:#fffdf9;--well:#f2edff;--pill:#eee8ff;--ink:#432f62;--soft:#3c3454;--mute:#5e5478;--violet:#5421e2;--violet-hi:#7443fd;--violet-deep:#4312c6;--violet-ink:#4d21c7;--signal:#ff5b1d;--accent:#c5370a;--line:#e4dcf7;--line-strong:#d3c6f5;--sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--gutter:clamp(16px,4vw,32px)}*,*::before,*::after{box-sizing:border-box}html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:84px}body{margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}::selection{color:var(--ink);background:#dfd3ff}a{color:var(--violet-ink);text-decoration-color:rgba(84,33,226,.36);text-underline-offset:.22em;text-decoration-thickness:1.5px;transition:color .14s,text-decoration-color .14s}a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decoration-thickness:2px}:focus-visible{outline:2.5px solid #e0440a;outline-offset:3px;border-radius:4px}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 14px;font-weight:620;text-decoration:none;box-shadow:0 8px 20px -8px rgba(43,9,134,.35)}.skip:focus{top:10px}.topbar{position:sticky;top:0;z-index:10;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:radial-gradient(110% 240% at 22% -35%,var(--violet-hi),var(--violet) 64%,var(--violet-deep));color:#fffaf0;border-bottom:1px solid rgba(43,9,134,.26);box-shadow:inset 0 -1px 0 rgba(255,250,240,.12),0 10px 26px -18px rgba(43,9,134,.55)}.topbar :focus-visible{outline-color:#ff8548}.topbar-inner,.foot-inner{width:min(100% - 2 * var(--gutter),960px);margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px}.topbar-inner{padding:10px 0}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;color:#fffaf0;font-size:1.375rem;font-weight:820;letter-spacing:-.046em;font-feature-settings:"ss01";text-decoration:none}.brand:hover{color:#fffaf0}.brand .td-handle{stroke-width:8}.brand .td-wordmark{width:6.7em;height:auto;display:block}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}.nav a,.foot-links a{display:inline-flex;align-items:center;min-height:44px;font-size:.875rem;font-weight:560;text-decoration:none}.nav a{color:#efe9ff}.nav a:hover{color:#fffaf0;text-decoration:underline 2px rgba(255,250,240,.58);text-underline-offset:6px}.nav a[aria-current]{color:#fffaf0;font-weight:700;text-decoration:underline 2.5px #ff7d35;text-underline-offset:7px}.content{width:min(100% - 2 * var(--gutter),720px);margin:auto;padding:clamp(32px,5vw,60px) env(safe-area-inset-right) clamp(32px,5vw,60px) env(safe-area-inset-left)}.eyebrow,.tag,.meta{font:550 .78rem/1.45 var(--mono);letter-spacing:0}.eyebrow{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--violet-ink)}.eyebrow::before{content:"";flex:none;width:24px;height:3px;border-radius:99px;background:linear-gradient(90deg,#ff7d35,#ff4712)}strong{color:var(--ink)}h1,h2,h3{color:var(--violet-ink);text-wrap:balance}h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.35rem);line-height:1.05;letter-spacing:-.052em;font-weight:800;font-feature-settings:"ss01"}.lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.02em}h2{margin:34px 0 12px;padding-top:24px;border-top:1px solid var(--line);font-size:clamp(1.25rem,3.2vw,1.5rem);line-height:1.24;letter-spacing:-.036em;font-weight:720}h3{margin:24px 0 6px;font-size:1.125rem;line-height:1.35;letter-spacing:-.024em;font-weight:680}p{margin:0 0 12px;text-wrap:pretty}strong{font-weight:650}code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1px solid var(--line);padding:2px 5px;border-radius:6px;letter-spacing:0}.codebox{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:14px;padding:6px 6px 6px 16px;border:1px solid var(--line-strong);border-radius:16px;background:var(--well);box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 2px 0 rgba(84,33,226,.08)}.codebox code{min-width:0;padding:6px 0;border:0;background:transparent;user-select:all;-webkit-user-select:all}.codebox .copy{flex:none;margin-left:auto}.copy-status{margin:6px 0 0;font-size:.875rem;color:var(--soft)}.copy-status:empty{margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;margin-top:22px}.card{min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg,var(--surface),#fff9ef);box-shadow:inset 0 1px 0 #fff,0 2px 0 #e6def8,0 10px 22px -18px rgba(43,9,134,.28)}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--pill);color:var(--violet-ink);font-weight:600}.availability{font-size:.75rem;font-weight:600;color:var(--mute)}.card h3{margin:10px 0 0}.card h3 a{color:var(--ink);text-decoration-color:rgba(84,33,226,.3)}.card h3 a:hover{color:var(--violet-ink);text-decoration-color:var(--signal)}.card p{margin:8px 0 0;font-size:.9375rem;line-height:1.5}.card .prompt{color:var(--ink);padding-left:12px;border-left:2.5px solid rgba(84,33,226,.34)}.card .meta{font-size:.75rem;color:var(--mute);margin-top:12px}.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:0;border-radius:14px;cursor:pointer;font:650 .875rem/1.3 var(--sans);letter-spacing:-.018em;text-decoration:none;transition:filter .14s,transform .1s,background .14s,border-color .14s,color .14s}.btn{background:linear-gradient(155deg,#e2490d,#c83305 82%);color:#fff;box-shadow:inset 0 1px 1px rgba(255,210,178,.55),0 2px 0 #9c2503,0 8px 18px -8px rgba(200,51,5,.42)}.btn:hover{filter:brightness(1.06);color:#fff}.btn:active{transform:translateY(1px);box-shadow:0 1px 0 #9c2503}.btn.secondary{background:var(--pill);color:var(--violet-ink);border:1px solid var(--line-strong);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 2px 0 rgba(84,33,226,.1)}.btn.secondary:hover{filter:none;background:#e4daff;border-color:#bfb0f4;color:var(--violet-deep)}.btn.secondary:active{transform:translateY(1px);box-shadow:none}.copy{border-radius:11px;min-width:6.5rem;color:#fffaf0;background:linear-gradient(155deg,#6533f2,var(--violet) 82%);box-shadow:inset 0 1px 1px rgba(255,255,255,.26),0 2px 0 #3a12a8}.copy:hover{filter:brightness(1.08);color:#fffaf0}.copy:active{transform:translateY(1px);box-shadow:0 1px 0 #3a12a8}.copy.command{min-width:9.25rem}.copy[hidden]{display:none}.callout,.slogan{margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--signal);border-radius:14px;background:linear-gradient(160deg,var(--surface),#f7f3ff);font-size:.9375rem;box-shadow:0 2px 0 rgba(84,33,226,.06)}.callout p{margin:0}.foot{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--paper),#f6f1ff)}.foot-inner{padding:18px 0 26px;font-size:.8125rem;color:var(--mute)}.foot-brand{display:inline-flex;align-items:center;gap:10px}.foot-brand svg{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}.foot-links a{color:var(--mute);font-size:inherit}.foot-links a:hover{color:var(--violet-ink);text-decoration:underline 1.5px var(--signal);text-underline-offset:5px}@media (max-width:720px){html{scroll-padding-top:12px}.topbar{position:static}.topbar-inner{padding:8px 0}.nav,.foot-links{width:100%;justify-content:space-between;gap:0 8px}.nav a{font-size:.8125rem}.foot-inner{row-gap:8px}.nav :is([href="/privacy"],[href="/terms"]){display:none}}@media (max-width:420px){.nav [href="/"]{display:none}.btn{flex:1 1 auto;font-size:.8125rem;padding-inline:10px}.codebox{padding:10px;border-radius:14px;flex-direction:column;align-items:stretch}.codebox code{font-size:.8125rem}.copy{width:100%}.card{padding:16px}}@media (prefers-reduced-motion:reduce){*{transition:none!important}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
+<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--paper:#fffaf0;--surface:#fffdf9;--well:#f2edff;--pill:#eee8ff;--ink:#432f62;--soft:#3c3454;--mute:#5e5478;--violet:#5421e2;--violet-hi:#7443fd;--violet-deep:#4312c6;--violet-ink:#4d21c7;--signal:#ff5b1d;--accent:#c5370a;--line:#e4dcf7;--line-strong:#d3c6f5;--sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--gutter:clamp(16px,4vw,32px)}*,*::before,*::after{box-sizing:border-box}html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:84px}body{margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}::selection{color:var(--ink);background:#dfd3ff}a{color:var(--violet-ink);text-decoration-color:rgba(84,33,226,.36);text-underline-offset:.22em;text-decoration-thickness:1.5px;transition:color .14s,text-decoration-color .14s}a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decoration-thickness:2px}:focus-visible{outline:2.5px solid #e0440a;outline-offset:3px;border-radius:4px}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 14px;font-weight:620;text-decoration:none;box-shadow:0 8px 20px -8px rgba(43,9,134,.35)}.skip:focus{top:10px}.topbar{position:sticky;top:0;z-index:10;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:radial-gradient(110% 240% at 22% -35%,var(--violet-hi),var(--violet) 64%,var(--violet-deep));color:#fffaf0;border-bottom:1px solid rgba(43,9,134,.26);box-shadow:inset 0 -1px 0 rgba(255,250,240,.12),0 10px 26px -18px rgba(43,9,134,.55)}.topbar :focus-visible{outline-color:#ff8548}.topbar-inner,.foot-inner{width:min(100% - 2 * var(--gutter),960px);margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px}.topbar-inner{padding:10px 0}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;color:#fffaf0;font-size:1.375rem;font-weight:820;letter-spacing:-.046em;font-feature-settings:"ss01";text-decoration:none}.brand:hover{color:#fffaf0}.brand .td-handle{stroke-width:8}.brand .td-wordmark{width:6.7em;height:auto;display:block}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}.nav a,.foot-links a{display:inline-flex;align-items:center;min-height:44px;font-size:.875rem;font-weight:560;text-decoration:none}.nav a{color:#efe9ff}.nav a:hover{color:#fffaf0;text-decoration:underline 2px rgba(255,250,240,.58);text-underline-offset:6px}.nav a[aria-current]{color:#fffaf0;font-weight:700;text-decoration:underline 2.5px #ff7d35;text-underline-offset:7px}.content{width:min(100% - 2 * var(--gutter),720px);margin:auto;padding:clamp(32px,5vw,60px) env(safe-area-inset-right) clamp(32px,5vw,60px) env(safe-area-inset-left)}.eyebrow,.tag,.meta{font:550 .78rem/1.45 var(--mono);letter-spacing:0}.eyebrow{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--violet-ink)}.eyebrow::before{content:"";flex:none;width:24px;height:3px;border-radius:99px;background:linear-gradient(90deg,#ff7d35,#ff4712)}strong{color:var(--ink)}h1,h2,h3{color:var(--violet-ink);text-wrap:balance}h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.35rem);line-height:1.05;letter-spacing:-.052em;font-weight:800;font-feature-settings:"ss01"}.lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.02em}h2{margin:34px 0 12px;padding-top:24px;border-top:1px solid var(--line);font-size:clamp(1.25rem,3.2vw,1.5rem);line-height:1.24;letter-spacing:-.036em;font-weight:720}h3{margin:24px 0 6px;font-size:1.125rem;line-height:1.35;letter-spacing:-.024em;font-weight:680}p{margin:0 0 12px;text-wrap:pretty}strong{font-weight:650}code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1px solid var(--line);padding:2px 5px;border-radius:6px;letter-spacing:0}.codebox{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:14px;padding:6px 6px 6px 16px;border:1px solid var(--line-strong);border-radius:16px;background:var(--well);box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 2px 0 rgba(84,33,226,.08)}.codebox code{min-width:0;padding:6px 0;border:0;background:transparent;user-select:all;-webkit-user-select:all}.codebox .copy{flex:none;margin-left:auto}.copy-status{margin:6px 0 0;font-size:.875rem;color:var(--soft)}.copy-status:empty{margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;margin-top:22px}.card{min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg,var(--surface),#fff9ef);box-shadow:inset 0 1px 0 #fff,0 2px 0 #e6def8,0 10px 22px -18px rgba(43,9,134,.28)}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--pill);color:var(--violet-ink);font-weight:600}.availability{font-size:.75rem;font-weight:600;color:var(--mute)}.card h3{margin:10px 0 0}.card h3 a{color:var(--ink);text-decoration-color:rgba(84,33,226,.3)}.card h3 a:hover{color:var(--violet-ink);text-decoration-color:var(--signal)}.card p{margin:8px 0 0;font-size:.9375rem;line-height:1.5}.card .prompt{color:var(--ink);padding-left:12px;border-left:2.5px solid rgba(84,33,226,.34)}.card .meta{font-size:.75rem;color:var(--mute);margin-top:12px}.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border:0;border-radius:14px;cursor:pointer;font:650 .875rem/1.3 var(--sans);letter-spacing:-.018em;text-decoration:none;transition:filter .14s,transform .1s,background .14s,border-color .14s,color .14s}.btn{background:linear-gradient(155deg,#e2490d,#c83305 82%);color:#fff;box-shadow:inset 0 1px 1px rgba(255,210,178,.55),0 2px 0 #9c2503,0 8px 18px -8px rgba(200,51,5,.42)}.btn:hover{filter:brightness(1.06);color:#fff}.btn:active{transform:translateY(1px);box-shadow:0 1px 0 #9c2503}.btn.secondary{background:var(--pill);color:var(--violet-ink);border:1px solid var(--line-strong);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 2px 0 rgba(84,33,226,.1)}.btn.secondary:hover{filter:none;background:#e4daff;border-color:#bfb0f4;color:var(--violet-deep)}.btn.secondary:active{transform:translateY(1px);box-shadow:none}.copy{border-radius:11px;min-width:6.5rem;color:#fffaf0;background:linear-gradient(155deg,#6533f2,var(--violet) 82%);box-shadow:inset 0 1px 1px rgba(255,255,255,.26),0 2px 0 #3a12a8}.copy:hover{filter:brightness(1.08);color:#fffaf0}.copy:active{transform:translateY(1px);box-shadow:0 1px 0 #3a12a8}.copy.command{min-width:9.25rem}.copy[hidden]{display:none}.callout,.slogan{margin:24px 0;padding:14px 18px;border:1px solid var(--line);border-left:4px solid var(--signal);border-radius:14px;background:linear-gradient(160deg,var(--surface),#f7f3ff);font-size:.9375rem;box-shadow:0 2px 0 rgba(84,33,226,.06)}.callout p{margin:0}.foot{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-top:1px solid var(--line);background:linear-gradient(180deg,var(--paper),#f6f1ff)}.foot-inner{padding:18px 0 26px;font-size:.8125rem;color:var(--mute)}.foot-brand{display:inline-flex;align-items:center;gap:10px}.foot-brand svg{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}.foot-links a{color:var(--mute);font-size:inherit}.foot-links a:hover{color:var(--violet-ink);text-decoration:underline 1.5px var(--signal);text-underline-offset:5px}@media (max-width:720px){html{scroll-padding-top:12px}.topbar{position:static}.topbar-inner{padding:8px 0}.nav,.foot-links{width:100%;justify-content:space-between;gap:0 8px}.nav a{font-size:.8125rem}.foot-inner{row-gap:8px}}@media (max-width:420px){.nav [href="/"]{display:none}.btn{flex:1 1 auto;font-size:.8125rem;padding-inline:10px}.codebox{padding:10px;border-radius:14px;flex-direction:column;align-items:stretch}.codebox code{font-size:.8125rem}.copy{width:100%}.card{padding:16px}}@media (prefers-reduced-motion:reduce){*{transition:none!important}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
 
 const SHELL_AFTER_BODY = `
 </main>
@@ -555,12 +535,7 @@ const SHELL_AFTER_BODY = `
     <span class="foot-brand">${iconSvg}<span>${ESC_BRAND_SLOGAN}</span></span>
     <div class="foot-links">
       <a href="/">Home</a>
-      <a href="/docs">Docs</a>
-      <a href="/privacy">Privacy</a>
-      <a href="/pro">Pro</a>
-      <a href="/support">Support</a>
-      <a href="/terms">Terms</a>
-      <a href="/llms.txt">llms.txt</a>
+      ${navLinks}
     </div>
   </div>
 </footer>
@@ -569,19 +544,17 @@ const SHELL_AFTER_BODY = `
 
 const PAGE_ORIGIN_HALF = 8;
 
-function makeOriginPageRenderer({ title, description, pathname, activeNav, bodyParts }) {
+function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
   const escTitle = escapeHtml(title);
   const escDescription = escapeHtml(description);
   const escPath = escapeHtml(pathname);
-  const navLinks = NAV_BY_ACTIVE.get(activeNav) ?? DEFAULT_NAV_HTML;
 
   const s0 = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0b0b0c">
 <title>${escTitle}</title>
 <meta name="description" content="${escDescription}">
 <link rel="canonical" href="`;
@@ -608,10 +581,10 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   `;
 
-  const s3 = midPrefix + bodyParts[0] + (bodyParts.length === 1 ? SHELL_AFTER_BODY : "");
-  const s4 = bodyParts.length >= 2 ? bodyParts[1] + (bodyParts.length === 2 ? SHELL_AFTER_BODY : "") : "";
-  const s5 = bodyParts.length >= 3 ? bodyParts[2] + SHELL_AFTER_BODY : "";
-  const partCount = bodyParts.length;
+  // Each break in the body is a caller-specific origin, escaped below.
+  const body = [...bodyParts];
+  body[0] = midPrefix + body[0];
+  body[body.length - 1] += SHELL_AFTER_BODY;
 
   let curr = new Map();
   let prev = new Map();
@@ -645,14 +618,7 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
     }
     const escOrigin = escapeHtml(origin);
     const escCanonOrigin = origin == null ? String(origin) : escOrigin;
-    let html;
-    if (partCount === 1) {
-      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3;
-    } else if (partCount === 2) {
-      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4;
-    } else {
-      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4 + escOrigin + s5;
-    }
+    const html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + body.join(escOrigin);
     if (typeof origin === "string") {
       store(origin, html);
       lastOrigin = origin;
@@ -671,12 +637,10 @@ function renderCatalogCard(tool) {
         <div class="card-head">
           <span class="tag">${escapeHtml(hosted ? tool.mcpToolName || tool.id : "Browser or CLI only")}</span>
         </div>
-        <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id])}</a></h3>
+        <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id] || tool.name)}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
         ${hosted && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
-        ${Object.entries(SEARCH_PATHS).filter(([, [id]]) => id === tool.id)
-          .map(([path, [, label]]) => `<p><a href="${escapeHtml(path)}">${escapeHtml(label)}</a></p>`).join("")}
       </div>`;
 }
 
@@ -708,19 +672,17 @@ export const renderDocsPage = makeOriginPageRenderer({
   description:
     "Connect ToolDrawer to Claude, ChatGPT or a coding agent, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
   pathname: "/docs",
-  activeNav: "docs",
   bodyParts: [
     `
-    <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
-    <p class="lead">Open a tool in your browser, ask Claude or ChatGPT to open it in chat, or give a coding agent tools that work on files on your computer. No ToolDrawer account or API key.</p>
+    <p class="lead">Try <a href="/voice">Text to Speech</a>. Press Play to hear the sample, then paste your own words. Save the take you like as a WAV. No ToolDrawer account or API key.</p>
     <div class="cta-row">
-      <a class="btn" href="/#add-claude">Add to Claude</a>
-      <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
+      <a class="btn" href="/install#chatgpt">Use in chat</a>
+      <a class="btn secondary" href="/install#terminal">Install CLI</a>
     </div>
 
-    <h2 id="connect">Connect Claude or ChatGPT</h2>
-    <p>Chat apps use ToolDrawer’s hosted MCP server. Paste this URL when the app asks for one. Choose no authentication.</p>
+    <details class="topic"><summary id="connect">Connect Claude or ChatGPT</summary>
+    <p>If your app asks for a server URL, copy this one. Choose no authentication.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
     ${setupSteps("claude")}
@@ -732,10 +694,10 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
 
     <div class="callout">
-      <p><strong>Working with private files?</strong> Ask to open the tool first. Your chat provider receives anything you put in chat. ToolDrawer’s remote server receives tool arguments, including any text your assistant sends. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
+      <p><strong>Working with private files?</strong> Ask to open the tool first. Choose the file inside the tool. Your chat provider sees what you put in chat. ToolDrawer’s server gets the details your assistant sends to the tool, including any text. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/support#privacy">How sharing works</a></p>
     </div>
-
-    <h2 id="tools">MCP tools and example prompts</h2>
+    </details>
+    <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
     <p>Ask for a tool by name, or use these two shortcuts.</p>
     <div class="grid">
@@ -751,20 +713,21 @@ export const renderDocsPage = makeOriginPageRenderer({
       </div>
       ${DOCS_CARDS_HTML}
     </div>
-
-    <h2>How local model caching works</h2>
-    <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
-
-    <h2 id="coding-agents">Coding agents: files on your computer</h2>
-    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
+    </details>
+    <details class="topic"><summary>Why the first run takes longer</summary>
+    <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
+    </details>
+    <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
     ${DOCS_AGENT_HTML}
     <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
-
-    <h2 id="hosted-clients">Hosted server in other clients</h2>
+    </details>
+    <details class="topic"><summary id="hosted-clients">Connect another app</summary>
     <p>To open interactive panels in an editor or app, add <code>${escapeHtml(HOSTED_MCP_URL)}</code> with Streamable HTTP and no authentication. Tool calls go to ToolDrawer’s server. Files are still chosen and processed in the panel. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
-
-    <h2 id="listings">Registry and listings</h2>
+    </details>
+    <details class="topic"><summary id="listings">Registry and listings</summary>
     <p>ToolDrawer is <code>${escapeHtml(registry.name)}</code> in the official MCP Registry. See the <a href="/mcp/server-card">server card</a>, the <a href="${escapeHtml(GLAMA_LISTING_URL)}">Glama listing</a> and the <a href="${escapeHtml(registry.repository.url)}">source on GitHub</a>.</p>
+    </details>
     <script>
       for (const button of document.querySelectorAll(".copy")) {
         const code = button.previousElementSibling;
@@ -795,58 +758,116 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "Free local AI on your device, always. ToolDrawer Pro adds hosted GPUs for AI models too large to run on your device, until they shrink into the free tier.",
+  description: "ToolDrawer runs free on your device. Pro is paused right now while I focus on the free on-device tools.",
   pathname: "/pro",
-  activeNav: "pro",
   bodyParts: [
-    `<p class="eyebrow">ToolDrawer Pro</p>
+    `<style>
+      .pro-demand{margin-top:34px;padding-top:24px;border-top:1px solid var(--line)}
+      .pro-demand h2{margin-top:0;padding-top:0;border-top:0}
+      .pro-picks{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
+      .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel,var(--surface));color:var(--ink);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .content .pro-pick[aria-pressed="true"]{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 14%,var(--panel,#1c1c1e));color:var(--ink)}
+      .pro-mark{flex:none;width:14px;height:14px;border-radius:999px;border:1.5px solid var(--mid,var(--line-strong));background:transparent;display:inline-block;transition:border-color .15s,background .15s}
+      .pro-pick[aria-pressed="true"] .pro-mark{border-color:var(--gold,var(--signal));background:var(--gold,var(--signal));box-shadow:inset 0 0 0 3px var(--panel,var(--pill))}
+      .pro-actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+      .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim,var(--mute));min-height:1.5em;max-width:60ch}
+      .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+      @media (hover:hover){.content .pro-pick:hover{background:var(--hover,var(--well));border-color:var(--mid,var(--line-strong));text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold,var(--signal));background:color-mix(in srgb,var(--gold,#f3c443) 20%,var(--panel,#1c1c1e))}}
+    </style>
+    <p class="eyebrow">ToolDrawer Pro</p>
     <h1>ToolDrawer Pro is coming soon.</h1>
-    <p class="lead">ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device, giving you tomorrow's quality today on the exact same phone or laptop screen.</p>
+    <p class="lead">Pro is paused right now while I focus on the free on-device tools. When I pick it back up, it would be a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
 
-    <div class="callout">
-      <strong>Our promise:</strong> Today's Pro models will shrink into tomorrow's free local tier. As open-weight models get smaller and faster, we graduate them down to run free on your device automatically.
-    </div>
+    <h2 id="free-commitment">What stays free?</h2>
+    <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
 
-    <div class="grid">
-      <div class="card">
-        <span class="tag">Always free · On your device</span>
-        <h3>Free Local</h3>
-        <p>100% free, no account, and your files never leave your device. Every free tool ships today's best open-weight model that fits inside your phone or laptop's memory, and upgrades automatically whenever a smaller, better model drops.</p>
+    <h2 id="how-pro-works">Where would my file go?</h2>
+    <p>With Pro, you’d run a larger model on a GPU I rent. The tool would tell you what it needs to send before you choose to upload anything. ToolDrawer would delete the input and result when the job ends.</p>
+
+    <h2 id="why-open">Why open weights?</h2>
+    <p>When someone publishes a model’s weights, I can try running it on a phone. I can make the download smaller and check what that costs in quality. For a speech model, that means listening to the same lines before and after.</p>
+    <p>If I can get the same job done well on your device, I’ll move it to the free tools.</p>
+
+    <section class="pro-demand" id="what-next" aria-labelledby="what-next-heading">
+      <h2 id="what-next-heading">What would you want here?</h2>
+      <p>Before I rent GPUs for larger models, I want to know which jobs you actually miss in ToolDrawer. Pick any below to start an email draft to me, or write in with your own idea.</p>
+      <div class="pro-picks" role="group" aria-label="Heavy model ideas">
+        <a class="pro-pick" data-pro-pick="Voice cloning" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Voice%20cloning&amp;body=I%27d%20use%20ToolDrawer%20for%20Voice%20cloning."><span class="pro-mark" aria-hidden="true"></span>Voice cloning</a>
+        <a class="pro-pick" data-pro-pick="Long-form music" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Long-form%20music&amp;body=I%27d%20use%20ToolDrawer%20for%20Long-form%20music."><span class="pro-mark" aria-hidden="true"></span>Long-form music</a>
+        <a class="pro-pick" data-pro-pick="Short video clips" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%20Short%20video%20clips&amp;body=I%27d%20use%20ToolDrawer%20for%20Short%20video%20clips."><span class="pro-mark" aria-hidden="true"></span>Short video clips</a>
+        <a class="pro-pick" data-pro-pick="4K image upscaling" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%204K%20image%20upscaling&amp;body=I%27d%20use%20ToolDrawer%20for%204K%20image%20upscaling."><span class="pro-mark" aria-hidden="true"></span>4K image upscaling</a>
+        <a class="pro-pick" data-pro-pick="3D from photo" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea%3A%203D%20from%20photo&amp;body=I%27d%20use%20ToolDrawer%20for%203D%20from%20photo."><span class="pro-mark" aria-hidden="true"></span>3D from photo</a>
       </div>
-      <div class="card">
-        <span class="tag">Coming soon · Hosted GPUs</span>
-        <h3>ToolDrawer Pro</h3>
-        <p>For open-weight models that are still too big for a browser or phone. Run studio-grade audio, image, 3D and video models on our GPUs from the exact same tools, with zero file retention after your job finishes.</p>
+      <div class="pro-actions">
+        <a class="btn secondary" id="proEmail" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea">Email an idea</a>
+        <p class="pro-note" id="proStatus" role="status">Nothing is tracked or saved here. Picking above only fills a draft to hello@tooldrawer.app when you click Email.</p>
       </div>
-    </div>
+    </section>
 
-    <h2 id="free-commitment">The free commitment</h2>
-    <p>Every local tool in ToolDrawer is free forever, with no account and no paywall. We do not artificially cripple free tools to push an upgrade. The only boundary between Free and Pro is physics: what fits in your device's RAM today versus what still needs a dedicated GPU.</p>
-
-    <h2 id="how-pro-works">What Pro changes (and what it does not)</h2>
-    <p>Pro keeps the exact same clean tools, web panels, chat connectors and CLI commands. Only the runner changes when you choose a larger model. Before you send anything to a Pro model, the tool clearly tells you it runs on ToolDrawer's server, and we never log or keep your inputs or results once the job completes.</p>
-
-    <h2 id="why-open">Why we are building this way</h2>
-    <p>Open-weight AI moves fast. Models that needed a server room a year ago already run in a browser tab today. By building the tools now and upgrading the weights underneath as they shrink, you get useful, private tools right away and a front-row seat as local AI catches up to the cloud.</p>
-
-    <div class="cta-row">
+    <div class="cta-row pro-foot-cta">
       <a class="btn" href="/#drawer">Explore the free tools</a>
-      <a class="btn secondary" href="/privacy">Read our privacy promise</a>
-    </div>`,
+      <a class="btn secondary" href="/support#privacy">How ToolDrawer handles files</a>
+    </div>
+    <script>
+      (() => {
+        const email = document.getElementById("proEmail");
+        const status = document.getElementById("proStatus");
+        const links = [...document.querySelectorAll(".pro-pick[data-pro-pick]")];
+        if (!email || !status || !links.length) return;
+        const picks = [];
+        const sync = () => {
+          const chosen = picks.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.proPick);
+          if (!chosen.length) {
+            email.href = "mailto:hello@tooldrawer.app?subject=ToolDrawer%20Pro%20idea";
+            email.textContent = "Email an idea";
+            email.classList.add("secondary");
+            status.textContent = "Nothing is tracked or saved here. Picking above only fills a draft to hello@tooldrawer.app when you click Email.";
+            return;
+          }
+          const list = chosen.join(", ");
+          const subject = "ToolDrawer Pro " + (chosen.length === 1 ? "idea: " : "ideas: ") + list;
+          const body = "I'd use ToolDrawer for:\\n- " + chosen.join("\\n- ") + "\\n\\nWhat I'd make with it:\\n";
+          email.href = "mailto:hello@tooldrawer.app?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+          email.textContent = chosen.length === 1 ? "Email my pick (1)" : "Email my picks (" + chosen.length + ")";
+          email.classList.remove("secondary");
+          status.textContent = "Selected: " + list + ". Opens a draft to hello@tooldrawer.app only when you click above.";
+        };
+        for (const link of links) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = link.className;
+          button.dataset.proPick = link.dataset.proPick;
+          button.setAttribute("aria-pressed", "false");
+          button.append(...link.childNodes);
+          button.addEventListener("click", () => {
+            button.setAttribute("aria-pressed", button.getAttribute("aria-pressed") === "true" ? "false" : "true");
+            sync();
+          });
+          link.replaceWith(button);
+          picks.push(button);
+        }
+        sync();
+      })();
+    </script>`,
   ],
 });
 
+const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
+const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
+  .map((model) => `<code>${escapeHtml(model)}</code>`)
+  .join(", ");
+
 export const renderSupportPage = makeOriginPageRenderer({
-  title: "Support | ToolDrawer",
+  title: "Help, Privacy and Terms | ToolDrawer",
   description: "Help with ToolDrawer, private files, downloads and chat connectors.",
   pathname: "/support",
-  activeNav: "support",
   bodyParts: [
-    `<h1>ToolDrawer support</h1>
-    <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device, browser or chat app and the step that failed. Keep recordings, private documents and account details out of your message.</p>
-    <h2 id="start">Get started in chat</h2>
-    <p><a href="/docs#connect">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
-    <h2 id="connector">The chat connector does not respond</h2>
+    `<h1 id="help">Help</h1>
+    <p>Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> for help or to report a privacy or security issue. Tell us which tool and device you used and what went wrong. Leave out private files and account details.</p>
+    <details class="topic"><summary id="start">Get started in chat</summary>
+    <p><a href="/install">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
+    </details>
+    <details class="topic"><summary id="connector">ToolDrawer won’t open in chat</summary>
     <ol>
       <li>Check the URL is exactly <code>${escapeHtml(HOSTED_MCP_URL)}</code> with no authentication.</li>
       <li>Turn ToolDrawer on for the chat. In Claude, select + → Connectors. In ChatGPT, type @ and select ToolDrawer.</li>
@@ -854,44 +875,41 @@ export const renderSupportPage = makeOriginPageRenderer({
       <li>In a work or school workspace, an admin may need to allow custom connectors.</li>
       <li>If the chat can’t show the panel, open the link it returns in your browser.</li>
     </ol>
-    <h2 id="downloads">A model download stalls or fails</h2>
-    <p>First use downloads a model, so keep the panel open until it finishes. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
-    <p>If it fails again, check free storage. On a work or school network, ask for the <a href="/privacy#downloads">model and library hosts</a> to be allowed. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
-    <h2 id="iphone">On iPhone or iPad</h2>
-    <p>Claude: add the connector once on claude.ai or in the desktop app. It then appears in the Claude app under + → Connectors. ChatGPT: the app can’t add custom servers, so add it on chatgpt.com in a browser first.</p>
+    </details>
+    <details class="topic"><summary id="download-help">A model download stalls or fails</summary>
+    <p>Keep the tool open while it downloads the model. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
+    <p>If it fails again, check free storage. On a work or school network, ask for the <a href="#downloads">model and library hosts</a> to be allowed. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
+    </details>
+    <details class="topic"><summary id="iphone">On iPhone or iPad</summary>
+    <p>Add ToolDrawer on claude.ai or chatgpt.com first. In the Claude app, look under + → Connectors.</p>
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
-    <h2 id="coding-agents">Coding agents and the terminal</h2>
+    </details>
+    <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.10 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
-    <h2 id="save">I cannot save or share a result</h2>
-    <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
-    <h2 id="device">Check your device</h2>
-    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
-  ],
-});
+    </details>
+    <details class="topic"><summary id="save">I cannot save or share a result</summary>
+    <p>If your chat app blocks a download, try Copy. If you see Send to chat, check the result first. Your assistant can read what you send even if no new message appears.</p>
+    </details>
+    <details class="topic"><summary id="device">Check your device</summary>
+    <p>Open Device &amp; privacy in the panel. Check the diagnostic summary before you share it. You can also <a href="#usage">turn off basic diagnostics</a>.</p>
+    </details>
 
-export const renderPrivacyPage = makeOriginPageRenderer({
-  title: "Privacy Policy | ToolDrawer",
-  description:
-    "Learn which files ToolDrawer processes locally, what the remote MCP server receives, and how you can share results with your chat provider.",
-  pathname: "/privacy",
-  activeNav: "privacy",
-  bodyParts: [
-    `
-    <p class="eyebrow">Privacy Policy</p>
-    <h1>What stays on your device?</h1>
-    <p class="lead">Effective December 18, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
+    <h2 id="privacy">Privacy Policy</h2>
+    <p class="lead">Effective December 18, 2026. Files you choose inside a tool stay on your device. Your chat provider receives what you put in chat. ToolDrawer’s server receives what your assistant sends in a tool call.</p>
 
     <div class="callout">
       <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
     </div>
 
-    <h2>1. Accounts and tracking</h2>
+    <details class="topic"><summary>1. Accounts, tracking and diagnostic settings</summary>
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h3 id="usage">Basic diagnostics (on by default)</h3>
     <p>To find out why a tool fails or loads slowly, the website and chat cards that receive a reporting ticket send basic diagnostics unless your browser signals Global Privacy Control or Do Not Track. They go through Cloudflare to PostHog, and error categories go to Sentry.</p>
+    <details><summary>What basic diagnostics include</summary>
     <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled, empty or a finished workflow step) with stage timings; how the input arrived, such as a file, typed text, a sample or the microphone, but never the input itself; the time to the first useful result and the length of the audio a run reads or makes; model loading steps with load times, model sizes, whether files came from the browser cache or the network, whether loading switched to a backup download source or another backend, with a fixed reason code for the switch, and whether the smaller model file was used; which version of the app’s model file, its weight format and the model library version were used, with a random ID for each model load; the processing backend and whether a GPU is available; memory and page responsiveness while a tool runs; whether a run was still running when the page was hidden or closed, or when the next page load in the same tab found it unfinished, with the step it had reached, the model and backend, whether the page was reloaded and a rough band for how long ago it started; error types with a fixed error code, status and stage, and which part of the app’s own code caught the error; save and export outcomes with the file’s broad type, such as audio or image, and its size in whole megabytes; playback state, position, speed, pauses and gaps; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band; device capability bands: WebAssembly SIMD, threads support and shared memory, whether a GPU adapter is available (or a software GPU), two GPU features, whether storage is persistent, which recording formats work, and why a model ran on the processor instead of the GPU. App build and a debug flag are included. Each report also names its event and step, the tool, whether it came from the website or a card, which chat app family opened the card, whether the full or focused set of tools served it, random IDs for the visit, the page view and the report, its order and the time since the page opened, how many earlier reports were lost, and that it is a basic report.</p>
     <p>On the website, the first page of a visit also says how you arrived, as one broad category: typed or bookmarked, from another ToolDrawer page, a search engine, a chat assistant, GitHub, npm, an MCP directory, a social site or somewhere else. If you followed one of our own listing links, it also sends that listing’s short name, such as <code>glama</code>, which we put in the link as <code>?via=</code>. Your browser works out the category itself. The address you came from, its site name and the rest of the link are never sent, and the <code>via</code> part is removed from the address bar so it does not travel when you share the page.</p>
+    </details>
     <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off. A card’s run start also says, as one fixed reason, whether it carries that ID or why not, such as no request, an edited request or another tool.</p>
     <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
     <p id="basic-state" role="status"></p>
@@ -941,40 +959,41 @@ export const renderPrivacyPage = makeOriginPageRenderer({
         };
       })();
     </script>
-    <h2>2. Local processing</h2>
+    </details>
+    <details class="topic"><summary>2. Local processing</summary>
     <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>
-    <p>Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
-
-    <h2>3. Remote MCP requests</h2>
+    </details>
+    <details class="topic"><summary>3. Remote MCP requests</summary>
     <p>When your assistant calls a tool, it sends the tool name and arguments to <code>`,
-    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code>, <code>audiobook</code>, <code>compare</code>, <code>client_check</code>, <code>cluster</code> or <code>fit_thread</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
-
-    <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
+    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
 
     <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, the client family (a recognized name, or only the fact that an unrecognized name was sent, never the name itself), the HTTP library family and protocol version, advertised tools, recognized argument names, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections. If you opt in inside a panel, a random call ID can link a chat request to the first run you start. Read Aloud keeps that ID in memory while you decide. The link expires after 30 minutes. If you edit the draft, start a run before opting in or turn reporting off, the panel drops the link. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
-    <h2 id="downloads">4. Model and library downloads</h2>
+    </details>
+    <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 
     <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
-    <h2>5. Browser cache storage</h2>
+    </details>
+    <details class="topic"><summary>5. Browser cache storage</summary>
     <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
-    <h2>6. Local-only microphone usage</h2>
+    </details>
+    <details class="topic"><summary>6. Local-only microphone usage</summary>
     <p>Microphone access is only requested if you explicitly press Record inside Speech to Text. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
-
-    <h2>7. Sharing results with chat</h2>
+    </details>
+    <details class="topic"><summary>7. Sharing results with chat</summary>
     <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
-
-    <h2>8. Infrastructure</h2>
+    </details>
+    <details class="topic"><summary>8. Infrastructure</summary>
     <p>The static web shell and stateless MCP endpoint (<code>`,
     `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report, caption lookup or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. It also times how long the server waits on YouTube, its file store, its report destinations and its rate limiter, by kind of route and result class. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
-
-    <h2 id="cli">9. Command line and local MCP server</h2>
+    </details>
+    <details class="topic"><summary id="cli">9. Command line and local MCP server</summary>
     <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. YouTube Transcript contacts YouTube only when given a link or video ID. <code>tooldrawer doctor</code> checks the model host and this site’s status page and sends no data.</p>
     <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-24-3</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
-
-    <h2 id="processors">10. Service providers</h2>
+    </details>
+    <details class="topic"><summary id="processors">10. Service providers</summary>
     <p>ToolDrawer uses these processors to run the service. Each receives only the data described above.</p>
     <ul>
       <li><strong>Cloudflare</strong> hosts the website and MCP server on Workers, serves model files from R2 and counts MCP requests.</li>
@@ -982,49 +1001,57 @@ export const renderPrivacyPage = makeOriginPageRenderer({
       <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server, plus scrubbed error messages from detailed reports.</li>
     </ul>
     <p>Model and library hosts in section 4 deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
+    </details>
+    <details class="topic"><summary id="contact">11. Contact</summary>
+    <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="#help">ToolDrawer support</a>.</p>
+    </details>
 
-    <h2 id="contact">11. Contact</h2>
-    <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
-  `,
-  ],
-});
-
-const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
-const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
-  .map((model) => `<code>${escapeHtml(model)}</code>`)
-  .join(", ");
-
-export const renderTermsPage = makeOriginPageRenderer({
-  title: "Terms of Use | ToolDrawer",
-  description:
-    "ToolDrawer Terms of Use: MIT open-source license, as-is free local AI tools, and user responsibility.",
-  pathname: "/terms",
-  activeNav: "terms",
-  bodyParts: [
-    `
-    <p class="eyebrow">Terms of Use</p>
-    <h1>Simple terms for a free local tool drawer.</h1>
+    <h2 id="terms">Terms of Use</h2>
     <p class="lead">Effective date: December 18, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
     `.</p>
-    <p class="slogan"><strong>${ESC_BRAND_NAME}:</strong> ${ESC_BRAND_SLOGAN}</p>
 
-    <h2>1. Open-source license</h2>
+    <details class="topic"><summary>1. Open-source license</summary>
     <p>ToolDrawer's <a href="${escapeHtml(registry.repository.url)}">source code</a> is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
-
-    <h2>2. Provided as is</h2>
+    </details>
+    <details class="topic"><summary>2. Provided as is</summary>
     <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
-
-    <h2>3. Your content and responsibility</h2>
-    <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load. Text your assistant sends to a tool passes through ToolDrawer’s server as the <a href="/privacy">Privacy Policy</a> describes.</p>
-
-    <h2>4. Acceptable use</h2>
+    </details>
+    <details class="topic"><summary>3. Your content and responsibility</summary>
+    <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load. Text your assistant sends to a tool passes through ToolDrawer’s server as the <a href="#privacy">Privacy Policy</a> describes.</p>
+    </details>
+    <details class="topic"><summary>4. Acceptable use</summary>
     <p>Do not abuse the hosted Worker endpoint with automated denial-of-service traffic or use ToolDrawer to violate applicable laws.</p>
-
-    <h2>5. Limitation of liability</h2>
+    </details>
+    <details class="topic"><summary>5. Limitation of liability</summary>
     <p>To the maximum extent permitted by law, ToolDrawer and its maintainers are not liable for any direct, indirect, incidental, or consequential damages arising out of your use of, or inability to use, the site, MCP connector, or locally cached models.</p>
+    </details>
+    <details class="topic"><summary>6. Changes and contact</summary>
+    <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="#help">ToolDrawer support</a>.</p>
+    </details>
 
-    <h2>6. Changes and contact</h2>
-    <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
+    <script>
+      (() => {
+        // Preserve bookmarks into the old policy pages, including #usage.
+        if (location.pathname === "/privacy" || location.pathname === "/terms") {
+          const hash = location.hash || "#" + location.pathname.slice(1);
+          history.replaceState(null, "", "/support" + location.search + hash);
+          document.getElementById(hash.slice(1))?.scrollIntoView();
+        }
+        function showTopic() {
+          const target = document.getElementById(location.hash.slice(1));
+          const topic = target?.closest("details.topic");
+          if (topic) {
+            topic.open = true;
+            target.scrollIntoView();
+          }
+        }
+        window.addEventListener("hashchange", showTopic);
+        showTopic();
+      })();
+    </script>
   `,
   ],
 });
+
+export const renderPrivacyPage = renderSupportPage;
+export const renderTermsPage = renderSupportPage;

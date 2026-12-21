@@ -23,8 +23,6 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/pauses.js", "packages/tooldrawer/src/shared/pauses.js"],
   ["src/tools/voice-mix.js", "packages/tooldrawer/src/shared/voice-mix.js"],
   ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
-  ["src/youtube.js", "packages/tooldrawer/src/shared/youtube-url.js"],
-  ["src/tools/pasted-captions.js", "packages/tooldrawer/src/shared/pasted-captions.js"],
   ["src/telemetry/fallback.js", "packages/tooldrawer/src/shared/fallback.js"],
   ["LICENSE", "packages/tooldrawer/LICENSE"],
 ]);
@@ -38,18 +36,7 @@ async function readFileOrNull(filePath) {
   }
 }
 
-const TRANSFORMS = {
-  "src/tools/pasted-captions.js": (buf) =>
-    Buffer.from(
-      buf
-        .toString("utf8")
-        .replace(
-          'import { reportError } from "../ui/metrics.js";',
-          "const reportError = () => {};",
-        ),
-      "utf8",
-    ),
-};
+const TRANSFORMS = {};
 
 export async function syncSharedFiles({ check = false, root = REPO_ROOT } = {}) {
   const missingSource = [];

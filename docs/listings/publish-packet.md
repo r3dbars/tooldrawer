@@ -1,8 +1,6 @@
 # Publish packet
 
-Everything below is an outward step for the owner. Each section has the order to do it in, the exact copy, the form or pull request, what must be true first, and what to check afterwards. The December 20 update below supersedes the historical checklist. Recheck each listing before submitting to avoid duplicate requests.
-
-The six lead tools are the ones on the homepage (`websiteApps` in [src/website.js](../../src/website.js)): Text to Speech, Speech to Text, Background Remover, Audio Enhancer, Image Upscaler and YouTube Transcript. Use all six for the website. Hosted listings omit YouTube Transcript. For the focused Claude endpoint use only the tools in its submission packet.
+This is a record of the December 20 distribution plan. The homepage now lists [five tools](../../src/website.js). Use [current copy](../distribution.md#listing-copy) and [current install links](install-links.md) when preparing a submission. Recheck the live catalog and get owner approval before publishing.
 
 ## December 20 verification
 

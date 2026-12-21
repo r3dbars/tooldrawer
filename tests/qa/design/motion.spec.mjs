@@ -37,7 +37,7 @@ async function checkDialog(page, dialog, first, opener) {
 test("@design @motion / stays still and supports keyboard setup with reduced motion", async ({ page }) => {
   // The homepage sets up in place: Add to your AI jumps to the setup section
   // instead of opening a dialog.
-  await page.goto("/");
+  await page.goto("/?demo=1");
   const opener = page.locator("header.top").getByRole("link", { name: "Add to your AI" });
   await expect(opener).toBeVisible();
   await expectStillPage(page);

@@ -12,7 +12,7 @@ import { createTranscribeTool } from "./transcribe.js";
 // The panel factory a registry entry starts with.
 export function mountFor(tool) {
   if (tool.id === "voice") return createVoiceTool;
-  if (tool.id === "transcribe" || tool.id === "youtube") return createTranscribeTool;
+  if (tool.id === "transcribe") return createTranscribeTool;
   return (options) => mountDrawer(tool, options);
 }
 // The tool a search query asks for by outcome, if any.

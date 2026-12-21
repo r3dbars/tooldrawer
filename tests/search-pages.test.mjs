@@ -2,19 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
-import { SEARCH_PATHS, searchPageTool, searchPagesFor } from "../src/search-paths.js";
+import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
 import { renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
 
+const legacyApps = { ...websiteApps };
 const origin = "https://tooldrawer.app";
 const get = (path, init) => worker.fetch(new Request(origin + path, init), {});
 const attr = (html, re) => html.match(re)?.[1];
 
-test("each task page opens one of the six website tools under its own path", () => {
-  assert.deepEqual(new Set(SEARCH_PAGES.map(page => page.tool)), new Set(Object.keys(websiteApps)));
+test("legacy task links still open their original tools", () => {
+  assert.deepEqual(new Set(SEARCH_PAGES.map(page => page.tool)), new Set(Object.keys(legacyApps)));
   assert.equal(new Set(SEARCH_PAGES.map(p => p.path)).size, SEARCH_PAGES.length);
   for (const page of SEARCH_PAGES) {
-    assert.ok(Object.hasOwn(websiteApps, page.tool), `${page.path} opens a website tool`);
+    assert.ok(Object.hasOwn(legacyApps, page.tool), `${page.path} opens a website tool`);
     assert.equal(SEARCH_PATHS[page.path][0], page.tool);
     assert.equal(searchPageTool(page.path), page.tool);
     assert.equal(searchPageTool(page.path + "/"), page.tool);
@@ -64,18 +65,18 @@ test("task pages render a self-canonical page with the working tool mounted", as
 
     // Search headline first, then the app, the tool's guide and the task notes.
     assert.ok(html.includes(`<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${page.h1}</h1>`));
-    const order = ['id="search-hero"', 'class="intro" id="intro"', 'id="tool-panels"', `<section id="tool-guide" data-tool="${page.tool}">`, `<article id="search-page" data-search-page="${page.tool}"`];
+    const order = ['id="search-hero"', 'class="intro" id="intro"', 'id="tool-panels"', `<section id="tool-guide" data-tool="${page.tool}" hidden></section>`, `<article id="search-page" data-search-page="${page.tool}"`];
     const at = order.map(marker => html.indexOf(marker));
     assert.ok(at.every(i => i !== -1), page.path + " has every part");
     assert.deepEqual([...at].sort((a, b) => a - b), at, page.path + " parts in order");
     assert.ok(html.includes('<body class="standalone">'));
     assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, page.path + " has one h1");
-    assert.ok(html.includes(`<h2>${websiteApps[page.tool]}</h2>`), page.path + " switcher heading is an h2");
-    assert.ok(html.includes(`aria-label="Switch tool. ${websiteApps[page.tool]} is open."`));
+    assert.ok(html.includes(`<h2>${legacyApps[page.tool]}</h2>`), page.path + " switcher heading is an h2");
+    assert.ok(html.includes(`aria-label="Switch tool. ${legacyApps[page.tool]} is open."`));
     for (const { h } of page.sections) assert.ok(html.includes(`<h2>${h}</h2>`), h);
-    // The guide keeps links to the tool's other task pages, never to itself.
+    // Legacy links continue to work, but are omitted from search.
     assert.ok(!html.includes(`<a href="${page.path}">`), page.path + " does not link to itself");
-    for (const [path] of searchPagesFor(page.tool).filter(([path]) => path !== page.path)) assert.ok(html.includes(`<a href="${path}">`));
+    assert.equal(res.headers.get("x-robots-tag"), null);
 
     const ld = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/));
     const [faq, app] = ld["@graph"];
@@ -105,7 +106,7 @@ test("task pages escape and follow the request origin", async () => {
   assert.equal(attr(voice, /<link rel="canonical" href="([^"]*)"/), other + "/voice");
 });
 
-test("sitemap, llms.txt, tools.json and the tools page list the task pages", async () => {
+test("only machine-readable guides advertise legacy task pages", async () => {
   const sitemap = await (await get("/sitemap.xml")).text();
   const llms = await (await get("/llms.txt")).text();
   const directory = await (await get("/tools.json")).json();
@@ -115,14 +116,13 @@ test("sitemap, llms.txt, tools.json and the tools page list the task pages", asy
     assert.ok(llms.includes(`- [${page.h1}](${origin}${page.path}): ${page.description}`), page.path);
     const entry = directory.tools.find(tool => tool.id === page.tool);
     assert.ok(entry.taskPages.some(task => task.url === origin + page.path && task.title === page.h1 && task.guideUrl === origin + page.path + ".md"), page.path);
-    assert.ok(tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
+    assert.ok(!tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
   }
-  assert.equal(directory.tools.find(tool => tool.id === "redact")?.taskPages, undefined);
+  assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
 });
 
-test("each tool guide links to its own task pages", () => {
-  for (const page of SEARCH_PAGES) assert.ok(renderGuide(page.tool).includes(`<a href="${page.path}">`), page.path);
-  assert.ok(!renderGuide("redact").includes('href="/free-'));
+test("tool guides do not repeat alternate marketing links", () => {
+  for (const page of SEARCH_PAGES) assert.ok(!renderGuide(page.tool).includes(`<a href="${page.path}">`), page.path);
 });
 
 test("the small image page explains all three limits before the picker", async () => {
@@ -217,7 +217,6 @@ test("task Markdown uses the request origin for samples, links and constraints",
     ["/remove-background", "4,096 pixels"],
     ["/free-text-to-speech", "English"],
     ["/ai-voiceover", "English"],
-    ["/youtube-transcript", "500,000 characters"],
   ]) {
     const response = await worker.fetch(new Request(site + path + ".md?source=test"), {});
     const md = await response.text();
@@ -259,7 +258,20 @@ test("HTTP page loads consolidate directly to HTTPS and preserve query strings",
   }
 });
 
-test("the documentation links each catalog card to its worked guides", async () => {
+test("the documentation omits duplicate task links", async () => {
   const html = await (await get("/docs")).text();
-  for (const path of Object.keys(SEARCH_PATHS)) assert.ok(html.includes(`href="${path}"`), path);
+  for (const path of Object.keys(SEARCH_PATHS)) assert.ok(!html.includes(`href="${path}"`), path);
+});
+
+test("the 14 launch and task pages are indexed, with other routes available by direct link", async () => {
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support"];
+  const xml = await (await get("/sitemap.xml")).text();
+  assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
+  const { tools } = await (await get("/tools.json")).json();
+  const paths = tools.map(t => new URL(t.webUrl).pathname);
+  for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home", "/?demo=1"]) {
+    const res = await get(path, { method: "HEAD" });
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);
+  }
 });

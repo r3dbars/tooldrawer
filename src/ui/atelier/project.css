@@ -1,0 +1,25 @@
+/* Shared public navigation. Keep every action visible on small phones. */
+:is(header nav, #topbar .tb-right):has(.feedback-link) {
+  display:flex; align-items:center; gap:6px; flex-wrap:nowrap;
+}
+header nav:has(.feedback-link) a[aria-label="ToolDrawer home"] { margin-right:auto }
+:is(header nav, #topbar):has(.feedback-link) :is(.github,.feedback-link,.add-ai,.add-btn) {
+  display:inline-flex; align-items:center; justify-content:center; min-height:44px;
+  font-size:14px; font-weight:580; text-decoration:none; white-space:nowrap;
+  letter-spacing:-.02em; border-radius:11px;
+}
+:is(header nav,#topbar) .github { width:44px }
+:is(header nav,#topbar) .feedback-link { padding:0 12px; background:#f3c443; color:#19150b }
+:is(header nav,#topbar) .feedback-link:hover { background:#ffdb7c; color:#19150b }
+#topbar .td-handle { fill:#f3c443; stroke:#f3c443 }
+:is(header,#topbar):has(.feedback-link) .td-wordmark { width:152px; height:auto; display:block }
+#topbar .tb-brand { flex:none; width:auto }
+@media(max-width:500px) {
+  :is(header,#topbar):has(.feedback-link) .td-wordmark { width:clamp(86px,28vw,126px) }
+  :is(header nav, #topbar .tb-right):has(.feedback-link) { gap:4px }
+  :is(header nav,#topbar .tb-right):has(.feedback-link) :is(.feedback-link,.add-ai,.add-btn) {
+    font-size:clamp(12px,3.4vw,14px); padding:0 clamp(7px,2.2vw,11px);
+  }
+  header nav[aria-label="Primary"]:has(.feedback-link) { padding-inline:14px }
+  #topbar:has(.feedback-link) { padding-inline:0 }
+}

@@ -5,9 +5,8 @@
 // separate chunks on first use. tests/app-extras.test.mjs keeps the exports equal.
 import { library } from "./library.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
-import { workflowIntent } from "../tools/workflow-intent.js";
 
-const helpers = { intentFor, fallbackTools, workflowIntent };
+const helpers = { intentFor, fallbackTools, workflowIntent: () => null };
 export function getIntentHelpers() { return helpers; }
 export function loadIntentHelpers() { return Promise.resolve(helpers); }
 export function getLibrary() { return library; }

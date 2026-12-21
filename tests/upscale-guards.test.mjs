@@ -1,0 +1,219 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { lumaDiff } from "../src/tools/photo-detail.js";
+import { imageSize } from "../src/tools/local-vision.js";
+import { upscale } from "../src/tools/photos.js";
+
+function pngHeader(width, height) {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return b;
+}
+
+function jpegWithLargeAppSegments(width, height, appCount = 6, segmentBytes = 60000) {
+  // Each APP1 segment is 2 + segmentBytes; 6 * 60 KB = 360 KB (> 256 KB, < 512 KB).
+  const segLen = segmentBytes;
+  const total = 2 + appCount * (2 + segLen) + 19;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  out[pos++] = 0xff;
+  out[pos++] = 0xd8;
+  for (let s = 0; s < appCount; s++) {
+    out[pos++] = 0xff;
+    out[pos++] = 0xe1;
+    out[pos++] = (segLen >> 8) & 0xff;
+    out[pos++] = segLen & 0xff;
+    pos += segLen - 2;
+  }
+  out.set([0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3], pos);
+  return out;
+}
+
+function heicHeader() {
+  const b = new Uint8Array(24);
+  b.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]); // ftypheic
+  return b;
+}
+
+test("lumaDiff allocates a Float32Array instead of Float64Array to halve peak RAM", () => {
+  const base = new Uint8ClampedArray([100, 120, 140, 255, 50, 60, 70, 128]);
+  const diff = lumaDiff(base, [150, 90]);
+  assert.ok(diff instanceof Float32Array);
+  assert.equal(diff.length, 2);
+});
+
+test("standalone transcript.css does not hide format and size limits on /upscale", () => {
+  const css = readFileSync(new URL("../src/ui/craft/transcript.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.pick\s+small:first-child\s*\{\s*display\s*:\s*none/i);
+});
+
+test("upscale rejects oversized PNG with actual dimensions in the message", async () => {
+  const bytes = pngHeader(4032, 3024);
+  const file = { size: bytes.length, type: "image/png", name: "photo.png", slice: () => new Blob([bytes]) };
+  const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
+  await assert.rejects(upscale(ctx, file), (err) => {
+    assert.match(err.message, /4032 × 3024 px/);
+    assert.match(err.message, /Try a smaller crop/);
+    assert.equal(err.code, "too_large");
+    return true;
+  });
+});
+
+test("precheck reads JPEG SOF past 256 KB metadata and rejects oversized photos before decode", async () => {
+  const bytes = jpegWithLargeAppSegments(4000, 3000);
+  assert.deepEqual(imageSize(bytes), { width: 4000, height: 3000 });
+  const file = {
+    size: bytes.length,
+    type: "image/jpeg",
+    name: "hdr-phone.jpg",
+    slice: (start, end) => new Blob([bytes.subarray(start, end)]),
+  };
+  const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
+  await assert.rejects(upscale(ctx, file), /4000 × 3000 px.*Try a smaller crop/);
+});
+
+test("imageSize returns null cleanly on malformed JPEG segment length", () => {
+  const malformed = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x00, 0xff, 0xc0, 0, 11, 8, 0, 10, 0, 10]);
+  assert.equal(imageSize(malformed), null);
+});
+
+test("upscale rejects huge HEIC photos before full decode", async () => {
+  const bytes = heicHeader();
+  const bigHeic = {
+    size: 2_500_000,
+    type: "image/heic",
+    name: "camera.heic",
+    slice: () => new Blob([bytes]),
+  };
+  const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
+  await assert.rejects(upscale(ctx, bigHeic), (err) => {
+    assert.match(err.message, /Try a smaller crop/);
+    assert.equal(err.code, "too_large");
+    return true;
+  });
+});
+
+test("upscale releases photo canvas on early failure and guards saveButton status and disposal", async (t) => {
+  const prevDoc = globalThis.document;
+  const prevBitmap = globalThis.createImageBitmap;
+  const prevWorker = globalThis.Worker;
+  const prevCreateUrl = URL.createObjectURL;
+  const prevRevokeUrl = URL.revokeObjectURL;
+
+  const canvases = [];
+  let failCreateImageData = false;
+  let failResizedDraw = false;
+
+  class MockEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.attributes = new Map();
+      this.style = {};
+      this.className = "";
+      this.textContent = "";
+      this.value = "";
+      this.disabled = false;
+      this.hidden = false;
+      this.width = 0;
+      this.height = 0;
+      this.validity = { valid: true };
+      this.classList = { toggle() { return false; } };
+    }
+    get valueAsNumber() { return Number(this.value); }
+    append(...nodes) { this.children.push(...nodes); }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    addEventListener() {}
+    getContext() {
+      const self = this;
+      return {
+        imageSmoothingQuality: "low",
+        drawImage() {
+          if (failResizedDraw && self.width === 12) throw new Error("draw failed");
+        },
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        createImageData: (w, h) => {
+          if (failCreateImageData) throw new Error("oom");
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData() {},
+      };
+    }
+    toBlob(cb) {
+      cb(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }));
+    }
+  }
+
+  globalThis.document = {
+    createElement(tag) {
+      const el = new MockEl(tag);
+      if (tag === "canvas") canvases.push(el);
+      return el;
+    },
+  };
+  globalThis.createImageBitmap = async () => ({ width: 8, height: 8, close() {} });
+  URL.createObjectURL = () => "blob:mock";
+  URL.revokeObjectURL = () => {};
+  globalThis.Worker = class {
+    postMessage() {
+      queueMicrotask(() => this.onmessage({ data: { result: new Uint8ClampedArray(24 * 24) } }));
+    }
+    terminate() {}
+  };
+
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.createImageBitmap = prevBitmap;
+    globalThis.Worker = prevWorker;
+    URL.createObjectURL = prevCreateUrl;
+    URL.revokeObjectURL = prevRevokeUrl;
+  });
+
+  // 1. Failure after allocating `photo` releases `photo` cleanly in finally.
+  failCreateImageData = true;
+  const ctxFail = {
+    tool: { id: "upscale" },
+    signal: new AbortController().signal,
+    status() {},
+    measure() {},
+    show() {},
+    run: (fn) => fn(ctxFail),
+    cleanup() {},
+  };
+  await assert.rejects(upscale(ctxFail, { size: 500 }), /oom/);
+  for (const c of canvases) assert.deepEqual([c.width, c.height], [0, 0]);
+
+  // 2. Normal run: saveButton reports "Saving PNG...", releases resized canvas on error, and guards disposal.
+  failCreateImageData = false;
+  canvases.length = 0;
+  let shown, cleanupFn;
+  const statuses = [];
+  const ctx = {
+    tool: { id: "upscale" },
+    signal: new AbortController().signal,
+    status(msg) { statuses.push(msg); },
+    measure() {},
+    show(...nodes) { shown = nodes; },
+    run: (fn) => fn(ctx),
+    cleanup(fn) { cleanupFn = fn; },
+  };
+  await upscale(ctx, { size: 500 });
+  const widthField = shown[4].children[0];
+  const saveButton = shown[5].children[1];
+
+  // Resize failure releases temporary resized canvas and sets clear status first.
+  widthField.value = "12";
+  failResizedDraw = true;
+  await assert.rejects(saveButton.onclick(), /draw failed/);
+  assert.ok(statuses.includes("Saving PNG..."));
+  const resizedCanvas = canvases.at(-1);
+  assert.deepEqual([resizedCanvas.width, resizedCanvas.height], [0, 0]);
+
+  // After cleanup, saveButton refuses to export disposed photo.
+  failResizedDraw = false;
+  cleanupFn();
+  await assert.rejects(saveButton.onclick(), /no longer available/);
+});

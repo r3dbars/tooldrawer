@@ -15,7 +15,6 @@ import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_PACKAGE } 
 import { clientSetup } from "../src/client-setup.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
-import { MERGED_INTO, listedCall } from "../src/tools/call-modes.js";
 
 const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -29,12 +28,9 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 40, "/mcp/claude": 16, local: 10 };
-// How a discovery file names a tool's hosted call: `cutout` with `{"mode":"object"}` for
-// a tool absorbed into another call (src/tools/call-modes.js), else just the call.
+const COUNTS = { "/mcp": 7, "/mcp/claude": 7, local: 5 };
 function namesCall(text, tool) {
-  const { name, args } = listedCall(tool);
-  return args.mode ? text.includes("`" + name + "` with `" + JSON.stringify(args) + "`") : text.includes("`" + name + "`");
+  return text.includes("`" + tool.mcpToolName + "`");
 }
 
 const env = {
@@ -99,12 +95,7 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const tool of HOSTED) if (tool.mcpToolName) assert.ok(full.includes(listedCall(tool).name), `/mcp lists the call for ${tool.id}`);
-  // Absorbed calls stay callable as aliases but are not listed.
-  for (const id of Object.keys(MERGED_INTO)) {
-    const name = LIVE.find((tool) => tool.id === id).mcpToolName;
-    assert.ok(!full.includes(name) && !focused.includes(name), `${name} is not listed`);
-  }
+  for (const tool of HOSTED) if (tool.mcpToolName) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
   for (const id of hostedMcpOmits) assert.ok(!full.includes(TOOLS_CATALOG.find((t) => t.id === id).mcpToolName), `/mcp omits ${id}`);
   for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
   assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
@@ -139,10 +130,7 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   for (const entry of json.tools) {
     const tool = LIVE.find((item) => item.id === entry.id);
     const hosted = HOSTED.includes(tool);
-    const call = hosted ? listedCall(tool) : null;
-    assert.equal(entry.mcpToolName ?? null, call?.name ?? null, entry.id);
-    assert.deepEqual(entry.mcpArgs ?? {}, call?.args ?? {}, entry.id);
-    if (entry.mcpArgs) assert.ok(entry.inputSchema.properties.mode.enum.includes(entry.mcpArgs.mode), `${entry.id} mode is in its call's schema`);
+    assert.equal(entry.mcpToolName ?? null, hosted ? tool.mcpToolName : null, entry.id);
     assert.equal(entry.hostedMcp, hosted ? undefined : false, `${entry.id} hostedMcp`);
     assert.equal(entry.webUrl, ORIGIN + tool.path, entry.id);
     assert.equal(entry.localCli, LOCAL_CLI_EXAMPLES[entry.id], `${entry.id} localCli comes from LOCAL_CLI_EXAMPLES`);
@@ -188,7 +176,7 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   // When to reach for it, and when not to.
   assert.match(skill, /^## When to reach for ToolDrawer$/m);
   assert.match(skill, /Do \*\*not\*\* reach for it/);
-  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup", "OCR", "Redaction"]) {
+  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup"]) {
     assert.match(skill, new RegExp(`\\*\\*${job}:\\*\\*`), `skill names the ${job} job`);
   }
 

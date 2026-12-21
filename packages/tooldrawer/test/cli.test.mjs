@@ -105,11 +105,6 @@ describe("tooldrawer CLI contract", () => {
       "cutout",
       "upscale",
       "clean-audio",
-      "ocr",
-      "redact",
-      "youtube",
-      "convert-image",
-      "image-info",
       "mcp",
       "list",
       "schema",
@@ -134,7 +129,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.ok(data.tools.length >= 10, `expected at least 10 tools, got ${data.tools.length}`);
+    assert.equal(data.tools.length, 5, `expected 5 tools, got ${data.tools.length}`);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -143,7 +138,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
+    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -153,7 +148,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "upscale", "cutout", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
+    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 
@@ -203,15 +198,6 @@ describe("tooldrawer CLI contract", () => {
         label: "transcribe nonexistent file",
         args: ["transcribe", path.join(tmpDir, "does-not-exist.wav"), "--json"],
       },
-      {
-        label: "redact nonexistent file",
-        args: ["redact", path.join(tmpDir, "does-not-exist.png"), "--json"],
-      },
-      {
-        label: "redact conflicting file and --text",
-        args: ["redact", path.join(tmpDir, "a.png"), "--text", "hello", "--json"],
-      },
-      { label: "youtube missing input", args: ["youtube", "--json"] },
     ];
 
     for (const tc of cases) {
@@ -236,10 +222,6 @@ describe("tooldrawer CLI contract", () => {
       ["remove-bg", "cutout"],
       ["image-upscaler", "upscale"],
       ["audio-enhancer", "clean-audio"],
-      ["extract", "ocr"],
-      ["youtube-transcript", "youtube"],
-      ["image-converter", "convert-image"],
-      ["exif", "image-info"],
       ["server", "mcp"],
     ];
     for (const [typed, expected] of cases) {
@@ -275,117 +257,17 @@ describe("tooldrawer CLI contract", () => {
   });
 
   it("accepts MCP names in cache prepare", async () => {
-    const res = await runCli(["cache", "prepare", "image_info", "--offline", "--json"]);
+    const res = await runCli(["cache", "prepare", "clean_audio", "--offline", "--json"]);
     assert.equal(res.code, 0, res.stdout + res.stderr);
-    assert.equal(JSON.parse(res.stdout).tool, "image-info");
+    assert.equal(JSON.parse(res.stdout).tool, "clean-audio");
   });
 
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "ocr", "redact", "convert-image", "image-info"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);
     }
-    const yt = await runCli(["youtube", "https://youtu.be/dQw4w9WgXcQ", "--offline", "--json"]);
-    assert.equal(yt.code, 3, "URL lookups are refused offline");
-    assert.equal(assertValidJsonError(yt, "youtube --offline").error.code, "network_error");
-  });
-
-  it("redacts emails, phone numbers, and custom --terms in redact --text --json", async () => {
-    const basicRes = await runCli([
-      "redact",
-      "--text",
-      "Email alex@example.com or call 555-019-2834",
-      "--json",
-    ]);
-    assert.equal(basicRes.code, 0, basicRes.stderr);
-    const basic = parseCleanJsonStdout(basicRes.stdout, "redact --text basic");
-    assert.equal(basic.ok, true);
-    assert.equal(basic.tool, "redact");
-    assert.equal(basic.mode, "text");
-    assert.equal(typeof basic.redactedText, "string");
-    assert.ok(!basic.redactedText.includes("alex@example.com"), "email must be masked");
-    assert.ok(!basic.redactedText.includes("555-019-2834"), "phone must be masked");
-    assert.ok(basic.redactedText.includes("[redacted]"), "redacted placeholder expected");
-    assert.ok(basic.maskCount >= 2, `expected maskCount >= 2, got ${basic.maskCount}`);
-
-    const customRes = await runCli([
-      "redact",
-      "--text",
-      "Email alex@example.com or call 555-019-2834 regarding SecretProject launch.",
-      "--terms",
-      "SecretProject",
-      "--json",
-    ]);
-    assert.equal(customRes.code, 0, customRes.stderr);
-    const custom = parseCleanJsonStdout(customRes.stdout, "redact --text custom terms");
-    assert.equal(custom.ok, true);
-    assert.equal(custom.tool, "redact");
-    assert.equal(custom.mode, "text");
-    assert.ok(!custom.redactedText.includes("alex@example.com"), "email must be masked");
-    assert.ok(!custom.redactedText.includes("555-019-2834"), "phone must be masked");
-    assert.ok(!custom.redactedText.includes("SecretProject"), "custom term must be masked");
-    assert.ok(custom.maskCount >= 3, `expected maskCount >= 3, got ${custom.maskCount}`);
-  });
-
-  it("parses timestamped transcripts via youtube --paste-file into JSON, SRT, and VTT", async () => {
-    const pastePath = path.join(tmpDir, "pasted-transcript.txt");
-    await writeFile(
-      pastePath,
-      [
-        "0:00 Welcome to ToolDrawer local testing.",
-        "0:04 Every model runs right on your device.",
-        "0:09 No uploads and no API keys required.",
-      ].join("\n") + "\n",
-      "utf8",
-    );
-
-    const srtOutPath = path.join(tmpDir, "pasted.srt");
-    const srtRes = await runCli([
-      "youtube",
-      "--paste-file",
-      pastePath,
-      "--format",
-      "srt",
-      "-o",
-      srtOutPath,
-      "--json",
-    ]);
-    assert.equal(srtRes.code, 0, srtRes.stderr);
-    const srtData = parseCleanJsonStdout(srtRes.stdout, "youtube --paste-file srt");
-    assert.equal(srtData.ok, true);
-    assert.equal(srtData.tool, "youtube");
-    assert.equal(srtData.cueCount, 3);
-    assert.ok(Array.isArray(srtData.cues) && srtData.cues.length === 3);
-    assert.match(srtData.text, /Welcome to ToolDrawer local testing/i);
-    assert.match(srtData.text, /No uploads and no API keys required/i);
-    assert.match(srtData.srt, /00:00:00,000\s+-->\s+00:00:04,000/);
-    assert.match(srtData.vtt, /^WEBVTT/);
-    assert.match(srtData.vtt, /00:00:00\.000\s+-->\s+00:00:04\.000/);
-
-    const savedSrt = await readFile(srtOutPath, "utf8");
-    assert.match(savedSrt, /00:00:00,000\s+-->/);
-    assert.match(savedSrt, /Welcome to ToolDrawer local testing/);
-
-    const vttOutPath = path.join(tmpDir, "pasted.vtt");
-    const vttRes = await runCli([
-      "youtube",
-      "--paste-file",
-      pastePath,
-      "--format",
-      "vtt",
-      "-o",
-      vttOutPath,
-      "--json",
-    ]);
-    assert.equal(vttRes.code, 0, vttRes.stderr);
-    const vttData = parseCleanJsonStdout(vttRes.stdout, "youtube --paste-file vtt");
-    assert.equal(vttData.ok, true);
-    assert.equal(vttData.cueCount, 3);
-
-    const savedVtt = await readFile(vttOutPath, "utf8");
-    assert.match(savedVtt, /^WEBVTT/);
-    assert.match(savedVtt, /00:00:04\.000\s+-->/);
   });
 });

@@ -8,10 +8,7 @@ import { readFileSync } from "node:fs";
 import { splitSentences } from "../src/tools/voice-sentences.js";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { engineScript } from "../src/tools/engine-runtime.js";
-import { ocrBlocks, joinPages, pageText, OCR_PARAMETERS, ocrLanguage, TESSERACT_URL } from "../src/tools/ocr-setup.js";
-import { parseCues, exportCues } from "../src/tools/subtitle-cues.js";
-import * as audio from "../src/tools/workflow-audio.js";
-import { voicePassage, ocrDocument, subtitlePairs, srtOf, speakable, numberWords, yearWords, ordinalWords } from "../scripts/bench/references-legacy.mjs";
+import { voicePassage, speakable, numberWords, yearWords, ordinalWords } from "../scripts/bench/references-legacy.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 import { SHIPPED } from "../scripts/bench/tool-metrics.mjs";
 
@@ -55,53 +52,18 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
   // The shipped adapters of these tasks go to tasks/legacy.mjs; the page loaders that stay in
   // models.mjs serve only the audio tasks' fixtures and grader.
   has("scripts/bench/models.mjs", "if (legacy.ADAPTERS.has(id) && legacy.TASKS.has(task)) return legacy.load(id);");
-  has(bench, 'export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "ocr", "cutout", "cutout-hard", "translate-subtitles"]);');
-  for (const task of ["voice", "transcribe", "transcribe-hard", "ocr", "cutout", "cutout-hard", "translate-subtitles"])
+  has(bench, 'export const TASKS = new Set(["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"]);');
+  for (const task of ["voice", "transcribe", "transcribe-hard", "cutout", "cutout-hard"])
     assert.ok(read(bench).includes('"' + SHIPPED[task] + '"'), task + ": its shipped adapter is one of tasks/legacy.mjs ADAPTERS");
 });
 
 test("Background Remover: the bench runs the cutout worker the panel runs, and reads the PNG it returns", () => {
-  has("src/tools/local-vision.js", 'import { infer, executionBlocked } from "./inference.js"', "const input = await png(original, true);",
+  has("src/tools/local-vision.js", 'import { infer } from "./inference.js"', "const input = await png(original, true);",
     'const blob = await infer(ctx, "cutout", input);');
-  has("src/tools/inference.js", 'const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";',
-    'scripts.set(key, new Blob([pipelineScript(type, models)]', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
+  has("src/tools/inference.js", 'scripts.set(key, new Blob([pipelineScript(type, models)]', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
   has(run, "cutout: pipelineScript(\"cutout\", modelFiles)");
   has(bench, 'const run = appWorker("cutout");', "const png = await run(typeof input === \"string\" ? await (await fetch(input)).blob() : await toPng(input));");
   assert.ok(!read("scripts/bench/models.mjs").includes("onnx-community/ormbg-ONNX"), "no second copy of the pipeline");
-});
-
-test("Extract Text: the panel and the bench share the Tesseract set-up and the page text", () => {
-  has("src/tools/local-vision.js", 'from "./ocr-setup.js"', "await timed(import(cdn + OCR.runtime))", "const primary = ocrMirror(file.sha256);",
-    "cachePath: ocrCachePath(file.sha256)", "setParameters(OCR.params)", "const blocks = ocrBlocks(ctx.tool.id, ctx.mode);", "text: ocrText(data)");
-  assert.ok(!/tesseract\.esm|preserve_interword_spaces|"tooldrawer-ocr-"/.test(read("src/tools/local-vision.js")), "no second copy of the set-up");
-  // The model_load label names the release the shared URL loads.
-  assert.ok(TESSERACT_URL.includes(read("src/tools/local-vision.js").match(/modelLabels\("tesseract", "q8", "(tesseract\.js@[\d.]+)"\)/)[1]));
-  has("src/tools/documents.js", 'import { joinPages } from "./ocr-setup.js"', 'editor(joinPages(pages), "Extracted text")');
-  has(bench, 'from "/ocr-setup.js"', "import(TESSERACT_URL)", 'ocrLanguage(files.tesseract.files["eng.traineddata.gz"])', "setParameters(OCR_PARAMETERS)",
-    'blocks: ocrBlocks("extract")', "joinPages([{ text: pageText(data) }])");
-  has("scripts/bench/models.mjs", 'from "/ocr-settings.js"', "await import(cdn + OCR.runtime)", "setParameters(OCR.params)");
-  assert.ok(read(run).includes('"ocr-setup.js"'));
-  assert.deepEqual(OCR_PARAMETERS, { preserve_interword_spaces: "1" });
-  assert.equal(ocrLanguage({ sha256: "ab" }), "https://models.tooldrawer.app/v1/ab");
-  assert.deepEqual(["extract", "redact", "searchable-pdf", "spreadsheet"].map((t) => ocrBlocks(t)), [false, true, true, true]);
-  assert.equal(ocrBlocks("spreadsheet", "receipts"), false);
-  assert.equal(joinPages([{ text: pageText({ text: "  One\n" }) }, { text: "Two" }]), "One\n\nTwo");
-});
-
-test("Translate Subtitles: the panel's cue parser and export around the translation worker", () => {
-  has("src/tools/workflow-audio.js", 'import { parseCues, exportCues } from "./subtitle-cues.js";', "const cues = parseCues(await file.text());",
-    '"translate-subtitles",\n      cues.map((cue) => cue.text),', "new Blob([exportCues(cues, vtt)]");
-  assert.equal(audio.parseCues, parseCues);
-  has("src/tools/inference.js", '"translate-subtitles": "opus-mt-es-en"', 'if (["handwriting","translate-subtitles","speaker-turns"].includes(type))');
-  has("src/tools/workflow-models.js", '["translation", "Xenova/opus-mt-es-en"]', "result.push((await run(text, { max_new_tokens: 160 }))[0].translation_text);");
-  has(run, '"translate-subtitles": workflowScript("translate-subtitles", modelFiles)', '"subtitle-cues.js"');
-  has(bench, 'import { parseCues, exportCues } from "/subtitle-cues.js"', "const cues = parseCues(srt);", 'appWorker("translate-subtitles")',
-    "parseCues(exportCues(cues, false))");
-  assert.ok(!read("scripts/bench/models.mjs").includes("opus-mt-es-en"), "no second copy of the translation pipeline");
-  // A seeded SRT reads back as its cues, two-line cues joined as the panel joins them.
-  const pairs = subtitlePairs(812, "hard", 10), cues = parseCues(srtOf(pairs.map(([es]) => es)));
-  assert.deepEqual(cues.map((c) => c.text), pairs.map(([es]) => es.replace(/\n/g, " ")));
-  assert.deepEqual(parseCues(exportCues(cues, false)).map((c) => c.text), cues.map((c) => c.text));
 });
 
 test("seeded references: the same seed draws the same text, names are invented and addresses are examples", () => {
@@ -110,17 +72,6 @@ test("seeded references: the same seed draws the same text, names are invented a
   const hard = voicePassage(612, "hard");
   assert.ok(hard.length > 300 && /\d/.test(hard) && /\b(Dr|Mr|Ms|Prof|Mt)\./.test(hard), hard);
   assert.ok(!/\d/.test(voicePassage(611, "everyday")));
-  for (let seed = 700; seed < 760; seed++) {
-    const doc = ocrDocument(seed, { columns: seed % 2 === 0 }), text = JSON.stringify(doc);
-    for (const email of text.match(/[\w.]+@[\w.]+/g) ?? []) assert.match(email, /@example\.com$/);
-    assert.deepEqual(ocrDocument(seed, { columns: seed % 2 === 0 }), doc);
-  }
-  for (const tier of ["everyday", "hard"]) {
-    const pairs = subtitlePairs(811, tier, 10);
-    assert.equal(new Set(pairs.map(([es]) => es)).size, 10);
-    for (const [es, en] of pairs) assert.ok(es.trim() && en.trim() && !/[{}]/.test(es + en) && es.length < 500, es);
-  }
-  assert.ok(!subtitlePairs(811, "everyday", 10).some(([es]) => /\ba el\b|\bde el\b/.test(es)));
 });
 
 test("speakable reads digits, money, times and abbreviations as a listener hears them", () => {
@@ -135,7 +86,7 @@ test("speakable reads digits, money, times and abbreviations as a listener hears
     speakable("meet at nine oh five AM on road twelve, twenty-five percent off, four o'clock"));
 });
 
-test("voice, extract and translation scores keep their old keys and add one key per seeded case", () => {
+test("voice scores keep their old keys and add one key per seeded case", () => {
   const git = { commit: "abcdef0", dirty: false };
   const wer = (edits, count) => ({ edits, count, rate: edits / count });
   const voice = benchScores({ task: "voice", id: "kokoro", firstMs: 1, medianMs: 1, coldBytes: 1, scores: [
@@ -145,15 +96,4 @@ test("voice, extract and translation scores keep their old keys and add one key 
   assert.equal(v.roundtrip_wer.value, 1 / 16);
   assert.equal(v["roundtrip_wer.hard"].value, 0.1);
   assert.equal(v["roundtrip_wer.hard"].seed, 612);
-  const ocr = Object.fromEntries(benchScores({ task: "ocr", id: "best-int", firstMs: 1, medianMs: 1, coldBytes: 1, scores: [
-    { name: "invoice-1", edits: 1, count: 100 }, { name: "invoice-0.5", edits: 3, count: 100 },
-    { name: "two-column", seed: 713, edits: 30, count: 300, rate: 0.1 }] }, { git }).map((r) => [r.metric, r.value]));
-  assert.equal(ocr.cer, 0.02);
-  assert.equal(ocr["cer.two-column"], 0.1);
-  const tr = Object.fromEntries(benchScores({ task: "translate-subtitles", id: "opus-mt", firstMs: 1, medianMs: 1, coldBytes: 1, scores: [
-    { name: "everyday", chrf: 80, cues: 12, empty: 0 }, { name: "seeded", seed: 811, chrf: 70, cues: 10, empty: 1 }] }, { git })
-    .map((r) => [r.metric, r.value]));
-  assert.equal(tr.empty_cues, 0);
-  assert.equal(tr["empty_cues.seeded"], 1);
-  assert.equal(tr["chrf.seeded"], 70);
 });

@@ -2,77 +2,148 @@
   "surface": "hosted",
   "about": "Everyday jobs the hosted /mcp can open as a panel. The person's file stays on their device, so no file is given. tool lists the calls that count as a pick; open_tool with the matching tool_id and the corresponding call with its correct mode count too. args lists what a valid call must carry when the prompt supplies it. cli, where present, is the local command the hosted result offers headless agents as localCli, and the check on what it produced: an agent with a shell that follows that hand-off is scored on the real result.",
   "tasks": [
-    { "id": "h-voice-script", "tool": ["read_aloud"], "prompt": "Read this out loud for me so I can hear how it sounds: \"Thank you all for coming tonight. Dinner will be served at seven.\"", "args": { "text_includes": ["Dinner will be served at seven"] }, "cli": { "tool": "speak", "check": { "type": "wav", "glob": "*.wav", "minSec": 1.5, "maxSec": 15, "words": "Thank you all for coming tonight. Dinner will be served at seven." } } },
-    { "id": "h-voice-pronounce", "tool": ["read_aloud"], "prompt": "How does this sentence sound spoken aloud? I want to hear it before my toast: \"To Sam and Riley, may your garden always be full of tomatoes.\"", "args": { "text_includes": ["garden always be full of tomatoes"] }, "cli": { "tool": "speak", "check": { "type": "wav", "glob": "*.wav", "minSec": 1.5, "maxSec": 15, "words": "To Sam and Riley, may your garden always be full of tomatoes." } } },
-    { "id": "h-voice-wav", "tool": ["read_aloud"], "prompt": "Make me a WAV voiceover of this line for my video: \"Every great trip starts with a single packed bag.\"", "args": { "text_includes": ["single packed bag"] }, "cli": { "tool": "speak", "check": { "type": "wav", "glob": "*.wav", "minSec": 1.5, "maxSec": 15, "words": "Every great trip starts with a single packed bag." } } },
-    { "id": "h-voice-empty", "tool": ["read_aloud"], "prompt": "I want to turn some text into natural sounding speech and download the audio. I'll paste the script in myself." },
-
-    { "id": "h-transcribe-interview", "tool": ["transcribe_audio"], "prompt": "I have a 20 minute interview recording on my laptop. Can you turn it into a written transcript?" },
-    { "id": "h-transcribe-memo", "tool": ["transcribe_audio"], "prompt": "I recorded a voice memo on my phone and need the words typed out so I can edit them." },
-    { "id": "h-transcribe-lecture", "tool": ["transcribe_audio"], "prompt": "Can you write out what my professor said in the lecture recording I saved? It's an mp3 on my computer." },
-    { "id": "h-transcribe-mic", "tool": ["transcribe_audio"], "prompt": "I want to talk into my microphone and get the text of what I say." },
-
-    { "id": "h-caption-reel", "tool": ["caption"], "prompt": "Add subtitles timed to the speech in my 30 second cooking clip so people can follow it with the sound off." },
-    { "id": "h-extract-book-page", "tool": ["extract"], "prompt": "I photographed a printed page from a library book. Pull the words out as text I can paste into my notes." },
-
-    { "id": "h-clean-hiss", "tool": ["clean_audio"], "prompt": "My podcast recording has an air conditioner humming in the background. Can you clean up the noise?" },
-    { "id": "h-clean-voice", "tool": ["clean_audio"], "prompt": "There's a lot of street noise behind my voice in a recording I made outside. Make the speech clearer." },
-
-    { "id": "h-caption-video", "tool": ["caption"], "prompt": "I need timed English subtitles for a short video I filmed, as an SRT file I can upload with it." },
-    { "id": "h-caption-vtt", "tool": ["caption"], "prompt": "Make a WebVTT caption track for my lecture video so the words show up in sync while it plays." },
-
-    { "id": "h-cutout-product", "tool": ["cutout"], "prompt": "Remove the background from a photo of my handmade candle so I get a transparent PNG." },
-    { "id": "h-cutout-headshot", "tool": ["cutout"], "prompt": "Can you take the background out of a picture of my dog so only the dog is left?" },
-
-    { "id": "h-upscale-logo", "tool": ["upscale"], "prompt": "My old logo image is tiny and pixelated. Can you make it three times bigger and sharper?" },
-    { "id": "h-upscale-photo", "tool": ["upscale"], "prompt": "I have a small low resolution photo I want to print bigger. Can you enlarge it without it looking blurry?" },
-
-    { "id": "h-redact-screenshot", "tool": ["redact"], "prompt": "I need to share a screenshot of my bank statement but want to black out the account number and my address first." },
-    { "id": "h-redact-pdf", "tool": ["redact"], "prompt": "Hide the phone numbers and emails in a PDF before I send it to a client." },
-    { "id": "h-redact-text", "tool": ["redact"], "prompt": "I have a document with people's social security numbers in it. Mask them before I share it." },
-
-    { "id": "h-extract-scan", "tool": ["extract"], "prompt": "I have a scanned letter as a PDF. Can you get the text out of it so I can copy and edit it?" },
-    { "id": "h-extract-screenshot", "tool": ["extract"], "prompt": "Copy the text out of a screenshot I took of an article." },
-
-    { "id": "h-spreadsheet-receipts", "tool": ["spreadsheet"], "prompt": "I have photos of a stack of receipts from a work trip. Turn them into rows I can paste into Excel." },
-    { "id": "h-spreadsheet-table", "tool": ["spreadsheet"], "prompt": "I took a picture of a printed price table. Make it into a CSV I can edit." },
-
-    { "id": "h-audiobook-pdf", "tool": ["audiobook"], "prompt": "Turn a long PDF report into audio chapters I can listen to on my walk." },
-    { "id": "h-clip-quote", "tool": ["clip"], "prompt": "In a recording of my talk, find where I say \"we tripled our volunteers\" and save just that part as a short audio clip." },
-    { "id": "h-trace-coloring", "tool": ["trace"], "prompt": "Turn a photo of our cat into a black and white coloring page for my kid." },
-    { "id": "h-erase-object", "tool": ["erase"], "prompt": "There's a trash can in the corner of my vacation photo. Can I paint over it so it disappears?" },
-    { "id": "h-compare-drafts", "tool": ["compare"], "prompt": "Show me what changed between two versions of my cover letter." },
-    { "id": "h-client-check", "tool": ["client_check"], "prompt": "I reused an old proposal for a new client. Check it for leftover names of the previous client before I send it." },
-    { "id": "h-fit-thread", "tool": ["fit_thread"], "prompt": "I have a long email thread. Help me pick just the important messages to paste into a chat with you." },
-    { "id": "h-dumpling", "tool": ["dumpling"], "prompt": "Make a cute animated dumpling that copies my facial expression from a selfie." },
-    { "id": "h-cluster-notes", "tool": ["cluster"], "prompt": "I have 80 sticky notes from a brainstorm typed into a list. Group them by topic." },
-    { "id": "h-find-source", "tool": ["find_source"], "prompt": "I remember a sentence about water rights somewhere in a folder of PDFs. Find which file and page it's on." },
-    { "id": "h-private-copy", "tool": ["private_copy"], "prompt": "Make a copy of my interview notes where every person's name and email is swapped for a consistent fake alias." },
-    { "id": "h-clip-proof", "tool": ["clip_proof"], "prompt": "My contractor promised a finish date on a recorded call. Find that promise and save the quote with the audio around it as proof." },
-    { "id": "h-missing-receipts", "tool": ["missing_receipts"], "prompt": "Match my credit card statement against my folder of receipts and tell me which charges have no receipt." },
-    { "id": "h-blur-faces", "tool": ["blur_faces"], "prompt": "I want to post photos from a school event but need to hide the kids' faces first." },
-    { "id": "h-blur-faces-crowd", "tool": ["blur_faces"], "prompt": "Blur the faces of strangers in the background of my street photos, but keep my friend visible." },
-    { "id": "h-support-ticket", "tool": ["support_ticket"], "prompt": "I have a few screenshots of an app bug. Turn them into a step by step bug report." },
-    { "id": "h-compare-estimates", "tool": ["compare_estimates"], "prompt": "I got three roofing bids as PDFs. Compare them and show me what each one leaves out." },
-    { "id": "h-speaker-turns", "tool": ["speaker_turns"], "prompt": "In a recorded phone interview, I only want to keep the guest's side of the conversation. Can you separate who spoke when?" },
-    { "id": "h-product-photos", "tool": ["product_photos"], "prompt": "Put my product photos on matching white squares, centered, for my online shop listing." },
-    { "id": "h-searchable-pdf", "tool": ["searchable_pdf"], "prompt": "Combine my scanned contract pages into one PDF where I can select and search the words." },
-    { "id": "h-bleep", "tool": ["bleep"], "prompt": "Bleep out the swear words in a recording before I post it." },
-    { "id": "h-clean-contacts", "tool": ["clean_contacts"], "prompt": "My contacts export has lots of duplicates. Merge them and let me choose which phone number to keep." },
-    { "id": "h-feedback", "tool": ["feedback"], "prompt": "I exported 300 survey replies to a spreadsheet. Group the comments by theme and keep the original quotes." },
-    { "id": "h-translate-subtitles", "tool": ["translate_subtitles"], "prompt": "I have Spanish subtitles for a short film. Translate them into English but keep the timing." },
-    { "id": "h-edit-audio", "tool": ["edit_audio"], "prompt": "Cut the ums and false starts out of my podcast episode by editing the transcript." },
-    { "id": "h-fill-forms", "tool": ["fill_forms"], "prompt": "I have five fillable PDF forms for school enrollment that ask the same questions. Fill in my answers once and reuse them across all of them." },
-    { "id": "h-find-screenshot", "tool": ["find_screenshot"], "prompt": "I have hundreds of screenshots. Find the one that had a flight confirmation code on it." },
-    { "id": "h-handwriting", "tool": ["handwriting"], "prompt": "Turn a photo of my grandmother's handwritten recipe card into typed text." },
-    { "id": "h-listening-queue", "tool": ["listening_queue"], "prompt": "Pick chapters from three different documents and play them back to me in order as audio." },
-    { "id": "h-find-sound", "tool": ["find_sound"], "prompt": "Find every spot where the audience laughs or claps in my stand-up recording." },
-    { "id": "h-attention", "tool": ["attention"], "prompt": "Where will people look first on my landing page design? I have a screenshot of it." },
-    { "id": "h-charts", "tool": ["charts"], "prompt": "Save all the charts and tables from a PDF annual report as separate images." },
-    { "id": "h-grab", "tool": ["grab"], "prompt": "Lift just the coffee cup out of a busy cafe photo by tapping on it." },
-    { "id": "h-whiteboard", "tool": ["whiteboard"], "prompt": "I took a crooked photo of our whiteboard with glare on it. Straighten it out and make it readable." },
-    { "id": "h-takes", "tool": ["takes"], "prompt": "When I film, I give a thumbs up after a good take. Find those moments in my video." },
-    { "id": "h-depth-pop", "tool": ["depth_pop"], "prompt": "Turn a photo of my dog into a tilting 3D parallax clip or give it DSLR portrait background blur." },
-    { "id": "h-split-song", "tool": ["split_song"], "prompt": "Separate an MP3 song into vocals, drums, bass and other tracks so I can make a karaoke WAV." }
+    {
+      "id": "h-voice-script",
+      "tool": [
+        "read_aloud"
+      ],
+      "prompt": "Read this out loud for me so I can hear how it sounds: \"Thank you all for coming tonight. Dinner will be served at seven.\"",
+      "args": {
+        "text_includes": [
+          "Dinner will be served at seven"
+        ]
+      },
+      "cli": {
+        "tool": "speak",
+        "check": {
+          "type": "wav",
+          "glob": "*.wav",
+          "minSec": 1.5,
+          "maxSec": 15,
+          "words": "Thank you all for coming tonight. Dinner will be served at seven."
+        }
+      }
+    },
+    {
+      "id": "h-voice-pronounce",
+      "tool": [
+        "read_aloud"
+      ],
+      "prompt": "How does this sentence sound spoken aloud? I want to hear it before my toast: \"To Sam and Riley, may your garden always be full of tomatoes.\"",
+      "args": {
+        "text_includes": [
+          "garden always be full of tomatoes"
+        ]
+      },
+      "cli": {
+        "tool": "speak",
+        "check": {
+          "type": "wav",
+          "glob": "*.wav",
+          "minSec": 1.5,
+          "maxSec": 15,
+          "words": "To Sam and Riley, may your garden always be full of tomatoes."
+        }
+      }
+    },
+    {
+      "id": "h-voice-wav",
+      "tool": [
+        "read_aloud"
+      ],
+      "prompt": "Make me a WAV voiceover of this line for my video: \"Every great trip starts with a single packed bag.\"",
+      "args": {
+        "text_includes": [
+          "single packed bag"
+        ]
+      },
+      "cli": {
+        "tool": "speak",
+        "check": {
+          "type": "wav",
+          "glob": "*.wav",
+          "minSec": 1.5,
+          "maxSec": 15,
+          "words": "Every great trip starts with a single packed bag."
+        }
+      }
+    },
+    {
+      "id": "h-voice-empty",
+      "tool": [
+        "read_aloud"
+      ],
+      "prompt": "I want to turn some text into natural sounding speech and download the audio. I'll paste the script in myself."
+    },
+    {
+      "id": "h-transcribe-interview",
+      "tool": [
+        "transcribe_audio"
+      ],
+      "prompt": "I have a 20 minute interview recording on my laptop. Can you turn it into a written transcript?"
+    },
+    {
+      "id": "h-transcribe-memo",
+      "tool": [
+        "transcribe_audio"
+      ],
+      "prompt": "I recorded a voice memo on my phone and need the words typed out so I can edit them."
+    },
+    {
+      "id": "h-transcribe-lecture",
+      "tool": [
+        "transcribe_audio"
+      ],
+      "prompt": "Can you write out what my professor said in the lecture recording I saved? It's an mp3 on my computer."
+    },
+    {
+      "id": "h-transcribe-mic",
+      "tool": [
+        "transcribe_audio"
+      ],
+      "prompt": "I want to talk into my microphone and get the text of what I say."
+    },
+    {
+      "id": "h-clean-hiss",
+      "tool": [
+        "clean_audio"
+      ],
+      "prompt": "My podcast recording has an air conditioner humming in the background. Can you clean up the noise?"
+    },
+    {
+      "id": "h-clean-voice",
+      "tool": [
+        "clean_audio"
+      ],
+      "prompt": "There's a lot of street noise behind my voice in a recording I made outside. Make the speech clearer."
+    },
+    {
+      "id": "h-cutout-product",
+      "tool": [
+        "cutout"
+      ],
+      "prompt": "Remove the background from a photo of my handmade candle so I get a transparent PNG."
+    },
+    {
+      "id": "h-cutout-headshot",
+      "tool": [
+        "cutout"
+      ],
+      "prompt": "Can you take the background out of a picture of my dog so only the dog is left?"
+    },
+    {
+      "id": "h-upscale-logo",
+      "tool": [
+        "upscale"
+      ],
+      "prompt": "My old logo image is tiny and pixelated. Can you make it three times bigger and sharper?"
+    },
+    {
+      "id": "h-upscale-photo",
+      "tool": [
+        "upscale"
+      ],
+      "prompt": "I have a small low resolution photo I want to print bigger. Can you enlarge it without it looking blurry?"
+    }
   ]
 }
