@@ -121,7 +121,7 @@ export const INSTALL_PATH = "/install";
 export function firstRun(host, tool, { mention = true } = {}) {
   const prefix = host === "chatgpt" && mention ? "In a new chat, type @ and select ToolDrawer. " : "";
   if (!tool || tool.id === "transcribe")
-    return prefix + "Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 50 MB.";
+    return prefix + "Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 21 MB.";
   if (tool.id === "voice")
     return prefix + "Ask “Open ToolDrawer Text to Speech to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
   const action = {

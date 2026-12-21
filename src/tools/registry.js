@@ -1,6 +1,6 @@
 import { websiteApps } from "../website.js";
 import { inEdition, directoryBuild } from "../edition.js";
-import { DRAWERS, FORMER_NAMES } from "./drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "./drawers.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
 import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
 
@@ -26,7 +26,7 @@ export const TOOL_REGISTRY = [
     path: "/voice",
     category: "audio",
     model: "Kokoro 82M",
-    size: "32–35 MB",
+    size: DOWNLOAD_SIZE.voice,
     blurb: "Paste text, pick a voice and listen",
     shortDesc: "Read any text aloud in a natural voice (about 35 MB on CPU or 32 MB on WebGPU, cached once)",
     tags: ["read aloud", "tts", "voice", "speech", "narrate", "wav", "kokoro"],
@@ -41,7 +41,7 @@ export const TOOL_REGISTRY = [
     path: "/transcribe",
     category: "audio",
     model: "Moonshine Tiny",
-    size: "~50 MB",
+    size: DOWNLOAD_SIZE.transcribe,
     blurb: "Turn a recording into text",
     shortDesc: "Transcribe a file or record English speech on this device",
     tags: ["transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "moonshine"],

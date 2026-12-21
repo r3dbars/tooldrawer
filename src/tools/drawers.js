@@ -7,6 +7,23 @@ export const FORMER_NAMES = Object.freeze({
   upscale: ["Photo Upscaler"],
 });
 
+// What the first use of each tool downloads. Every surface reads these, and
+// tests/tool-facts.test.mjs holds them to the compressed bytes in model-files.json.
+// Text to Speech uses the smaller file on a GPU and the larger one on a CPU.
+export const DOWNLOAD_SIZE = Object.freeze({
+  voice: "32–35 MB",
+  transcribe: "21 MB",
+  "clean-audio": "3 MB",
+  cutout: "30 MB",
+  // A 240 KB model plus the 2 MB compressed ONNX runtime.
+  upscale: "2.2 MB",
+});
+
+// Speech to Text reads and decodes the whole file in memory, so a larger one
+// is refused before reading starts. A microphone take stops itself at the limit.
+export const MAX_FILE_MB = 500;
+export const MAX_RECORDING_MINUTES = 60;
+
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats }) {
   const aliases = FORMER_NAMES[id] || [];
@@ -46,18 +63,21 @@ export const DRAWERS = [
     pick: "Choose file",
     formats: "WAV, MP3, M4A or video",
   }),
-  drawer({
-    id: "cutout",
-    name: "Background Remover",
-    category: "Images",
-    model: "OR-MBG",
-    tagline: "Remove the background and save a transparent PNG.",
-    keywords: "background remove remover cutout photo transparent png picture isolate subject",
-    examplePrompt: "Remove the background from a photo",
-    accept: "image/*",
-    pick: "Choose a photo",
-    formats: "JPG, PNG or WebP",
-  }),
+  {
+    ...drawer({
+      id: "cutout",
+      name: "Background Remover",
+      category: "Images",
+      model: "OR-MBG",
+      tagline: "Remove the background and save a transparent PNG.",
+      keywords: "background remove remover cutout photo transparent png picture isolate subject",
+      examplePrompt: "Remove the background from a photo",
+      accept: "image/*",
+      pick: "Choose a photo",
+      formats: "JPG, PNG or WebP",
+    }),
+    size: DOWNLOAD_SIZE.cutout,
+  },
   {
     ...drawer({
       id: "upscale",
@@ -71,7 +91,6 @@ export const DRAWERS = [
       pick: "Choose a small photo",
       formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
     }),
-    // A 240 KB model plus the 2 MB compressed ONNX runtime on first use.
-    size: "2.2 MB",
+    size: DOWNLOAD_SIZE.upscale,
   },
 ];

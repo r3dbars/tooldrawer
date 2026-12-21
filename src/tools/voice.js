@@ -2,6 +2,7 @@ import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/c
 import { normalizeText, splitSentences, splitOpeningClause } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { PHONON_VOICES } from "./phonon-voices.js";
+import { QUICK_VOICES } from "./quick-voices.js";
 export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
@@ -37,16 +38,6 @@ const SAMPLES = [
     "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
     "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
 ].map(([id, label, voice, text]) => ({ id, label, voice, text }));
-
-// The document reader and restricted speech frame support the original bank.
-const QUICK_VOICES = [
-  ["Luna", "Bright", "kitten08", "3-f", 2],
-  ["Jasper", "Relaxed", "kitten08", "2-m", 4],
-  ["Rosie", "Warm", "kitten", "4-f", 0],
-  ["Bruno", "Direct", "kitten", "3-m", 5],
-].map(([name, tone, quick, speaker, shape]) => ({
-  ...KOKORO_VOICES[shape], name, tone, quick, speaker, id: "quick_" + name.toLowerCase(),
-}));
 
 const CPS = 17.8;
 

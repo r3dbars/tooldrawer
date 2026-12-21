@@ -1,6 +1,6 @@
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
-import { DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
@@ -37,7 +37,7 @@ export const TOOLS_CATALOG = Object.freeze([
     status: "live",
     path: "/voice",
     model: "Kokoro-82M",
-    size: "32–35 MB",
+    size: DOWNLOAD_SIZE.voice,
     tagline: "Choose a voice and save a WAV.",
     description:
       "Kokoro-82M reads drafts, emails, and articles aloud in natural voices, right on your device. Handy for catching clunky sentences before you hit send.",
@@ -55,7 +55,7 @@ export const TOOLS_CATALOG = Object.freeze([
     status: "live",
     path: "/transcribe",
     model: "Moonshine-Tiny",
-    size: "~50 MB",
+    size: DOWNLOAD_SIZE.transcribe,
     tagline: "Turn a recording into text.",
     description:
       "Transcribe English audio, video or microphone recordings on your device with Moonshine-Tiny.",

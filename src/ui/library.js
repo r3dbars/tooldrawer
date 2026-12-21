@@ -14,7 +14,7 @@ export { remember };
 // Keep the task and the deliverable together. Other tools already have
 // action-oriented blurbs in the shared registry.
 const featured = {
-  voice: ["Make a voiceover from a script", "8 voices · WAV"],
+  voice: ["Make a voiceover from a script", "English voices · WAV"],
   cutout: ["Remove a photo background", "Transparent PNG"],
   "clean-audio": ["Clean up a noisy recording", "WAV"],
   upscale: ["Enlarge a small photo", "PNG"],

@@ -156,7 +156,7 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
   await width.fill("0");
   await expect(main.getByRole("button", { name: "Save PNG" })).toBeDisabled();
   await width.fill("320");
-  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /resized\.png$/);
+  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /-upscaled\.png$/);
   expect(data.readUInt32BE(16)).toBe(320);
   expect(data.readUInt32BE(20)).toBe(Math.round(320 * 440 / 680));
   const alpha = await page.evaluate(async base64 => {

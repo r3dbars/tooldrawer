@@ -12,11 +12,8 @@ import { actionKey } from "../ui/components/controls.js";
 // so the drawer does not report the same failure twice.
 const REPORTED = Symbol.for("td.reported");
 // Plain words for the entry screen. Model names belong in How it works.
-const DOWNLOAD_SIZE = {
-  "OR-MBG": "44 MB",
-};
 export function downloadHint(tool) {
-  const size = String(tool.size || DOWNLOAD_SIZE[tool.model] || "").replace(/^~\s*/, "");
+  const size = String(tool.size || "");
   if (!size) return undefined;
   if (!/\d/.test(size)) return "No download needed";
   return "First use downloads about " + size;
