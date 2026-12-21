@@ -7,7 +7,6 @@ export default [
   "app.drawer_browse",
   "app.drawer_category",
   "app.drawer_close",
-  "app.drawer_show_all",
   "app.drawer_tool",
   "app.guide_link",
   "app.home",

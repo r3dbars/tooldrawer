@@ -221,9 +221,8 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupTapeKeys();
-  if (typeof __SITE_BUILD__ !== "undefined") state.loadSiteSearch = loadSiteSearch;
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;

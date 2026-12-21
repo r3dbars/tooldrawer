@@ -1,27 +1,21 @@
 // Tool Drawer rendering: the category row, the result list, the keyboard row
 // and the visual viewport fit. app.js owns opening, closing and choosing a
 // tool; this module only draws what the shared state says.
-import { reportError } from "./metrics.js";
 import { assetBase } from "../tools/asset-base.js";
-import { getIntentHelpers } from "./app-extras.js";
+import { getIntentHelpers, loadIntentHelpers } from "./app-extras.js";
 import { websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
-  TOOL_REGISTRY,
   TOOL_CATEGORIES,
   startingTools,
   toolById,
   toolInCategory,
-  toolMatchesQuery,
 } from "../tools/registry.js";
 
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
 export const FALLBACK_ORIGIN = "https://tooldrawer.app";
 
-// Site search, offline filtering and reset share the same six choices.
 export const site = typeof __SITE_BUILD__ !== "undefined";
-export const drawerTools = site ? startingTools : TOOL_REGISTRY;
-export const drawerTool = id => drawerTools.find(t => t.id === id);
 
 export const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -42,27 +36,30 @@ export function createDrawerView(state) {
   const drawerBrowse = document.getElementById("drawerBrowse");
   const switchBtn = document.getElementById("toolSwitch");
 
-  let searchSite, searchPending, drawerMatches = drawerTools;
+  // Search loads on first use. Until then, or offline, the list keeps its order.
+  let searchPending = null;
   function loadSearch() {
-    if (typeof __SITE_BUILD__ === "undefined" || !state.loadSiteSearch || searchSite || searchPending) return;
-    searchPending = state.loadSiteSearch().then(({ findTools }) => {
-      searchSite = findTools;
-    }).catch(err => { /* Offline: use registry search. */ reportError("network", err, { err_site: "site_search" }); }).then(() => {
+    if (getIntentHelpers() || searchPending) return;
+    searchPending = loadIntentHelpers().then(() => {
       searchPending = null;
       if (state.drawerOpen && state.drawerQuery.trim()) {
         state.drawerKb = 0;
         syncDrawerCats();
         renderDrawerList();
       }
-    });
+    }, () => { /* app-extras reported it. */ searchPending = null; });
   }
-  // Warm search when the user reaches for the switcher; loadSearch no-ops until boot and once loaded or pending.
-  if (typeof __SITE_BUILD__ !== "undefined" && switchBtn) {
+  // Warm search when the user reaches for the switcher.
+  if (site && switchBtn) {
     for (const type of ["pointerenter", "focus"]) switchBtn.addEventListener(type, () => loadSearch(), { passive: true });
   }
 
+  // Every tool stays listed. A search only moves the likely ones up.
+  const unranked = { tools: startingTools, matched: startingTools.length, message: "" };
+  let found = unranked;
+
   function renderDrawerCats() {
-    drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => directoryBuild || c.id === "all" || startingTools.some(t => t.category === c.id)).map(
+    drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => startingTools.some(t => toolInCategory(t, c.id))).map(
       (c) =>
         `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
           c.label
@@ -71,27 +68,12 @@ export function createDrawerView(state) {
   }
 
   function syncDrawerCats() {
-    const q = state.drawerQuery.trim();
-    let suggested = null;
-    if (!q) drawerMatches = startingTools;
-    else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
-    else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) {
-      const found = searchSite(q);
-      drawerMatches = found.map(toolById).filter(Boolean);
-      // The site ranking falls back to loose matches itself; show them as suggestions.
-      if (found.suggested) suggested = drawerMatches;
-    } else drawerMatches = drawerTools.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
-    const helpers = getIntentHelpers();
-    state.suggestions = suggested ||
-      (!site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : []);
-    const all = state.suggestions.length ? state.suggestions : drawerMatches;
+    found = getIntentHelpers()?.rankTools(state.drawerQuery, startingTools) ?? unranked;
+    state.drawerMatched = found.matched;
     drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
       const cat = b.dataset.cat;
-      const n = all.filter((t) => toolInCategory(t, cat)).length;
-      b.setAttribute("aria-pressed", cat === state.drawerCat ? "true" : "false");
-      b.classList.toggle("zero", n === 0);
-      const nEl = b.querySelector(".n");
-      if (nEl) nEl.textContent = String(n);
+      b.setAttribute("aria-pressed", String(cat === state.drawerCat));
+      b.querySelector(".n").textContent = startingTools.filter((t) => toolInCategory(t, cat)).length;
     });
   }
 
@@ -110,28 +92,18 @@ export function createDrawerView(state) {
   }
 
   function renderDrawerList() {
-    const live = state.suggestions.length
-      ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
-      : drawerMatches.filter(t => toolInCategory(t, state.drawerCat));
-
-    drawerCount.textContent = live.length === 1 ? "1 tool" : live.length + " tools";
-    let html = "";
-    if (live.length) {
-      html = (state.suggestions.length ? '<h3 class="dr-sec-hd">Suggested tools</h3>' : "") +
-        `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
-    }
-    if (typeof __SITE_BUILD__ !== "undefined" && searchPending && state.drawerQuery.trim()) html = '<p role="status">Searching…</p>';
-    if (!html) {
-      const q = state.drawerQuery.trim();
-      html = `<div class="dr-empty">
-      <b>${q ? `Nothing in the drawer for "${escapeHtml(q)}" yet` : "Nothing in this drawer yet"}</b>
-      <span>Try voice, transcribe or photo.</span>
-      <button type="button" class="hw-btn" data-drawer-reset>Show all tools</button>
-    </div>`;
-    }
-    drawerList.innerHTML = html;
+    const live = found.tools.filter(t => toolInCategory(t, state.drawerCat));
+    const count = live.length === 1 ? "1 tool" : live.length + " tools";
+    drawerCount.textContent = [found.message, count].filter(Boolean).join(" ");
+    drawerList.innerHTML = (found.message ? `<h3 class="dr-sec-hd">${escapeHtml(found.message)}</h3>` : "") +
+      `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
     drawerList.scrollTop = 0;
     setDrawerKb(state.drawerKb, { scroll: false });
+    if (!found.matched) {
+      // Nothing to suggest, so Enter opens nothing until a row is chosen.
+      drawerList.querySelector(".kb")?.classList.remove("kb");
+      state.drawerKb = -1;
+    }
   }
 
   function setDrawerKb(i, { focusItem = false, scroll = true, announce = false } = {}) {

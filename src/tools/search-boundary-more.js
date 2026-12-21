@@ -31,7 +31,6 @@ export const moreBoundaryRules = [
   {
     id: "youtube",
     message: "ToolDrawer can't fetch transcripts or videos from YouTube.",
-    instead: [],
     test: (q) =>
       /\b(?:youtube|youtu ?be)\b/.test(q) &&
       /\b(?:transcript|transcrib\w*|captions?|subtitles?|text|download|fetch|pull|get|extract|url|link|watch)\b/.test(q) &&
@@ -67,7 +66,6 @@ export const moreBoundaryRules = [
   {
     id: "image-text",
     message: "ToolDrawer can't read text out of images, scans or PDFs.",
-    instead: [],
     test: (q) =>
       /\bocr\b/.test(q) ||
       (/\b(?:copy|extract|read|get|pull|grab|lift|recogni[sz]e|convert|turn|type (?:up|out)) (?:\w+ ){0,5}(?:text|words|writing|numbers)\b/.test(q) &&
@@ -78,7 +76,6 @@ export const moreBoundaryRules = [
   {
     id: "object-removal",
     message: "ToolDrawer can't erase a person or object from a photo.",
-    instead: [],
     test: (q) =>
       /\b(?:remove|erase|delete|take out|get rid of|edit out|paint out) (?:\w+ ){0,3}(?:strangers?|people|persons?|man|woman|guy|girl|boy|ex|tourists?|passers ?by|photo ?bombers?|crowds?|cars?|wires?|power lines?|poles?|trash|watermarks?|logos?|date stamps?|timestamps?|glare|reflections?|shadows?|blemish\w*|pimples?|acne|wrinkles?|scratch(?:es)?|objects?) (?:\w+ ){0,3}(?:from|in|out of|off|behind|on) (?:\w+ ){0,4}(?:photos?|photographs?|pictures?|pics?|images?|selfies?|shots?|portraits?|headshots?)\b/.test(q) &&
       !/\b(?:background (?:of|from|behind)|backdrop|transparent|cutout|everything (?:else|behind)|sticker)\b/.test(q),
@@ -93,13 +90,11 @@ export const moreBoundaryRules = [
   {
     id: "duplicate-files",
     message: "ToolDrawer can't find or delete duplicate files or photos.",
-    instead: [],
     test: (q) => /\b(?:find|delete|remove|clean up) (?:\w+ ){0,3}duplicate (?:photos|pictures|images|files|songs|videos)\b/.test(q),
   },
   {
     id: "file-format",
     message: "ToolDrawer can't convert file formats.",
-    instead: [],
     test: (q) => {
       const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?|contacts?)){0,2} (?:(?:in)?to|as) (?:an? )?(${boundaryDataFile}|pdf)\b`));
       return Boolean(pair && pair[1] !== pair[2]) || /\b(?:cad|dwg|dxf|autocad)\b/.test(q);
@@ -108,7 +103,6 @@ export const moreBoundaryRules = [
   {
     id: "pdf-pages",
     message: "ToolDrawer can't split, rotate, sign or unlock PDFs, or change their pages.",
-    instead: [],
     test: (q) =>
       /\b(?:pdfs?|documents?|contract|agreement|pages?)\b/.test(q) &&
       /\b(?:split (?:the |this |a |my )?(?:\w+ )?pdfs?|split (?:\w+ ){0,5}into (?:separate|individual|single) (?:files|pages|pdfs)|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|(?:add|insert|put) (?:\w+ ){0,2}page numbers?|number the pages|bates|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
@@ -117,14 +111,12 @@ export const moreBoundaryRules = [
   {
     id: "photo-edit",
     message: "ToolDrawer can't add a watermark to photos.",
-    instead: [],
     test: (q) => /\b(?:add|put|place|stamp|apply|overlay) (?:\w+ ){0,4}watermarks?\b/.test(q),
   },
   {
     id: "photo-edit",
     sideJob: true,
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
-    instead: [],
     test: (q) =>
       /\b(?:resiz\w*|crop|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
@@ -133,7 +125,6 @@ export const moreBoundaryRules = [
   {
     id: "media-edit",
     message: "ToolDrawer can't add effects to video or audio, such as speed changes, transitions, music or stabilizing.",
-    instead: [],
     test: (q) =>
       /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
       /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
@@ -144,14 +135,12 @@ export const moreBoundaryRules = [
   {
     id: "make-audio",
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
-    instead: [],
     test: (q) =>
       /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|actors?|actress|singer|politician|president|robot|cartoon|chipmunk|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
     message: "ToolDrawer can't generate images, logos or art.",
-    instead: [],
     test: (q) =>
       /\b(?:generate (?:\w+ ){0,3}(?:image|picture|photo|art|artwork|logo|illustration|icon)|ai (?:art|image|picture)|art generator|image generator|text to image|(?:make|create|design|draw) (?:me )?(?:an? )?(?:new )?(?:logo|icon|favicon|illustration|painting)|realistic (?:render\w*|image)|rendered image|vectori[sz]\w*|(?:in)?to (?:an? )?svg|favicon)\b/.test(q) &&
       !/\b(?:depth (?:map|image)|colou?ring|line ?art|trac(?:e|ing)|outlines?|stencil|activity (?:page|sheet))\b/.test(q),
@@ -160,14 +149,12 @@ export const moreBoundaryRules = [
     // The summary is the job here, whatever the words came from.
     id: "writing",
     message: "ToolDrawer can't write, summarize or proofread text.",
-    instead: [],
     test: (q) => /^ (?:(?:please|can you|could you|help me) )?summari[sz]e (?:\w+ ){0,3}(?:transcripts?|text|documents?|articles?|notes|pdfs?|emails?|reports?|papers?)\b/.test(q),
   },
   {
     id: "writing",
     sideJob: true,
     message: "ToolDrawer can't write, summarize or proofread text.",
-    instead: [],
     test: (q) =>
       /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
       !/\b(?:themes?|counts?|survey|feedback|reviews|responses|what customers (?:are saying|say)|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
@@ -175,13 +162,11 @@ export const moreBoundaryRules = [
   {
     id: "file-repair",
     message: "ToolDrawer can't repair or recover damaged files.",
-    instead: [],
     test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
   },
   {
     id: "subtitle-timing",
     message: "ToolDrawer can't shift or retime existing subtitles.",
-    instead: [],
     test: (q) =>
       /\b(?:shift|offset|delay|retime|re ?sync|move|nudge) (?:\w+ ){0,4}(?:timestamps?|timings?|time ?codes?|cues?|subtitles?|captions?|subs)\b/.test(q) &&
       /\b(?:forward|back|backward|later|earlier|by \d|seconds?|ms|milliseconds?)\b/.test(q),
@@ -189,7 +174,6 @@ export const moreBoundaryRules = [
   {
     id: "spreadsheet-edit",
     message: "ToolDrawer can't edit spreadsheets, merge workbooks or write formulas.",
-    instead: [],
     test: (q) =>
       (/\b(?:excel|sheets?) formulas?|formulas? (?:in|for) (?:excel|sheets|a spreadsheet)|vlookup|xlookup|pivot tables?|macros?\b/.test(q) ||
         /\b(?:merge|join|combine|append|split) (?:\w+ ){0,3}(?:excel|workbooks?|spreadsheets?|sheets|xlsx|tabs)\b/.test(q)) &&
@@ -198,19 +182,16 @@ export const moreBoundaryRules = [
   {
     id: "file-security",
     message: "ToolDrawer can't add or remove passwords or encryption on files.",
-    instead: [],
     test: (q) => /\b(?:password protect\w*|(?:add|put|set) (?:a )?password (?:on|to)|encrypt\w*|decrypt\w*|(?:remove|crack|bypass) (?:the |a )?password|unlock (?:\w+ ){0,2}(?:file|pdf|spreadsheet|workbook|zip|document|excel))\b/.test(q),
   },
   {
     id: "metadata",
     message: "ToolDrawer can't read, change or remove file metadata, such as a photo's GPS location.",
-    instead: [],
     test: (q) => /\b(?:exif|metadata|meta data|creation date|last modified|date modified|file author|geotag\w*|gps (?:data|tags?|info\w*|coordinates|location|position))\b/.test(q),
   },
   {
     id: "video-trim",
     message: "ToolDrawer can't trim, cut or export video files.",
-    instead: [],
     test: (q) =>
       boundaryVideo.test(q) &&
       /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,9}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
@@ -220,7 +201,6 @@ export const moreBoundaryRules = [
   {
     id: "media-format",
     message: "ToolDrawer can't convert audio or video formats or save a video's whole audio track.",
-    instead: [],
     test: (q) =>
       /\b(?:extract|rip|pull|strip|separate|get|save|export|grab) (?:\w+ ){0,2}(?:audio|sound)(?: track)? (?:from|out of|off) /.test(q) &&
       /\b(?:mp3|m4a|wav|aac|audio file|audio track|soundtrack)\b/.test(q) &&
@@ -229,7 +209,6 @@ export const moreBoundaryRules = [
   {
     id: "make-chart",
     message: "ToolDrawer can't make charts, graphs or infographics from data.",
-    instead: [],
     test: (q) =>
       /\binfographics?\b/.test(q) ||
       /\b(?:make|create|build|draw|plot|generate|design|chart|graph|visuali[sz]e) (?:me )?(?:an? |some |the )?(?:\w+ ){0,2}(?:charts?|graphs?|plots?|dashboards?)? ?(?:from|of|for|with|showing|using) (?:\w+ ){0,3}(?:data|numbers|csv|spreadsheet|excel|xlsx|values|sales|stats|statistics|metrics|results|figures)\b/.test(q) &&
@@ -240,7 +219,6 @@ export const moreBoundaryRules = [
     id: "shopping",
     sideJob: true,
     message: "ToolDrawer can't shop, book or compare prices online.",
-    instead: [],
     test: (q) =>
       /^ (?:please |can you |could you |help me |pls )?(?:buy|purchase|order(?! (?:my|these|them|this|those|it|our|by)\b)|reorder|book|reserve|shop for|find (?:me )?(?:an? |the )?(?:cheap|cheapest|best (?:deal|price)))\b/.test(q) ||
       /\b(?:compare|find|check|cheapest|lowest|best) (?:\w+ ){0,2}prices? (?:for|of|on) (?:an? |new |used )/.test(q),
@@ -249,7 +227,6 @@ export const moreBoundaryRules = [
     id: "question",
     sideJob: true,
     message: "ToolDrawer can't answer general questions, explain topics or do math.",
-    instead: [],
     test: (q) =>
       /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|how (?:do|can|should) i (?:clean|wash|boil|cook|repair|unclog|get (?:\w+ ){0,3}stains? out)|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q) ||
@@ -258,7 +235,6 @@ export const moreBoundaryRules = [
   {
     id: "code",
     message: "ToolDrawer can't write or fix code.",
-    instead: [],
     test: (q) =>
       /\b(?:python|javascript|typescript|java|sql|regex|regular expression|git|merge conflict|deploy (?:a |an |my |the )?(?:\w+ )?(?:app|site|server|service|code|website)|docker|kubernetes|vps|api|typeerror|nonetype|exception|stack trace|compile|unit tests?|src|node app|app ts|app js)\b/.test(q) &&
       !/\b(?:screenshots?|screen grabs?|screen captures?|bug report|support ticket|messages|chat|conversation|thread|context)\b/.test(q),
@@ -266,7 +242,6 @@ export const moreBoundaryRules = [
   {
     id: "make-video",
     message: "ToolDrawer can't turn scripts into videos or assemble slideshows.",
-    instead: [],
     test: (q) =>
       /\b(?:generate|create|make|produce|render) (?:\w+ ){0,3}(?:slideshows?|videos? (?:from|using|based on) (?:\w+ ){0,3}(?:script|text|prompt))\b/.test(q) ||
       /\b(?:turn|convert) (?:\w+ ){0,5}(?:script|text|prompt|slides?) (?:in)?to (?:\w+ ){0,3}(?:videos?|slideshows?)\b/.test(q),
@@ -276,7 +251,6 @@ export const moreBoundaryRules = [
   {
     id: "external-action",
     message: "ToolDrawer can't send, schedule, publish or manage files in other services.",
-    instead: [],
     test: (q) =>
       /^ (?:(?:please|can you|could you|would you|help me) ){0,2}(?:(?:schedule|reschedule|cancel|pay|subscribe|notify|remind|invite|sync|crawl)\b|back up (?:\w+ ){1,6}(?:to|onto|on|in) (?:\w+ ){0,3}(?:cloud|drive|folder|server|storage|disk)\b|scrape (?!.*\b(?:cc|captions?|subtitles?|transcript)\b)|(?:send|email|upload|publish|post) (?:\w+ ){1,5}(?:to|on|into) )/.test(q) &&
       !/\b(?:but|before|first|so i can|so we can)\b/.test(q),
@@ -284,20 +258,17 @@ export const moreBoundaryRules = [
   {
     id: "file-management",
     message: "ToolDrawer can't rename, move, archive or delete files on your device.",
-    instead: [],
     test: (q) =>
       /\b(?:rename|move|delete|zip|unzip|archive|organize|organise|sort) (?:\w+ ){0,4}(?:files|folders|directories|into folders|by (?:date|size|extension))\b/.test(q),
   },
   {
     id: "document-statistics",
     message: "ToolDrawer can't count words or characters in a file.",
-    instead: [],
     test: (q) => /\b(?:count (?:all |the )?(?:words|characters) in|(?:word|character) count (?:of|for)|how many (?:words|characters) are in)\b/.test(q),
   },
   {
     id: "analysis",
     message: "ToolDrawer can't predict outcomes, identify people or perform statistical analysis.",
-    instead: [],
     test: (q) =>
       /\b(?:forecast|predict|project|estimate) (?:\w+ ){0,3}(?:sales|revenue|prices?|demand|profits?|expenses|weather|traffic|attendance|growth|budget|costs?)\b/.test(q) ||
       /\b(?:sentiment (?:analysis|scores?|of|for|in)|analy[sz]e (?:\w+ ){0,3}sentiment|classify (?:\w+ ){0,3}by sentiment|linear regression|correlation (?:between|matrix)|standard deviation|confidence intervals?|facial recognition|face recognition|identify (?:\w+ ){0,2}(?:people|person|species|breed|plant|bird|landmark)|who is (?:this|in this) (?:photo|picture|image))\b/.test(q),

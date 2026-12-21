@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
-import { rank } from "../src/ui/atelier/rank.client.js";
-import { siteTools } from "../src/worker/site-tools.js";
+import { rankTools } from "../src/tools/intent.js";
+import { startingTools } from "../src/tools/registry.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
 
-// Both searches people meet: find_tool in chat and the website's search box.
+// Both searches people meet: find_tool in chat, and the search box on the website and in the chat panel.
 const mcp = (q) => searchCatalog(q).liveMatches.map((t) => t.id);
-const web = (q) => rank(siteTools, q, { suggest: true }).map((t) => t.id);
+const likely = ({ tools, matched }) => tools.slice(0, matched).map((t) => t.id);
+const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
@@ -20,8 +21,7 @@ const natural = {
 for (const [query, id] of Object.entries(natural)) {
   test(`"${query}" ranks ${id} first where available`, () => {
     assert.equal(mcp(query)[0], id, `find_tool got [${mcp(query)}]`);
-    if (siteTools.some(t => t.id === id)) assert.equal(web(query)[0], id);
-    else assert.ok(!web(query).includes(id));
+    assert.equal(web(query)[0], id);
   });
 }
 
@@ -163,10 +163,11 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
     assert.match(result.boundary.message, /^ToolDrawer can't /);
     assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
 
-    const found = rank(siteTools, query, { suggest: true });
-    assert.deepEqual([...found], [], `site search listed [${web(query)}]`);
-    assert.equal(found.boundary?.id, id);
-    assert.equal(found.suggested, undefined);
+    // The search box says so too, moves nothing up and keeps all five tools listed.
+    const found = rankTools(query, startingTools);
+    assert.deepEqual(likely(found), [], `site search moved up [${web(query)}]`);
+    assert.equal(found.message, result.boundary.message);
+    assert.deepEqual(found.tools, startingTools);
   });
 }
 

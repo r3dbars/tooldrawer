@@ -1,4 +1,3 @@
-import { intentFor } from "./intent.js";
 import { mountDrawer } from "./studio.js";
 import { createVoiceTool } from "./voice.js";
 import { createTranscribeTool } from "./transcribe.js";
@@ -15,8 +14,6 @@ export function mountFor(tool) {
   if (tool.id === "transcribe") return createTranscribeTool;
   return (options) => mountDrawer(tool, options);
 }
-// The tool a search query asks for by outcome, if any.
-export const intentOf = (query) => intentFor(query);
 // Every mount is ready already.
 export function loadTool() {
   return Promise.resolve();

@@ -15,7 +15,8 @@
 // - Run node tests/discovery-bench.mjs on every set. See docs/search-measurement.md
 //   for which sets are for tuning and which are sealed.
 //
-// Plain module apart from the extra unsupported-job rules it hands to find_tool.
+import { withinOneEdit } from "./one-edit.js";
+// The extra unsupported-job rules find_tool checks.
 export { moreBoundaryRules as boundaryRules } from "./search-boundary-more.js";
 
 // Distinctive words people misspell. A query word one edit away from one of
@@ -53,20 +54,6 @@ function sameStem(a, b) {
   return false;
 }
 
-function editDistanceAtMost1(a, b) {
-  if (a === b) return true;
-  const la = a.length, lb = b.length;
-  if (Math.abs(la - lb) > 1) return false;
-  let i = 0;
-  while (i < la && i < lb && a[i] === b[i]) i++;
-  if (la === lb) {
-    // Substitution, or two neighbours swapped.
-    if (a.slice(i + 1) === b.slice(i + 1)) return true;
-    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
-  }
-  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
-}
-
 function editDistanceAtMost2(a, b) {
   if (Math.abs(a.length - b.length) > 2) return false;
   // Small strings: plain dynamic programming with an early exit.
@@ -98,7 +85,7 @@ export function correctWord(word) {
     // A dropped final "e" ("youtub") is a typo, not an inflection.
     if (target === word + "e") { found = target; break; }
     if (sameStem(word, target)) break;
-    if (editDistanceAtMost1(word, target) || (word.length >= 9 && target.length >= 9 && editDistanceAtMost2(word, target))) {
+    if (withinOneEdit(word, target) || (word.length >= 9 && target.length >= 9 && editDistanceAtMost2(word, target))) {
       found = target;
       break;
     }

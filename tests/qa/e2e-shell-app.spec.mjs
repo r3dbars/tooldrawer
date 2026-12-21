@@ -68,26 +68,17 @@ test("@e2e @mcp detached resource: Add to your AI opens the site's setup dialog"
   clean(events);
 });
 
-test("@e2e website: Show all tools clears a dead-end search and opens a tool from the restored list", async ({ page }) => {
+test("@e2e website: a search with no match keeps every tool listed and ready to open", async ({ page }) => {
   const events = await website(page, "/voice");
   await page.locator("#toolSwitch").click();
-  const featured = await page.locator(".dr-item").count();
+  const listed = await page.locator(".dr-item").count();
   await page.locator("#drawerSearch").fill("qzxvkj plover");
-  const reset = page.locator("[data-drawer-reset]");
-  await expect(reset).toBeVisible();
-  await expect(page.locator(".dr-item")).toHaveCount(0);
-
-  await reset.click();
-  await expect(page.locator("#drawerSearch")).toHaveValue("");
-  await expect(page.locator("#drawerSearch")).toBeFocused();
-  await expect.poll(() => page.locator(".dr-item").count()).toBe(featured);
-  const cutout = page.locator('.dr-item[data-tool="cutout"]');
-  await expect(cutout).toBeVisible();
-  await cutout.click();
+  await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
+  await expect(page.locator(".dr-item")).toHaveCount(listed);
+  await page.locator('.dr-item[data-tool="cutout"]').click();
   await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
   await expect(page.locator("#toolSwitchName")).toHaveText("Background Remover");
 
-  await expect.poll(() => controls(events, "app.drawer_show_all").length).toBe(1);
   await expect.poll(() => controls(events, "app.drawer_tool").map(e => e.tool)).toEqual(["cutout"]);
   clean(events, "qzxvkj", "plover");
 });

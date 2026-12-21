@@ -1,8 +1,8 @@
 import { websiteApps } from "../website.js";
-import { inEdition, directoryBuild } from "../edition.js";
+import { inEdition } from "../edition.js";
 import { DRAWERS, FORMER_NAMES } from "./drawers.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
-import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
+import { mountFor, loadTool } from "./registry-mounts.js";
 
 /**
  * ToolDrawer tool registry.
@@ -65,7 +65,7 @@ export function toolById(id) {
 }
 
 // Keep the site order and skip panels unavailable in this chat build.
-export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById).filter(Boolean);
+export const startingTools = Object.keys(websiteApps).map(toolById).filter(Boolean);
 
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();
@@ -90,18 +90,6 @@ export function resolveTool(hint) {
 export function toolInCategory(tool, categoryId) {
   if (!categoryId || categoryId === "all") return true;
   return tool.category === categoryId || (tool.tags || []).includes(categoryId);
-}
-
-/** Match exact tool names, requested outcomes, or words in the tool listing. */
-export function toolMatchesQuery(tool, query, intent = intentOf(query)) {
-  const q = String(query || "").trim().toLowerCase();
-  if (!q) return true;
-  if (q === tool.id || q === tool.mcpToolName || namedAs(tool, q)) return true;
-  const hay = [tool.label, tool.title, ...(tool.aliases || []), tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return q.split(/\s+/).every((word) => hay.includes(word)) || intent === tool.id;
 }
 
 /** No-op in single-file chat builds; split website builds lazy-load tool modules. */

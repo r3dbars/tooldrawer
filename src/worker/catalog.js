@@ -1,6 +1,7 @@
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
+import { withinOneEdit } from "../tools/one-edit.js";
 import { toolIdForName } from "../tools/tool-names.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -116,11 +117,11 @@ function stem(word) {
 // Requested outputs carry more information than incidental input words.
 // For example "fan noise in a voice memo" has both Text to Speech and Transcribe tags.
 const outcomes = {
-  upscale: /\b(?:upscal\w*|super resolution|enlarge|sharpen|bigger|higher resolution|3x|low res(?:olution)?)\b/,
-  voice: /\b(?:tts|voiceover|voice over|recording that says|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
-  transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|into writing|write (?:out|down)|type up)\b/,
-  "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static|hum|humming|rumble|chatter|keyboard clicks|muffle\w*|clean up)\b/,
-  cutout: /\b(?:transparent|erase (?:the )?(?:background|scene)|isolate(?! (?:the )?(?:speaker|voice|audio))|cutout|cut out|backdrop|remove (?:the )?background(?! noise))\b/,
+  upscale: /\b(?:sharpen|unblur|pixelated|bigger|blow (?:\w+ ){0,3}up|resolution|quality of (?:\w+ ){0,3}(?:photo|image|picture|jpe?g|png)|(?:photo|image|picture) enhanc\w*|enhance (?:\w+ ){0,2}(?:photo|image|picture)|print|dpi|hd|4k|\d ?x|triple|low res(?:olution)?)\b/,
+  voice: /\b(?:voice ?over|audiobook|narrat(?:e|es|ion|or)|greeting|recording that says|spoken (?:audio|line|recording)|(?:file|recording|wav) of (?:\w+ ){0,2}(?:saying|reading)|read (?:\w+ ){0,3}aloud|(?:phone|iphone|ipad|laptop|computer) (?:to )?read|by ear|speak (?!into|my)|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
+  transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|subtitles?|captions?|srt|vtt|deaf|into writing|written (?:copy|version)|speech recognition|write (?:out|down)|type up)\b/,
+  "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static\w*|hum(?:ming)?|rumble|chatter|barking|echo\w*|(?:traffic|fan|wind|air conditioner)(?! noise)|keyboard clicks|muffle\w*|fuzzy(?! (?:photo|image|picture))|clear(?:er|ly)|clean up)\b/,
+  cutout: /\b(?:transparent|see through|erase (?:the )?(?:background|scene)|isolate(?! (?:the )?(?:speaker|voice|audio))|cutout|cut out|clip out|backdrop|(?:everything|room|trees|area) (?:\w+ ){0,2}(?:behind|around)|just the \w+ (?:from|in)|white (?:box|background)|plain white|bg|remove (?:the )?background(?! noise))\b/,
 };
 
 // Written notes the person wants to hear. "Voice notes" are already audio, and
@@ -183,6 +184,15 @@ function indexTool(entry, index) {
   return { entry, index, texts, wordsByInitial };
 }
 
+// The catalog word one edit from a word no tool uses, or the word itself.
+let catalogWords;
+function nearestWord(word) {
+  if (word.length < 5) return word;
+  catalogWords ??= [...new Set([...TOOLS_CATALOG.flatMap(t => tokenize([t.name, ...t.tags].join(" "))), "subtitles", "captions", "bigger"])].filter(w => w.length >= 5);
+  if (catalogWords.some(w => w.startsWith(stem(word)))) return word;
+  return catalogWords.find(w => w[0] === word[0] && withinOneEdit(word, w)) ?? word;
+}
+
 function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   let score = outcomeScore(entry.id, phrase);
   let hits = 0;
@@ -231,7 +241,7 @@ const TERM_WEIGHT = 3;
 export function searchCatalog(query, scope, jobTerms) {
   const typed = typeof query === "string" ? query : "";
   // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching.
-  const raw = jobTerms ? normalize(typed).slice(0, 512).replace(/[a-z]+/g, jobTerms.correctWord) : typed;
+  const raw = normalize(typed).slice(0, 512).replace(/[a-z]+/g, jobTerms?.correctWord ?? nearestWord);
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
   const available = scope ? live.filter(t => scope[t.id]) : live;
@@ -241,7 +251,7 @@ export function searchCatalog(query, scope, jobTerms) {
   const exact = normalize(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
-  if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
+  if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
   // rather than tools that only share a word with it.
@@ -282,7 +292,10 @@ export function searchCatalog(query, scope, jobTerms) {
       .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
       .map((r) => r.entry);
 
-  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
+  // `clear` is false when the words only brush a listing, like "photo" in "make
+  // a photo collage": no named outcome and less than two tag words' weight.
+  const clear = tokens.length < 2 || top >= 8 || scored.some((r) => outcomeScore(r.entry.id, phrase) > 0);
+  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon"), clear };
   if (jobTerms) {
     // How far the first live tool leads the second, for find_tool's word model.
     const [first = 0, second = 0] = scored.filter((r) => r.entry.status === "live").map((r) => r.score).sort((a, b) => b - a);

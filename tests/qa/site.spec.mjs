@@ -33,7 +33,8 @@ test("@site @desktop keyboard search, switch through all five website apps and e
   await page.keyboard.press("Control+k");
   const search = page.locator("#drawerSearch");
   await search.fill("no-such-tool");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(0);
+  await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
+  await expect(page.locator("button.dr-item:visible")).toHaveCount(apps.length);
   await search.fill("upscale");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/upscale$/);
@@ -42,7 +43,7 @@ test("@site @desktop keyboard search, switch through all five website apps and e
     await expect(page.locator(".dr-item b")).toHaveText(Object.values(websiteApps));
     await expect(page.locator(".dr-cat")).toHaveCount(3);
     await search.fill(websiteApps[tool.id]);
-    await expect(page.locator(".dr-item")).toHaveCount(1);
+    await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", tool.id);
     await page.locator('.dr-item[data-tool="' + tool.id + '"]').click();
     await expect(page).toHaveURL(new RegExp(tool.path + "$"));
     await expect(page.locator("main:visible")).toHaveCount(1);
