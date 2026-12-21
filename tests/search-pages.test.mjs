@@ -211,7 +211,7 @@ test("every task guide negotiates the same Markdown it serves on .md", async () 
 test("task Markdown uses the request origin for samples, links and constraints", async () => {
   const site = "https://preview.example";
   for (const [path, limit] of [
-    ["/remove-background-noise", "10 minutes"],
+    ["/remove-background-noise", "2 hours"],
     ["/free-transcription", "500 MB"],
     ["/upscale-small-image", "600,000 pixels"],
     ["/remove-background", "4,096 pixels"],

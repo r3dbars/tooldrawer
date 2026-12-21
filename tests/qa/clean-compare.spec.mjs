@@ -463,3 +463,24 @@ test("@clean-audio the first Original while playing continues from the same mome
   await get("Cleaned").click();
   await expect.poll(level).toBeCloseTo(0.107, 2);
 });
+
+test("@clean-audio streaming preserves every sample through chunk boundaries and the final partial frame", async ({ page }) => {
+  await standInModel(page);
+  await page.goto("/clean-audio");
+  const { studio, get } = studioOf(page);
+  const { samples, buffer } = recording(41.003, 7281);
+  // A file without duration metadata must take the bounded path even
+  // when it would fit in memory. Keep the actual playback clock intact.
+  await page.evaluate(() => {
+    const duration = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "duration").get;
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+      configurable: true,
+      get() { return this.preload === "metadata" ? Infinity : duration.call(this); },
+    });
+  });
+  await studio.locator('input[type="file"]').setInputFiles({ name: "fictional-interview.wav", mimeType: "audio/wav", buffer });
+  await expect(get("Cleaned")).toBeVisible();
+  await expect(get("Shorten pauses")).toHaveCount(0);
+  const clean = pcm(await download(page, get("Save clean WAV"), /^clean\.wav$/));
+  expect(worst(clean, samples.map(s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
+});

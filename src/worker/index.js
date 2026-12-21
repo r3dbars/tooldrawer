@@ -150,7 +150,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Built for speech up to 10 minutes; share webUrl if no panel shows."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Clean up to 2 hours. For long recordings, share webUrl if chat blocks large downloads."
   ),
   drawerTool(
     "cutout",

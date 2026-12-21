@@ -151,3 +151,11 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | `checks` | `{mirror, ms, age_s}`. `mirror` is `skipped` unless the request has `?check=mirror`, then `ok` or `fail` |
 
 `?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.
+
+### Long recordings in Clean Up Audio
+
+The website and both chat resources accept recordings up to two hours. Over 10 minutes or 200 MiB, Clean Up Audio decodes and cleans in 20-second blocks. Keep the tab open and allow several GB of temporary space. Shorten pauses and Transcribe require the short-file path.
+
+Chat loads the decoder from a content-addressed ToolDrawer asset with a pinned SHA-256. If the host blocks blob media, Web Audio reads five-second windows from the two local WAVs. Above 200 MiB the save dialog offers a direct browser download because the host requires one base64 string. Some sandbox policies block direct downloads too. The dialog offers the website for a separate run and keeps the panel result available.
+
+Run the simulated panels with `QA_PORT=9455 npm run qa -- directory-acceptance.spec.mjs --grep 'long panel'`. Set `QA_LONG_WAV` to a synthetic two-hour WAV with audible speech in the last second for real inference. Signed-in host permissions need a separate check.

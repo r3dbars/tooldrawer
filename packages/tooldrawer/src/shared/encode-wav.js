@@ -1,5 +1,5 @@
 export function encodeWav(chunks, sampleRate, channels = 1) {
-  const bytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+  const bytes = chunks.reduce((total, chunk) => total + (chunk.byteLength ?? chunk.size), 0);
   const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);
   const writeStr = (offset, str) => {
