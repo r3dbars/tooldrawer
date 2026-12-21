@@ -2,7 +2,7 @@
 
 ToolDrawer 0.6.0 runs the five tools on the website from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
 
-`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -31,7 +31,7 @@ The website and this checkout cover the five rows above. The published npm packa
 | Inspect image metadata | `image-info` | `image_info` |
 | Get public captions | `youtube` | `youtube_transcript` |
 
-The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally.
+The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally. This checkout answers those five names with exit code `2` and the command for the release that still has them.
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -50,7 +50,17 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 ## Setup for coding agents (local stdio MCP)
 
-Requires Node.js 20.10 or later.
+Requires Node.js 20.12 or later. An older Node prints the version it needs and exits `4`.
+
+`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in this checkout and ships with the next npm release.
+
+```sh
+tooldrawer install --dry-run
+tooldrawer install
+tooldrawer install cursor --yes --json
+```
+
+Without a client name it sets up every one of those apps it finds. It runs the client's own `mcp add` command where one exists and adds one entry to the JSON settings file for the others. It shows each change and asks first. Outside a terminal, and with `--json`, it needs `--yes`. A file it edits gets a backup beside it, and other servers and unknown keys stay. It refuses a file it cannot parse and prints the entry to add by hand. An entry that is already right is left alone, so a repeat run changes nothing. It ends by starting the server the way the clients will and listing its tools. Exit code `1` means a client or the server failed. The setup for each client comes from `CLIENT_SETUP` in `src/client-setup.js`, copied into the package by `scripts/sync-cli-shared.mjs`.
 
 **Linux x64 installs:** `onnxruntime-node` runs a postinstall script there that downloads CUDA libraries from NuGet. ToolDrawer only uses the CPU, so the download is wasted, and the install can fail when NuGet is unreachable. Set `ONNXRUNTIME_NODE_INSTALL=skip` to skip it, for example `ONNXRUNTIME_NODE_INSTALL=skip npx -y tooldrawer --version`. The CPU binaries ship inside the package. macOS, Windows and Linux arm64 download nothing at install.
 
@@ -153,7 +163,7 @@ tooldrawer cache status --json
 tooldrawer doctor --json
 ```
 
-`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.10 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
+`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.12 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. One more `GET` asks the npm registry for the latest version, and an older copy is a warning in `checks.release`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site, release}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
 Exit codes:
 
@@ -167,7 +177,7 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
-No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
+No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. A folder it cannot write to also exits `2` before any download. No command writes over its own input file, even through a symlink or hard link.
 
 Commands that use model files add two fields to their `--json` result, including `cache prepare`:
 
@@ -209,11 +219,13 @@ tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.
 }
 ```
 
+The first MCP call to a tool can take longer than the client waits, because it downloads the model. Run `tooldrawer cache prepare speak` first to avoid that. When a call carries a `progressToken`, the server sends `notifications/progress` about once a second, and a result that needed a download says so in `note`.
+
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
 
 ### 2. Speech to Text — `transcribe` (Moonshine Tiny ONNX)
 
-Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT.
+Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT. `--format text` is one paragraph without times. The website's TXT of a long recording starts each paragraph with its time, such as `[00:21]`. Use `srt`, `vtt` or `json` here when you need times.
 
 ```sh
 tooldrawer transcribe kite.wav --format srt -o kite.srt --json
@@ -304,7 +316,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 ## Privacy
 
-The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the two connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
+The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 
@@ -314,12 +326,13 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 
 | File | Job |
 | --- | --- |
-| `bin/tooldrawer.mjs` | Entry point. Calls `runCli`. |
+| `bin/tooldrawer.mjs` | Entry point. Checks the Node version, then calls `runCli`. It loads before the check, so it can import only files an old Node can parse. |
 | `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. No imports, so it starts fast. |
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
 | `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/install.mjs` | `tooldrawer install`: finds clients, plans, asks, applies and checks. |
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
 
@@ -373,6 +386,7 @@ The root check runs the shared-file and package tests. Run the package commands 
 
 ### Versions and publishing
 
+- The tarball carries the MCP SDK, zod and everything they need (`bundleDependencies`), so an install never resolves them from npm. A security fix in one of them therefore needs a ToolDrawer release. npm packs them from `node_modules`: run `npm ci --prefix packages/tooldrawer` first. `npm pack` stops if they are missing.
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.

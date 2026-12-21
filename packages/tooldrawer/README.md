@@ -1,6 +1,6 @@
 # ToolDrawer for Node.js
 
-Make a WAV from a sentence, turn a recording into subtitles, reduce background noise or edit a photo. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.10 or newer. ToolDrawer needs no account or API key.
+Make a WAV from a sentence, turn a recording into subtitles, reduce background noise or edit a photo. Run a command in your terminal or let a local MCP client call it. You need Node.js 20.12 or newer. ToolDrawer needs no account or API key.
 
 ## Make a recording and check it
 
@@ -15,7 +15,7 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-These five commands match the website and this checkout. The published npm package at 0.6.0 also includes `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. A caption lookup by URL contacts YouTube. Check `npx -y tooldrawer list` for the commands in your installation.
+These five commands match the website. Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the commands in your installation.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -40,7 +40,15 @@ For a full example of each output, error codes, cache settings and Docker, see t
 
 ## Stdio MCP server setup
 
-Install the server on the machine with the files. The client starts `npx -y tooldrawer mcp`. Verify that the client lists the five names in the MCP column. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
+Run this on the machine with the files:
+
+```sh
+npx -y tooldrawer install
+```
+
+It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
+
+You can also set up a client by hand. The client starts `npx -y tooldrawer mcp`. Verify that the client lists the five names in the MCP column. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522tooldrawer%2522%252C%2522mcp%2522%255D%257D)
@@ -130,7 +138,9 @@ npx -y tooldrawer cache status --json
 npx -y tooldrawer doctor --offline
 ```
 
-Prepare the models and install the package before going offline. Add `--offline` to stop a command from fetching missing files. Without it, `doctor` checks the model host and the site. The `npx` launcher can also contact npm.
+An MCP client may stop waiting while the first call downloads a model. Run `cache prepare` for each tool before the first call to avoid that. The server sends progress about once a second to clients that ask for it.
+
+Prepare the models and install the package before going offline. Add `--offline` to stop a command from fetching missing files. Without it, `doctor` checks the model host, the site and the latest version on npm. The `npx` launcher can also contact npm.
 
 ### Optional usage reports
 
