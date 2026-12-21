@@ -1,3 +1,4 @@
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fullMatrix, browserMatrix, eventsFor, post, protocolMatrix, stdioMatrix, hourlyMatrix } from "../scripts/qa-matrix.mjs";
@@ -85,4 +86,25 @@ test("hosted tools require website, panel, protocol and local stdio checks", () 
     assert.equal(protocolMatrix("").rows.filter(r => r.tool === tool).length, 2);
   }
   assert(stdioMatrix("").rows.some(r => r.tool === "cutout" && r.qa_status === "blocked"));
+});
+
+test("stdio receipts track the current package tests and reject duplicate results", () => {
+  const tap = [
+    "runs speak and supports takeId revision",
+    "runs transcribe on the generated WAV",
+    "upscales a transparent image with the requested width and detail",
+    "runs cutout on a synthetic PNG",
+    "runs clean_audio on a synthetic noisy WAV with pause shortening",
+  ].map((name, i) => `    ok ${i + 1} - ${name}`);
+  const rows = stdioMatrix(tap.join("\n")).rows;
+  assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
+  assert(rows.every(r => r.qa_status === "passed"));
+  const duplicate = stdioMatrix([...tap, tap[2]].join("\n")).rows;
+  assert.equal(duplicate.find(r => r.tool === "upscale").qa_status, "blocked");
+});
+
+test("nightly controls retain unobserved live actions and exclude retired video actions", () => {
+  const {controls} = fullMatrix({}, {});
+  assert(controls.some(row => row.control === "vision.cutout_compare" && !row.observed));
+  assert(!controls.some(row => row.control === "video.clip_play"));
 });

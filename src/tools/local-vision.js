@@ -273,13 +273,13 @@ export async function png(canvas, releaseAfter = false) {
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
-    if (!(pic.naturalWidth > 0 && pic.naturalHeight > 0)) {
+    if (!(pic.width > 0 && pic.height > 0)) {
       const e = new Error("This cutout has no usable dimensions.");
       reportOnce("export", fault("bad_format"), { tool: "cutout" }, e);
       throw e;
     }
-    canvas.width = pic.naturalWidth;
-    canvas.height = pic.naturalHeight;
+    canvas.width = pic.width;
+    canvas.height = pic.height;
     const c = canvas.getContext("2d");
     if (!c) {
       const e = new Error("Could not allocate image memory. Try a smaller image.");
@@ -317,7 +317,7 @@ export async function cutout(ctx, file) {
   // Pass the PNG Blob directly into the worker instead of a blob: URL so
   // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
   const input = await png(original, true);
-  const url = ctx.url(input);
+
   const blob = await infer(ctx, "cutout", input);
   ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
   if (!blob || !blob.size) {
@@ -325,16 +325,17 @@ export async function cutout(ctx, file) {
     reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
     throw e;
   }
+  // Chat sandboxes can block blob: images even after successful inference.
+  // Decode the PNG directly, and reuse these pixels for colored exports.
+  const pic = await raster(blob, false, undefined, { maxSide: 4096 });
+  ctx.cleanup(() => release(pic));
+  ctx.signal.throwIfAborted();
   const stage = el("div", "checker"),
-    pic = el("img"),
-    before = el("img", "before"),
     slide = el("input"),
     reveal = el("span");
-  pic.decoding = "async";
-  pic.src = ctx.url(blob);
-  pic.alt = "Transparent cutout";
-  before.decoding = "async";
-  before.alt = "";
+  pic.setAttribute("role", "img");
+  pic.setAttribute("aria-label", "Transparent cutout");
+  stage.append(pic);
   slide.type = "range";
   slide.value = 0;
   slide.setAttribute("aria-label", "Reveal original photo");
@@ -342,25 +343,36 @@ export async function cutout(ctx, file) {
   watchSlider(slide, "vision.cutout_compare", "cutout");
   reveal.style.minWidth = "12ch";
   // Defer the second full-size decode until a comparison starts.
-  function loadOriginal() {
-    if (!before.hasAttribute("src")) before.src = url;
+  let before, loading = false;
+  const clip = () => "inset(0 " + (100 - slide.value) + "% 0 0)";
+  async function loadOriginal() {
+    if (before || loading) return;
+    loading = true;
+    try {
+      before = await raster(input, false, undefined, { maxSide: 4096 });
+      ctx.cleanup(() => release(before));
+      if (ctx.signal.aborted) return;
+      before.className = "before";
+      before.setAttribute("aria-hidden", "true");
+      before.style.clipPath = clip();
+      stage.append(before);
+    } catch {
+      if (ctx.signal.aborted) return;
+      slide.value = 0;
+      reveal.textContent = "Comparison unavailable. Try again.";
+      slide.setAttribute("aria-valuetext", reveal.textContent);
+    } finally {
+      loading = false;
+    }
   }
   slide.addEventListener("pointerdown", loadOriginal, { once: true });
   slide.oninput = () => {
     if (slide.value > 0) loadOriginal();
-    before.style.clipPath = "inset(0 " + (100 - slide.value) + "% 0 0)";
+    if (before) before.style.clipPath = clip();
     reveal.textContent = slide.value + "% original";
     slide.setAttribute("aria-valuetext", reveal.textContent);
   };
   slide.oninput();
-  before.onerror = () => {
-    before.removeAttribute("src");
-    slide.value = 0;
-    slide.oninput();
-    reveal.textContent = "Comparison unavailable. Try again.";
-    slide.setAttribute("aria-valuetext", reveal.textContent);
-  };
-  stage.append(pic, before);
   const swatches = ["Transparent", "White", "Dark"].map((text, i) =>
     button(text, () => {
       control("vision.cutout_background", { tool: "cutout", index: i });
@@ -403,8 +415,6 @@ export async function cutout(ctx, file) {
     setSaving(true);
     feedback.textContent = "Preparing PNG…";
     try {
-      await pic.decode();
-      if (cancelled()) return;
       const result = await flatten(pic, color);
       if (cancelled()) return;
       feedback.textContent = "";
@@ -437,8 +447,6 @@ export async function cutout(ctx, file) {
     try {
       let input = blob;
       if (scale < 1) {
-        await pic.decode();
-        if (inactive() || revision !== ctx.activation) return;
         const canvas = el("canvas");
         canvas.width = w;
         canvas.height = h;

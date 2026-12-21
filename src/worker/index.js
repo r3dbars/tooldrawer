@@ -150,7 +150,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Built for speech up to 10 minutes; share webUrl if no panel shows."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Clean up to 2 hours. For long recordings, share webUrl if chat blocks large downloads."
   ),
   drawerTool(
     "cutout",
@@ -1359,9 +1359,9 @@ function brandSlogan() {
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
 const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
 const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
-// Search engines see the five flagship tools and their six task landing pages.
+// Search engines see the five flagship tools and their task landing pages.
 // Bookmarks, the machine catalog and chat panels still use the complete route table.
-const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support"];
+const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));

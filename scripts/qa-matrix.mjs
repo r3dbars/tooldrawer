@@ -7,7 +7,7 @@ import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { hostedMcpOmits } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
-const tools = new Set(TOOLS_CATALOG.map(t=>t.id));
+const tools = new Set(TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id));
 const statusOf = (spec, test) => {
   if (test.status === "flaky") return "flaky";
   if (test.status === "skipped") return "skipped";
@@ -66,6 +66,11 @@ export function browserMatrix(report, collectControls=true) {
 // For the full sweep, a removed test or absent capture must not quietly turn green.
 export function fullMatrix(report, plan) {
   const matrix=browserMatrix(report);
+  // Historical control IDs remain valid for older clients. The nightly plan
+  // measures the five live tools and shared controls, including any new hits.
+  matrix.controls=matrix.controls.filter(({control,observed})=>observed ||
+    /^(voice|transcribe|clean_audio|player|studio|photos|delivery|app|panel|host|diagnostics)\./.test(control) ||
+    /^(vision\.cutout_|atelier\.actions_|extras\.(sound|add_))/.test(control));
   const ids=new Set(matrix.rows.map(row=>row.qa_id));
   const expected=browserMatrix(plan,false).rows;
   for (const row of expected) {
@@ -98,7 +103,7 @@ export function stdioMatrix(log) {
   const checks={
     speak:"runs speak and supports takeId revision",transcribe:"runs transcribe on the generated WAV",
     clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
-    upscale:"runs upscale on a synthetic PNG",
+    upscale:"upscales a transparent image with the requested width and detail",
   };
   const lines=log.split("\n").map(line=>line.trim());
   const rows=Object.entries(checks).map(([tool,name])=>{

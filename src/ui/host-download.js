@@ -83,6 +83,35 @@ export function installHostDownloads(app) {
       report(action, data);
     }
 
+    // A native download needs a fresh user gesture. It never sends bytes to
+    // the host or claims success when sandbox policy blocks the download.
+    let local;
+    // The host requires one base64 string. A two-hour WAV would need
+    // 922 million characters, beyond browser string limits.
+    const directOnly = blob.type === "audio/wav" && blob.size > 200 * 1024 * 1024;
+    function offerLocal() {
+      if (!directOnly && !/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
+          globalThis.origin !== "https://tooldrawer-app.web-sandbox.oaiusercontent.com") return;
+      if (!local) {
+        local = el("a", "studio-btn");
+        local.download = name;
+        try {
+          local.href = URL.createObjectURL(blob);
+        } catch {
+          local = null;
+          return;
+        }
+        local.textContent = "Download directly";
+        const hint = el("div", "note");
+        hint.setAttribute("role", "status");
+        content.append(hint);
+        local.onclick = () => {
+          hint.textContent = "Check Downloads. If your browser blocked the file, try another save option.";
+        };
+      }
+      actions.append(local);
+    }
+
     async function fallback(action, reason) {
       // A user may leave the chat without ever dismissing this message.
       closeAction = null;
@@ -90,6 +119,7 @@ export function installHostDownloads(app) {
       actions.replaceChildren(close);
       close.textContent = "Close";
       message.textContent = reason + " ";
+      offerLocal();
       if (isText) {
         message.append("Select and copy your result.");
         const area = el("textarea", "paper");
@@ -104,7 +134,7 @@ export function installHostDownloads(app) {
         if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
-        message.append("Open the tool in a browser and run it there to save a copy.");
+        message.append(directOnly ? "If the download is blocked, open the tool in a browser and run it there to save a copy." : "Open the tool in a browser and run it there to save a copy.");
         const id = document.querySelector("main:not([hidden])").dataset.panel;
         const link = browserLink(app, id);
         link.className = "studio-btn primary";
@@ -160,7 +190,9 @@ export function installHostDownloads(app) {
       const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
       dialog.showModal();
       close.focus({ preventScroll: true });
-      if (app.getHostCapabilities()?.downloadFile) {
+      if (directOnly) {
+        await fallback("unsupported", "This WAV is too large to send through chat. Choose Download directly to keep it on this device.");
+      } else if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
         // The host protocol still requires a single base64 string. Warn
         // before allocating that copy and offer a low-memory alternative.
@@ -170,6 +202,7 @@ export function installHostDownloads(app) {
           large.setAttribute("data-td-control", "delivery.large_file_browser");
           message.append(large, ".");
         }
+        offerLocal();
         actions.append(button("Save via chat app", download, true));
         finish("dialog_opened");
       } else {
@@ -180,6 +213,7 @@ export function installHostDownloads(app) {
       if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);
       return dialog.returnValue === "saved";
     } finally {
+      if (local) setTimeout(() => URL.revokeObjectURL(local.href), 60000);
       controller.abort();
       dialog.remove();
       pending = null;

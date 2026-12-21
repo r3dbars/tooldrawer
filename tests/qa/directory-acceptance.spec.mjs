@@ -1,3 +1,6 @@
+import { open, writeFile } from "node:fs/promises";
+import { wavFile } from "./helpers/audio.mjs";
+import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import plugin from "../../plugin/plugin.json" with { type: "json" };
@@ -164,216 +167,10 @@ async function pngStats(page, base64) {
   }, base64);
 }
 
-async function pdfText(page, base64) {
-  return page.evaluate(async data => {
-    const url = "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.624/build/";
-    const pdfjs = await import(url + "pdf.min.mjs");
-    pdfjs.GlobalWorkerOptions.workerSrc = url + "pdf.worker.min.mjs";
-    const doc = await pdfjs.getDocument({ data: Uint8Array.fromBase64(data) }).promise;
-    let text = "";
-    for (let i = 1; i <= doc.numPages; i++) text += (await (await doc.getPage(i)).getTextContent()).items.map(x => x.str).join(" ") + "\n";
-    const fields = await doc.getFieldObjects();
-    await doc.destroy();
-    return { text, fields: Object.values(fields || {}).flat().map(f => f.value).filter(Boolean) };
-  }, base64);
-}
-
-// One case per focused Claude tool, mirroring the review table in docs/connector-submission.md.
-const CLAUDE = {
-  async transcribe(page, t) {
-    await t.panel.locator("#tx-sampleBtn").click();
-    await expect(t.panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 240_000 });
-    await t.panel.locator("#tx-edit").click();
-    const editor = t.panel.locator("#tx-editor");
-    await editor.fill((await editor.inputValue()) + " Reviewed by Robin Vale.");
-    await t.panel.locator("#tx-edit").click();
-    const file = await t.save("TXT");
-    expect(file.text).toMatch(/my fellow americans[\s\S]*Reviewed by Robin Vale\./i);
-    const sent = await t.send();
-    expect(sent.structuredContent.transcript).toBe(file.text.trim());
-  },
-  async extract(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    const text = t.panel.locator("textarea").first();
-    await expect(text).toHaveValue(/Lemon dressing/i);
-    await text.fill((await text.inputValue()).replace(/olive oil/i, "walnut oil"));
-    const file = await t.save("Save TXT");
-    expect(file.text).toMatch(/Lemon dressing/i);
-    expect(file.text).toContain("walnut oil");
-  },
-  async spreadsheet(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    const totals = await t.panel.locator("table input").evaluateAll(cells => cells.map(c => c.value));
-    expect(totals).toEqual(expect.arrayContaining(["32.95", "18.50"]));
-    const last = t.panel.locator("tr").last().locator("input").last();
-    await last.fill("19.75");
-    const file = await t.save("Save CSV");
-    expect(file.text).toContain("32.95");
-    expect(file.text).toContain("19.75");
-    expect(file.text).not.toContain("18.50");
-  },
-  async redact(page, t) {
-    // Review case: the email and phone are masked for you, the name is covered by hand,
-    // and all three stay covered in the flattened PNG.
-    await t.click("Try a sample");
-    await t.ready();
-    const word = t.panel.getByRole("combobox", { name: "Detected word" });
-    const masked = t.panel.getByRole("checkbox", { name: "Mask this word" });
-    for (const w of ["riley@example.com", "312-555-0144"]) {
-      await word.selectOption({ label: (await word.locator("option", { hasText: w }).textContent()).trim() });
-      await expect(masked, w + " is masked by default").toBeChecked();
-    }
-    // The sample's name line is covered by a larger automatic mask. Mask one more
-    // word by hand to prove a manual mask reaches the flattened export.
-    const pick = async w => word.selectOption({ label: (await word.locator("option").filter({ hasText: new RegExp("^\\d+\\. " + w + "$") }).textContent()).trim() });
-    for (const w of ["Riley", "Brooks"]) { await pick(w); await expect(masked, w + " hidden").toBeChecked(); }
-    const auto = await maskBands(page, (await t.save("Save flattened PNG")).blob);
-    expect(auto, "name, email and phone lines covered").toBeGreaterThanOrEqual(3);
-    await pick("Friday");
-    await expect(masked).not.toBeChecked();
-    await masked.check();
-    const png = await t.save("Save flattened PNG");
-    expect(png.bytes.toString("ascii", 1, 4)).toBe("PNG");
-    expect(await maskBands(page, png.blob), "manual mask in the export").toBe(auto + 1);
-  },
-  async compare(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.click("Compare versions");
-    await t.ready();
-    const file = await t.save("Save TXT");
-    expect(file.text).toMatch(/installation/i);
-    expect(file.text).toMatch(/excluded/i);
-  },
-  async "client-check"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.click("Check names");
-    await t.ready();
-    const file = await t.save("Save TXT");
-    expect(file.text.trim().length).toBeGreaterThan(20);
-    expect((await t.send()).structuredContent.text).toBe(file.text);
-  },
-  async "fit-thread"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.click("Find excerpts");
-    await t.ready();
-    const boxes = t.panel.getByRole("checkbox");
-    const dropped = (await boxes.first().evaluate(b => b.closest("label")?.textContent || "")).trim();
-    await boxes.first().uncheck();
-    const file = await t.save("Save TXT");
-    expect(dropped.length).toBeGreaterThan(5);
-    expect(file.text).not.toContain(dropped.slice(0, 40));
-  },
-  async cluster(page, t) {
-    await expect(t.panel.getByRole("textbox").first()).toHaveValue(/Delivery was slow/);
-    await t.click("Continue");
-    await t.ready();
-    await t.click("Group notes");
-    await t.ready();
-    const file = await t.save("Save TXT");
-    for (const note of ["Delivery was slow", "Delivery took a week", "Prices went up", "Too expensive"]) expect(file.text).toContain(note);
-  },
-  async "clean-contacts"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.click("Merge pair");
-    const file = await t.save("Save CSV");
-    expect(file.text.trim().split("\n")).toHaveLength(3);
-  },
-  async "missing-receipts"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    const file = await t.save("Save exceptions");
-    expect(file.text).toContain("South Books");
-    expect(file.text).not.toContain("River Market");
-  },
-  async "find-source"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.panel.locator(".wf-input").fill("delivery");
-    await t.click("Search");
-    await t.panel.getByRole("checkbox").first().check();
-    const file = await t.save("Save TXT");
-    expect(file.text.toLowerCase()).toContain("delivery");
-    expect(file.text).toMatch(/^\S+\.(txt|pdf)$/m);
-  },
-  async "private-copy"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.panel.getByRole("checkbox").last().check();
-    const file = await t.save("Save TXT");
-    expect(file.text.match(/\[Private \d+\]/g)?.length).toBeGreaterThanOrEqual(3);
-    expect(file.text).not.toMatch(/Jordan|hello@example/i);
-    const sent = await t.send();
-    expect(JSON.stringify(sent.structuredContent)).not.toMatch(/Jordan|hello@example/i);
-  },
-  async "support-ticket"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.click("Build report");
-    await t.ready();
-    await t.panel.getByRole("checkbox").last().check();
-    const file = await t.save("Save TXT");
-    expect(file.text.trim().length).toBeGreaterThan(20);
-    expect(file.text).not.toContain("test@example.com");
-  },
-  async "compare-estimates"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    expect((await t.save("Save TXT")).text).toMatch(/Cleanup excluded/);
-    await t.click("Related wording");
-    await t.ready();
-    expect((await t.save("Save TXT")).text).toMatch(/Installation included/);
-  },
-  async feedback(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    const file = await t.save("Save TXT");
-    expect(file.text).toMatch(/Row \d+ · /);
-    expect(file.text).toContain("Row 4");
-  },
-  async "fill-forms"(page, t) {
-    await t.click("Try a sample");
-    await t.ready();
-    await t.panel.locator(".wf-input").fill("Marlow Fenn");
-    await t.panel.getByRole("checkbox").last().check();
-    const file = await t.save("Save filled forms");
-    expect(file.bytes.toString("ascii", 0, 4)).toBe("%PDF");
-    expect((await pdfText(page, file.blob)).fields).toContain("Marlow Fenn");
-  },
-};
-
-// Count separate horizontal bands of solid mask colour (#111) in a flattened PNG.
-// Text glyphs never form 24 px runs, so each band is one covered line.
-async function maskBands(page, base64) {
-  return page.evaluate(async data => {
-    const img = new Image();
-    img.src = "data:image/png;base64," + data;
-    await img.decode();
-    const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    const px = ctx.getImageData(0, 0, img.width, img.height).data;
-    let bands = 0, inBand = false;
-    for (let y = 0; y < img.height; y++) {
-      let run = 0, hit = false;
-      for (let x = 0; x < img.width && !hit; x++) {
-        const i = (y * img.width + x) * 4;
-        run = px[i] === 17 && px[i + 1] === 17 && px[i + 2] === 17 ? run + 1 : 0;
-        hit = run >= 24;
-      }
-      if (hit && !inBand) bands++;
-      inBand = hit;
-    }
-    return bands;
-  }, base64);
-}
-
-const focusedCall = id => ({ name: TOOL_REGISTRY.find(tool => tool.id === id).mcpToolName, args: {} });
-const clusterNotes = "Delivery was slow\nPrices went up\nDelivery took a week\nToo expensive";
+const focusedCall = id => ({
+  name: TOOL_REGISTRY.find(tool => tool.id === id).mcpToolName,
+  args: id === "voice" ? { text: "The red kite sailed over the dunes." } : {},
+});
 
 test.describe("@directory-acceptance Claude focused edition at 390px", () => {
   test("every edition tool is reachable from the library and each call opens its panel", async ({ page, request }) => {
@@ -395,25 +192,21 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
     expect(t.violations).toEqual([]);
   });
 
-  test("@redact redact text passed from chat is reviewed before save or send", async ({ page, request }) => {
-    const text = "Send the lease to Robin Vale at robin.vale@example.org or 312-555-0142 by Friday.";
-    const t = await launch(page, request, HOSTS.claude, "redact", { text });
-    await expect(t.panel.getByRole("textbox").first()).toHaveValue(text);
-    await t.click("Review text");
-    await t.ready();
-    const file = await t.save("Save TXT");
-    expect(file.text).toContain("by Friday");
-    expect(file.text).not.toMatch(/robin\.vale@example\.org|555-0142/);
-    const sent = await t.send();
-    expect(JSON.stringify(sent)).not.toMatch(/robin\.vale@example\.org|555-0142/);
-    await finish(page, t);
+  test("a retired call cannot open an unrelated panel", async ({ request }) => {
+    const response = await request.post(REMOTE + HOSTS.claude.path, {
+      headers: { "user-agent": HOSTS.claude.ua, ...PROBE },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "redact", arguments: {} } },
+    });
+    const body = await response.json();
+    expect(body.error?.message).toMatch(/unknown tool/i);
+    expect(body.result).toBeUndefined();
   });
 
   for (const id of directoryIds) {
     const { name, args } = focusedCall(id);
     test(`@${id} ${name} sample result and saved file`, async ({ page, request }) => {
-      const t = await launch(page, request, HOSTS.claude, name, id === "cluster" ? { ...args, text: clusterNotes } : args);
-      await CLAUDE[id](page, t);
+      const t = await launch(page, request, HOSTS.claude, name, args);
+      await REVIEW[name](page, t, args.text);
       await finish(page, t);
     });
   }
@@ -439,14 +232,33 @@ const REVIEW = {
     expect(stats.clear).toBeGreaterThan(1000);
     expect(stats.solid).toBeGreaterThan(1000);
   },
-  spreadsheet: (page, t) => CLAUDE.spreadsheet(page, t),
+  async transcribe_audio(page, t) {
+    await t.panel.locator("#tx-sampleBtn").click();
+    await expect(t.panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 240_000 });
+    await t.panel.locator("#tx-edit").click();
+    const editor = t.panel.locator("#tx-editor");
+    await editor.fill((await editor.inputValue()) + " Reviewed by Robin Vale.");
+    await t.panel.locator("#tx-edit").click();
+    const file = await t.save("TXT");
+    expect(file.text).toMatch(/my fellow americans[\s\S]*Reviewed by Robin Vale\./i);
+    const sent = await t.send();
+    expect(sent.structuredContent.transcript).toBe(file.text.trim());
+  },
   async clean_audio(page, t) {
     await t.click("Try a sample");
     await t.ready();
     const file = await t.save("Save clean WAV");
     expect(wav(file.bytes)).toBeGreaterThan(1);
   },
-  redact: (page, t) => CLAUDE.redact(page, t),
+  async upscale(page, t) {
+    await t.click("Try a sample");
+    await t.ready();
+    const file = await t.save("Save PNG");
+    const stats = await pngStats(page, file.blob);
+    expect(stats.width).toBe(256 * 3);
+    expect(stats.height).toBeGreaterThan(0);
+    expect(stats.solid).toBe(stats.width * stats.height);
+  },
 };
 
 test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
@@ -460,3 +272,74 @@ test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
     });
   }
 });
+
+for (const host of Object.values(HOSTS)) {
+  test(`@clean-audio long panel ${host.name} compares and saves locally`, async ({ page, request }, testInfo) => {
+    test.skip(!!REMOTE, "The local decoder asset must match the locally built panel");
+    // Normal runs use a fast two-frame delay and a WAV just over the chat
+    // transfer limit. QA_LONG_WAV exercises real RNNoise on two hours of speech.
+    const full = process.env.QA_LONG_WAV;
+    const seconds = full ? 7200 : 2200;
+    test.setTimeout(full ? 600000 : 120000);
+    const path = full || testInfo.outputPath("fictional-talk.wav");
+    if (!full) {
+      const samples = new Int16Array(seconds * 8000);
+      for (let i = 0; i < samples.length; i += 7) samples[i] = 3000;
+      await writeFile(path, wavFile(samples, 8000));
+      await standInRnnoise(page, `export const Rnnoise = { load: async () => ({
+        frameSize: 480, createDenoiseState() {
+          let held = new Float32Array(480), delayed = held;
+          return { processFrame(frame) {
+            const next = frame.slice();
+            frame.set(delayed);
+            delayed = held;
+            held = next;
+          }, destroy() {} };
+        }
+      }) };`);
+    }
+    const { app, panel, click } = await launch(page, request, host, "clean_audio");
+    await page.route("https://tooldrawer.app/clean-local-*.js", async route => {
+      const path = new URL(route.request().url()).pathname;
+      const response = await request.get(path);
+      expect(response.headers()["access-control-allow-origin"]).toBe("*");
+      await route.fulfill({ response });
+    });
+    if (host === HOSTS.chatgpt) await panel.evaluate(node => {
+      const meta = node.ownerDocument.createElement("meta");
+      meta.httpEquiv = "Content-Security-Policy";
+      meta.content = "media-src 'none'";
+      node.ownerDocument.head.append(meta);
+    });
+    await panel.locator('input[type=file]').setInputFiles(path);
+    await expect(panel.getByRole("button", { name: "Cleaned", exact: true })).toBeVisible({ timeout: full ? 550000 : 60000 });
+    const audio = panel.locator(".playback audio");
+    await expect.poll(() => audio.evaluate(a => a.duration)).toBe(seconds);
+    if (host === HOSTS.chatgpt) await expect(audio).toHaveAttribute("data-stream", "1");
+    await audio.evaluate(a => { a.currentTime = a.duration - 9; });
+    await click("Play");
+    await click("Original");
+    await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 8);
+    await click("Cleaned");
+    await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 7);
+    await click("Save clean WAV");
+    await expect(app.getByRole("button", { name: "Save via chat app" })).toHaveCount(0);
+    const pending = page.waitForEvent("download");
+    await app.getByText("Download directly", {exact:true}).click();
+    const file = await open(await (await pending).path());
+    try {
+      const bytes = seconds * 48000 * 2;
+      expect((await file.stat()).size).toBe(44 + bytes);
+      const head = Buffer.alloc(44);
+      await file.read(head, 0, head.length, 0);
+      expect(head.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(head.readUInt32LE(40)).toBe(bytes);
+      const end = Buffer.alloc(96000);
+      await file.read(end, 0, end.length, bytes + 44 - end.length);
+      expect(end.some(Boolean)).toBe(true);
+    } finally {
+      await file.close();
+    }
+    expect(await page.evaluate(() => window.saves.length)).toBe(0);
+  });
+}

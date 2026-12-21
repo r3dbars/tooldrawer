@@ -16,7 +16,7 @@ async function website(page, path, { smallVoice = false } = {}) {
   await page.setViewportSize({ width: 1280, height: 860 });
   if (smallVoice) await page.addInitScript(() => { if (location.protocol === "http:") localStorage.setItem("tooldrawer:voice-model", "small"); });
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
   await page.goto(path);
   return events;
@@ -160,7 +160,7 @@ test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and th
   const cachesBefore = await page.evaluate(() => caches.keys());
   expect(cachesBefore.length).toBeGreaterThan(0);
 
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn");
   let message;
   page.once("dialog", dialog => { message = dialog.message(); dialog.dismiss(); });
@@ -168,6 +168,7 @@ test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and th
   expect(message).toContain("discard Text to Speech audio");
   await expect(clear).toBeEnabled();
   await expect(clear).toHaveText("Clear cache");
+  await page.getByRole("dialog", { name: "How it works" }).getByRole("button", { name: "Close" }).click();
   expect(await page.evaluate(() => player.src)).toBe(take);
   expect(await page.evaluate(() => caches.keys())).toEqual(cachesBefore);
   const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);

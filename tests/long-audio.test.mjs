@@ -58,7 +58,7 @@ globalThis.window = globalThis;
 globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => {};
 
-const { soundTool, CLEAN_MAX_SECONDS } = await import("../src/tools/sound.js");
+const { soundTool, CLEAN_MAX_SECONDS, LONG_CLEAN_SECONDS } = await import("../src/tools/sound.js");
 
 let frames = 0;
 globalThis.__noiseModel = {
@@ -98,14 +98,15 @@ function context(id) {
   };
 }
 
-test("Clean Audio refuses a recording past its limit before mixing or denoising it", async () => {
-  assert.equal(CLEAN_MAX_SECONDS, 600, "matches the audio edit limit in workflow-audio.js");
-  const read = decodes(48000 * CLEAN_MAX_SECONDS + 1, 48000);
+test("Clean Audio guards the in-memory decoder before mixing or denoising", async () => {
+  assert.equal(CLEAN_MAX_SECONDS, 600);
+  assert.equal(LONG_CLEAN_SECONDS, 7200);
+  const read = decodes(48000 * LONG_CLEAN_SECONDS + 1, 48000);
   frames = 0;
   const { ctx, shown } = context("clean-audio");
   const error = await soundTool(ctx, new File([new Uint8Array(8)], "fictional-long-walk.wav")).then(() => null, (e) => e);
   assert.equal(error?.code, "too_large");
-  assert.match(error.message, /^Choose a recording up to 10 minutes long/);
+  assert.match(error.message, /^Choose a recording up to 2 hours long/);
   assert.equal(read.channels, 0, "no full-length copy is mixed");
   assert.equal(frames, 0, "nothing is denoised");
   assert.equal(shown(), null);

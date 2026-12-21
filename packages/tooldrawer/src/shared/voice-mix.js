@@ -11,9 +11,8 @@ const VOICE = 0.5, RELEASE = 0.9;
 const QUIET = 0.002;
 
 // Turn RNNoise's voice probability, one per frame, into a mix level per frame.
-export function voiceLevels(voice) {
+export function voiceLevels(voice, level = 0) {
   const levels = new Float32Array(voice.length);
-  let level = 0;
   for (let i = 0; i < voice.length; i++) {
     level = voice[i] > VOICE ? 1 : level * RELEASE;
     levels[i] = level;
@@ -23,12 +22,13 @@ export function voiceLevels(voice) {
 
 // Add the original under the cleaned samples in place. The level glides from
 // one frame to the next so the mix never steps within a sample.
-export function keepVoice(cleaned, original, voice, frame) {
-  const levels = voiceLevels(voice);
+export function keepVoice(cleaned, original, voice, frame, state = {}) {
+  const levels = voiceLevels(voice, state.level);
+  state.level = levels.at(-1);
   // Adjacent samples of hum move together, unlike broadband hiss. Measure
   // lag-one correlation of what the denoiser removed, once per recording
   // so the filter cannot pump between syllables. Fade in from 0.5 to 0.8.
-  let last = 0, energy = 0, pairs = 0;
+  let { last = 0, energy = 0, pairs = 0 } = state;
   for (let i = 0; i < cleaned.length; i++) {
     const residual = original[i] - cleaned[i];
     if (!Number.isFinite(residual)) { last = 0; continue; }
@@ -40,7 +40,7 @@ export function keepVoice(cleaned, original, voice, frame) {
   // Only filter the added signal. Keep the full low end of the denoised
   // voice and track the low frequencies through pauses to avoid a pop.
   const blend = 1 - Math.exp(-2 * Math.PI * 350 / 48000);
-  let previous = 0, low = 0;
+  let { previous = 0, low = 0 } = state;
   for (let k = 0; k < levels.length; k++) {
     const start = k * frame, end = Math.min(start + frame, cleaned.length);
     let power = 0;
@@ -54,5 +54,6 @@ export function keepVoice(cleaned, original, voice, frame) {
     }
     previous = next;
   }
+  Object.assign(state, { previous, low, last, energy, pairs });
   return cleaned;
 }

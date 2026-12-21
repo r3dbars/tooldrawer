@@ -29,12 +29,24 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   const client = gzip(gen.CLIENT_JS);
   assert.ok(client < 66_500, `CLIENT_JS is ${kb(client)} gzipped, over the 66,500 byte budget`);
 
-  // Largest lazily loaded chunk. Measured 103,481 bytes (kokoro-local) after
-  // the compact Kokoro decoder and run telemetry (87,774 before).
-  const [largest, bytes] = Object.entries(gen.CHUNKS)
-    .map(([name, code]) => [name, Buffer.byteLength(code)])
-    .sort((a, b) => b[1] - a[1])[0];
-  assert.ok(bytes < 119_000, `${largest} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
+  // The streaming demuxer/decoder (Mediabunny) is only fetched after a
+  // long file is chosen. Keep the ordinary chunk budget intact, and cap
+  // both the transfer and parse sizes of this one optional dependency.
+  const chunks = Object.entries(gen.CHUNKS);
+  const decoders = chunks.filter(([name, code]) => name.startsWith("/chunk-") && /export\{[^}]* as longClean[},]/.test(code));
+  assert.equal(decoders.length, 1);
+  const [decoder, source] = decoders[0];
+  assert.ok(Buffer.byteLength(source) < 420_000 && gzip(source) < 115_000, "long audio decoder exceeds budget");
+  assert.ok(chunks.some(([, code]) => code.includes('import(".' + decoder + '")')), "decoder must load on demand");
+  for (const [name, code] of chunks) {
+    if (name === decoder) continue;
+    if (name.startsWith("/clean-local-")) {
+      assert.ok(Buffer.byteLength(code) < 440_000 && gzip(code) < 125_000, "chat decoder exceeds budget");
+      continue;
+    }
+    const bytes = Buffer.byteLength(code);
+    assert.ok(bytes < 119_000, `${name} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
+  }
 
   // The worker serves the story page scripts from this minified build, never
   // their public/in-chat source (wrangler.toml run_worker_first).

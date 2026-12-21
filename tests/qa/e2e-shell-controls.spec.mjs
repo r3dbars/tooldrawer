@@ -5,7 +5,7 @@ import { validEvent } from "../../src/worker/observability.js";
 async function detailed(page, path) {
   await page.setViewportSize({ width: 1280, height: 860 });
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
   await page.goto(path);
   return async controls => {

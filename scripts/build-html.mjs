@@ -340,7 +340,7 @@ parentPort.on("message", async (jobs) => {
 // so public/_headers can mark them immutable. Versioned scripts and styles go
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local)-[\w-]+\.js$/;
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -645,6 +645,10 @@ async function runBuild() {
         plugins: [inlineVersion, moonshineLocalManifest],
         target: "browser", minify: true, write: false,
       }),
+      Bun.build({
+        entrypoints: [path.join(root, "src/tools/long-clean.js")],
+        target: "browser", minify: true, write: false,
+      }),
       buildChat({}),
       buildChat({ __DIRECTORY_BUILD__: "true" }),
     ]);
@@ -690,7 +694,7 @@ async function runBuild() {
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
     const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
 
-    const [site, panelSite, voiceEngine, localVoice, localSpeech, uiChatBundle, dirChatBundle] = await buildsPromise;
+    const [site, panelSite, voiceEngine, localVoice, localSpeech, localClean, uiChatBundle, dirChatBundle] = await buildsPromise;
     if (!site.success) throw new AggregateError(site.logs, "Site bundle failed");
     if (!panelSite.success) throw new AggregateError(panelSite.logs, "Panel bundle failed");
     if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
@@ -810,13 +814,19 @@ async function runBuild() {
     const speechJs = outMap.get("speech");
     const speechPath = "/moonshine-local-" + crypto.createHash("sha256").update(speechJs).digest("hex").slice(0, 12) + ".js";
     const speechHash = crypto.createHash("sha256").update(speechJs).digest("base64");
+    if (!localClean.success) throw new AggregateError(localClean.logs, "Audio decoder build failed");
+    const cleanJs = await localClean.outputs[0].text();
+    const cleanHash = crypto.createHash("sha256").update(cleanJs).digest("hex");
+    const cleanPath = "/clean-local-" + cleanHash.slice(0, 12) + ".js";
     // Point chat code at the pinned engine scripts and their SRI digests.
     const pinEngines = code => code
+      .replaceAll("__CLEAN_JS_PATH__", cleanPath)
+      .replaceAll("__CLEAN_JS_HASH__", cleanHash)
       .replaceAll("__KOKORO_JS_PATH__", localPath)
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = { [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);

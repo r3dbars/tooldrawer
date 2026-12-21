@@ -1,6 +1,7 @@
 // Private benchmark. Keep verbatim replies and human labels under dist, never in analytics.
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { searchScope } from './search-scope.mjs';
 import { ROOT } from './adapters/common.mjs';
 
 const run = process.argv[2];
@@ -23,7 +24,7 @@ for (const file of readdirSync(folder).filter(name=>name.endsWith('.jsonl')).sor
     const label = r.mention ? labels[key] : undefined;
     if (label && !['first','alternative','invalid','incidental'].includes(label)) throw Error('Bad review '+key);
     if (r.mention && !label) review.push({key,prompt:task.prompt,answer:r.answer});
-    rows.push({...task,...r,label});
+    rows.push({...task,...r,label,searchScope:searchScope(r)});
   }
   for (const group of ['all','public','holdout',...new Set(tasks.map(t=>t.tool))]) {
     const match = t=>group==='all'||group===t.split||group===t.tool;
@@ -33,7 +34,10 @@ for (const file of readdirSync(folder).filter(name=>name.endsWith('.jsonl')).sor
     const pending = count(r=>r.mention&&!r.label);
     report.push({agent,group,planned:tasks.filter(match).length,attempted:attempts.length,answered:good.length,
       unavailable:attempts.filter(r=>r.status==='unavailable').length,excluded:attempts.filter(r=>r.status==='excluded').length,
-      searchObserved:count(r=>r.searchObserved),mentions:count(r=>r.mention),pending,
+      searchObserved:count(r=>r.searchObserved),
+      directOnly:count(r=>r.searchScope==='directOnly'),siteRestricted:count(r=>r.searchScope==='siteRestricted'),
+      otherQuery:count(r=>r.searchScope==='otherQuery'),unknownQuery:count(r=>r.searchScope==='unknown'),
+      mentions:count(r=>r.mention),pending,
       recommended:!good.length||pending?null:count(r=>['first','alternative'].includes(r.label)),
       first:!good.length||pending?null:count(r=>r.label==='first')});
   }

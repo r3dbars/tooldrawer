@@ -225,7 +225,7 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a recording up to 10 minutes long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
+    lede: "Choose a recording up to 2 hours long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
     sections: [
       {
         h: "How to check a voice recording for fan noise",
@@ -248,6 +248,7 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
+          "Over 10 minutes or 200 MB, use a browser that supports streaming audio decoding. Keep several GB free for playback and export. Shorten pauses and Transcribe are available for shorter files.",
           "Designed for speech. It works best on steady noise such as hum, fans and room tone.",
           "The export combines stereo channels into one. Keep the original if you need separate left and right channels.",
         ],
@@ -255,7 +256,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Do I need a separate noise sample?", a: "No. Clean Up Audio works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
-      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 10 minutes long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
+      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
       { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
       { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
@@ -308,6 +309,7 @@ export const SEARCH_PAGES = [
     ],
     related: ["/remove-background"],
   },
+  ...workflowPages(),
 ];
 
 for (const page of SEARCH_PAGES) {
@@ -317,10 +319,317 @@ if (SEARCH_PAGES.length !== Object.keys(SEARCH_PATHS).length) throw new Error("T
 
 export const SEARCH_PAGE_BY_PATH = new Map(SEARCH_PAGES.map(page => [page.path, page]));
 
-const LINK = /\[([^\]]+)\]\((\/[a-z0-9-]*(?:#example)?)\)/g;
+const LINK = /\[([^\]]+)\]\((\/(?:[a-z0-9-]*(?:#example)?|examples\/(?:speech\/v1\/)?[a-z0-9_-]+\.(?:mp3|webp|png|txt|srt)))\)/g;
 /** Plain text for meta tags and JSON-LD. */
 export const plainText = text => text.replace(LINK, "$1");
 /** Escaped HTML with the page's own internal links. */
 export function linkedHtml(text, escape) {
   return escape(text).replace(LINK, (_, label, path) => `<a href="${path}">${label}</a>`);
+}
+
+// Keep the task-specific instructions on the Worker. Only the route and label
+// are shared with the browser. Commands run separately from the web panel.
+function workflowPages() {
+  const commands = {
+    voice: 'speak "The new map works offline." -o demo.wav',
+    transcribe: "transcribe input.wav --format text -o transcript.txt",
+    "clean-audio": "clean-audio input.wav -o clean.wav",
+    cutout: "cutout input.png --bg transparent -o subject.png",
+    upscale: "upscale input.png -o large.png",
+  };
+  const samples = {
+    voice: "Listen to [the radio story](/examples/speech/v1/af_heart-radio.mp3). Check that the radio plays at seven. This preview is an MP3. Save your own take as a WAV.",
+    transcribe: "Play [the podcast clip](/examples/podcast.mp3) and compare it with [the transcript](/examples/podcast.txt). Listen for the change from a closet to a studio.",
+    "clean-audio": "Switch between [the noisy recording](/examples/original.mp3) and [the cleaned version](/examples/clean.mp3). Compare the voice at the same volume. These previews are MP3s. Your export is a WAV.",
+    cutout: "Compare [the flower photo](/examples/daisy.png) with [the cutout preview](/examples/daisy-cutout.webp). Look at the gaps between petals. Your export is a transparent PNG.",
+    upscale: "Compare [the 224 px macaw](/examples/macaw.webp) with [the 672 px preview](/examples/macaw-3x.webp). Look at the curve of the beak. Your export is a PNG.",
+  };
+  const guides = {
+    voice: "/free-text-to-speech",
+    transcribe: "/free-transcription",
+    "clean-audio": "/remove-background-noise",
+    cutout: "/remove-background",
+    upscale: "/upscale-small-image",
+  };
+  const tasks = [
+    {
+      path: "/podcast-intro",
+      lede: "Compare a quiet phrase in the interview before recording a separate introduction.",
+      steps: [
+        "Choose a noisy interview and switch between Original and Cleaned during a pause.",
+        "Save clean WAV. In [Text to Speech](/voice), try “Today we visit the lighthouse.” Save the intro separately.",
+      ],
+      question: "How do I join the clips?",
+      answer: "Put the intro before the cleaned interview in your editor. Match their volume by ear and check that the first answer starts cleanly.",
+    },
+    {
+      path: "/video-dialogue",
+      lede: "Replace a noisy camera track with a clean mono WAV and check the timing at both ends.",
+      steps: [
+        "Choose a video your browser can decode. Listen for a door closing or a sharp consonant near the start.",
+        "Leave Shorten pauses off. Save the WAV, align it at zero in your editor and mute the camera track.",
+      ],
+      question: "Why do I hear an echo?",
+      answer: "Solo the replacement track. Watch a lip movement near the end as well as the start before exporting the video.",
+    },
+    {
+      path: "/fan-noise",
+      lede: "Use a breath between words to hear how much fan noise remains.",
+      steps: [
+        "Choose a clip where the fan runs through both a pause and a sentence. Compare the pause at the same volume.",
+        "Replay a soft word such as “six” on both tracks. Save the WAV if the final sound survives.",
+      ],
+      question: "Do I need a recording of the fan alone?",
+      answer: "No. The cleaner estimates the speech throughout the clip. A quieter gap is only helpful if the voice stays clear.",
+    },
+    {
+      path: "/shorten-podcast-pauses",
+      lede: "Tighten a short spoken edit while keeping natural breaths and replies intact.",
+      steps: [
+        "Use a clip under 10 minutes and 200 MB. Open More options and enable Shorten pauses.",
+        "Listen across the longest gap. Save the WAV and check the duration in your player.",
+      ],
+      question: "When should I keep the silence?",
+      answer: "Keep it when matching a video, existing captions or a musical cue. Shortening a pause shifts everything after it.",
+    },
+    {
+      path: "/clean-before-transcribing",
+      lede: "Compare two transcriptions of the same noisy sentence before processing the full interview.",
+      steps: [
+        "Transcribe a short excerpt in [Speech to Text](/transcribe). Keep the TXT and mark a difficult phrase.",
+        "Clean the same excerpt here. Save the WAV and transcribe it separately. Compare names and numbers against the source.",
+      ],
+      question: "Which transcript should I keep?",
+      answer: "Use the reading you can confirm by ear. Cleanup can remove a soft consonant along with the noise.",
+    },
+    {
+      path: "/long-interview-audio",
+      lede: "Prepare space for an interview up to two hours long and check the saved recording for gaps.",
+      steps: [
+        "Try a short section first. For the full recording keep several GB free and leave this tab open.",
+        "Save the clean WAV. Check the first question, a reply near the middle and the final sign-off in your player.",
+      ],
+      question: "Why did a short clip work but the interview failed?",
+      answer: "Above 10 minutes or 200 MB the browser needs streaming audio decoding. Try splitting at a natural break in your editor.",
+    },
+    {
+      path: "/clean-voice-memo",
+      lede: "Recover a quiet detail without changing the timing of the original memo.",
+      steps: [
+        "Choose a memo with a spoken time such as “quarter past four”. Compare the words before and after the number.",
+        "Keep pauses intact. Save the clean WAV beside the original and replay the time in both.",
+      ],
+      question: "Can this separate two speakers talking at once?",
+      answer: "Both voices count as speech. If they overlap, keep the original and flag any uncertain words.",
+    },
+    {
+      path: "/meeting-action-items",
+      lede: "Turn a short English meeting clip into a checked list of promises and due dates.",
+      steps: [
+        "Choose the clip. Look for phrases such as “I will” and “by Friday” in the transcript.",
+        "Replay the exchange before each promise. Copy the confirmed wording and add the owner only if the recording identifies them.",
+      ],
+      question: "Does the transcript assign tasks?",
+      answer: "No. Write the action list yourself and keep the TXT so you can check the context later.",
+    },
+    {
+      path: "/verify-voice-memo",
+      lede: "Recover a house number and street name from an English memo without uploading it.",
+      steps: [
+        "Choose the memo and find the street name. Listen from the previous sentence through the next one.",
+        "Check “fifteen” against “fifty” and listen for a correction such as “actually, the next house”. Copy the full address.",
+      ],
+      question: "What if a number is unclear?",
+      answer: "Keep a question mark beside it and ask the speaker to confirm before using the address.",
+    },
+    {
+      path: "/interview-quote",
+      lede: "Find the original wording of an English interview answer before quoting it.",
+      steps: [
+        "Choose the excerpt and locate a distinctive phrase. Play the question as well as the answer.",
+        "Copy the quote, then check contractions, negatives and the end of the sentence against the recording.",
+      ],
+      question: "Can I use generated punctuation verbatim?",
+      answer: "Listen for where the speaker paused. Supply punctuation that preserves the meaning and keep the original audio for review.",
+    },
+    {
+      path: "/local-subtitles",
+      lede: "Check the words here, then use the local command below to create a subtitle file.",
+      steps: [
+        "Choose a short recording and check the first and last lines. Save a TXT reference.",
+        "For timed captions run the SRT command below with your file named input.wav. Import captions.srt into your editor.",
+      ],
+      question: "Why are the captions out of sync?",
+      answer: "Use the final audio edit. Trimming the opening or shortening pauses after transcription shifts the cues. Check several cues by ear.",
+    },
+    {
+      path: "/lecture-notes",
+      lede: "Keep a plain text copy of an English explanation with the technical terms checked.",
+      steps: [
+        "Choose a short section on one topic. Locate the first definition and replay the example that follows.",
+        "Download TXT. Correct spellings against the slides and save it with a topic name such as tides.txt.",
+      ],
+      question: "Will equations survive transcription?",
+      answer: "Write symbols from the slide and use the transcript for the explanation. A spoken “two” can mean a number or an exponent.",
+    },
+    {
+      path: "/record-draft",
+      lede: "Speak a short paragraph in English and copy the words into your editor.",
+      steps: [
+        "Choose Record and allow microphone access. Say “The ferry left early. We took the bridge.” Stop recording.",
+        "Listen back and compare the two sentences. Copy the text and revise it in your editor.",
+      ],
+      question: "What if I restart a sentence?",
+      answer: "The recording can contain both attempts. Delete the false start after checking which version you meant.",
+    },
+    {
+      path: "/proofread-aloud",
+      lede: "Catch missing words and awkward transitions in an English paragraph.",
+      steps: [
+        "Choose Edit text. Try “I left the book on table.” Play the line at 0.8× and listen for the missing article.",
+        "Add “the” before “table” and replay the sentence. Make the same correction in your source document.",
+      ],
+      question: "Does playback edit my original draft?",
+      answer: "No. Paste corrections back into the document yourself. Save a WAV if you want a listening copy.",
+    },
+    {
+      path: "/pronounce-names",
+      lede: "Compare two spellings of a name in the same English sentence.",
+      steps: [
+        "Enter “Welcome to Lake Mira.” Play it once, then try “Welcome to Lake Mee-rah.” Keep the same voice.",
+        "Replay both at normal speed. Save the WAV with the pronunciation you want and keep the correct spelling in captions.",
+      ],
+      question: "Will every voice read it the same way?",
+      answer: "Try the line again after switching voices. A spelling that works in one accent may change in another.",
+    },
+    {
+      path: "/presentation-narration",
+      lede: "Make one English WAV per slide so a timing change only affects one clip.",
+      steps: [
+        "Paste the words for one slide, such as “Follow the blue line from April to June.” Play it with the slide visible.",
+        "Save the WAV and rename it slide-03.wav. Set the slide duration from the saved file and leave time to read the chart.",
+      ],
+      question: "How do I update a single figure?",
+      answer: "Replace the number in that slide’s script and reuse the same voice. Check the new clip length before replacing the old one.",
+    },
+    {
+      path: "/voiceover-timing",
+      lede: "Time an English line against a fixed video cut using the actual WAV duration.",
+      steps: [
+        "Try “Open the map and choose the nearest station.” Save it and compare its duration to the shot.",
+        "If it runs long, try “Choose the nearest station.” Save again and check where the last word lands.",
+      ],
+      question: "Does 1.5× playback shorten the saved audio?",
+      answer: "The saved WAV plays at normal speed. Shorten the script or adjust the clip in your editor.",
+    },
+    {
+      path: "/agent-narration",
+      lede: "Let a coding agent turn an English release note into a local WAV without a speech API key.",
+      steps: [
+        "Try “The new map works offline.” here. Listen to the pause before the final word.",
+        "Use the terminal command below in an empty project folder. Ask the agent to report the output path and play the file yourself.",
+      ],
+      question: "Can I keep a private script out of chat?",
+      answer: "Use the browser directly or run the local command yourself with a text file. Pasting a script into chat shares it with that provider.",
+    },
+    {
+      path: "/audio-flashcards",
+      lede: "Save short question and answer clips for a listening exercise.",
+      steps: [
+        "Type “Which planet has rings?” Choose a voice and save the question as rings-question.wav.",
+        "Replace the text with “Saturn.” Save rings-answer.wav. Put the two clips on opposite sides of your card.",
+      ],
+      question: "How do I leave thinking time?",
+      answer: "Keep the answer separate until you flip the card. This lets you decide how long to wait on each attempt.",
+    },
+    {
+      path: "/product-photo",
+      lede: "Check handles, holes and shadows before saving a transparent product photo.",
+      steps: [
+        "Choose a mug against a plain wall. Inspect the space inside the handle against a contrasting background.",
+        "Save the transparent PNG. Place it over the intended shop background and check for a pale rim.",
+      ],
+      question: "What if the handle fills in?",
+      answer: "Try a photograph with stronger contrast through the opening. A similar color behind the mug can hide its inner edge.",
+    },
+    {
+      path: "/portrait-cutout",
+      lede: "Check hair and shoulder edges on the actual slide color.",
+      steps: [
+        "Choose a portrait with space around the head. Inspect loose hair against light and dark backgrounds.",
+        "Save the transparent PNG and place it on the slide at presentation size. Check the outline again.",
+      ],
+      question: "Why do the edges look different on a dark slide?",
+      answer: "A small amount of the original background can remain around fine hair. Try a more evenly lit source photo.",
+    },
+    {
+      path: "/transparent-sticker",
+      lede: "Isolate a simple shape and test it on two different backgrounds.",
+      steps: [
+        "Choose a photo with one clear subject, such as a red boot. Check the sole and laces.",
+        "Save the transparent PNG and place two copies on different colors. Both should show the color through the empty corners.",
+      ],
+      question: "Why is there a white rectangle?",
+      answer: "Check whether the receiving app converted the PNG to JPEG. Open the original PNG in an editor with a transparency grid.",
+    },
+    {
+      path: "/double-image-size",
+      lede: "Turn a 320 × 180 image into a 640 × 360 PNG and check fine details.",
+      steps: [
+        "Choose the thumbnail and compare Original and Enhanced at 100%. Look for halos around diagonal edges.",
+        "Enter 640 in Export width. Confirm the height is 360, then Save PNG and inspect the saved dimensions.",
+      ],
+      question: "What input fits?",
+      answer: "Use an image up to 12 MB, 600,000 pixels and 1,024 pixels per side. The largest export is 3× the source dimensions.",
+    },
+    {
+      path: "/enlarge-transparent-png",
+      lede: "Scale a small cutout and check that its edges still blend into the slide.",
+      steps: [
+        "Start with a 256 × 256 transparent PNG. View at 100% and lower Detail if the outline looks harsh.",
+        "Save the full 768 × 768 PNG. Place it over a colored slide and inspect the corners and any gaps in the subject.",
+      ],
+      question: "What if I have a photo instead?",
+      answer: "Use [Background Remover](/remove-background) first. Keep the input within 12 MB, 600,000 pixels and 1,024 pixels per side.",
+    },
+    {
+      path: "/upscale-lettering",
+      lede: "Compare a small label with its enlarged copy before using it in a layout.",
+      steps: [
+        "Choose a label up to 12 MB, 600,000 pixels and 1,024 pixels per side. Compare the smallest digits at 100%.",
+        "Lower Detail if adjacent strokes merge. Save PNG and check every letter against the original at the intended size.",
+      ],
+      question: "Can I recover an unreadable serial number?",
+      answer: "No. Enlarging estimates detail. Use a sharper source to confirm a number you cannot already read.",
+    },
+  ];
+  const byTool = Map.groupBy(tasks, task => SEARCH_PATHS[task.path][0]);
+  return tasks.map(({ path, lede, steps, question, answer }) => {
+    const [tool, h1] = SEARCH_PATHS[path];
+    const siblings = byTool.get(tool);
+    const next = (siblings.findIndex(task => task.path === path) + 1) % siblings.length;
+    const command = path === "/local-subtitles"
+      ? "transcribe input.wav --format srt -o captions.srt"
+      : commands[tool];
+    return {
+      path, tool, h1, title: h1 + " | ToolDrawer", description: lede, lede,
+      sections: [
+        { h: "Try it with your own file or text", steps },
+        { h: "Practice with a sample", p: [
+          samples[tool],
+          "Open [the built-in example](/" + tool + "#example) and try the sample before using your own material.",
+        ] },
+        { h: "Run the model from a terminal", p: [
+          "With Node.js installed, use a fresh folder. Replace the example input with your own. The first run downloads the package and model.",
+          "npx -y tooldrawer " + command,
+        ] },
+      ],
+      faq: [
+        { q: question, a: answer },
+        { q: "Do I need an account?", a: "No. The browser tool runs on your device for free." },
+        { q: "Can I use this with an assistant?", a: "See [setup instructions](/install). For private material, use this page directly. Your chat provider can receive anything you paste into chat." },
+      ],
+      related: [guides[tool], siblings[next].path],
+    };
+  });
 }

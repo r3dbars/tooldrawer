@@ -43,7 +43,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
 
   const [build, inChatBuild] = await Promise.all([
     Bun.build({
-      entrypoints: ["atelier/chat-search.js", "atelier/home.client.js", "craft/pages.js"].map(p =>
+      entrypoints: ["atelier/chat-search.js", "atelier/home.client.js", "atelier/start.client.js", "craft/pages.js"].map(p =>
         fileURLToPath(new URL("../src/ui/" + p, import.meta.url))
       ),
       target: "browser", minify: true, write: false,
@@ -151,7 +151,10 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
     .replace("<!--wordmark-->", () => siteName)
     .replace("<!--signature-->", () => signature);
 
+  const startClient = await bundle("start.client.js");
+  const startVersion = sha12(startClient);
   const assets = {
+    "/start.js": { version: startVersion, data: startClient, type: "js" },
     "/in-chat/page.js": { version: inChatPageVersion, data: inChatPageJs, type: "js" },
     "/in-chat/add-to-ai.js": { version: inChatAddVersion, data: inChatAddJs, type: "js" },
     "/in-chat/page.css": { version: inChatCssVersion, data: inChatDeferredCss, type: "css" },
@@ -164,7 +167,7 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   };
 
   return {
-    start: css("start","project"), initialSymbols: allSymbols.filter(([id]) => siteTools.some(t => t.id === id)).map(([, svg]) => svg).join(""), body, name, chat, search: await bundle("chat-search.js"),
+    startVersion, start: css("start") + craft("skip"), initialSymbols: allSymbols.filter(([id]) => siteTools.some(t => t.id === id)).map(([, svg]) => svg).join(""), body, name, chat, search: await bundle("chat-search.js"),
     // The /tools page runs rank() as a classic script: inline its one import first.
     rank: (await minify(
       fs.readFileSync(path.join(root, "src/tools/search-boundary.js"), "utf8").replace("export function", "function") +

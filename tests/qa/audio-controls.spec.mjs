@@ -6,7 +6,7 @@ const canary = "private-cedar-7319";
 
 async function optIn(page, tool) {
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
   await page.goto("/" + tool);
   return events;
@@ -34,7 +34,7 @@ test("@audio-controls @voice script edits report once per edit after opt-in", as
   const events = await capture(page);
   await page.goto("/voice");
   await page.locator("#v-examples").click();
-  await page.goto("/privacy");
+  await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
   expect(events).toEqual([]);
   await page.goto("/voice");

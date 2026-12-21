@@ -73,9 +73,9 @@ export const guides = {
     description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
     heading: "How to clean up a noisy recording",
     steps: [
-      "Choose a voice memo, interview or video up to 10 minutes long. No separate noise sample is needed.",
+      "Choose a voice memo, interview or video up to 2 hours long. For long recordings, keep this tab open and allow several GB of free space.",
       "Press Play. Switch between Original and Cleaned to check that softer words still come through.",
-      "Select Cleaned and choose Save clean WAV. Leave Shorten pauses off to preserve timing. Open More options to transcribe the recording.",
+      "Select Cleaned and choose Save clean WAV. For recordings up to 10 minutes and 200 MB, More options also lets you shorten pauses or transcribe.",
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Up Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",

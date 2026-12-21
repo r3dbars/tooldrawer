@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
@@ -8,7 +9,13 @@ import { websiteApps } from "../src/website.js";
 
 const legacyApps = { ...websiteApps };
 const origin = "https://tooldrawer.app";
-const get = (path, init) => worker.fetch(new Request(origin + path, init), {});
+const ASSETS = {
+  fetch(request) {
+    assert.equal(new URL(request.url).pathname, "/install.html");
+    return new Response(readFileSync(new URL("../public/install.html", import.meta.url)));
+  },
+};
+const get = (path, init) => worker.fetch(new Request(origin + path, init), { ASSETS });
 const attr = (html, re) => html.match(re)?.[1];
 
 test("legacy task links still open their original tools", () => {
@@ -211,7 +218,7 @@ test("every task guide negotiates the same Markdown it serves on .md", async () 
 test("task Markdown uses the request origin for samples, links and constraints", async () => {
   const site = "https://preview.example";
   for (const [path, limit] of [
-    ["/remove-background-noise", "10 minutes"],
+    ["/remove-background-noise", "2 hours"],
     ["/free-transcription", "500 MB"],
     ["/upscale-small-image", "600,000 pixels"],
     ["/remove-background", "4,096 pixels"],
@@ -263,8 +270,8 @@ test("the documentation omits duplicate task links", async () => {
   for (const path of Object.keys(SEARCH_PATHS)) assert.ok(!html.includes(`href="${path}"`), path);
 });
 
-test("the 14 launch and task pages are indexed, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support"];
+test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();
@@ -273,5 +280,20 @@ test("the 14 launch and task pages are indexed, with other routes available by d
     const res = await get(path, { method: "HEAD" });
     assert.equal(res.status, 200, path);
     assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);
+  }
+});
+
+test("worked examples expose the same existing media in HTML and Markdown", async () => {
+  const examples = SEARCH_PAGES.filter(page => page.sections.some(s => s.h === "Practice with a sample"));
+  assert.equal(examples.length, 25);
+  for (const page of examples) {
+    const html = await (await get(page.path)).text();
+    const md = await (await get(page.path + ".md")).text();
+    const files = [...html.matchAll(/href="(\/examples\/[^"]+)"/g)].map(match => match[1]);
+    assert.ok(files.length, page.path);
+    for (const file of files) {
+      assert.ok(readFileSync(new URL("../public" + file, import.meta.url)).length);
+      assert.ok(md.includes("](" + origin + file + ")"));
+    }
   }
 });

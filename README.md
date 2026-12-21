@@ -114,6 +114,41 @@ The hosted server has 5 panels available through 5 tool calls. Two more calls he
 
 [CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
 
+## Local media workflows
+
+[Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
+
+<details>
+<summary>25 step-by-step guides with a working browser tool</summary>
+
+- [Clean a podcast and make a spoken intro](https://tooldrawer.app/podcast-intro)
+- [Clean dialogue without losing video sync](https://tooldrawer.app/video-dialogue)
+- [Reduce fan noise behind a voice](https://tooldrawer.app/fan-noise)
+- [Shorten long pauses in a podcast](https://tooldrawer.app/shorten-podcast-pauses)
+- [Check whether cleanup improves a transcript](https://tooldrawer.app/clean-before-transcribing)
+- [Clean a long interview in your browser](https://tooldrawer.app/long-interview-audio)
+- [Make a noisy voice memo easier to hear](https://tooldrawer.app/clean-voice-memo)
+- [Find action items in a meeting recording](https://tooldrawer.app/meeting-action-items)
+- [Check an address in a voice memo](https://tooldrawer.app/verify-voice-memo)
+- [Check an interview quote against the audio](https://tooldrawer.app/interview-quote)
+- [Make an SRT file from English speech](https://tooldrawer.app/local-subtitles)
+- [Make searchable notes from a lecture clip](https://tooldrawer.app/lecture-notes)
+- [Dictate a first draft in the browser](https://tooldrawer.app/record-draft)
+- [Proofread a draft by listening to it](https://tooldrawer.app/proofread-aloud)
+- [Test a name before saving a voiceover](https://tooldrawer.app/pronounce-names)
+- [Record narration for individual slides](https://tooldrawer.app/presentation-narration)
+- [Fit a voiceover into a short video](https://tooldrawer.app/voiceover-timing)
+- [Make a spoken demo from a terminal](https://tooldrawer.app/agent-narration)
+- [Make spoken flashcards for English practice](https://tooldrawer.app/audio-flashcards)
+- [Cut out a product for a shop listing](https://tooldrawer.app/product-photo)
+- [Prepare a portrait for a speaker slide](https://tooldrawer.app/portrait-cutout)
+- [Turn a photo into a transparent sticker](https://tooldrawer.app/transparent-sticker)
+- [Double a thumbnail to an exact width](https://tooldrawer.app/double-image-size)
+- [Enlarge a transparent PNG for a slide](https://tooldrawer.app/enlarge-transparent-png)
+- [Check lettering after enlarging an image](https://tooldrawer.app/upscale-lettering)
+
+</details>
+
 ## Help build ToolDrawer
 
 Try a sample on your phone. Did the first tap do what you expected? Did the saved file match what you saw or heard? [Tell us where it went wrong](https://github.com/r3dbars/tooldrawer/issues/new/choose). A short example we can repeat helps more than a private recording.

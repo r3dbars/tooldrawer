@@ -74,7 +74,8 @@
     "agents:report-organic": "node scripts/agent-trials/organic-report.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "2.0.4"
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "mediabunny": "1.66.8"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",

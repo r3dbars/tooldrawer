@@ -240,14 +240,14 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   // Hashed chunks are static files with their own headers, never Worker routes.
   assert.equal((await worker.fetch(new Request(origin + generatedMod.ENGINE_PATH), assetsEnv)).status, 404);
   const rules = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local"]) {
     const block = rules.split(/\n\n+/).find(b => b.split("\n").includes(`/${prefix}-*`));
     assert.ok(block?.includes("Cache-Control: public, max-age=31536000, immutable"), prefix);
     assert.equal(block.includes("Access-Control-Allow-Origin: *"), !["chunk", "panel"].includes(prefix), prefix);
   }
   if (built) {
     for (const path of generatedRaw.CHUNK_PATHS) {
-      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local)-[\w-]+\.js$/, path);
+      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local)-[\w-]+\.js$/, path);
       assert.ok(existsSync(new URL("../public" + path, import.meta.url)), path);
     }
   }

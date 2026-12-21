@@ -1038,20 +1038,16 @@ for (const [name, id, args, stage, kind] of cards) test(`@e2e @${id} card: the j
 
 // ---------- privacy switches ----------
 
-for (const signal of ["globalPrivacyControl", "doNotTrack", "privacy page"]) test(`@e2e @bleep @voice ${signal} keeps the website silent through a full run`, async ({ page }) => {
+for (const signal of ["globalPrivacyControl", "doNotTrack", "privacy page"]) test(`@e2e @voice ${signal} keeps the website silent through a full run`, async ({ page }) => {
   test.setTimeout(300_000);
   if (signal === "privacy page") {
-    await page.goto("/privacy#usage");
+    await page.goto("/support#usage");
     const box = page.locator("#basic-choice");
     await expect(box).toBeChecked();
     await box.uncheck();
     expect(await page.evaluate(() => localStorage.getItem("td-basic-v1"))).toBe("off");
   } else await page.addInitScript(key => Object.defineProperty(navigator, key, { value: key === "doNotTrack" ? "1" : true }), signal);
   const reports = await sink(page);
-  const panel = await workflowBasic(page, reports, "bleep");
-  await panel.locator(".wf-words button").nth(1).click();
-  await panel.getByRole("button", { name: "Preview edit", exact: true }).click();
-  await download(page, panel.getByRole("button", { name: "Save WAV", exact: true }), /\.wav$/);
   await voicePage(page);
   await page.locator("#v-playBtn").click();
   await playing(page);

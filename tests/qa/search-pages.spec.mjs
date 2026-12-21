@@ -41,3 +41,16 @@ test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", a
   }, png.toString("base64"));
   expect(result).toEqual([384, 384, 0, 255]);
 });
+
+test("@site @search-pages benchmark links to each working tool at narrow and desktop widths", async ({ page }) => {
+  const response = await page.goto("/local-model-benchmarks.html?td_probe=audit");
+  expect(response.status()).toBe(200);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("local AI models");
+  for (const id of new Set(Object.values(SEARCH_PATHS).map(([id]) => id))) {
+    await expect(page.locator('main a[href="/' + id + '"]')).toBeVisible();
+  }
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});

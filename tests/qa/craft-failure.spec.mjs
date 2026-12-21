@@ -76,31 +76,29 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
 // Opening a model tool prepares its runtime library and any cached weights.
 // When the library cannot load, that preparation stays silent: no page error,
 // no message and no Retry. Running the tool asks for the library again.
-for (const id of ["cutout", "caption", "clip", "bleep", "clip-proof", "edit-audio"]) {
-  test(`@craft @${id} @error a warm-up that cannot load its library stays quiet and the job loads it again`, async ({ page, context }) => {
-    const library = [], weights = [];
-    await context.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, route => {
-      library.push(route.request().url());
-      return route.abort("internetdisconnected");
-    });
-    await context.route(/^https:\/\/(?:models\.tooldrawer\.app|huggingface\.co|hf\.co)\//, route => {
-      weights.push(route.request().url());
-      return route.abort();
-    });
-    await page.goto("/" + id);
-    const studio = page.locator(`main[data-panel="${id}"] .studio`);
-    const status = studio.getByRole("status");
-    const retry = studio.getByRole("button", { name: "Retry", exact: true });
-    // The warm-up asks once, by itself, shortly after the panel opens.
-    await expect.poll(() => library.length).toBe(1);
-    await expect(studio.locator(".intake .example")).toBeVisible();
-    await expect(retry).toBeHidden();
-    await expect(studio).not.toContainText("Could not load");
-
-    await studio.locator(".intake .example").click();
-    await expect(status).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
-    await expect(retry).toBeVisible();
-    expect(library.length, "the job requests the library again").toBeGreaterThan(1);
-    expect(weights).toEqual([]);
+test("@craft @cutout @error a warm-up that cannot load its library stays quiet and the job loads it again", async ({ page, context }) => {
+  const library = [], weights = [];
+  await context.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, route => {
+    library.push(route.request().url());
+    return route.abort("internetdisconnected");
   });
-}
+  await context.route(/^https:\/\/(?:models\.tooldrawer\.app|huggingface\.co|hf\.co)\//, route => {
+    weights.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto("/cutout");
+  const studio = page.locator('main[data-panel="cutout"] .studio');
+  const status = studio.getByRole("status");
+  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  // The warm-up asks once, by itself, shortly after the panel opens.
+  await expect.poll(() => library.length).toBe(1);
+  await expect(studio.locator(".intake .example")).toBeVisible();
+  await expect(retry).toBeHidden();
+  await expect(studio).not.toContainText("Could not load");
+
+  await studio.locator(".intake .example").click();
+  await expect(status).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(retry).toBeVisible();
+  expect(library.length, "the job requests the library again").toBeGreaterThan(1);
+  expect(weights).toEqual([]);
+});
