@@ -257,7 +257,7 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
     const res = await worker.fetch(new Request(origin + page), {});
     assert.equal(res.headers.get("cache-control"), "no-cache", page);
     const tag = res.headers.get("etag");
-    assert.match(tag, /^"\w{8,16}"$/, page);
+    assert.match(tag, /^W\/"\w{8,16}"$/, page);
     const again = await worker.fetch(new Request(origin + page, { headers: { "if-none-match": tag } }), {});
     assert.equal(again.status, 304, page);
     assert.equal(await again.text(), "", page);
@@ -268,7 +268,7 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   const voice = await worker.fetch(new Request(origin + "/voice"), {});
   assert.equal(voice.headers.get("cross-origin-embedder-policy"), "require-corp");
   assert.equal(voice.headers.get("vary"), "Accept");
-  assert.equal((await worker.fetch(new Request(origin + "/claude/home"), {})).headers.get("etag"), `"${generatedMod.DIRECTORY_HASH}"`);
+  assert.equal((await worker.fetch(new Request(origin + "/claude/home"), {})).headers.get("etag"), `W/"${generatedMod.DIRECTORY_HASH}"`);
 
   // Redirects: www -> apex, trailing slash -> canonical
   const www = await worker.fetch(new Request("https://www.tooldrawer.app/voice?a=1"), {});

@@ -42,7 +42,6 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   #app .studio .example::before { display: none }
   #app .studio .pick:hover strong { background:var(--action-hover) }
   #app .studio .pick strong { font-weight: 600; font-size: 16px }
-  #app .studio .pick small:first-child { display:none }
 
   @media (max-width: 480px) {
     #intro #toolSwitchIcon { width: 42px }

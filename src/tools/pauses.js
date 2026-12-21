@@ -9,8 +9,9 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
   if (pcm.length <= Math.max(minimum, keep)) return unchanged;
 
   // A peak guard protects brief consonants that average out over 10 ms.
+  const DIGITAL_SILENCE = 1e-6;
   const levels = new Float32Array(Math.ceil(pcm.length / frame));
-  let loudest = 0, quietestMean = Infinity, sum = 0;
+  let loudest = 0, quietestMean = Infinity, sum = 0, active = 0;
   for (let i = 0; i < levels.length; i++) {
     const start = i * frame, end = Math.min(start + frame, pcm.length);
     let power = 0, peak = 0;
@@ -22,12 +23,17 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
     const rms = Math.sqrt(power / (end - start));
     levels[i] = Math.max(rms, peak / 4);
     if (end - start === frame) {
-      // Average 100 ms so one unusually quiet frame in steady noise
-      // doesn't set the more sensitive threshold for soft speech.
-      sum += rms;
+      // Average 100 ms of non-zero audio so one unusually quiet frame in steady
+      // noise doesn't lower the threshold, and a digital mute (<= 1e-6 RMS)
+      // cannot collapse the room-tone floor to -100 dBFS.
+      if (rms > DIGITAL_SILENCE) {
+        sum += rms;
+        active++;
+      }
       if ((i + 1) % 10 === 0) {
-        quietestMean = Math.min(quietestMean, sum / 10);
+        if (active === 10) quietestMean = Math.min(quietestMean, sum / 10);
         sum = 0;
+        active = 0;
       }
     }
     loudest = Math.max(loudest, rms);
@@ -36,7 +42,8 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
   // Require a low noise floor and clear separation from speech, even on
   // very quiet recordings. The absolute ceiling is about -54 dBFS.
   // Protect rises of about 3 dB above sustained room tone.
-  const gate = Math.min(0.002, loudest * 0.04, Math.max(0.00001, quietestMean * 1.4));
+  const floor = Number.isFinite(quietestMean) ? Math.max(0.00001, quietestMean * 1.4) : 0.00001;
+  const gate = Math.min(0.002, loudest * 0.04, floor);
   const edits = [];
   let removed = 0, start = 0;
   for (let i = 0; i < levels.length; i++) {

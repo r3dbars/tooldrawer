@@ -19,7 +19,7 @@ for (const scheme of ["light", "dark"]) {
       const name = home.locator(".atelier-name");
       await expect(name).toHaveCount(1);
       await expect(name).toBeVisible();
-      await expect(name).toHaveText("oolDrawer");
+      await expect(name).toHaveText("ToolDrawer");
       await expect(name.locator("> svg")).toBeVisible();
       const box = await name.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);

@@ -1357,9 +1357,11 @@ function brandSlogan() {
 }
 
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
-// Search engines see the same five tools as the website. Bookmarks, the
-// machine catalog and chat panels still use the complete route table.
-const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), "/install", "/support"];
+const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
+const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
+// Search engines see the five flagship tools and their six task landing pages.
+// Bookmarks, the machine catalog and chat panels still use the complete route table.
+const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
@@ -1373,7 +1375,18 @@ const HEALTH_ROUTES = [
   "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
   "/health", "/mcp", "/mcp/claude", "/support", "/api/status",
 ];
-const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
+const ROBOTS_RULES = [
+  "Googlebot",
+  "Bingbot",
+  "OAI-SearchBot",
+  "ChatGPT-User",
+  "Claude-SearchBot",
+  "Claude-User",
+  "PerplexityBot",
+  "Perplexity-User",
+  "Applebot",
+  "*",
+]
   .map(agent => "User-agent: " + agent)
   .join("\n");
 
@@ -1449,7 +1462,7 @@ const CLAUDE_HTML_INIT = Object.freeze({
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
-const DIRECTORY_ETAG = '"' + DIRECTORY_HASH + '"';
+const DIRECTORY_ETAG = 'W/"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
 // Both tool and task pages mount the same application.
 for (const path of [...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
@@ -1956,7 +1969,8 @@ async function route(request, env, ctx) {
             const atelier = url.searchParams.get("atelier") === "1";
             const demo = url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble";
             const init = siteInit(site, HOME_HTML_INIT);
-            return new Response(isHead ? null : getLandingHtmlBytes(site, tour, atelier, demo), tour || atelier || demo ? unlisted(init) : init);
+            const bytes = getLandingHtmlBytes(site, tour, atelier, demo);
+            return cachedPage(request, isHead, bytes, await bytesEtag(bytes), tour || atelier || demo ? unlisted(init) : init);
           }
 
         case "/compare-apps":
@@ -1970,25 +1984,35 @@ async function route(request, env, ctx) {
         case "/api/status":
           return statusResponse(request, url, env, isHead);
 
-        case "/robots.txt":
+        case "/robots.txt": {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
-          return new Response(isHead ? null : getRobotsTxtBytes(site), DISCOVERY_TEXT_INIT);
+          const bytes = getRobotsTxtBytes(site);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), DISCOVERY_TEXT_INIT);
+        }
 
-        case "/sitemap.xml":
+        case "/sitemap.xml": {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
-          return new Response(isHead ? null : getSitemapXmlBytes(site), DISCOVERY_XML_INIT);
+          const bytes = getSitemapXmlBytes(site);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), DISCOVERY_XML_INIT);
+        }
 
-        case "/tools.json":
+        case "/tools.json": {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
-          return new Response(isHead ? null : getToolsJsonBytes(site), DISCOVERY_JSON_INIT);
+          const bytes = getToolsJsonBytes(site);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), DISCOVERY_JSON_INIT);
+        }
 
-        case "/llms.txt":
+        case "/llms.txt": {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
-          return new Response(isHead ? null : agentIndexBytes(site), DISCOVERY_TEXT_INIT);
+          const bytes = agentIndexBytes(site);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), DISCOVERY_TEXT_INIT);
+        }
 
-        case "/llms-full.txt":
+        case "/llms-full.txt": {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
-          return new Response(isHead ? null : fullReferenceBytes(site), DISCOVERY_TEXT_INIT);
+          const bytes = fullReferenceBytes(site);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), DISCOVERY_TEXT_INIT);
+        }
 
         case "/.well-known/ai-catalog.json":
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
@@ -2024,8 +2048,8 @@ async function route(request, env, ctx) {
         case "/install": {
           const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
           if (!page.ok) return new Response(null, CORS_404_INIT);
-          const html = isHead ? null : (await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"');
-          return new Response(html, HTML_CACHE_300_INIT);
+          const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
         }
 
         case "/docs":
@@ -2040,8 +2064,10 @@ async function route(request, env, ctx) {
           return new Response(isHead ? null : body, { status: 200, headers: GLAMA_CLAIM_HEADERS });
         }
 
-        case "/support":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/support", renderSupportPage), HTML_CACHE_300_INIT);
+        case "/support": {
+          const bytes = getStaticPageHtmlBytes(site, "/support", renderSupportPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
+        }
 
         case "/privacy":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), UNLISTED_HTML_INIT);

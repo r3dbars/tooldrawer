@@ -275,6 +275,7 @@ export function mountDrawer(tool, options) {
           reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
+        if (signal.aborted || job !== local) return;
         try {
           if (!e?.[REPORTED]) {
             const stage = blocked ? "run"
@@ -296,6 +297,9 @@ export function mountDrawer(tool, options) {
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();
+        } else if (!face.hidden && e?.code === "too_large") {
+          notice.textContent = e.message;
+          retry.onclick = null;
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
         else if ((typeof __SITE_BUILD__ !== "undefined" || typeof __PANEL_BUILD__ !== "undefined") && /dynamically imported module|Importing a module script failed/i.test(e?.message))
@@ -319,12 +323,14 @@ export function mountDrawer(tool, options) {
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
-    if (job || !canOpen()) return;
-    if (face.hidden) return warn("Choose Start over before opening another file.");
-    retry.onclick = null;
-    if (!sample && !files?.length) return unavailable();
+    if (!canOpen()) return;
+    if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
+    if (tool.id === "redact" && face.hidden && !job)
+      return warn("Choose Start over before opening another file.");
+    if (job || face.hidden) reset(pasted);
+    retry.onclick = null;
     retry.onclick = () => {
       if (face.hidden) reset(true);
       acceptFiles(files, sample, pasted, true, via);
@@ -380,6 +386,26 @@ export function mountDrawer(tool, options) {
     if (!container.hidden && pick.files?.length) acceptFiles([...pick.files]);
     pick.value = "";
   };
+  const hasFiles = (e) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files") || !!e.dataTransfer?.files?.length;
+  studio.addEventListener("dragover", (e) => {
+    if (!hasFiles(e) || container.hidden || document.querySelector?.("dialog[open]")) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    hero.classList?.add("drag");
+  });
+  studio.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget && studio.contains?.(e.relatedTarget)) return;
+    hero.classList?.remove("drag");
+  });
+  studio.addEventListener("drop", (e) => {
+    if (!hasFiles(e) || container.hidden || document.querySelector?.("dialog[open]")) return;
+    // preventDefault marks the drop as handled so page-wide and host drop listeners skip it.
+    e.preventDefault();
+    hero.classList?.remove("drag");
+    const files = e.dataTransfer?.files;
+    if (files?.length) acceptFiles([...files], false, false, false, "drop");
+  });
   view();
   return {
     acceptFiles,

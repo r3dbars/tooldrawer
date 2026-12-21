@@ -13,11 +13,12 @@ const cards = Object.keys(websiteApps).map(id =>
   `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
 ).join("");
 
-// The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
+// The homepage keeps a crisp SERP description naming the five tools; the tour keeps DESCRIPTION.
 const headline = "Free AI tools that run on your device.";
 const intro = "Your files stay on your device. No account or installation needed.";
-export const HOME_DESCRIPTION = headline + " " + intro;
-// Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
+export const HOME_DESCRIPTION =
+  "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.";
+// Both sit in the meta tags and the JSON-LD unescaped.
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 
 // Hide the page before its first paint when the opening will play, so the

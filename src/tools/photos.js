@@ -93,13 +93,18 @@ export async function upscale(ctx, file) {
   }
 }
 async function enlarge(ctx, file, step) {
-  if (file.size > 12e6) throw Error("Choose a small image under 12 MB.");
+  if (file.size > 12e6)
+    throw Object.assign(new Error("Choose a small image under 12 MB."), { code: "too_large" });
   step("input_decode");
   const source = await raster(file, false, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
-      throw Error("Try a smaller crop. Use up to 1,024 pixels per side and 600,000 pixels total.");
-  }, true);
+      throw Object.assign(
+        new Error(`This photo is ${width} × ${height} px. Try a smaller crop up to 1,024 px per side and 600,000 pixels total.`),
+        { code: "too_large" },
+      );
+  }, { maxPixels: 600000 });
   const { width, height } = source;
+  let photo, disposed = false, retained = false;
   try {
     const rgba = pixels(source).data;
     // Check for transparency before the pixels go to the model worker.
@@ -109,8 +114,11 @@ async function enlarge(ctx, file, step) {
     const luma = await infer(ctx, "upscale", { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
-    ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
-    const photo = canvas(width * 3, height * 3);
+    ctx.measure?.("upscale_invalid_detail", 1, luma?.length === width * height * 9 ? 0 : 1);
+    if (!luma || typeof luma.length !== "number" || luma.length < width * height * 9) {
+      throw Object.assign(new Error("Could not upscale this photo. Try again."), { code: "inference_failed" });
+    }
+    photo = canvas(width * 3, height * 3);
     photo.className = "";
     const g = context2d(photo, { willReadFrequently: true });
     g.imageSmoothingQuality = "high";
@@ -145,21 +153,28 @@ async function enlarge(ctx, file, step) {
     const heightLabel = el("span");
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
-    const saveButton = button("Save PNG", () => ctx.run(async job => {
+    const saveButton = button("Save PNG", () => ctx.run(async (job) => {
+      let resized;
       try {
+        if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) {
+          throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
+        }
+        job.status?.("Saving PNG...");
         const w = widthField.valueAsNumber;
         let file;
         if (w === photo.width) file = await png(photo);
         else {
-          const resized = canvas(w, outputHeight());
+          resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
           file = await png(resized, true);
+          resized = null;
         }
         job.signal.throwIfAborted();
         await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
       } catch (err) {
+        if (resized) vision.release(resized);
         failed(job, "export", err);
         throw err;
       }
@@ -192,8 +207,14 @@ async function enlarge(ctx, file, step) {
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
       dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
+    ctx.cleanup(() => {
+      disposed = true;
+      vision.release(photo);
+      baseDiff = null;
+    });
+    retained = true;
   } finally {
     vision.release(source);
+    if (!retained && photo) vision.release(photo);
   }
 }

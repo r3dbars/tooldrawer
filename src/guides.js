@@ -69,7 +69,7 @@ export const guides = {
     output: "48 kHz mono WAV",
     limit: "Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
     linkText: "Clean up audio",
-    title: "Clean Up Audio | Remove Background Noise from Voice Recordings",
+    title: "Clean Up Audio | Remove Background Noise Free",
     description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
     heading: "How to clean up a noisy recording",
     steps: [

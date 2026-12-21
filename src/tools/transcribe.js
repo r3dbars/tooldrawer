@@ -48,19 +48,19 @@ function safeBase(name) {
 }
 
 
-async function decodeTo16kMono(arrayBuffer) {
+async function decodeTo16kMono(arrayBuffer, blob) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
   // full-length offline render. The original Blob stays local for replay.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
-  // decodeAudioData detaches its input, so keep the bytes for the fallback.
-  const copy = arrayBuffer.slice(0);
   let decoded;
   try {
     decoded = await offline.decodeAudioData(arrayBuffer);
   } catch (err) {
     // WebKit refuses some camera videos (an iPhone .mov) but decodes their
-    // AAC track on its own.
-    const adts = mp4AudioToAdts(copy);
+    // AAC track on its own. decodeAudioData detaches arrayBuffer, so re-read
+    // from the Blob only on this fallback path instead of cloning up front.
+    const fallbackBytes = blob ? await blob.arrayBuffer().catch(() => null) : null;
+    const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
     if (!adts) throw err;
     decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
   }
@@ -83,7 +83,7 @@ export function createTranscribeTool({
 }) {
   let busy = false;
   let lastTranscript = "", hasTranscript = false;
-  let lastFilename = "";
+  let lastFilename = "", lastLabel = "";
   let recorder = null;
   let recStream = null;
   // Grok Bot cards cannot compile WebAssembly. There the same Moonshine model
@@ -118,7 +118,7 @@ export function createTranscribeTool({
           ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or download.</p>` : `
             <div class="tx-intake-copy">
               <span id="tx-formats">Audio or video · English</span>
-              <small class="tx-size">About 50 MB on first use</small>
+              <small class="tx-size">About 21 MB on first use</small>
               ${sample}
             </div>`}
         </div>
@@ -155,7 +155,7 @@ export function createTranscribeTool({
   const root = container.querySelector(".tx");
   const $ = (s) => root.querySelector(s);
   const dropEl = $("#tx-drop");
-  let fileInput = $("#tx-file"), pickerTimer;
+  let fileInput = $("#tx-file"), pickerTimer, pickerBlur;
   // Some chat hosts refuse the microphone inside the card without asking (Grok
   // Bot on iPhone). A phone can still record through its own capture screen,
   // which needs no microphone permission in the card. iOS only offers video
@@ -232,7 +232,7 @@ export function createTranscribeTool({
       button.onclick = () => {
         audio.currentTime = Number(at[1]) * 60 + Number(at[2]);
         replay?.("seek");
-        if (audio.paused) $("#tx-play").click();
+        if (audio.paused && !audio.starting) $("#tx-play").click();
       };
       return button;
     }));
@@ -282,7 +282,7 @@ export function createTranscribeTool({
     if (saveEdits) edit.click();
     else discardEdits();
   };
-  function updateMeta(label = SAMPLES[lastFilename]?.meta || lastFilename) {
+  function updateMeta(label = lastLabel || SAMPLES[lastFilename]?.meta || lastFilename) {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
     metaEl.textContent = `${label} · ${count} ${count === 1 ? "word" : "words"}`;
     const actionsDisabled = !count || !editor.hidden;
@@ -295,7 +295,6 @@ export function createTranscribeTool({
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
   if (!simple) {
-    resultWrap.append(nextTools);
     function addAction(label, action, id) {
       const button = document.createElement("button");
       button.type = "button";
@@ -313,6 +312,7 @@ export function createTranscribeTool({
       }, "transcribe.open_voice");
       read.id = "tx-readBtn";
     }
+    if (nextTools.childElementCount) resultWrap.append(nextTools);
   }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -351,12 +351,14 @@ export function createTranscribeTool({
     }
   }
 
-  function showError(msg) {
+  function showError(msg, role = "alert") {
     if (!msg) {
       errEl.hidden = true;
       errEl.textContent = "";
+      errEl.setAttribute("role", "alert");
     } else {
       announce("");
+      errEl.setAttribute("role", role);
       errEl.textContent = msg;
       errEl.hidden = false;
     }
@@ -547,7 +549,7 @@ export function createTranscribeTool({
       failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
       setProgress(6, "Decoding audio…");
       stats.stage = "decode";
-      const pcm = await decodeTo16kMono(buffer);
+      const pcm = await decodeTo16kMono(buffer, source);
       // The encoded bytes are no longer needed. The Blob stays for replay.
       buffer = null;
       stats.decode_ms = Math.round(performance.now() - mark);
@@ -694,11 +696,11 @@ export function createTranscribeTool({
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
-      const label = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
-      const words = updateMeta(label);
-      if (!words) metaEl.textContent = label;
+      lastLabel = simple && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
+      const words = updateMeta(lastLabel);
+      if (!words) metaEl.textContent = lastLabel;
       if (simple) $(".tx-deck-acts").hidden = !words;
-      edit.hidden = simple || !words;
+      edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
       review.hidden = !words;
@@ -875,8 +877,7 @@ export function createTranscribeTool({
       recBtn.setAttribute("aria-label", "Stop recording");
       sampleBtn.hidden = true;
       // Stop should land where Record was, even if the user taps twice.
-      if (simple) recBtn.before(cancelBtn);
-      else recBtn.after(cancelBtn);
+      recBtn.before(cancelBtn);
       recStart = performance.now();
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
@@ -910,21 +911,41 @@ export function createTranscribeTool({
 
   recBtn.addEventListener("click", toggleRecording);
 
-  function pickerHelp() {
-    showError("No file picker? Open ");
+  function clearPickerWatch() {
+    clearTimeout(pickerTimer);
+    pickerTimer = 0;
+    if (pickerBlur) {
+      globalThis.removeEventListener?.("blur", pickerBlur);
+      pickerBlur = null;
+    }
+  }
+  function pickerHelp(soft = false) {
+    showError("No file picker? Open ", soft ? "status" : "alert");
     errEl.append(browserLink(), " in your browser.");
   }
   function chooseAudio() {
     if (!canTranscribeHere()) return;
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     showError("");
     try {
+      let blurred = false;
+      if (!isStandalone() && typeof globalThis.addEventListener === "function") {
+        pickerBlur = () => {
+          blurred = true;
+          clearPickerWatch();
+        };
+        globalThis.addEventListener("blur", pickerBlur, { once: true });
+      }
       fileInput.click();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
-        if (!busy && !recorder && !container.hidden && errEl.hidden) pickerHelp();
-      }, 1000);
+        clearPickerWatch();
+        if (!blurred && document.hasFocus?.() !== false && !busy && !recorder && !container.hidden && errEl.hidden) {
+          pickerHelp(true);
+        }
+      }, 2500);
     } catch (err) {
+      clearPickerWatch();
       reportError("input_read", err, { tool: toolId });
       pickerHelp();
     }
@@ -959,14 +980,14 @@ export function createTranscribeTool({
     void transcribe(file, `recording.${ext}`, "mic");
   };
   fileInput.oncancel = () => {
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     control("pick_cancel");
     if (errEl.querySelector("a")) showError("");
   };
   pickBtn.addEventListener("click", chooseAudio);
 
   fileInput.onchange = () => {
-    clearTimeout(pickerTimer);
+    clearPickerWatch();
     const file = fileInput.files?.[0];
     fileInput.value = "";
     if (file && !container.hidden) handleFile(file);
@@ -1073,7 +1094,7 @@ export function createTranscribeTool({
     },
     onDeactivate() {
       pauseReplay();
-      clearTimeout(pickerTimer);
+      clearPickerWatch();
       fileInput = resetPicker(fileInput);
       captureInput = resetPicker(captureInput);
       if (errEl.querySelector("a")) showError("");

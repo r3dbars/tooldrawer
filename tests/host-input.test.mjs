@@ -281,3 +281,38 @@ test("the bridge borrows the window.openai reference only for the same result", 
   output("Third script");
   assert.equal(started("voice"), undefined);
 });
+
+test("chat panel forwards unhandled file drops to the active drawer without double-firing or bypassing dialogs", t => {
+  const { state } = simulate(t);
+  const dropped = [];
+  state.activeTab = "cutout";
+  state.mountedTools.set("cutout", {
+    acceptFiles(files, sample, pasted, again, via) {
+      dropped.push({ names: files.map(f => f.name), sample, pasted, again, via });
+    },
+  });
+  const file = { name: "pet.png", size: 1200 };
+  const fireDrop = (alreadyPrevented = false) => {
+    const ev = Object.assign(new Event("drop", { cancelable: true }), {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+    if (alreadyPrevented) ev.preventDefault();
+    window.dispatchEvent(ev);
+    return ev;
+  };
+
+  // Unhandled drop outside .studio is forwarded to the active tool.
+  const first = fireDrop(false);
+  assert.equal(first.defaultPrevented, true);
+  assert.deepEqual(dropped, [{ names: ["pet.png"], sample: false, pasted: false, again: false, via: "drop" }]);
+
+  // A drop already handled by .studio (defaultPrevented) is not forwarded twice.
+  fireDrop(true);
+  assert.equal(dropped.length, 1);
+
+  // A drop while a consent dialog is open is prevented but never forwarded.
+  document.querySelector = (sel) => (sel === "dialog[open]" ? {} : null);
+  const behindDialog = fireDrop(false);
+  assert.equal(behindDialog.defaultPrevented, true);
+  assert.equal(dropped.length, 1);
+});

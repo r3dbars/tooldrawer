@@ -33,7 +33,7 @@ tools.forEach((tool, i) => {
     const name = page.locator('a[aria-label="ToolDrawer home"] .atelier-name');
     await expect(name).toHaveCount(1);
     await expect(name).toBeVisible();
-    await expect(name).toHaveText("oolDrawer");
+    await expect(name).toHaveText("ToolDrawer");
 
     expect(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(scheme === "dark");
 

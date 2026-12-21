@@ -4,6 +4,7 @@
 // and genuine corrupt-file errors keep working as expected.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 class FakeNode {
   constructor(tag) {
@@ -281,17 +282,23 @@ test("NotSupportedError on play() falls back to Web Audio seamlessly", async (t)
 });
 
 test("genuine corrupt files still report playback errors and behave cleanly", async (t) => {
-  // Case 1: MEDIA_ERR_DECODE (code 3) means blob: loaded and bytes failed to decode -> report immediately.
-  const contexts1 = fakeAudioContext(t);
+  // Case 1: MEDIA_ERR_DECODE (code 3) falls back lazily to Web Audio (so .mov AAC
+  // containers can recover via mp4AudioToAdts); corrupt bytes still report on Play.
+  const contexts1 = fakeAudioContext(t, { decodeError: new DOMException("Corrupt MP3 frames", "DataError") });
   const p1 = makePlayer(t);
   const mark1 = diagnosticLog().length;
   p1.bound.load(new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mpeg" }), 5);
   p1.audio.error = { code: 3, message: "MEDIA_ERR_DECODE" };
   p1.audio.onerror();
+  assert.equal(p1.listen.hidden, false);
+  assert.equal(contexts1.length, 0, "AudioContext stays lazy until Play");
+  p1.play.onclick();
+  await flush();
   const errs1 = diagnosticLog().slice(mark1).filter(e => e.event === "error" && e.action === "playback");
   assert.equal(errs1.length, 1);
-  assert.equal(p1.listen.hidden, true);
-  assert.equal(contexts1.length, 0);
+  assert.equal(errs1[0].fields.err_name, "DataError");
+  assert.deepEqual(p1.shown, ["Could not play this recording."]);
+  assert.equal(p1.bound.audio.paused, true);
 
   // Case 2: MEDIA_ERR_SRC_NOT_SUPPORTED (code 4) on corrupt bytes -> Web Audio decode fails on Play -> reports EncodingError.
   fakeAudioContext(t, { decodeError: new DOMException("Unable to decode audio data", "EncodingError") });
@@ -432,4 +439,143 @@ test("stale in-flight decode from recording A never overwrites recording B or it
   audio.error = { code: 4, message: "Empty src attribute" };
   audio.onerror();
   assert.deepEqual(diagnosticLog().slice(mark).filter(e => e.event === "error" && e.action === "playback"), []);
+});
+
+test("timestamp seek before first Play on readyState 0 (iOS Safari) applies once metadata loads", async (t) => {
+  const { audio, play, seek, bound } = makePlayer(t);
+  audio.readyState = 0;
+  let assignedTime = 0;
+  Object.defineProperty(audio, "currentTime", {
+    get() { return assignedTime; },
+    set(v) {
+      if (this.readyState === 0) throw new DOMException("InvalidStateError", "InvalidStateError");
+      assignedTime = v;
+    },
+    configurable: true,
+  });
+
+  bound.load(new Blob([new Uint8Array(16)], { type: "audio/wav" }), 90);
+  // Simulate clicking [01:05] before first Play while readyState === 0.
+  assert.doesNotThrow(() => { bound.audio.currentTime = 65; });
+  assert.equal(seek.valueAsNumber, 65);
+  assert.equal(bound.audio.currentTime, 65);
+  assert.equal(assignedTime, 0, "native currentTime waits until metadata loads");
+
+  play.onclick();
+  audio.readyState = 1;
+  audio.onloadedmetadata();
+  await flush();
+  assert.equal(assignedTime, 65, "pending seek applied on loadedmetadata");
+  assert.equal(bound.audio.currentTime, 65);
+  assert.equal(bound.audio.paused, false);
+  bound.clearAudio();
+});
+
+test("timestamp seek before lazy NotSupportedError fallback starts Web Audio at clicked time", async (t) => {
+  const contexts = fakeAudioContext(t, { duration: 90 });
+  const { audio, play, seek, bound } = makePlayer(t, {
+    playImpl: () => Promise.reject(new DOMException("The element has no supported sources.", "NotSupportedError")),
+  });
+  audio.readyState = 0;
+
+  bound.load(new Blob([new Uint8Array(16)], { type: "audio/wav" }), 90);
+  bound.audio.currentTime = 42;
+  assert.equal(seek.valueAsNumber, 42);
+  play.onclick();
+  await flush();
+  assert.equal(contexts.length, 1);
+  assert.equal(contexts[0].sources.length, 1);
+  assert.equal(contexts[0].sources[0].startedAt.offset, 42);
+  assert.equal(bound.audio.paused, false);
+  bound.clearAudio();
+});
+
+test("MEDIA_ERR_DECODE recovers .mov AAC via mp4AudioToAdts without eager slice(0)", async (t) => {
+  const movBytes = readFileSync(new URL("./fixtures/camera-clip.mov", import.meta.url));
+  const decodedInputs = [];
+  const sources = [];
+  class MovAudioContext {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = { kind: "dest" };
+    }
+    resume() { return Promise.resolve(); }
+    async decodeAudioData(buf) {
+      const bytes = new Uint8Array(buf);
+      decodedInputs.push(bytes.slice(0, 2));
+      // First attempt (raw .mov container) fails like WebKit; ADTS fallback (0xff 0xf1) succeeds.
+      if (bytes[0] !== 0xff) throw new DOMException("Unable to decode audio data", "EncodingError");
+      return { duration: 2, sampleRate: 16000, numberOfChannels: 1, length: 32000 };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start(when, offset) { this.startedAt = { when, offset }; },
+        stop() { this.stopped = true; },
+      };
+      sources.push(src);
+      return src;
+    }
+  }
+  swap(t, "AudioContext", MovAudioContext);
+
+  const blob = new Blob([movBytes], { type: "video/quicktime" });
+  let arrayBufferCalls = 0;
+  let sliceCalls = 0;
+  const origArrayBuffer = blob.arrayBuffer.bind(blob);
+  blob.arrayBuffer = async () => {
+    arrayBufferCalls++;
+    const buf = await origArrayBuffer();
+    const origSlice = buf.slice.bind(buf);
+    buf.slice = (...args) => { sliceCalls++; return origSlice(...args); };
+    return buf;
+  };
+
+  const { listen, audio, play, bound, shown } = makePlayer(t);
+  bound.load(blob, 2);
+  audio.error = { code: 3, message: "MEDIA_ERR_DECODE" };
+  audio.onerror();
+  assert.equal(listen.hidden, false, "player stays visible for Web Audio fallback");
+
+  play.onclick();
+  await flush();
+  assert.equal(sliceCalls, 0, "never eagerly clones ArrayBuffer before decodeAudioData");
+  assert.equal(arrayBufferCalls, 2, "re-reads Blob only inside catch fallback for mp4AudioToAdts");
+  assert.equal(decodedInputs.length, 2);
+  assert.equal(decodedInputs[1][0], 0xff);
+  assert.equal(sources.length, 1);
+  assert.equal(bound.audio.paused, false);
+  assert.deepEqual(shown, []);
+  bound.clearAudio();
+});
+
+test("decodeBlob happy path reads Blob once with zero eager ArrayBuffer cloning", async (t) => {
+  const contexts = fakeAudioContext(t, { duration: 4 });
+  const blob = new Blob([new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0])], { type: "audio/wav" });
+  let arrayBufferCalls = 0;
+  let sliceCalls = 0;
+  const origArrayBuffer = blob.arrayBuffer.bind(blob);
+  blob.arrayBuffer = async () => {
+    arrayBufferCalls++;
+    const buf = await origArrayBuffer();
+    const origSlice = buf.slice.bind(buf);
+    buf.slice = (...args) => { sliceCalls++; return origSlice(...args); };
+    return buf;
+  };
+
+  const { audio, play, bound } = makePlayer(t);
+  bound.load(blob, 4);
+  audio.error = { code: 4, message: "CSP blocked" };
+  audio.onerror();
+  play.onclick();
+  await flush();
+  assert.equal(contexts.length, 1);
+  assert.equal(arrayBufferCalls, 1, "Blob read once on happy path");
+  assert.equal(sliceCalls, 0, "no eager ArrayBuffer.slice(0) copy");
+  bound.clearAudio();
 });

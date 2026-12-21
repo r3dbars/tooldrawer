@@ -23,8 +23,13 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   const xml = await crawlFile(request, "/sitemap.xml", /^(application|text)\/xml\b/i);
   expect(xml).toMatch(/<urlset\b[^>]*>[\s\S]*<\/urlset>/);
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
-  const paths = ["/", ...Object.keys(websiteApps).map(id => "/" + id), "/install", "/support"];
-  expect(paths).toHaveLength(8);
+  const paths = [
+    "/", ...Object.keys(websiteApps).map(id => "/" + id),
+    "/free-text-to-speech", "/ai-voiceover", "/free-transcription",
+    "/remove-background", "/remove-background-noise", "/upscale-small-image",
+    "/install", "/support",
+  ];
+  expect(paths).toHaveLength(14);
   expect(new Set(urls).size).toBe(paths.length);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
 

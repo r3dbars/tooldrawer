@@ -133,47 +133,83 @@ export function imageSize(bytes) {
     return null;
   }
   if (n >= 4 && b[0] === 0xff && b[1] === 0xd8) {
-    for (let i = 2; i + 9 < n; ) {
+    for (let i = 2; i + 3 < n; ) {
       if (b[i] !== 0xff) return null;
       const marker = b[i + 1];
       if (marker === 0xff) {
         i++;
         continue;
       }
+      if (marker === 0xd9 || marker === 0xda) return null;
       // Start of frame: baseline, progressive and the rarer coding modes.
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
-        return { width: u16(i + 7), height: u16(i + 5) };
+        return i + 9 <= n ? { width: u16(i + 7), height: u16(i + 5) } : null;
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         i += 2;
         continue;
       }
-      i += 2 + u16(i + 2);
+      const len = u16(i + 2);
+      if (len < 2) return null;
+      i += 2 + len;
     }
   }
   return null;
 }
 
-// Check a photo's size from its header first, so an oversized image is turned
-// away before it is decoded into memory. Decoding checks again afterwards.
-async function precheck(source, validateSize) {
-  if (!validateSize || typeof source?.slice !== "function") return;
-  let size;
-  try {
-    size = imageSize(new Uint8Array(await source.slice(0, 256 * 1024).arrayBuffer()));
-  } catch {
-    return;
+function isHeicOrAvif(source, bytes) {
+  if (bytes && bytes.length >= 12) {
+    const box = String.fromCharCode(...bytes.subarray(4, 8));
+    const brand = String.fromCharCode(...bytes.subarray(8, 12));
+    if (box === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|avif|avis)$/i.test(brand)) return true;
   }
-  if (size?.width > 0 && size.height > 0) validateSize(size.width, size.height);
+  return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
-export async function raster(source, opaque = false, validateSize, { maxSide = 3200 } = {}) {
+function mobileDevice(n = globalThis.navigator) {
+  return !!n && (/Android|iPhone|iPad|iPod/.test(n.userAgent || "") || n.maxTouchPoints > 1 || n.deviceMemory < 8);
+}
+
+// Check a photo's size from its header first, so an oversized image is turned
+// away before it is decoded into memory. Decoding checks again afterwards.
+async function precheck(source, validateSize, maxPixels) {
+  if (!validateSize) return;
+  let bytes = null, size = null;
+  if (typeof source?.slice === "function") {
+    try {
+      bytes = new Uint8Array(await source.slice(0, 512 * 1024).arrayBuffer());
+      size = imageSize(bytes);
+    } catch {
+      return;
+    }
+  }
+  if (size?.width > 0 && size.height > 0) {
+    validateSize(size.width, size.height);
+    return;
+  }
+  // When a tool only accepts small crops (such as Image Upscaler) and the
+  // header did not expose dimensions, reject large HEIC/AVIF or huge
+  // unknown-header files before decoding them into mobile RAM.
+  if (maxPixels > 0 && maxPixels <= 1e6 && source?.size > 0) {
+    const mobile = mobileDevice();
+    const heicAvif = isHeicOrAvif(source, bytes);
+    const limit = heicAvif ? (mobile ? 1e6 : 2e6) : mobile ? 2e6 : Infinity;
+    if (source.size > limit) {
+      throw Object.assign(
+        new Error("This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (up to 1,024 px per side and 600,000 pixels total)."),
+        { code: "too_large" },
+      );
+    }
+  }
+}
+
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200, maxPixels } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
   const pdf = typeof source.getViewport === "function";
-  if (!pdf) await precheck(source, validateSize);
+  if (!pdf) await precheck(source, validateSize, maxPixels);
   const canvas = el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
@@ -284,6 +320,11 @@ export async function cutout(ctx, file) {
   const url = ctx.url(input);
   const blob = await infer(ctx, "cutout", input);
   ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
+  if (!blob || !blob.size) {
+    const e = new Error("Could not create the cutout image. Try a smaller photo or retry.");
+    reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
+    throw e;
+  }
   const stage = el("div", "checker"),
     pic = el("img"),
     before = el("img", "before"),
@@ -333,11 +374,30 @@ export async function cutout(ctx, file) {
     disposed = true;
   });
   const inactive = () => disposed || ctx.signal.aborted;
+  let saving = false;
   function setSaving(busy) {
-    for (const control of [...swatches, exportButton]) control.disabled = busy;
+    saving = busy;
+    for (const item of [...swatches, transparentButton, exportButton]) item.disabled = busy;
   }
+  const transparentButton = button("Save transparent PNG", async () => {
+    if (saving || transparentButton.disabled || inactive()) return;
+    const revision = ctx.activation;
+    const cancelled = () => inactive() || ctx.activation !== revision;
+    setSaving(true);
+    feedback.textContent = "";
+    try {
+      await save(blob, "cutout.png");
+    } catch (error) {
+      if (!inactive()) reportOnce("export", error, { tool: "cutout" });
+      if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
+    } finally {
+      if (cancelled()) feedback.textContent = "";
+      if (!inactive()) setSaving(false);
+    }
+  }, true);
+  tag(transparentButton, "vision.cutout_save_transparent");
   const exportButton = button("Save with selected color", async () => {
-    if (!color || exportButton.disabled || inactive()) return;
+    if (!color || saving || exportButton.disabled || inactive()) return;
     const revision = ctx.activation;
     const cancelled = () => inactive() || ctx.activation !== revision;
     setSaving(true);
@@ -361,6 +421,7 @@ export async function cutout(ctx, file) {
   function preview(index) {
     color = ["", "#fff", "#222"][index];
     stage.style.background = color;
+    stage.style.border = index === 1 ? "1px solid var(--line, #e2ddd5)" : "1px solid transparent";
     exportButton.hidden = !color;
     if (color) exportButton.textContent = "Save with " + (index === 1 ? "white" : "dark") + " background";
     feedback.textContent = "";
@@ -401,11 +462,11 @@ export async function cutout(ctx, file) {
   const backgrounds = line(backgroundLabel, ...swatches);
   backgrounds.setAttribute("role", "group");
   backgrounds.setAttribute("aria-label", "Preview background");
-  const saves = line(tag(button("Save transparent PNG", () => save(blob, "cutout.png"), true), "vision.cutout_save_transparent"), exportButton);
+  const saves = line(transparentButton, exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
   // Say so when a photo larger than 4096 px was reduced.
-  const reduced = width < source.w ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
+  const reduced = width < source.w || height < source.h ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
   ctx.show(
     stage,
     ...reduced,

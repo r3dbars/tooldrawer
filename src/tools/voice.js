@@ -169,7 +169,11 @@ export function createVoiceTool({
   const featured = ["af_heart", "af_nova", "bm_george"];
   const priority = v => featured.includes(v.id) ? featured.indexOf(v.id) : featured.length;
   const bank = chat ? KOKORO_VOICES.slice().sort((a, b) => priority(a) - priority(b)) : KOKORO_VOICES;
-  const voices = restricted ? bank : [...bank, ...PHONON_VOICES, ...QUICK_VOICES];
+  const includePhonon = !restricted && (() => {
+    try { return typeof location === "object" && new URLSearchParams(location.search).get("phonon") === "1"; }
+    catch { return false; }
+  })();
+  const voices = restricted ? bank : includePhonon ? [...bank, ...PHONON_VOICES, ...QUICK_VOICES] : [...bank, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   // A replacement frame can select different weights after an idle reset.
@@ -508,11 +512,13 @@ export function createVoiceTool({
     reader.title = "Edit script";
     setAttr(reader, "aria-description", "Activate to edit the entire script.");
     setAttr(sendBtn, "aria-label", sendBtn.firstElementChild.textContent);
-    // Closing the editor on focus transfer moves Play out from under a tap.
+    // Closing the editor on focus transfer moves transport keys out from under a tap.
     // Let the click handler finish editing after the button receives the click.
-    bind(playBtn, "mousedown", event => {
-      if (event.button === 0 && isEditing) event.preventDefault();
-    });
+    for (const btn of [playBtn, speed, wavBtn]) {
+      bind(btn, "mousedown", event => {
+        if (event.button === 0 && isEditing) event.preventDefault();
+      });
+    }
     bind(editor, "blur", exitEdit);
   }
   examples.onclick = () => {
@@ -1268,7 +1274,7 @@ export function createVoiceTool({
   function preloadExample() {
     const text = curText.trim();
     const script = scriptId(text);
-    if (!script || container.hidden || document.hidden || deferVoiceDownload() ||
+    if (!script || isPhonon(curVoice) || container.hidden || document.hidden || deferVoiceDownload() ||
         activeTake || isSynth || (!isStandalone() && !isConnected?.())) return;
     const voice = curVoice.id;
     if (preload?.voice === voice && preload.script === script) return;
@@ -1402,8 +1408,13 @@ export function createVoiceTool({
           engine.ready || preparation || !alternate.hidden) return;
       prepare(reportLoading, true).catch(error => {
         if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
-        if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
+        if (error?.name !== "AbortError" && !container.hidden && !isSynth && !preparation) {
           onStatus?.("Press Play to retry");
+          if (!activeTake && !scriptId()) {
+            deckHeader.hidden = false;
+            deckLeft.textContent = "Couldn’t load voice. Press Play to retry.";
+          }
+        }
       });
     });
   }
@@ -1563,8 +1574,9 @@ export function createVoiceTool({
     let head;
 
     try {
-      const request = script && (clipRequest = selected?.controller ?? new AbortController());
-      const recording = selected?.pending ?? (script && recordedSpeech(curVoice.id, script, sentences.length, request));
+      const hasRecording = script && !isPhonon(curVoice);
+      const request = hasRecording && (clipRequest = selected?.controller ?? new AbortController());
+      const recording = selected?.pending ?? (hasRecording && recordedSpeech(curVoice.id, script, sentences.length, request));
       routeSettled = true;
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
@@ -1876,7 +1888,28 @@ export function createVoiceTool({
       if (restricted && curSegs.length) {
         const download = /download|fetch|load failed|loading stalled|network/i.test(err.message);
         alternatePlayback(true, grok() && download ? { name: "VoiceLoadError" } : err);
-      } else showError(modelError(err));
+      } else {
+        const standalone = Boolean(isStandalone());
+        showError(modelError(err, standalone || "linked"));
+        if (!standalone) {
+          if (browserLink) errEl.append(" Open ", browserLink(), " to try in a browser.");
+          if (curSegs.length) {
+            const retry = ce("button");
+            retry.type = "button";
+            retry.className = "hw-btn";
+            retry.textContent = "Try again";
+            retry.onclick = () => {
+              press("retry");
+              showError("");
+              togglePlay();
+            };
+            const row = ce("div");
+            row.className = "td-recovery";
+            row.append(retry);
+            errEl.append(row);
+          }
+        }
+      }
       return null;
     } finally {
       if (loading) loadEvent("cancelled");
@@ -2294,6 +2327,8 @@ export function createVoiceTool({
   bind(playBtn, "click", togglePlay);
 
   bind(wavBtn, "click", async () => {
+    if (isSynth) return;
+    if (isEditing) exitEdit();
     let take = activeTake;
     press("save", { voice_id: curVoice.id });
     if (!take) {
@@ -2305,7 +2340,8 @@ export function createVoiceTool({
       saved = await save(take.blob, `tooldrawer-${curVoice.id}.wav`);
     } catch (err) {
       failed("export", err);
-      throw err;
+      showError("Couldn’t save the WAV file. Try again.");
+      return;
     }
     if (saved && take === activeTake) flashDone(wavBtn);
   });
@@ -2425,7 +2461,7 @@ export function createVoiceTool({
     editor.hidden = false;
     autosize();
     editor.focus();
-    if (chat || editor.value === DEFAULT_TEXT) editor.select();
+    if (editor.value === DEFAULT_TEXT) editor.select();
     else editor.setSelectionRange(editor.value.length, editor.value.length);
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
