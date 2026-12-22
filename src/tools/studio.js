@@ -116,15 +116,15 @@ export function mountDrawer(tool, options) {
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
       stop();
+      // Cancel hides itself. Keep keyboard focus on the next step.
+      (retry.hidden ? hero : retry).focus({preventScroll:true});
     }),
     retry = button("Retry", null),
-    clear = button("Start over", clean ? () => {
-      outcome("audio_control", tool.id)("start_over");
+    clear = button("Start over", () => {
+      if (clean) outcome("audio_control", tool.id)("start_over");
+      else ctl("studio.start_over");
       reset();
       hero.focus();
-    } : () => {
-      ctl("studio.start_over");
-      reset();
     });
   pick.type = "file";
   pick.accept = tool.accept;

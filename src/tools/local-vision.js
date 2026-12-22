@@ -478,6 +478,7 @@ export async function cutout(ctx, file) {
     }
   }, true);
   tag(transparentButton, "vision.cutout_save_transparent");
+  transparentButton.setAttribute("data-focus-result", "");
   const exportButton = button("Save with selected color", async () => {
     if (!color || saving || exportButton.disabled || inactive()) return;
     const revision = ctx.activation;

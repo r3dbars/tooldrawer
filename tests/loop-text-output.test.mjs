@@ -12,15 +12,15 @@ const hooks = registerHooks({
     if (!url.endsWith("/src/tools/transcribe.js")) return mod;
     const source = String(mod.source);
     const start = source.indexOf("const work = async eng =>");
-    const end = source.indexOf("if (engine.ready && totalChunks) processing();", start);
+    const end = source.indexOf("// Keep one worker busy until every chunk has its text.", start);
     assert.ok(start >= 0 && end > start, "update the test harness for the current chunk consumer");
     return { ...mod, source: source + `
       export async function replay(text) {
         const engine = { run: async () => ({ text }), ready: false };
         const queue = [-1, 0], job = 1, current = 1, totalChunks = 1, pcm = new Float32Array(16), head = 8, cuts = [0, 16];
         const stats = {}, segments = [], texts = [], draft = {};
-        const firstWords = () => {}, flush = () => {};
-        let heardAudio = false, compute = 0, processed = 0;
+        const firstWords = () => {}, flush = () => {}, assist = () => {}, call = () => {}, counted = () => true;
+        let heardAudio = false, compute = 0, processed = 0, round = 0;
         ${source.slice(start, end)}
         await work(engine);
         return [draft.textContent, texts[0]];

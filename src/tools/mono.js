@@ -16,3 +16,15 @@ export function mixMono(decoded) {
   }
   return mono;
 }
+
+// The same samples, mixed about a minute at a time so the page stays responsive.
+export async function mixInSteps(decoded, pause) {
+  const { length, numberOfChannels } = decoded, step = 1 << 20;
+  if (numberOfChannels === 1 || length <= step) return mixMono(decoded);
+  for (let at = 0; at < length; at += step) {
+    if (at) await pause();
+    const end = Math.min(length, at + step);
+    mixMono({ numberOfChannels, length: end - at, getChannelData: c => decoded.getChannelData(c).subarray(at, end) });
+  }
+  return decoded.getChannelData(0);
+}
