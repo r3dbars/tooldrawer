@@ -31,7 +31,8 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
   }
   const calls = async () => (await read(path.join(home, "calls.log")).catch(() => "")).trim().split("\n").filter(Boolean);
   const run = (...args) => new Promise((resolve) => {
-    const child = execFile(process.execPath, [BIN, "install", ...args], {
+    // A strict umask must not strip permissions from an existing config.
+    const child = execFile(process.execPath, ["--import=data:text/javascript,process.umask(0o077)", BIN, "install", ...args], {
       cwd: home, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
     }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
     child.stdin.end();

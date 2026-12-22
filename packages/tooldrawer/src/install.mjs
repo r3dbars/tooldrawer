@@ -184,7 +184,7 @@ async function applyPlan(plan) {
   }
   const backup = `${plan.file}.${new Date().toISOString().replace(/[:.]/g, "-")}.bak`;
   await copyFile(plan.file, backup);
-  await atomicWriteFile(plan.file, plan.after, { mode: (await stat(plan.file)).mode & 0o777 });
+  await atomicWriteFile(plan.file, plan.after, { mode: (await stat(plan.file)).mode & 0o777, preserveMode: true });
   return { backup };
 }
 
