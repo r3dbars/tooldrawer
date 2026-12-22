@@ -165,6 +165,20 @@
         "edit_video"
       ],
       "prompt": "My tutorial video has long silences between sentences. Can you tighten them up and give me a new video?"
+    },
+    {
+      "id": "h-video-vertical",
+      "tool": [
+        "reframe_video"
+      ],
+      "prompt": "I recorded a widescreen interview and I want to post it to Reels. Can you make it vertical and keep whoever is talking in the frame?"
+    },
+    {
+      "id": "h-video-stacked",
+      "tool": [
+        "reframe_video"
+      ],
+      "prompt": "My podcast video shows two people side by side. Can you turn it into a tall 9:16 video with one person above the other?"
     }
   ]
 }

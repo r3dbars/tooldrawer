@@ -8,6 +8,7 @@ test("benchmark inventory covers each current tool and shared model", () => {
   const tools = Object.fromEntries(TOOL_REGISTRY.map(t => [t.id, t.model]));
   assert.deepEqual(tools, {
     "edit-video": "Cohere Transcribe 2 Nano",
+    "reframe-video": "LR-ASD",
     voice: "Kokoro 82M",
     transcribe: "Moonshine Tiny",
     cutout: "OR-MBG",

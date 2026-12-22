@@ -20,6 +20,7 @@ const featured = {
   upscale: ["Enlarge a small photo", "PNG"],
   transcribe: ["Turn a recording into text", "TXT"],
   "edit-video": ["Cut words, ums and pauses from a video", "MP4 or WebM"],
+  "reframe-video": ["Make a wide video vertical", "MP4 or WebM"],
 };
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {

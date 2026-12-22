@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:9c02211030726264acd389f931e3ed95ad7dc818cbef66d1b26ea7e33db2ccbf"
+      "digest": "sha256:c2ec44492dfb295b9f030b5d50708666e3d99cea768ebea99759d078480c301c"
     },
     {
       "name": "audio-cleanup",
@@ -62,7 +62,7 @@
       "description": "Cut the ums and long pauses out of one English talking-head video on this computer, save a new MP4, and pass the saved file to the next step, such as matching SRT subtitles. Use for updates, lessons and interviews up to 30 minutes.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
-      "digest": "sha256:7d5770b56b188f405578b1dcb39ee67e7841030a684fa250daae6f8c598e5bc6"
+      "digest": "sha256:eda37babc48d66829e9df3debd0967aea99c76627d157ff1c12c403660b0a470"
     }
   ]
 }

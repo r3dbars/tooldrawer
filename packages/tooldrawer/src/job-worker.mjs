@@ -10,10 +10,11 @@ const TOOLS = {
   "clean-audio": async () => (await import("./tools/clean-audio.mjs")).cleanAudio,
   upscale: async () => (await import("./tools/upscale.mjs")).upscale,
   "edit-video": async () => (await import("./tools/edit-video.mjs")).editVideo,
+  "reframe-video": async () => (await import("./tools/reframe-video.mjs")).reframeVideo,
 };
-// Edit Video runs a browser. Ending this process without telling it would leave
+// The video tools run a browser. Ending this process without telling it would leave
 // that browser and its temporary files behind.
-const CLEANS_UP = new Set(["edit-video"]);
+const CLEANS_UP = new Set(["edit-video", "reframe-video"]);
 const CLEAN_UP_MS = 3000;
 
 let controller, running, leaving = false;

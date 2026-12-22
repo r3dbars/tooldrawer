@@ -431,6 +431,74 @@ export const LOCAL_TOOLS = Object.freeze([
       },
     }),
   }),
+  Object.freeze({
+    id: "reframe-video",
+    cliName: "reframe-video",
+    mcpName: "reframe_video",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/reframe-video" },
+    title: "Reframe Video",
+    model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run in installed Chrome",
+    approxSize: "~23 MB, one time",
+    summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
+    input: "Local wide video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    output: "Vertical 9:16 H.264/AAC MP4 file (up to 1080x1920; 720x1280 from a 720p source), its size, length, scene counts, bytes and SHA-256.",
+    exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["inputPath"],
+        properties: {
+          inputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Path to a local wide video, up to 30 minutes long.",
+          },
+          outputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Destination MP4 file path. Defaults to <name>-vertical.mp4 beside the input.",
+          },
+          mode: {
+            type: "string",
+            enum: ["auto", "split", "fit"],
+            default: "auto",
+            description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy and needs no models.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
+          offline: {
+            type: "boolean",
+            default: false,
+            description: "Fail instead of downloading missing model files.",
+          },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "reframe-video" },
+          inputPath: { type: "string" },
+          path: { type: "string", description: "Absolute path to the vertical MP4. Pass it to another tool as its input." },
+          width: { type: "integer", description: "720 or 1080." },
+          height: { type: "integer", description: "1280 or 1920." },
+          originalWidth: { type: "integer" },
+          originalHeight: { type: "integer" },
+          durationSec: { type: "number" },
+          shots: { type: "integer", description: "Camera shots found in the source. 1 with mode fit, which looks for none." },
+          speakerCuts: { type: "integer", description: "Times the frame moved to another person inside a shot." },
+          layout: { type: "string", enum: ["follow", "split", "fit", "mixed"], description: "What the result uses. It can differ from mode, for example when no face was found." },
+          wholePictureScenes: { type: "integer", description: "Scenes shown whole because there was no one to follow. Check these before sharing." },
+          bytes: { type: "integer" },
+          sha256: { type: "string" },
+        },
+        required: ["path", "width", "height", "originalWidth", "originalHeight", "durationSec", "shots", "speakerCuts", "layout", "wholePictureScenes", "bytes", "sha256"],
+      },
+    }),
+  }),
 ]);
 
 export function findTool(query) {

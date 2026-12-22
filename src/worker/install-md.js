@@ -14,17 +14,18 @@ const RESULTS = {
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
   "edit-video": "Video without the ums and long pauses",
+  "reframe-video": "Vertical video that follows the speaker",
 };
 // In the source but not in the npm package these pages install. Empty this once npm has the command,
 // and update the table and note in public/install.html with it.
-export const NOT_ON_NPM = ["edit-video"];
+export const NOT_ON_NPM = ["edit-video", "reframe-video"];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
   return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
+export const VIDEO_NOTE = "Edit Video and Reframe Video need Chrome on a computer. Their local commands aren’t in the npm package yet, so open them in chat or on the website.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");

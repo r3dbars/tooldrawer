@@ -23,5 +23,7 @@
   "turn a photo into a coloring page",
   "make a spreadsheet from a photo of a table",
   "read a pdf page and give me its text",
-  "translate the captions to Italian"
+  "translate the captions to Italian",
+  "vertical video to horizontal",
+  "make a vertical pdf"
 ]

@@ -13,10 +13,12 @@ const tabs = {
   cutout: "cutout",
   upscale: "upscale",
   edit_video: "edit-video",
+  reframe_video: "reframe-video",
 };
 const modes = {};
 const prompts = {
   "edit-video": "Remove the ums and long pauses from my interview video.",
+  "reframe-video": "Turn my wide interview video into a vertical one that follows the speaker.",
   upscale: "Enlarge this tiny photo",
   voice: "Read my draft aloud",
   transcribe: "Turn this voice memo into a transcript",

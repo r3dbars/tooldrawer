@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { deflateSync } from "node:zlib";
 import { BufferSource, BufferTarget, EncodedAudioPacketSource, EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output } from "mediabunny";
 import { websiteApps } from "../src/website.js";
-import { FLOWS, HOOKS, MUTATIONS, TOOLS, VIDEO_WORDS, decodePng, decodeSound, editStats, videoSample, videoTracks, wavStats, wer, words, cutoutStats, upscaleStats } from "../scripts/qa-iphone-six.mjs";
+import { FLOWS, HOOKS, MUTATIONS, REFRAME_LOOKS, TOOLS, VIDEO_WORDS, decodePng, decodeSound, editStats, videoSample, videoTracks, wavStats, wer, words, cutoutStats, upscaleStats } from "../scripts/qa-iphone-six.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { JUDGE, proof, savedCheck } from "../scripts/proof/proofs/iphone-six.mjs";
 
@@ -179,7 +179,7 @@ test("the Edit Video mutation saves the opened video in place of the edited one 
 });
 
 // AAC written by the Mac's own encoder, beside a picture track that only has the right shape.
-async function sampleMp4(pcm) {
+async function sampleMp4(pcm, [codedWidth, codedHeight] = [960, 540]) {
   const dir = mkdtempSync(join(tmpdir(), "six-test-"));
   try {
     writeFileSync(join(dir, "a.wav"), wav(Array.from(pcm), RATE));
@@ -191,7 +191,7 @@ async function sampleMp4(pcm) {
     output.addVideoTrack(pictures);
     output.addAudioTrack(sounds);
     await output.start();
-    const picture = { decoderConfig: { codec: "avc1.42c00a", codedWidth: 960, codedHeight: 540,
+    const picture = { decoderConfig: { codec: "avc1.42c00a", codedWidth, codedHeight,
       description: Uint8Array.from(Buffer.from("0142c00affe100156742c00ad9096c0440000003004000000c83c4899201000568cb83cb20", "hex")) } };
     for (let i = 0; i < Math.round(pcm.length / RATE * 24); i++)
       await pictures.add(new EncodedPacket(Uint8Array.of(0, 0, 0, 4, i % 48 ? 0x41 : 0x65, 0, i, 128), i % 48 ? "delta" : "key", i / 24, 1 / 24), picture);
@@ -257,4 +257,59 @@ test("the Edit Video flow stops with the panel's own message, and its checks fai
   assert.deepEqual([savedCheck("edit-video", stopped).pass, savedCheck("edit-video", stopped).infra], [false, undefined]);
   assert.equal(savedCheck("edit-video", stopped, { id: "edit-video-unedited-save" }).infra, true);
   assert.equal(savedCheck("voice", stopped, { id: "voice-silent-wav" }).infra, undefined);
+});
+
+// ---- Reframe Video
+
+// The share of each shirt a right result shows, by time: amber on the right, teal on the left.
+const SHIRT = { left: { teal: 0.12, amber: 0 }, right: { teal: 0, amber: 0.12 }, both: { teal: 0.06, amber: 0.06 } };
+function framingPhone(bytes, { shows = REFRAME_LOOKS.map(([, who]) => who), stopped, picked = true } = {}) {
+  const taps = [], times = REFRAME_LOOKS.map(([t]) => t);
+  const answers = [
+    [/reloaded:/, () => ({ reloaded: false, ready: !stopped, says: stopped || "" })],
+    [/rf-note/, () => picked],
+    [/timecode/, () => "0:10 / 0:10"],
+    [/e\.name, type/, () => ({ name: "Sample-video-vertical.mp4", type: "video/mp4", size: bytes.length })],
+    [/dataset\.backend/, () => null],
+  ];
+  const compile = script => new Function("done", script);
+  return { taps,
+    async navigate() {}, async click(selector) { if (/rf-people/.test(selector)) taps.push("face"); else if (/td-keys/.test(selector)) taps.push("Play"); },
+    async until(expression) { compile("return !!(" + expression + ")"); },
+    async js(script) {
+      compile(script);
+      const label = script.match(/textContent\.trim\(\)\.startsWith\("([^"]+)"\)/)?.[1];
+      if (label) return void taps.push(label);
+      return answers.find(([test]) => test.test(script))?.[1]();
+    },
+    async jsAsync(script, args) {
+      compile(script);
+      if (/readAsDataURL/.test(script)) return bytes.subarray(args[0], args[0] + args[1]).toString("base64");
+      assert.deepEqual(args[0], times);
+      return { looks: times.map((t, i) => ({ t, ...SHIRT[shows[i]] })) };
+    } };
+}
+const reframeJudged = row => JUDGE["reframe-video"](row).filter(c => !c.pass).map(c => c.name.replace("reframe-video: ", ""));
+const reframeFlow = async (s, row = {}) => { await FLOWS["reframe-video"]({ s, row, qaRun: "test", outDir: null, hook: HOOKS.video }); return row; };
+
+test("the Reframe Video flow passes a vertical sample and fails the original wide one", { skip: process.platform !== "darwin" && "needs macOS afconvert" }, async () => {
+  const talk = videoSample().pcm.subarray(0, 10 * RATE);
+  const phone = framingPhone(await sampleMp4(talk, [720, 1280])), row = await reframeFlow(phone);
+  assert.deepEqual(phone.taps, ["Try a sample", "Show framing", "face", "Show framing", "Play", "Save video"]);
+  assert.deepEqual(reframeJudged(row), []);
+
+  // What the mutation saves: the same taps and name around the wide picture, with both people in it.
+  const wide = await reframeFlow(framingPhone(await sampleMp4(talk, [1280, 720]), { shows: ["both", "both", "right"] }));
+  assert.deepEqual(reframeJudged(wide), ["vertical 720 x 1280", "shows only the person on the right at 1 s", "shows only the person on the left at 6.8 s"]);
+
+  // A tap that changed nothing leaves the first scene on the person on the left.
+  const ignored = await reframeFlow(framingPhone(await sampleMp4(talk, [720, 1280]), { shows: ["left", "left", "right"], picked: false }));
+  assert.deepEqual(reframeJudged(ignored), ["a tapped face is followed", "shows only the person on the right at 1 s"]);
+});
+
+test("the Reframe Video flow stops with the panel's own message, and its checks fail without a result", async () => {
+  await assert.rejects(reframeFlow(framingPhone(Buffer.alloc(0), { stopped: "This browser can't save video." })), /the panel stopped: This browser can't save video/);
+  assert.equal(reframeJudged({}).length, JUDGE["reframe-video"]({}).length);
+  const stopped = { ok: false, step: "sample", error: "the page reloaded" };
+  assert.equal(savedCheck("reframe-video", stopped, { id: "reframe-video-original-save" }).infra, true);
 });

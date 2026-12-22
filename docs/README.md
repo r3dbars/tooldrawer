@@ -9,6 +9,7 @@
 | Check what I saved | [Sample walkthroughs](sample-checks.md) |
 | Give my assistant access | [Choose a server](../llms-install.md) and [copy the setup for my client](listings/install-links.md#links-by-client) |
 | Cut words out of a video | [Edit Video: steps, limits and model sources](edit-video.md) |
+| Make a wide video vertical | [Reframe Video: steps, limits and model sources](reframe-video.md) |
 | Work with files in a script | [Commands, schemas and exit codes](agent-cli.md) |
 | Understand what stays local | [Follow a voice memo through the code](architecture.md) |
 | Try a change on my computer | [Fork and run the app](../CONTRIBUTING.md#make-a-change) |

@@ -12,7 +12,7 @@ import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { CLOCK, editSpans, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
+import { CLOCK, cropOf, editSpans, framingProblems, reframeReportProblems, reportProblems, sha256, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
 import { runPackage } from "../scripts/parity/package.mjs";
 import { sampleTrack } from "../src/tools/edit-video/sample.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
@@ -29,7 +29,7 @@ test("every tool on two or more surfaces has a parity case covering exactly its 
   for (const [tool, c] of Object.entries(SECOND_CASES))
     assert.deepEqual(c.surfaces, c.pageOnly ? ["web", "panel", "directory"] : PARITY_CASES[tool].surfaces, tool);
   assert.deepEqual(Object.values(VARIANTS).flatMap(Object.values).filter(c => c.pageOnly).map(c => c.id), ["edit-video+second"]);
-  assert.equal(multiSurface(matrix).length, 6, "the matrix reads the whole catalog");
+  assert.equal(multiSurface(matrix).length, 7, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -42,8 +42,9 @@ test("the matrix comes from the surfaces' own code", () => {
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  // The package edits video in the Chrome it finds, so the sixth tool has all five surfaces too.
+  // The package edits video in the Chrome it finds, so the video tools have all five surfaces too.
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "reframe-video")), ["web", "panel", "directory", "cli", "local-mcp"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -64,7 +65,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 6, "the directory edition's tools");
+  assert.equal(inDirectory.length, 7, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -235,6 +236,32 @@ test("a command's report on its edited video has to match the file it saved", ()
     assert.ok(check({ [field]: value }).some(p => pattern.test(p)), field);
     assert.ok(check({ [field]: undefined }).some(p => pattern.test(p)), field + " missing");
   }
+});
+
+test("a vertical copy has to be an undistorted cut of the original around the person", () => {
+  const { framing } = PARITY_CASES["reframe-video"];
+  // A picture without repeats: 320 x 180, and the part of it a 9:16 cut shows.
+  const wide = { width: 320, height: 180, gray: Uint8Array.from({ length: 320 * 180 }, (_, i) => ((i % 320) * 7 + ((i / 320) | 0) * 13 + ((i % 320) ** 2 >> 5)) % 256) };
+  const cut = (at, scale = 1) => ({ width: 101, height: 180, gray: Uint8Array.from({ length: 101 * 180 }, (_, i) => wide.gray[((i / 101) | 0) * 320 + at + Math.floor((i % 101) * scale)]) });
+  const right = cropOf(wide, cut(100));
+  assert.deepEqual([right.middle, right.error], [150.5 / 320, 0]);
+  const original = { tracks: "2 h264 640 360 aac 48000 2", duration: 8, samples: new Int16Array(128000), times: [0, 4, 7.97] };
+  const made = { ...original, tracks: "2 h264 720 1280 aac 48000 2" };
+  const check = (crops, change) => framingProblems({ ...made, ...change }, original, crops, framing).join("; ");
+  assert.equal(check([right]), "");
+  assert.match(check([cropOf(wide, cut(0))]), /^the framing misses the person \(0\.16 across\)$/);
+  assert.match(check([cropOf(wide, cut(0, 3.1))]), /not an undistorted part/, "a squeezed picture");
+  assert.match(check([right], { tracks: original.tracks }), /it is 640x360, not 720x1280/);
+  assert.match(check([right], { duration: 5 }), /it lasts 5 s and the original 8 s/);
+  assert.match(check([right], { samples: new Int16Array(16000) }), /do not cover the same time/);
+
+  const bytes = Buffer.from("tall"), input = "/in/reframe-video.mp4", out = "/out/cli.mp4";
+  const good = { tool: "reframe-video", inputPath: input, path: out, width: 720, height: 1280, originalWidth: 640, originalHeight: 360, durationSec: 8,
+    shots: 1, speakerCuts: 0, layout: "follow", wholePictureScenes: 0, bytes: bytes.length, sha256: sha256(bytes) };
+  const report = change => reframeReportProblems({ ...good, ...change }, { input, out, bytes, made, original });
+  assert.deepEqual(report({}), []);
+  for (const field of Object.keys(good)) for (const value of [undefined, "other", -1])
+    assert.ok(report({ [field]: value }).some(p => p.startsWith(`the result's ${field} is wrong`)), `${field}: ${value}`);
 });
 
 test("the package runs the automatic cleanup with its defaults, and a wrong video is a problem even when it was saved", async () => {

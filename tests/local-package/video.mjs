@@ -1,5 +1,5 @@
-// Edit Video helpers for the package verifier: the video it edits, whether this
-// computer can edit one, and a reader for the MP4 that comes out. No
+// Video helpers for the package verifier: the video both tools get, whether this
+// computer can save one, and a reader for the MP4 that comes out. No
 // dependencies outside Node's standard library.
 import assert from "node:assert/strict";
 
@@ -131,6 +131,25 @@ export function checkEditedVideo(result, bytes, { fillers = true, pauses = true 
   const rate = video.samples / video.durationSec;
   assert.ok(rate > VIDEO.frames / VIDEO.durationSec * 0.8, `Only ${rate.toFixed(1)} frames a second`);
   return { durationSec, removedSec, fillerCuts: result.fillerCuts, pauseCuts: result.pauseCuts, held: result.held };
+}
+
+// Is this the fixture made vertical? It has one scene and one person, left of the middle. `layout`
+// is what the run should have used. Returns the numbers worth keeping in the report.
+export function checkReframedVideo(result, bytes, { layout = "follow" } = {}) {
+  assert.equal(result.tool, "reframe-video");
+  const mp4 = parseMp4(bytes);
+  assert.deepEqual(mp4.tracks.map((track) => `${track.kind} ${track.codec}`).sort(), ["audio mp4a", "video avc1"], "Expected one H.264 and one AAC track");
+  const [video, audio] = ["video", "audio"].map((kind) => mp4.tracks.find((track) => track.kind === kind));
+  assert.deepEqual([video.width, video.height], [720, 1280], "The picture is not 720 x 1280");
+  assert.deepEqual([result.width, result.height], [video.width, video.height], "The reported size is not the file's");
+  assert.deepEqual([result.originalWidth, result.originalHeight], [VIDEO.width, VIDEO.height], "The original's size is wrong");
+  assert.ok(Math.abs(video.durationSec - audio.durationSec) < 0.25, `Picture ${video.durationSec.toFixed(2)} s and sound ${audio.durationSec.toFixed(2)} s end apart`);
+  // Nothing is cut, so the length and the frames stay.
+  for (const seconds of [result.durationSec, mp4.durationSec]) assert.ok(Math.abs(seconds - VIDEO.durationSec) < 0.15, `Lasts ${seconds} s, expected ${VIDEO.durationSec}`);
+  assert.ok(Math.abs(video.samples - VIDEO.frames) <= 3, `${video.samples} frames, expected ${VIDEO.frames}`);
+  assert.equal(result.layout, layout, "The framing is not the expected kind");
+  assert.deepEqual([result.shots, result.speakerCuts, result.wholePictureScenes], [1, 0, layout === "fit" ? 1 : 0], "The scene counts are wrong");
+  return { durationSec: result.durationSec, layout, width: video.width, height: video.height };
 }
 
 // The edit read back by the transcribe tool: every word is there and the ums that were cut are not.

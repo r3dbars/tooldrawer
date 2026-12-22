@@ -41,9 +41,11 @@ export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/buil
 // a change that reaches one rebuilds the UI before tests run.
 export const GENERATED = {
   "packages/tooldrawer/src/video-runtime/agent.js": ["scripts/build-video-cli.mjs", "src/tools/edit-video/agent.js", "src/tools/edit-video/worker.js"],
+  "packages/tooldrawer/src/video-runtime/reframe-agent.js": ["scripts/build-video-cli.mjs", "src/tools/reframe-video/agent.js", "src/tools/reframe-video/worker.js"],
   "src/worker/html.generated.js": ["scripts/build-html.mjs"],
   "dist/guides.js": ["src/guides.js"],
   "public/edit-video-runtime/worker.js": ["scripts/edit-video-runtime.mjs", "src/tools/edit-video/worker.js"],
+  "public/edit-video-runtime/reframe-worker.js": ["scripts/edit-video-runtime.mjs", "src/tools/reframe-video/worker.js"],
 };
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];

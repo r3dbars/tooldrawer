@@ -364,6 +364,54 @@ export const SEARCH_PAGES = [
     ],
     related: ["/remove-background-noise", "/video-dialogue"],
   },
+  {
+    path: "/horizontal-to-vertical-video",
+    tool: "reframe-video",
+    title: "Turn a Horizontal Video Vertical Free, 9:16 | ToolDrawer",
+    description:
+      "Crop a 16:9 video to 9:16 without losing the person talking. The frame moves to whoever is speaking, and you can change any scene. Nothing is uploaded.",
+    h1: "Turn a horizontal video vertical",
+    lede: "A plain centre crop cuts people out when they sit to one side. This one finds the faces, works out who is talking and moves the frame to them. You check it before you save.",
+    sections: [
+      {
+        h: "See it on two people talking",
+        steps: [
+          "Open [Reframe Video with the sample](/reframe-video#example) and choose the sample. Your browser draws a person on each side and gives them [this voice](/examples/speech/v1/af_heart-draft.mp3) and [this one](/examples/speech/v1/am_michael-draft.mp3).",
+          "Press Play and watch the frame change sides when the other voice starts.",
+          "Switch to Split screen to stack both people, then to Whole picture to see all of the wide clip over a blurred copy.",
+        ],
+      },
+      {
+        h: "Choose a layout for each scene",
+        list: [
+          "Follow speaker suits interviews, podcasts and calls where one person talks at a time.",
+          "Split screen suits a quick back-and-forth between two faces. A scene that shows one person keeps following them.",
+          "Whole picture suits slides, screen recordings and wide views, where cropping would cut off words or edges.",
+        ],
+      },
+      {
+        h: "What a crop does to the picture",
+        p: [
+          "A 9:16 frame taken from a 16:9 video keeps about a third of its width. A 1920 × 1080 original leaves a strip 608 pixels wide, which is then enlarged to 1080. It will look softer than the original.",
+          "A 3840 × 2160 original leaves 1215 pixels, so nothing has to be enlarged. If your camera can film in 4K and you plan to post upright, use it.",
+        ],
+      },
+      {
+        h: "Check these before you post",
+        list: [
+          "Two people talking at once, laughter off camera, and faces turned away. These are where the wrong person is most likely to be followed.",
+          "Text burned into the original. A crop can slice through a name or a logo near the edge.",
+          "The first second after each cut. Step through them with the cut keys.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does it shorten the video or pick the best part?", a: "No. The vertical copy runs as long as the original. Trim it before or after in another app, or cut words first in [Edit Video](/edit-video)." },
+      { q: "What size is the file?", a: "Normally an MP4 at 1080 × 1920 from a 1080p or larger video, and 720 × 1280 from a 720p one. A browser that can’t make an MP4 saves a WebM." },
+      { q: "Can it go from vertical to horizontal?", a: "No. It only takes videos that are wider than 9:16." },
+    ],
+    related: ["/remove-filler-words"],
+  },
   ...workflowPages(),
 ];
 
@@ -394,6 +442,7 @@ function workflowPages() {
     cutout: "/remove-background",
     upscale: "/upscale-small-image",
     "edit-video": "/remove-filler-words",
+    "reframe-video": "/horizontal-to-vertical-video",
   };
   const guides = {
     "/podcast-intro": {

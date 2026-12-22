@@ -51,6 +51,9 @@ test("tells no Chrome from a Chrome that did not start", async () => {
   const failed = await checkVideoSupport(browser({ launch: "Target closed" }));
   assert.equal(failed.chrome, "failed");
   assert.match(failed.error.message, /could not start/);
+  const reframe = await checkVideoSupport({ ...browser({ launch: "Chromium distribution 'chrome' is not found at /x" }), tool: "reframe-video" });
+  assert.equal(reframe.chrome, "missing");
+  assert.match(`${reframe.error.message} ${reframe.error.hint}`, /Reframe Video.*tooldrawer\.app\/reframe-video/, "the error names the tool that was asked for");
   await assert.rejects(checkVideoSupport({ ...browser(), signal: AbortSignal.abort() }), { name: "AbortError" });
 });
 
@@ -88,7 +91,13 @@ test("cache prepare edit-video asks Chrome before downloading, unless told not t
   assert.equal((await prepare("edit-video", "--skip-check")).code, EXIT_CODES.NETWORK);
   assert.ok(fetched.mock.callCount() > 0, "the download went ahead");
 
+  // Reframe Video asks the same question before its own, smaller download.
+  const reframe = await prepare("reframe-video");
+  assert.equal(reframe.code, EXIT_CODES.UNSUPPORTED);
+  assert.match(reframe.error.message, /Nothing was downloaded/);
+  assert.equal(asked, 2);
+
   // Any tool takes the flag, so a script can use one command for all of them.
   assert.equal((await prepare("clean-audio", "--skip-check")).code, 0);
-  assert.equal(asked, 1);
+  assert.equal(asked, 2);
 });

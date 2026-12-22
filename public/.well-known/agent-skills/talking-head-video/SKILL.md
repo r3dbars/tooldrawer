@@ -46,6 +46,10 @@ fi
 
 `--keep-fillers` only shortens pauses. `--keep-pauses` only cuts fillers.
 
+## If they also want it vertical
+
+Cut the words first. Then pass the edit's `path` to the local `reframe_video` tool as `inputPath`, or run `tooldrawer reframe-video result/edited.mp4 -o result/vertical.mp4 --json`. It saves a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. It needs the same Chrome and about 23 MB more on first use. Some versions have no such command, and `tooldrawer schema reframe-video` fails there. Then link to [Reframe Video](https://tooldrawer.app/reframe-video). The choice of speaker can be wrong, so ask the person to watch the result.
+
 ## Check the result
 
 - Compare `originalDurationSec`, `durationSec` and `removedSec`. If `fillerCuts` and `pauseCuts` are both 0, nothing was cut and the new file is a copy. Say that.

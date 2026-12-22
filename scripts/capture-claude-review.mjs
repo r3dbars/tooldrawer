@@ -78,6 +78,16 @@ const STEPS = {
     for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
       if (Date.now() > end) throw Error("the video preview has no picture");
   },
+  async "reframe-video"(panel) {
+    // The sample's scenes were found ahead of time, so no model is downloaded here.
+    await button(panel, "Try a sample").click();
+    await ready(panel, 600_000);
+    await button(panel, "Save video").waitFor({ timeout: 600_000 });
+    // Wait for a decoded frame, or the preview is black.
+    const video = panel.locator(".rf-source");
+    for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the vertical preview has no picture");
+  },
 };
 
 async function startWorker() {

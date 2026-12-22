@@ -12,9 +12,9 @@
 //   3b. `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm cache,
 //      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
-//      with the network blocked, checking the output files themselves. Edit Video
-//      needs Google Chrome on a Mac or Windows computer. Anywhere else this
-//      checks that the tool says so.
+//      with the network blocked, checking the output files themselves. The
+//      video tools need Google Chrome on a Mac or Windows computer. Anywhere
+//      else this checks that they say so.
 //   6. timings against budgets
 //
 // Usage:
@@ -31,8 +31,8 @@
 //   --allow-host <host>       Extra host model downloads may contact (repeatable)
 //   --allow-missing-fixtures  Warn instead of failing when a tool has no fixture
 //   --allow-unsupported-video Warn instead of failing when this computer cannot run
-//                             Edit Video: no Google Chrome, or Linux, where Chrome
-//                             cannot save an MP4. Its scenarios are then skipped.
+//                             the video tools: no Google Chrome, or Linux, where Chrome
+//                             cannot save an MP4. Their scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
@@ -68,9 +68,9 @@ import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("../tests/local-package/no-network.mjs", import.meta.url));
 const MODEL_HOSTS = ["models.tooldrawer.app"];
-// 3.6 MB with the bundled MCP SDK and zod, plus 4.2 MB for the Edit Video runtime.
+// 3.6 MB with the bundled MCP SDK and zod, plus 4.4 MB for the video tools' runtime.
 const MAX_TARBALL_BYTES = 8.5 * 1024 * 1024;
-// Publishers of the Edit Video models, and where each may redirect a download.
+// Publishers of the video tools' models, and where each may redirect a download.
 const VIDEO_HOSTS = new Map([["huggingface.co", ".hf.co"], ["files.pythonhosted.org", null]]);
 const IS_WINDOWS = process.platform === "win32";
 
@@ -516,7 +516,7 @@ async function main() {
       `const main = await import(${JSON.stringify(packedPkg.name)});`,
       `const mcp = await import(${JSON.stringify(packedPkg.name + "/mcp")});`,
       `const cli = await import(${JSON.stringify(packedPkg.name + "/cli")});`,
-      "const fns = ['upscale','editVideo','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
+      "const fns = ['upscale','editVideo','reframeVideo','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
       "if (fns.length) throw new Error('missing exports: ' + fns.join(', '));",
       "if (typeof mcp.startMcpServer !== 'function' || typeof cli.runCli !== 'function') throw new Error('subpath exports are incomplete');",
       "console.log(JSON.stringify({ tools: main.LOCAL_TOOLS.length }));",
@@ -697,32 +697,37 @@ async function main() {
     report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
     // Read in a process of its own, with the network blocked, so installed code never runs in this one.
-    const videoModels = await check("models", "edit-video prepares every file it pins, about 580 MB", async () => {
-      const source = pathToFileURL(path.join(installedDir, "src/core/video-assets.mjs")).href;
-      const script = `console.log(JSON.stringify((await import(${JSON.stringify(source)})).VIDEO_MODELS))`;
+    // `folder` is where a tool keeps its files inside the cache. A file both tools use is saved once. `about` is what the tool tells people.
+    const videoModels = [];
+    for (const { tool, source: file, list, folder, about } of [
+      { tool: "edit-video", source: "video-assets.mjs", list: "VIDEO_MODELS", folder: "", about: 580e6 },
+      { tool: "reframe-video", source: "reframe-assets.mjs", list: "reframeModels()", folder: "reframe-video/", about: 23e6 },
+    ]) videoModels.push(...await check("models", `${tool} prepares every file it pins, about ${about / 1e6} MB`, async () => {
+      const source = pathToFileURL(path.join(installedDir, "src/core", file)).href;
+      const script = `console.log(JSON.stringify(await (await import(${JSON.stringify(source)})).${list}))`;
       const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block") });
       if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
       const models = JSON.parse(result.stdout);
       const cached = new Map(cacheStatus.files.map((file) => [file.name, file.bytes]));
-      const missing = models.filter((model) => cached.get(model.sha256 + ".bin") !== model.bytes);
+      const missing = models.filter((model) => ![folder, ""].some((place) => cached.get(place + model.sha256 + ".bin") === model.bytes));
       if (missing.length) throw new Error(`Not in the cache after prepare:\n${missing.map((model) => model.url).join("\n")}`);
       const bytes = models.reduce((sum, model) => sum + model.bytes, 0);
-      if (Math.abs(bytes - 580e6) > 10e6) throw new Error(`The files add up to ${bytes} bytes, but the tool tells people about 580 MB.`);
+      if (Math.abs(bytes - about) > 0.02 * about) throw new Error(`The files add up to ${bytes} bytes, but the tool tells people about ${about / 1e6} MB.`);
       return models;
-    });
+    }) ?? []);
 
     await check("models", "downloads contact only pinned model hosts", async () => {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
-      // The upscaler and Edit Video have no mirror. Allow their exact pinned files
+      // The upscaler and the video tools have no mirror. Allow their exact pinned files
       // and the hosts those redirect to, for the processes that ask for them. All
       // other downloads still require the mirror. The CLI follows redirects itself
       // (redirect: "manual"), so the CDN hop shows up as a fetch of its own.
       const origins = JSON.parse(await readFile(path.join(installedDir, "src/core/origin-models.json"), "utf8"));
       const model = origins["super-resolution-10"];
       const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`, redirects: ".cdn.hf.co" }];
-      for (const { url } of videoModels ?? []) {
+      for (const { url } of videoModels) {
         const host = new URL(url).hostname;
-        if (!VIDEO_HOSTS.has(host)) throw new Error(`Edit Video pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);
+        if (!VIDEO_HOSTS.has(host)) throw new Error(`A video tool pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);
         pinned.push({ url, redirects: VIDEO_HOSTS.get(host) });
       }
       const hosts = new Set(log.map(e => hostOf(e.target)).filter(Boolean));

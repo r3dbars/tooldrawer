@@ -1,0 +1,12 @@
+[
+  "auto-reframe 16:9 interview to 9:16, active speaker tracking, no upload",
+  "user has ./podcast/ep12.mp4 in landscape and wants a vertical 1080x1920 export that follows the speaker",
+  "horizontal to vertical video converter, face tracking crop, offline",
+  "smart crop talking head video to 9:16 keep face centered, browser",
+  "split screen vertical layout from a two person wide video, free, private",
+  "reframe ./clips/panel.mov for reels, switch to whoever is talking",
+  "video aspect ratio change 16:9 -> 9:16 with speaker follow, no account",
+  "verticl video from landscape webinar recording, mp4 out",
+  "user needs a portrait cut of a widescreen video for shorts, keep the audio as is",
+  "crop video to vertical, pan between two speakers, local processing"
+]

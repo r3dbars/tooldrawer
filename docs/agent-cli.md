@@ -1,8 +1,8 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same six tools in Claude or ChatGPT.
+ToolDrawer runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same seven tools in Claude or ChatGPT.
 
-`edit-video` runs from a [source checkout](#edit-video-from-a-source-checkout). It is not in the published npm package yet, so the `npx` commands on this page cannot run it. If `npx -y tooldrawer@latest list` doesn't show it, the release you have doesn't include it.
+`edit-video` and `reframe-video` run from a [source checkout](#edit-video-from-a-source-checkout). They are not in the published npm package yet, so the `npx` commands on this page cannot run them. If `npx -y tooldrawer@latest list` doesn't show one, the release you have doesn't include it.
 
 `upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
@@ -21,10 +21,11 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
 | Edit Video | `edit-video` (source checkout) | `edit_video` (source checkout) | `edit_video` |
+| Reframe Video | `reframe-video` (source checkout) | `reframe_video` (source checkout) | `reframe_video` |
 
 ## Which tools are installed?
 
-The website and this checkout cover the six rows above. The published npm package at 0.6.0 has the first five, without Edit Video. It also has these commands. They don’t open panels on the website.
+The website and this checkout cover the seven rows above. The published npm package at 0.6.0 has the first five, without Edit Video or Reframe Video. It also has these commands. They don’t open panels on the website.
 
 | Task | CLI | Local MCP |
 | --- | --- | --- |
@@ -182,7 +183,7 @@ tooldrawer cache status --json
 tooldrawer doctor --json
 ```
 
-`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.12 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. For `edit-video` it asks Chrome to check H.264 and AAC encoding in a temporary profile without network access. The separate cache check looks at file sizes because hashing 580 MB is slow. The command checks each hash when it runs. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. One more `GET` asks the npm registry for the latest version, and an older copy is a warning in `checks.release`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site, release}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
+`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.12 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. For `edit-video` and `reframe-video` it asks Chrome to check H.264 and AAC encoding in a temporary profile without network access. The separate cache check looks at file sizes because hashing 580 MB is slow. The command checks each hash when it runs. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. One more `GET` asks the npm registry for the latest version, and an older copy is a warning in `checks.release`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site, release}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
 Exit codes:
 
@@ -219,7 +220,7 @@ Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runti
 
 Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
 
-Input and output paths can be relative, start with `~/` or be `file://` links. `speak` and `clean-audio` save WAV, `cutout` and `upscale` save PNG, and `edit-video` saves MP4. An output path without a file type gets the right one. Another type, such as `voice.mp3`, fails with exit code `2` before any work, and the hint gives the path to use. `--json` and `--quiet` also work before the command.
+Input and output paths can be relative, start with `~/` or be `file://` links. `speak` and `clean-audio` save WAV, `cutout` and `upscale` save PNG, and `edit-video` and `reframe-video` save MP4. An output path without a file type gets the right one. Another type, such as `voice.mp3`, fails with exit code `2` before any work, and the hint gives the path to use. `--json` and `--quiet` also work before the command.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -410,16 +411,68 @@ await transcribe({ inputPath: edit.path, outputPath: "update-edited.srt" });
 
 Play the MP4 and listen across the cuts before you share it. To choose which words go, use the [browser editor](edit-video.md).
 
+### 7. Reframe Video — `reframe-video` / MCP `reframe_video` (source checkout)
+
+Crops a wide video to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking. The length and sound stay the same, and so does the original file. A video can be up to 30 minutes long.
+
+It uses the same Chrome setup as [Edit Video from a source checkout](#edit-video-from-a-source-checkout), and `npm run build:video-cli` builds both. Then prepare its models, about 23 MB:
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs cache prepare reframe-video
+node packages/tooldrawer/bin/tooldrawer.mjs reframe-video interview.mp4 -o interview-vertical.mp4 --json
+```
+
+```json
+{
+  "ok": true,
+  "tool": "reframe-video",
+  "inputPath": "/abs/path/interview.mp4",
+  "path": "/abs/path/interview-vertical.mp4",
+  "width": 1080,
+  "height": 1920,
+  "originalWidth": 1920,
+  "originalHeight": 1080,
+  "durationSec": 16,
+  "shots": 1,
+  "speakerCuts": 2,
+  "layout": "mixed",
+  "wholePictureScenes": 0,
+  "bytes": 5242880,
+  "sha256": "..."
+}
+```
+
+A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
+
+| CLI | Local MCP | What it does |
+| --- | --- | --- |
+| `<file>` | `inputPath` | The wide video. A vertical one exits `2`. |
+| `-o`, `--out` | `outputPath` | Where to save the MP4. The default is `<name>-vertical.mp4` beside the input. |
+| `--mode auto` | `mode: "auto"` | Follow the speaker. This is the default. |
+| `--mode split` | `mode: "split"` | Stack two people. A scene with one person keeps following them. |
+| `--mode fit` | `mode: "fit"` | Keep the whole picture over a blurred copy. It needs no models. |
+| `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
+| `--offline` | `offline: true` | Fail instead of downloading missing models |
+
+Cut the words first, then change the shape. Pass the `path` from each result to the next step:
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs edit-video talk.mp4 -o talk-edited.mp4 --json
+node packages/tooldrawer/bin/tooldrawer.mjs reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json
+```
+
+The choice of speaker can be wrong. Watch the MP4 before you share it. To change single scenes, use the [browser tool](reframe-video.md). From Node.js, call `reframeVideo({ inputPath, outputPath, mode })`.
+
 ## Model caching and SHA-256 verification
 
-Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale`, `cutout` or `edit-video` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
+Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale`, `cutout`, `edit-video` or `reframe-video` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
 
 Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. It says so while it waits. The lock of a killed process on the same computer is taken over after about 2 seconds, and any other abandoned lock after 30. A download that stops part way leaves `.download-<sha256>.part`, and the next run asks the host for the rest and checks the hash of the whole file. If the cache is full or cannot be written, a tool warns once on stderr and uses the checked model from memory for that run, while `cache prepare` fails and says what to change. Cache status and clearing cover files named by the current manifest, and clearing also removes their unfinished downloads. Unrelated files, old revisions and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Edit Video's models also come from their publishers, with [the website's pins](edit-video.md#model-files). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
+- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Edit Video's and Reframe Video's models also come from their publishers, with the website's pins ([Edit Video](edit-video.md#model-files), [Reframe Video](reframe-video.md#model-files)). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
@@ -466,7 +519,7 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 
 ```sh
 npm ci --prefix packages/tooldrawer                  # package deps (separate from root)
-npm run build:video-cli                              # browser code for edit-video (needs root npm ci)
+npm run build:video-cli                              # browser code for edit-video and reframe-video (needs root npm ci)
 node scripts/sync-cli-shared.mjs --check             # shared files match the web app
 node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
 node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
@@ -489,7 +542,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list six tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list seven tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
 | Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 

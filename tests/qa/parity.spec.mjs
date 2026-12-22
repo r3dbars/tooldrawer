@@ -150,6 +150,15 @@ const RUN = {
       return save(btn(root, "Save PNG"));
     },
   },
+  "reframe-video": {
+    // The automatic framing, as the command and the MCP tool save it.
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").setInputFiles(input);
+      await expect(root.locator(".rf")).toBeVisible({ timeout: 600_000 });
+      await ready(root);
+      return save(btn(root, "Save video"));
+    },
+  },
   "edit-video": {
     async run({ root, save, input }, { edit }) {
       await root.locator("input[type=file]").setInputFiles(input);

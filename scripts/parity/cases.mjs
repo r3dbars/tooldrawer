@@ -67,6 +67,15 @@ export const PARITY_CASES = named("first", {
     cli: ({ input, out }) => ["edit-video", input, "-o", out],
     mcp: ({ input, out }) => ["edit_video", { inputPath: input, outputPath: out }],
   },
+  // The automatic framing: Save video on a page, the defaults of the command and the MCP tool.
+  // `framing` is what a right result shows: the picture's size, and where across the original
+  // (0 left, 1 right) the middle of the vertical picture has to be to hold the one person in it.
+  "reframe-video": {
+    ...VIDEO, input: { file: "reframe-video.mp4" }, surfaces: five,
+    framing: { width: 720, height: 1280, middle: [0.36, 0.6] },
+    cli: ({ input, out }) => ["reframe-video", input, "-o", out],
+    mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
+  },
 });
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
@@ -89,6 +98,6 @@ export const VARIANTS = Object.freeze({ first: PARITY_CASES, second: SECOND_CASE
 // same app code, in the same browser. Their results must be identical;
 // any difference is a bug. The other pairs cross from the browser (onnxruntime-web, Web Audio,
 // canvas) to Node (onnxruntime-node, sharp, ffmpeg) and get a measured tolerance (TOLERANCES).
-// Edit Video has none: the package runs the page's own code in Chrome, so every pair is held to exact.
+// The video tools have none: the package runs the page's own code in Chrome, so every pair is held to exact.
 export const SAME_RUNTIME = new Set(["web:panel", "web:directory", "panel:directory", "cli:local-mcp"]);
 export const pairsOf = surfaces => surfaces.flatMap((a, i) => surfaces.slice(i + 1).map(b => a + ":" + b));

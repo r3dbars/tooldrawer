@@ -94,14 +94,14 @@ export function pinnedRuntimes(root = ROOT) {
 // - a MediaPipe file pinned by URL and SHA-256
 //   (`storage.googleapis.com/mediapipe-models/<task>/<model>/...`, then the
 //   digest). Key `mediapipe-models/<model>`, label `<model slug>-<sha prefix>`.
-// - Edit Video's files, pinned in its own two manifests (VIDEO_PINS). Key
+// - the video tools' files, pinned in their own manifests (VIDEO_PINS). Key
 //   `owner/repo`, or the entry's own key when a base URL pins it.
 // - weights compiled into a pinned runtime package (BUNDLED_WEIGHTS). Key the
 //   `package@version` pin, label `<prefix>-<version>`.
 // A key pinned at two revisions is an error: give each its own key.
 const HF_PIN = /(?<![\w.-])([A-Za-z0-9][\w.-]*\/[\w.-]+)\/resolve\/([0-9a-f]{40})\//g;
 const HF_PAIR = /"([A-Za-z0-9][\w.-]*\/[\w.-]+)"\s*[:,]\s*"([0-9a-f]{40})"/g;
-const VIDEO_PINS = ["src/tools/edit-video/origins.json", "src/tools/edit-video/clarity-origin.json"];
+const VIDEO_PINS = ["src/tools/edit-video/origins.json", "src/tools/edit-video/clarity-origin.json", "src/tools/reframe-video/origins.json"];
 const MP_PIN = /storage\.googleapis\.com\/mediapipe-models\/[\w-]+\/([\w-]+)\/[\w-]+\/\d+\/[\w.-]+"\s*,\s*"([0-9a-f]{64})"/g;
 
 export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {

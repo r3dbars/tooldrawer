@@ -7,7 +7,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await page.goto("/");
     await page.locator(".browse").click();
     const list = page.getByRole("navigation", { name: "Choose a tool" });
-    await expect(list.getByRole("link")).toHaveCount(6);
+    await expect(list.getByRole("link")).toHaveCount(7);
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
@@ -111,7 +111,7 @@ test("@site homepage anchors stay local and old chapter bookmarks open their too
   await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
 });
 
-test("@site @mobile all six tool links open their own panel directly", async ({ page }) => {
+test("@site @mobile all seven tool links open their own panel directly", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [id, name] of Object.entries(websiteApps)) {
     await page.goto("/");
@@ -124,7 +124,7 @@ test("@site @mobile all six tool links open their own panel directly", async ({ 
   }
 });
 
-for (const id of ["transcribe", "clean-audio", "upscale", "cutout", "edit-video"]) {
+for (const id of ["transcribe", "clean-audio", "upscale", "cutout", "edit-video", "reframe-video"]) {
   test(`@site @${id} keeps Try a sample without a separate example`, async ({ page }) => {
     await page.goto("/" + id);
     await expect(page.getByRole("button", { name: "Try a sample" })).toBeVisible();
@@ -132,7 +132,7 @@ for (const id of ["transcribe", "clean-audio", "upscale", "cutout", "edit-video"
   });
 }
 
-test("@site the drawer and directory offer the same six destinations", async ({ page }) => {
+test("@site the drawer and directory offer the same seven destinations", async ({ page }) => {
   await page.goto("/");
   const all = page.getByRole("link", { name: "Browse all tools" });
   await expect(all).toHaveAttribute("href", "/tools");

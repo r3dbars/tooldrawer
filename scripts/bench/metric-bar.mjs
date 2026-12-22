@@ -51,6 +51,7 @@ export const SHARED = {
   "edit-video": [P("src/tools/edit-video/analyze.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/cuts.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/edits.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs")],
+  "reframe-video": [P("src/tools/reframe-video/planner.js", "src/tools/reframe-video.js", "tests/reframe-video-quality.test.mjs")],
   cutout: [P("src/tools/inference.js", "src/tools/local-vision.js", LEGACY)],
 };
 

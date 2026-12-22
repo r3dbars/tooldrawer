@@ -17,6 +17,7 @@ const SEARCH_ALIASES = {
   transcribe: ["transcription", "timestamps", "mp4", "webm", "mov", "ogg", "flac"],
   "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup", "chatter", "traffic", "wind", "clicks", "rain"],
   "edit-video": ["mp4", "webm", "mov", "footage", "ums", "retakes"],
+  "reframe-video": ["mp4", "webm", "mov", "footage", "tiktok", "shorts", "reels"],
   cutout: ["foreground", "silhouette", "backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
   upscale: ["enlarge", "sharpen", "super resolution", "3x", "high resolution", "low res"],
 };
@@ -153,7 +154,39 @@ const otherVideoJob = /\b(?:transcribe|noise|noisy|rumble|hiss|hum|s audio|capti
 export const cutsVideoSpeech = (phrase) => footage.test(phrase) && !otherVideoJob.test(phrase) &&
   (cutSpeech.test(phrase) || speechFault.test(phrase) && cutAny.test(phrase));
 
+// Changing a video's shape. "Vertical" also describes a video that is already
+// upright, so a source shape, a verb or a named result is needed.
+const videoWord = /\b(?:videos?|vids?|mp4|mov|webm|mkv|footage|film|vlog|clips?|screen recordings?|zoom recordings?)\b/;
+const upright = "(?:vertical(?:ly)?|portrait|9(?: | ?x ?| by )16)";
+const tallShape = new RegExp("\\b(?:" + upright + "|upright|1080(?: | ?x ?| by )1920|(?:it|video) (?:s )?tall|tall (?:version|copy|video|format|crop|cut))\\b");
+const wideShape = /\b(?:horizontal|landscape|wide ?screen|wide|sideways|16(?: | ?x ?| by )9)\b/;
+const shapeVerb = /\b(?:make|turn|convert|change|crop|cropped|resize|re ?format|reframe|fit|fill|put|export|switch|repurpose|adapt|split screen|stacked)\b/;
+const shortPlace = /\b(?:tiktok|shorts|reels?)\b/;
+// "A vertical version", "9:16 crop": the upright shape is the result asked for.
+const uprightResult = new RegExp("\\b" + upright + " (?:version|copy|crop|cut|split screen)\\b");
+const whoIsShown = /\b(?:faces?|speakers?|whoever|person talking|both|each of us)\b/;
+const otherShapeJob = /\b(?:photos?|pictures?|images?|thumbnails?|selfies?|headshots?|jpe?g|png|pdfs?|upscal\w*|enlarge|captions?|subtitles?|transcri\w*|smaller|compress|noise|noisy|(?:shoot|film|record) (?:a|my|in|some|vertical)|flip|mirror|rotate|without (?:the |any )?(?:u[mh]s?|fillers?|pauses?|silences?))\b/;
+// Upright to wide is the opposite job, unless the wide video is named as the source or ruled out.
+const uprightToWide = new RegExp("\\b(?:" + upright + "|upright) (?:(?!from|of|out|not|was|shot|filmed|recorded|crop)\\w+ ){0,4}(?:horizontal|landscape|wide ?screen|16(?: | ?x ?| by )9)\\b");
+export function wantsVerticalVideo(request) {
+  const phrase = " " + request.replace(/[^a-z0-9]+/g, " ").trim().replace(/\bin the (?:picture|image)\b/, "") + " ";
+  if (otherShapeJob.test(phrase) || uprightToWide.test(phrase)) return false;
+  if (/\b(?:auto ?)?re ?fram(?:e|es|ed|ing|er)\b/.test(phrase)) return true;
+  if (/\b(?:vertical|portrait) crop\b/.test(phrase)) return true;
+  const video = videoWord.test(phrase);
+  const wide = wideShape.test(phrase);
+  if (/\bcrop\w*\b/.test(phrase) && (video || /\bspeakers?\b/.test(phrase)) &&
+      /\b(?:faces?|speakers?|whoever|person talking)\b/.test(phrase) &&
+      /\b(?:follow\w*|track\w*|cent(?:er|re)\w*|keep|stay\w*)\b/.test(phrase)) return true;
+  if (wide && shortPlace.test(phrase)) return true;
+  if (!video && !shortPlace.test(phrase)) return false;
+  if (tallShape.test(phrase) && (wide || shapeVerb.test(phrase) || uprightResult.test(phrase) || whoIsShown.test(phrase) && /\bfollow\w*\b/.test(phrase) ||
+      /^ (?:vertical|9 16) videos?(?: (?:converter|maker|editor|cropper))? $/.test(phrase))) return true;
+  return video && (wide && /\b(?:tall|fits? (?:on )?(?:a |my |the )?phone)\b/.test(phrase) || /\b(?:aspect ratio|resize)\b/.test(phrase));
+}
+
 function outcomeScore(id, phrase) {
+  if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "voice" && notesToSpeech.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
   if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
@@ -247,7 +280,7 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  if (entry.id === "edit-video" && !outcome) score = Math.min(score, 3);
+  if ((entry.id === "edit-video" || entry.id === "reframe-video") && !outcome) score = Math.min(score, 3);
   return { entry, index, score, firstHit };
 }
 
@@ -306,6 +339,8 @@ export function searchCatalog(query, scope, jobTerms) {
   const scored = index.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
     match.score += TERM_WEIGHT * (terms.get(tool.entry.id) ?? 0);
+    // Its words name an input ("video") or an upright video, so without the job it is no match at all.
+    if (tool.entry.id === "reframe-video" && !wantsVerticalVideo(phrase)) match.score = 0;
     return match;
   });
   // A request of a few words where no tool shows any sign of its job, only

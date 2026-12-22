@@ -40,9 +40,12 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
       continue;
     }
     // The video editor with its media reader and writer, fetched after a
-    // video is chosen (scripts/edit-video-asset.mjs).
+    // video is chosen (scripts/edit-video-asset.mjs). One file holds Edit Video
+    // and Reframe Video, so both share a single copy of Mediabunny. Measured at
+    // 641 KB, 181 KB gzipped, with both tools (December 22, 2026). The limits
+    // leave about 15% above that.
     if (name.startsWith("/edit-video-local-")) {
-      assert.ok(Buffer.byteLength(code) < 632_000 && gzip(code) < 168_000, `video editor is ${kb(Buffer.byteLength(code))}, ${kb(gzip(code))} gzipped, over budget`);
+      assert.ok(Buffer.byteLength(code) < 740_000 && gzip(code) < 210_000, `video editor is ${kb(Buffer.byteLength(code))}, ${kb(gzip(code))} gzipped, over budget`);
       continue;
     }
     const bytes = Buffer.byteLength(code);
@@ -63,6 +66,7 @@ test("each page's first load stays inside its size budget", { skip: !fs.existsSy
   for (const [page, limit] of Object.entries({
     "/": 54_000, "/voice": 135_000, "/transcribe": 118_000,
     "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000, "/edit-video": 99_000,
+    "/reframe-video": 99_000,
   })) {
     const { total } = await measurePage(page, fetcher);
     assert.ok(total < limit, `${page} first load is ${kb(total)} gzipped, over the ${limit} byte budget`);

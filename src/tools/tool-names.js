@@ -17,6 +17,9 @@ export const OTHER_NAMES = {
   "edit-video": [
     "video editor", "video editing", "transcript editor", "edit by transcript", "text based video editing", "filler word remover", "remove filler words",
   ],
+  "reframe-video": [
+    "auto reframe", "video reframer", "vertical video", "vertical video maker", "crop video", "crop to 9:16", "9:16 video", "horizontal to vertical", "landscape to portrait video",
+  ],
   cutout: [
     "background remover", "background removal", "remove background", "remove bg", "bg remover", "bg remove", "no bg",
   ],

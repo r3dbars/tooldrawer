@@ -61,13 +61,13 @@ The label from initialize, `unlisted` included, is signed into the session handl
 
 `$mcp_initialize` adds `requested_protocol` (`2025-03-26`, `2025-06-18`, `2025-11-25`, `other` or `none`, before fallback), `cap_roots`, `cap_sampling`, `cap_experimental`, `cap_extensions` (presence only) and `client_info` (a client name string was sent). `$mcp_protocol_version` stays the negotiated value.
 
-`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. It counts only time spent waiting on I/O inside the handler, and MCP handlers wait on none, so it reads 0 ms: 2 of 777 calls in the 30 days to 2026-12-18 were above 0, both test traffic. For CPU and wall time use the `cf-worker-timing` pull. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
+`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. It counts only time spent waiting on I/O inside the handler, and MCP handlers wait on none, so it reads 0 ms. For CPU and wall time use the `cf-worker-timing` pull. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
 
 ### Sessions and call links
 
 A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request, and the client label falls back to a hint or an inferred family ([Client identity](#client-identity)). Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
-Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, and no opted-in production report arrived in the 30 days to 2026-12-18 ([Dashboards](#dashboards)).
+Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
 For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with detailed call linking off; basic cards link their runs as in [Basic call link](#basic-call-link). Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
 
@@ -322,7 +322,7 @@ Inside a Worker, `Date.now()` and `performance.now()` advance only when the isol
 | Wall time p50/p95/p99 | `cf-worker-timing` | Invocation start until no more JavaScript runs: I/O waits and `waitUntil` work after the reply, such as PostHog and Sentry delivery | Network to the client | Real; higher than request time because delivery runs after the reply |
 | Request duration p50/p95/p99 | `cf-worker-timing` | First request byte until the response finishes | `waitUntil` work | Real; the server part of what a client waits for |
 
-Cloudflare does not split CPU, wall or request time by path, so MCP shares them with every other route. On 2026-12-18, over 24 hours and 48,275 requests: CPU p50 0.52 ms, p95 2.6 ms, p99 5.6 ms; wall p50 0.89 ms, p95 86 ms, p99 215 ms; request p50 0.79 ms, p95 3.7 ms, p99 11 ms. The baseline week had CPU p95 3.3 ms and request p95 4.6 ms over 53,310 requests. For perceived delay end to end, use browser timings. `/api/status?check=mirror` reports its own mirror `ms` and is not recorded.
+Cloudflare does not split CPU, wall or request time by path, so MCP shares them with every other route. Over 24 hours on 2026-12-18: CPU p50 0.52 ms, p95 2.6 ms, p99 5.6 ms; wall p50 0.89 ms, p95 86 ms, p99 215 ms; request p50 0.79 ms, p95 3.7 ms, p99 11 ms. The baseline week had CPU p95 3.3 ms and request p95 4.6 ms. For perceived delay end to end, use browser timings. `/api/status?check=mirror` reports its own mirror `ms` and is not recorded.
 
 #### Upstream waits
 
@@ -412,7 +412,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | Field | Values |
 | --- | --- |
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
-| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `other` |
+| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `leanscene`, `yunet`, `dfine`, `lr-asd`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
 | `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
 | `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
@@ -444,7 +444,7 @@ Chat panel lifecycle. See [Panel lifecycle](#panel-lifecycle).
 
 ### `td_control`
 
-One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 113 IDs.
+One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 135 IDs.
 
 A control is sent one of two ways, never both for one gesture: a `data-td-control="<id>"` attribute, which [interaction.js](../src/ui/interaction.js) sends on a trusted click, or an explicit `control(id, data)` call. An empty `data-td-control=""` blocks a parent tag from counting the same press.
 
@@ -456,6 +456,7 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `transcribe` | [transcribe.js](../src/telemetry/controls/transcribe.js) | Speech to Text: edit save and cancel, handoffs to Voice, Redact and Sort notes |
 | `clean_audio` | [clean_audio.js](../src/telemetry/controls/clean_audio.js) | Empty on purpose. Clean Audio presses stay in `td_audio_control`. |
 | `edit_video` | [edit_video.js](../src/telemetry/controls/edit_video.js) | Edit Video: clean up video in one step, cut, put back, remove fillers, shorten pauses, undo, redo, seek by word. `count` is how many words and pauses changed |
+| `reframe_video` | [reframe_video.js](../src/telemetry/controls/reframe_video.js) | Reframe Video: play, pause, speed, jump to a cut, pick a face, nudge, layout, scope, show framing, undo, redo, reset, sample, cancel, save. No counts or positions, and never who or what is in the picture |
 | `player` | [player.js](../src/telemetry/controls/player.js) | Shared audio transport: play, pause, scrub drag, seek, key seek, speed |
 | `studio` | [studio.js](../src/telemetry/controls/studio.js) | File tool shell: pick, sample, cancel, retry, start over |
 | `documents` | [documents.js](../src/telemetry/controls/documents.js) | Quote check and review player |
@@ -739,6 +740,7 @@ The precision of a file whose name does not state it was read from the file once
 | YAMNet | YAMNet | `fp32` | `mediapipe-audio-0-10-21` |
 | Edit Video, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
 | Edit Video, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
+| Reframe Video | dfine-nano-coco, leanscene, face-detection-yunet-2026may, lr-asd-talkset, silero-vad | `fp32` | `ort-1-31-1` |
 | Denoiser | `rnnoise-weights-2025-1-5` | `bundled` | `rnnoise-2025-1-5` |
 
 The Erase worker tells the page whether the graph it opened was the decoded compact file. A cache entry saved by this build records which file it holds. An entry saved by an older build is hashed once and compared with the compact file's decoded SHA-256.
@@ -756,6 +758,7 @@ Related errors outside the timeline:
 * WebGPU device lost: the shared engine watches each device the model library asks for during a GPU load. A lost device fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, and the CPU retry follows as for any GPU failure, so the error has `fallback: true` when the retry runs. A device lost while idle fails the next job the same way.
 * Cancels and skipped uncached downloads are never errors.
 * Edit Video: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
+* Reframe Video: the same arrangement ([loads.js](../src/tools/reframe-video/loads.js)). D-FINE Nano has the main timeline because it is most of the download, and the other models are helpers. If the speaker check fails, the job goes on without it and the error has `fallback: true`.
 
 Known gaps:
 
@@ -940,14 +943,14 @@ The scripts below define every chart offline. Running one prints its definitions
 
 The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones.
 
-**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked on 2026-12-18, from a `--check` and an event count over 30 days:
+**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked charts:
 
 | Parked chart | Reason |
 | --- | --- |
-| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). Every detailed report in those 30 days was test traffic. |
-| MCP · Audio Enhancer calls | Server events need no opt-in, but no production client called the Audio Enhancer in those 30 days. |
+| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). |
+| MCP · Audio Enhancer calls | Server events need no opt-in. Restore when `--check` shows calls. |
 | MCP · Processing time | `$mcp_duration_ms` reads 0 ([Worker clock](#worker-clock)). |
-| Voice · Recovery clues | No production voice run was cancelled, fell back, or was regenerated or restored; the last two are detailed only. |
+| Voice · Recovery clues | Regenerated and restored takes are detailed only. Restore when `--check` shows data. |
 
 Two charts were fixed instead: **Transcription seconds** sums `audio_s` (basic) instead of `processed_s` (detailed only), and **Text to Speech longest gap p90 by client** says that 0 means no gap.
 

@@ -153,7 +153,7 @@ test("doctor looks for Edit Video's files by size and never says it verified the
   const isVideo = key => VIDEO_FILES.some(([k]) => k === key);
   const seen = [];
   const run = (videoFound, over) => runDoctor({
-    offline: true, cacheDir: dir, nodeVersion: "24.0.0", platform: "darwin", arch: "arm64", globalInstall: false,
+    offline: true, reframeStatus: async () => ({ files: [] }), cacheDir: dir, nodeVersion: "24.0.0", platform: "darwin", arch: "arm64", globalInstall: false,
     findAsset: async (key, file, options) => {
       if (!isVideo(key)) return { path: file };
       seen.push(options.sizeOnly);
@@ -161,7 +161,7 @@ test("doctor looks for Edit Video's files by size and never says it verified the
     }, ...over });
   const ready = await run(true);
   assert.deepEqual(seen, Array(21).fill(true));
-  assert.deepEqual(ready.checks.models.tools.at(-1),
+  assert.deepEqual(ready.checks.models.tools.find(({ tool }) => tool === "edit-video"),
     { tool: "edit-video", model: null, status: "ready", files: 21, verified: null, found: 21 });
   assert.match(formatDoctor(ready), /edit-video: 21 of 21 model files found \(hashes are checked when it runs\)/);
 

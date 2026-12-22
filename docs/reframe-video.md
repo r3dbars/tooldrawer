@@ -1,0 +1,68 @@
+# Make a wide video vertical
+
+You recorded an interview in landscape and want to post it on a phone-shaped screen. [Reframe Video](https://tooldrawer.app/reframe-video) crops it to 9:16 and moves the frame to whoever is speaking. You check each scene, change the ones it got wrong and leave with a vertical copy of the same length.
+
+Use Chrome on a computer. Choose a wide MP4, MOV or WebM up to 30 minutes long. The first use downloads about 23 MB of model files. A long video takes a while, so keep the tab open.
+
+If the video still has ums, pauses or mistakes in it, [cut those first in Edit Video](edit-video.md). Save that copy, then make it vertical here.
+
+## Reframe a video
+
+1. Choose a video or try the sample. The sample is a drawn clip with a person on each side and two generated voices. Its scenes were found ahead of time, so it opens without the models.
+2. Play the vertical preview and step through the cuts.
+3. If a scene follows the wrong person, press **Show framing** and pick another face, or move the frame. Choose **This scene** to change one scene or **Whole video** to change them all. **Undo** takes back the last change. **Reset** returns to the automatic framing.
+4. Pick a layout where the crop doesn't work:
+   - **Follow speaker** keeps one person in the frame and moves to the next speaker.
+   - **Split screen** stacks two people. It needs two people in the picture.
+   - **Whole picture** keeps the whole picture over a blurred copy of itself.
+5. Press **Save video**. You get an MP4, or a WebM if the browser can't make an MP4. The original file does not change.
+
+## What to check
+
+- The choice of speaker can be wrong. Watch the saved file once before you post it.
+- A crop shows about a third of the original width, so a 4K original looks sharper than a 1080p one. A 1080p or larger video saves at 1080 × 1920. A 720p one saves at 720 × 1280.
+- A scene with nobody to follow keeps the whole picture. Slides and screen recordings usually need that too, because a crop cuts off their edges.
+- It changes the shape and nothing else. It does not pick highlights, add captions or add music.
+
+## Reframe a file from an agent or terminal
+
+`reframe-video` makes the automatic version and saves a vertical 9:16 MP4 (up to 1080x1920). A local agent calls it as `reframe_video`. You can choose a layout for the whole video there, but not for one scene.
+
+It is not in the published npm package yet. [Set it up from a source checkout](agent-cli.md#7-reframe-video--reframe-video--mcp-reframe_video-source-checkout) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding.
+
+The hosted `reframe_video` call in Claude and ChatGPT is different. It opens the panel described above, and the person chooses the video there.
+
+## What stays on your device
+
+The browser reads the video, runs the models and writes the new file. The video is not uploaded, and faces are used only to place the frame while the tool is open. The browser may keep a temporary copy of an export in private storage while it downloads. If you close the tab, the tool checks for leftover copies the next time you open it. Model and code downloads need a connection. Hugging Face can see those requests, as with any download, but not your video. [Telemetry rules](telemetry.md#rules) cover what usage reports can contain.
+
+## How it picks a frame
+
+1. [Mediabunny](https://mediabunny.dev/) and WebCodecs decode small copies of the frames, and the sound.
+2. LeanScene finds the camera cuts. The frame never slides across one.
+3. YuNet finds faces and D-FINE Nano finds people. A tracker joins them into one path per person.
+4. Silero VAD finds speech. LR-ASD compares each face with the sound to judge who is talking.
+5. The [planner](../src/tools/reframe-video/planner.js) chooses a layout and a steady path for each scene.
+6. WebCodecs encodes the new picture. The sound is kept.
+
+All the models use WebAssembly on the CPU. The whole-picture mode of the local command needs no models.
+
+## Model files
+
+The browser downloads these from Hugging Face, checks each one against its pinned hash and keeps it in browser storage. None of them are on ToolDrawer’s model mirror. The pins are in [origins.json](../src/tools/reframe-video/origins.json).
+
+| File | Pinned source | Size | License |
+| --- | --- | --- | --- |
+| D-FINE Nano, people | [onnx-community, `89df95b`](https://huggingface.co/onnx-community/dfine-nano-coco-ONNX/tree/89df95b0e8575ff9879f13351bafe69bbe8e6823) | 15.4 MB | Apache-2.0 |
+| LR-ASD TalkSet weights, who is talking | [saracen9, `9a8dada`](https://huggingface.co/saracen9/lr-asd-talkset/tree/9a8dadaaf5ef502b562dbf40e5205109753a03b1) | 3.4 MB | MIT |
+| Silero VAD 6.3, speech | [istupakov, `4eb4457`](https://huggingface.co/istupakov/silero-vad-onnx/tree/4eb445749f1adca3812a6a971e870c7d344d733d) | 2.2 MB | MIT |
+| LeanScene, camera cuts, two files | [lucasjacks0n, `dd250be`](https://huggingface.co/lucasjacks0n/LeanScene/tree/dd250bec9619b1561579c73a6f62a32f0aee1b78) | 1.6 MB | MIT |
+| YuNet 2026may, faces | [pollen-robotics, `2b8e922`](https://huggingface.co/pollen-robotics/face_detection_yunet_2026may/tree/2b8e922362946a0db67e861bae0f77826980effd) | 0.2 MB | MIT |
+
+LR-ASD is published as PyTorch weights. The browser checks the original file, then rebuilds it as two ONNX files on the device with the same weight values.
+
+ToolDrawer serves ONNX Runtime Web and Mediabunny itself, shared with Edit Video. [All notices for this tool](../public/licenses/reframe-video.txt)
+
+## Before you call it working
+
+Follow the [sample check](sample-checks.md) in desktop Chrome. The sample does not run the models, so also try a longer recording of your own with two people in it. Record the browser, computer and video length. Phones, Safari and Firefox need their own checks. Check the local command separately and open the MP4 it saves.

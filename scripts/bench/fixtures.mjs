@@ -63,6 +63,7 @@ function mug(pattern) {
 export async function fixtures(task, { guard = false } = {}) {
   // First, so a run does not load the other tools' fixtures.
   if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoCases();
+  if (task === "reframe-video") return (await import("./tasks/reframe-video.mjs")).reframeVideoCases();
   const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).

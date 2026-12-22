@@ -4,6 +4,7 @@ import { begin, control, firstValue, inputGiven, metric, outcome, reportError, r
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 import { canEditVideo } from "./edit-video/support.js";
+import { canReframeVideo } from "./reframe-video/support.js";
 
 function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
@@ -36,14 +37,21 @@ export function privacyLine(tool) {
   return "Your " + noun + (/s$/.test(noun) ? " stay" : " stays") + " on this device";
 }
 
-// Edit Video keeps a finished video in private storage. A page that closed or
+// The video tools keep a finished video in private storage. A page that closed or
 // crashed can leave one behind. Look before loading the editor, which clears it.
-async function clearLeftovers() {
+const leftovers = {
+  "edit-video": ["edited-videos", async () => (await import("./edit-video.js")).clearLeftovers()],
+  "reframe-video": ["reframed-videos", async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
+};
+async function clearLeftovers([name, clear]) {
   try {
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("edited-videos");
-    for await (const _ of folder.keys()) return await (await import("./edit-video.js")).clearLeftovers();
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+    for await (const _ of folder.keys()) return await clear();
   } catch { /* No storage here, or nothing in it. */ }
 }
+
+// Whether this browser can read and write video. Checked before a video is chosen.
+const videoSupport = { "edit-video": canEditVideo, "reframe-video": canReframeVideo };
 
 // The warm worker each tool's jobs use. While the tool is open, it loads the
 // runtime and, from weights this device already cached, the model itself.
@@ -172,10 +180,11 @@ export function mountDrawer(tool, options) {
   }
   function canOpen() {
     // Checked before the picker opens, so nobody chooses a video for nothing.
-    if (tool.id === "edit-video" && !canEditVideo()) {
+    if (videoSupport[tool.id]?.() === false) {
+      const verb = tool.id === "reframe-video" ? "reframe" : "edit";
       recordBlock(tool.id, "runtime-blocked");
-      if (options.isStandalone()) warn("This browser can't edit video. Use Chrome on a computer.");
-      else unavailable("This chat can't edit video. Open ");
+      if (options.isStandalone()) warn(`This browser can't ${verb} video. Use Chrome on a computer.`);
+      else unavailable(`This chat can't ${verb} video. Open `);
       return false;
     }
     if (options.isStandalone() || canCompile()) return true;
@@ -349,7 +358,7 @@ export function mountDrawer(tool, options) {
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();
-        } else if (!face.hidden && e?.code === "too_large") {
+        } else if (!face.hidden && (e?.code === "too_large" || e?.code === "unsupported_format")) {
           notice.textContent = e.message;
           retry.onclick = null;
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
@@ -425,6 +434,8 @@ export function mountDrawer(tool, options) {
           return (await import("./sound.js")).soundTool(ctx, file);
         case "edit-video":
           return (await import("./edit-video.js")).run(ctx, files);
+        case "reframe-video":
+          return (await import("./reframe-video.js")).runReframe(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
       }
@@ -529,10 +540,10 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
-      if (tool.id === "edit-video" && !tidied) {
+      if (leftovers[tool.id] && !tidied) {
         tidied = true;
         // A download begun just before a reload may still be reading its file.
-        setTimeout(clearLeftovers, 60000);
+        setTimeout(clearLeftovers, 60000, leftovers[tool.id]);
       }
       clearTimeout(warmTimer);
       if (typeof __SITE_BUILD__ !== "undefined") {

@@ -20,6 +20,7 @@ const EXPECTED_TOOLS = [
   "clean_audio",
   "cutout",
   "edit_video",
+  "reframe_video",
   "speak",
   "transcribe",
   "upscale",
@@ -229,7 +230,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 6 expected MCP tools with valid input schemas", async () => {
+  it("lists all 7 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
     const names = tools.map((t) => t.name).sort();
@@ -240,9 +241,9 @@ describe("tooldrawer stdio MCP server", () => {
       const expected = entry.jsonSchema.input;
       const actual = tool.inputSchema;
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
-      // These five stdio tools accept {} for browser guidance. The CLI still
+      // These six stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video"].includes(tool.name);
+      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "reframe_video"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),
@@ -390,6 +391,28 @@ describe("tooldrawer stdio MCP server", () => {
     const subtitles = await callToolOk(client, "transcribe", { inputPath: data.path, outputPath });
     assert.equal(await readFile(outputPath, "utf8"), subtitles.data.srt);
     checkEditedWords(subtitles.data.text, data);
+  });
+
+  it("runs reframe_video and saves a vertical MP4 beside the video", async t => {
+    const { videoBlocker, checkReframedVideo } = await import("../../../tests/local-package/video.mjs");
+    const { checkVideoSupport } = await import("../src/core/video-support.mjs");
+    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    if (blocker) return t.skip(blocker.reason);
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
+    const inputPath = path.join(tmpDir, "Wide talk.mp4");
+    makeEditVideo(inputPath);
+    const original = sha256Hex(await readFile(inputPath));
+    const { data, result } = await callToolOk(client, "reframe_video", { inputPath });
+    assert.equal(data.path, path.join(tmpDir, "Wide talk-vertical.mp4"));
+    assert.equal(result.content.find(item => item.type === "resource_link")?.mimeType, "video/mp4");
+    const bytes = await readFile(data.path);
+    assert.equal(sha256Hex(bytes), data.sha256);
+    checkReframedVideo(data, bytes);
+    assert.equal(sha256Hex(await readFile(inputPath)), original);
   });
 
   it("runs cutout on a synthetic PNG", async () => {

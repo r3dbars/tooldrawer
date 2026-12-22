@@ -172,7 +172,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. Use it for footage, not to fix sound. For text only use transcribe_audio. To reduce noise use clean_audio. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
+    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. For text use transcribe_audio. For noise use clean_audio. For a vertical crop use reframe_video. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
+  ),
+  drawerTool(
+    "reframe_video",
+    "Crop a wide video into a vertical 9:16 MP4 that follows whoever is speaking. Use it to change shape, not words. To cut words or pauses use edit_video. For noise use clean_audio. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 minutes; if chat blocks video, share webUrl for desktop Chrome."
   ),
 ];
 
@@ -245,7 +249,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video, reframe-video or upscale. Call names such as clean_audio also work.",
         },
         text: {
           type: "string",
@@ -372,6 +376,8 @@ for (const tool of LIVE_TOOLS) {
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
         : tool.id === "edit-video"
         ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
+        : tool.id === "reframe-video"
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
@@ -993,7 +999,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local audio, image and video tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video and Image Upscaler).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video, Reframe Video and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },

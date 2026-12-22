@@ -19,6 +19,8 @@ export const DOWNLOAD_SIZE = Object.freeze({
   upscale: "2.2 MB",
   // The speech model plus the smaller ones that place each cut.
   "edit-video": "580 MB",
+  // Six small files that find scenes, faces, people, speech and who is talking.
+  "reframe-video": "23 MB",
 });
 
 // Speech to Text reads and decodes the whole file in memory, so a larger one
@@ -26,7 +28,7 @@ export const DOWNLOAD_SIZE = Object.freeze({
 export const MAX_FILE_MB = 500;
 export const MAX_RECORDING_MINUTES = 60;
 
-// Edit Video refuses a longer video before it starts reading the words.
+// Edit Video and Reframe Video refuse a longer video before they start work.
 export const MAX_VIDEO_MINUTES = 30;
 
 // Shared by the website, MCP discovery, and the in-app switcher.
@@ -97,6 +99,21 @@ export const DRAWERS = [
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
     size: DOWNLOAD_SIZE["edit-video"],
+  },
+  {
+    ...drawer({
+      id: "reframe-video",
+      name: "Reframe Video",
+      category: "Video",
+      model: "LR-ASD",
+      tagline: "Turn a wide video into a vertical one that follows the speaker.",
+      keywords: "video reframe vertical portrait 9:16 16:9 horizontal landscape widescreen crop resize split",
+      examplePrompt: "Make my wide interview video vertical and follow the speaker",
+      accept: "video/*",
+      pick: "Choose a video",
+      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+    }),
+    size: DOWNLOAD_SIZE["reframe-video"],
   },
   {
     ...drawer({

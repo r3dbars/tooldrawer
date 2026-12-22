@@ -228,6 +228,28 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
   });
 }
 
+// "Vertical" describes a video that is already upright as often as the shape someone wants.
+test("Reframe Video takes a change to vertical, and leaves upright videos to the other tools", () => {
+  for (const query of ["convert video 16x9 to 9x16", "vertical video converter", "turn my landscape mp4 into portrait",
+    "crop landscape recording ./shoot/talk.mp4 into portrait", "Make this video vertical, not horizontal"]) {
+    assert.equal(mcp(query)[0], "reframe-video", `find_tool: ${query} -> [${mcp(query)}]`);
+    assert.equal(web(query)[0], "reframe-video", `site search: ${query} -> [${web(query)}]`);
+  }
+  for (const [query, id] of Object.entries({
+    "add captions to my vertical video": "transcribe",
+    "transcribe my vertical video": "transcribe",
+    "remove noise from my vertical mp4": "clean-audio",
+    "cut the ums out of my vertical video": "edit-video",
+    "shorten the pauses in my 9:16 video": "edit-video",
+    "take the ums out of my wide interview video for Reels": "edit-video",
+    "make my portrait photo sharper": "upscale",
+  })) assert.equal(mcp(query)[0], id, `${query} -> [${mcp(query)}]`);
+  for (const query of ["shoot a vertical video", "make my vertical video horizontal", "convert 9:16 video to 16:9",
+    "flip my video vertically", "resize my image to 9:16", "make my vertical video without the ums"]) {
+    assert.ok(!mcp(query).includes("reframe-video"), `${query} -> [${mcp(query)}]`);
+  }
+});
+
 test("a one-word or browse request still lists tools", () => {
   for (const query of ["photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
 });

@@ -9,6 +9,7 @@ import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
 import originModels from "./origin-models.json" with { type: "json" };
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
 import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
+import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -28,6 +29,8 @@ export function originUrl(modelKey, fileName) {
 }
 
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
+// Reframe Video keeps its models in this folder of the cache (reframe-assets.mjs).
+export const REFRAME_FOLDER = "reframe-video";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
 // Smaller files are quicker to fetch again than to continue.
@@ -549,9 +552,17 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
 
 // A user-configured cache directory may also contain unrelated files.
 // Inventory and remove only the precise model names in this release.
-async function modelFiles(cacheDir, { partial = false } = {}) {
+async function modelFiles(cacheDir, options) {
+  const [files, reframe] = await Promise.all([
+    filesIn(cacheDir, [manifest, originModels, videoModels], options),
+    filesIn(join(cacheDir, REFRAME_FOLDER), [reframeOrigins], options),
+  ]);
+  return [...files, ...reframe.map(({ name, bytes }) => ({ name: `${REFRAME_FOLDER}/${name}`, bytes }))];
+}
+
+async function filesIn(cacheDir, manifests, { partial = false } = {}) {
   const names = new Set();
-  for (const model of [manifest, originModels, videoModels].flatMap(Object.values)) {
+  for (const model of manifests.flatMap(Object.values)) {
     for (const file of Object.values(model.files)) {
       names.add(file.sha256 + ".bin");
       if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");

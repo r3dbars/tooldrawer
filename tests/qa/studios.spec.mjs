@@ -1,5 +1,6 @@
 import { test, expect, wav, download, fits } from "./fixture.mjs";
 import { DRAWERS } from "../../src/tools/drawers.js";
+import { checkReframed, chooseRight, savedVideo, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { checkEdited, cleanUp, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
 
 const panel = page => page.locator("main:not([hidden]) .studio");
@@ -85,6 +86,12 @@ for (const { id, path } of DRAWERS) {
       await click("Pause");
       const bytes = await save("Save video", SAVED_NAME);
       checkEdited(await videoStats(page, bytes), { original, shown: await savedLength(p) });
+    }
+    if (id === "reframe-video") {
+      await expect(p.locator(".rf-note")).toHaveText(SAMPLE_NOTE);
+      await chooseRight(p);
+      const bytes = await save("Save video", VERTICAL_NAME);
+      checkReframed(await savedVideo(page, bytes, [1, 6.9, 9]), ["right", "left", "right"]);
     }
     await fits(page);
     await expect.poll(() => p.evaluate(n => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1);

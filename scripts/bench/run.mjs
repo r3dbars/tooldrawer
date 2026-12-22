@@ -28,6 +28,7 @@ const groups = {
   "cutout-hard": ["ormbg", "modnet"],
   upscale: ["espcn"],
   "edit-video": ["cohere-nano"],
+  "reframe-video": ["framing-planner"],
 };
 // Tasks that download far more than the rest. `all` leaves them out: name one to run it.
 const BY_NAME = { "edit-video": "downloads about 600 MB of speech models for each repeat" };
@@ -37,6 +38,7 @@ const PANEL_MODULES = {
   "edit-video/analyze.js": "src/tools/edit-video/analyze.js",
   "edit-video/cuts.js": "src/tools/edit-video/cuts.js",
   "edit-video/edits.js": "src/tools/edit-video/edits.js",
+  "reframe-video/planner.js": "src/tools/reframe-video/planner.js",
 };
 async function bundlePanel() {
   const { build } = await import("esbuild");
@@ -58,7 +60,8 @@ const OWN_PROFILE = new Set(["edit-video"]);
 // Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
 // its models again for each recording, as the panel does for each video.
 const DEADLINES = { ...AUDIO_DEADLINES, voice: 480000, "edit-video": 1800000 };
-const OFFLINE = new Set();
+// Reframe Video measures its planner on made-up boxes and scores, so it downloads nothing.
+const OFFLINE = new Set(["reframe-video"]);
 const NODE = {};
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
 // browser, so every key gets N repeated score records for `npm run score -- noise build`.
@@ -85,7 +88,7 @@ if (tasks.includes("edit-video") && !existsSync(RUNTIME + "worker.js")) {
   console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
   process.exit(1);
 }
-const panelModules = tasks.includes("edit-video") ? await bundlePanel() : {};
+const panelModules = tasks.some(t => ["all", "edit-video", "reframe-video"].includes(t)) ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;

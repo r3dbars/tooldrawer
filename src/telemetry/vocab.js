@@ -102,7 +102,7 @@ export const MODEL_IDS = [
   "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
   "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
   "yamnet", "ner", "translate", "diarize", "handwriting", "face",
-  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "other",
+  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "leanscene", "yunet", "dfine", "lr-asd", "other",
 ];
 
 // Panel lifecycle. Used as the action of `td_panel`.

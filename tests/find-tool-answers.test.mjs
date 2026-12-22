@@ -125,6 +125,7 @@ test("open_tool accepts the other names people use for a tool", async () => {
     "clean-audio": ["clean-up-audio", "clean_up_audio", "denoise", "audio-enhancer"],
     upscale: ["image-upscaler", "photo-upscaler", "image_upscaler"],
     "edit-video": ["video-editor", "video_editor", "edit-by-transcript"],
+    "reframe-video": ["auto-reframe", "video_reframer", "vertical-video"],
   };
   for (const [id, list] of Object.entries(names)) for (const name of list) assert.equal((await open(name)).tab, id, name);
   // Every display, former and call name, in any spelling, on this server and in the CLI's hints.
@@ -136,7 +137,7 @@ test("open_tool accepts the other names people use for a tool", async () => {
     }
   }
   // Local hints include commands in development. Hosted examples cover the published package.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video"]);
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video", "reframe-video"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);

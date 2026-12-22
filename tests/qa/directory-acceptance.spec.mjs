@@ -1,6 +1,7 @@
 import { open, writeFile } from "node:fs/promises";
 import { wavFile } from "./helpers/audio.mjs";
 import { checkEdited, cleanUp, routeVideoRuntime, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
+import { checkReframed, chooseRight, savedVideo, VERTICAL_NAME, REFRAME_SAVE } from "./helpers/reframe.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
@@ -278,6 +279,14 @@ const REVIEW = {
     expect(file.uri).toMatch(SAVED_NAME);
     const shown = await savedLength(t.panel);
     checkEdited(await videoStats(page, file.bytes), { original, shown });
+  },
+  async reframe_video(page, t) {
+    await t.click("Try a sample");
+    await t.ready();
+    await chooseRight(t.panel);
+    const file = await t.save("Save video", REFRAME_SAVE);
+    expect(file.uri).toMatch(VERTICAL_NAME);
+    checkReframed(await savedVideo(page, file.bytes, [1, 6.9, 9]), ["right", "left", "right"]);
   },
 };
 

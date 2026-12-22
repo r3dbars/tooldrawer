@@ -23,6 +23,7 @@ The sample says “Quick update before Friday. The launch is still on track, um,
 - It checks pauses for laughter. Shorten pauses skips gaps marked **review** when it detects a picture change or cannot check the picture. Delete it yourself if you don't need it.
 - Saving encodes the picture and sound again. Compare fine detail with the original.
 - It only removes parts. It does not add captions, music or new footage. For subtitles, save the video first and [make an SRT file](https://tooldrawer.app/local-subtitles) from it, so the times match the edit.
+- It keeps the picture's shape. For a 9:16 copy, save the edit first and open that file in [Reframe Video](reframe-video.md).
 
 ## Clean up a file from an agent or terminal
 

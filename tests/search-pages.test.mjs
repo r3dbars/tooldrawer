@@ -378,7 +378,7 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/reframe-video", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();

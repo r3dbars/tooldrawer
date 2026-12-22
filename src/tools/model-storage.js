@@ -3,7 +3,7 @@
 export const downloadMB = {
   kokoro: 35, kitten08: 28, kitten: 24, phonon: 65,
   transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 17,
-  "edit-video": 580,
+  "edit-video": 580, "reframe-video": 23,
 };
 
 export function requiresPermission(mb) {
@@ -20,8 +20,8 @@ export function deferModel(key) {
   try { localStorage.setItem(preference(key), "1"); } catch {}
 }
 
-// Too large to fetch before someone has chosen a file, on any connection.
-const onFirstUse = new Set(["edit-video"]);
+// Too large or multi-file to fetch before someone has chosen a file, on any connection.
+const onFirstUse = new Set(["edit-video", "reframe-video"]);
 
 export function automatic(key, connection, online = true) {
   if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) ||
@@ -43,5 +43,7 @@ export function allowDownload(key) {
 export const compactBucket = "tooldrawer-compact-v1";
 // Only Edit Video files live here, so removing its model deletes the bucket.
 export const videoBucket = "td-edit-video-v1";
+// The same for Reframe Video. src/tools/reframe-video/assets.js fills it.
+export const reframeBucket = "td-reframe-video-v1";
 export const noisePath = "/models/rnnoise/";
 export const noiseKey = hash => location.origin + noisePath + hash;

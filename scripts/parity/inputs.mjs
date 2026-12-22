@@ -100,7 +100,17 @@ async function talkingVideo(path) {
     "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
     "-map_metadata", "-1", "-bitexact", path]);
 }
-const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo };
+
+// One person at a microphone, left of the middle of a wide picture (the site's own illustration),
+// with the same spoken track. The picture stands still, so any moment shows the framing.
+async function wideTalk(path) {
+  const sound = join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3");
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", join(ROOT, "public/examples/podcast.webp"), "-i", sound,
+    "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360", "-map", "0:v", "-map", "1:a", "-shortest", "-t", "8",
+    "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo, "reframe-video.mp4": wideTalk };
 
 // Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
 export async function buildInputs(files, dir) {

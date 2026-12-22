@@ -171,12 +171,12 @@ test("Edit Video is judged on the website and in a card, saves included", () => 
   assert.deepEqual(judgeWeb(tool, silent).gaps, MODEL_ITEMS.filter(i => i !== "run_backend"));
 });
 
-test("the CLI half runs every local command, and Edit Video must name its model like the rest", () => {
+test("the CLI half runs every local command, and the video tools must name their models like the rest", () => {
   // The runner starts its work when imported, so read it instead.
   const source = readFileSync(new URL("../scripts/qa/telemetry-coverage-cli.mjs", import.meta.url), "utf8");
   for (const { cliName } of LOCAL_TOOLS) assert.ok(source.includes(`case "${cliName}": return ["${cliName}", `), cliName);
   for (const [, name] of source.matchAll(/example\("([^"]+)"\)/g)) assert.ok(existsSync(new URL("../public/examples/" + name, import.meta.url)), name);
-  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"edit-video"\]\)/);
+  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"edit-video", "reframe-video"\]\)/);
 
   const row = { tool: "edit-video", version: "0.8.0", surface: "cli", agent: "terminal", os: "darwin", hits: 22, attempts: 0, bytes: 0,
     download_ms: 0, ok: true, ms: 41000, return_band: "first", model_rev: "cohere-transcribe-2-0-nano-onnx-772ddbc", model_variant: "q4",
@@ -188,6 +188,11 @@ test("the CLI half runs every local command, and Edit Video must name its model 
     assert.deepEqual(judge(unnamed).gaps, [item]);
   }
   assert.deepEqual(judge({ ...row, fillerCuts: 3 }).gaps, ["valid"], "what was cut is not telemetry");
+  // Reframe Video names its largest model, the finder of people. What it saw stays here.
+  const reframe = { ...row, tool: "reframe-video", hits: 6, model_rev: "dfine-nano-coco-onnx-89df95b", model_variant: "fp32", runtime: "ort-1-31-1" };
+  const judged = sent => judgeCli("reframe-video", { rows: [sent], valid: validLocalEvent(sent), status: 204, exit: 0, model: true });
+  assert.deepEqual(judged(reframe).gaps, []);
+  assert.deepEqual(judged({ ...reframe, speakerCuts: 2 }).gaps, ["valid"]);
 });
 
 test("--tools picks live tools and refuses unknown ids", () => {

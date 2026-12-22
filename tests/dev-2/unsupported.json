@@ -43,5 +43,7 @@
   "convert 72 degrees fahrenheit to celsius",
   "recipe for gluten free banana bread with no eggs",
   "fix the merge conflict in src/app/routes.ts and commit",
-  "book a hotel near the convention center for 3 nights, free cancellation"
+  "book a hotel near the convention center for 3 nights, free cancellation",
+  "shoot a vertical video",
+  "flip ./clips/mirror.mp4 vertically"
 ]

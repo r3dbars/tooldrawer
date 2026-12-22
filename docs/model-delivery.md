@@ -6,6 +6,10 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 
 The [video models](edit-video.md#model-files) come directly from pinned Hugging Face and PyPI revisions. The local agent command uses the same pins, copied by `node scripts/sync-cli-shared.mjs`. Its model cache is separate from the website. `npm run build:video-cli` packages only the browser runtime and notices. Preparing the models downloads about 580 MB. Run `npm run verify:local-package` with ffmpeg and desktop Chrome to test a fresh install, an offline edit and its saved MP4.
 
+## Reframe Video
+
+The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
+
 ## Summary
 
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.

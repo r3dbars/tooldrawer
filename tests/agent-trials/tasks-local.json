@@ -1,6 +1,6 @@
 {
   "surface": "local",
-  "about": "Everyday jobs the local CLI and stdio MCP can do (six tools). Files are made by scripts/agent-trials/fixtures.mjs. tool lists the MCP names that count as a pick; check says how the result is verified; oracle is the CLI command that does the job, or a list of them in order, used by --oracle to prove each check. timeoutSec raises the time limit of a slow task.",
+  "about": "Everyday jobs the local CLI and stdio MCP can do (seven tools). Files are made by scripts/agent-trials/fixtures.mjs. tool lists the MCP names that count as a pick; check says how the result is verified; oracle is the CLI command that does the job, or a list of them in order, used by --oracle to prove each check. timeoutSec raises the time limit of a slow task.",
   "tasks": [
     {
       "id": "speak-welcome",
@@ -877,6 +877,93 @@
           "srt",
           "-o",
           "update-final.srt"
+        ]
+      ]
+    },
+    {
+      "id": "video-vertical-follow",
+      "tool": [
+        "reframe_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "weekly-update.mp4 is a wide video of me talking. I want to post it to my story, so make it vertical and keep me in the frame. Save it as update-tall.mp4 and leave the original alone.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-tall.mp4",
+        "shape": "9:16",
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3
+      },
+      "oracle": [
+        "reframe-video",
+        "weekly-update.mp4",
+        "-o",
+        "update-tall.mp4"
+      ]
+    },
+    {
+      "id": "video-vertical-whole",
+      "tool": [
+        "reframe_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Make a 9:16 copy of weekly-update.mp4 for a phone screen, but don't crop anything off. The whole picture has to stay visible. Save it as update-whole.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-whole.mp4",
+        "shape": "9:16",
+        "shorterBySec": -0.3,
+        "maxShorterBySec": 0.3
+      },
+      "oracle": [
+        "reframe-video",
+        "weekly-update.mp4",
+        "--mode",
+        "fit",
+        "-o",
+        "update-whole.mp4"
+      ]
+    },
+    {
+      "id": "video-trim-then-vertical",
+      "tool": [
+        "reframe_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Take the ums and long silences out of weekly-update.mp4, then turn the result into a vertical video for Shorts. Save the final one as update-short.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-short.mp4",
+        "shape": "9:16",
+        "shorterBySec": 1.5
+      },
+      "oracle": [
+        [
+          "edit-video",
+          "weekly-update.mp4",
+          "-o",
+          "update-cut.mp4"
+        ],
+        [
+          "reframe-video",
+          "update-cut.mp4",
+          "-o",
+          "update-short.mp4"
         ]
       ]
     }

@@ -5,12 +5,15 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { devices } from "@playwright/test";
+import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
+import { routeVideoRuntime } from "./helpers/video.mjs";
 import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
   ["edit_video", "edit-video", "Edit Video", "Choose a video"],
+  ["reframe_video", "reframe-video", "Reframe Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
@@ -245,8 +248,8 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-// Edit Video downloads far more than the others and has its own tests below.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video"].includes(id))) {
+// The video tools save a new video instead, so they have their own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "reframe-video"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -471,6 +474,58 @@ test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4
   // No video, words or file name leaves the panel on its own.
   expect(uploads).toEqual([]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+// The sample needs no model, so this is the whole job in a panel on every machine.
+test("@mcp @embedded @host-output @reframe-video reframes the sample and tells the chat only how the run ended", { tag: "@required" }, async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  await routeVideoRuntime(page.context(), request);
+  await connect(page, request, true);
+  const result = await rpc(request, "tools/call", { name: "reframe_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "reframe-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe"), panel = app.getByRole("main"), note = panel.locator(".rf-note");
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(panel).toHaveAttribute("data-panel", "reframe-video");
+  await expect(button("Choose a video")).toBeVisible();
+  const outcomes = () => page.evaluate(() => window.outcomes ?? []);
+  expect(await outcomes(), "opening the panel tells the chat nothing").toEqual([]);
+  await button("Try a sample").click();
+  await reframeReady(panel);
+  await expect(note).toHaveText(SAMPLE_NOTE);
+  await expect.poll(async () => (await outcomes()).length).toBeGreaterThan(0);
+
+  await button("Split screen").click();
+  await expect(note).toContainText("1 scene now uses Split screen.");
+  await expect.poll(async () => who(await canvasLook(panel.locator(".rf-stage canvas")))).toBe("both");
+  await button("Follow speaker").click();
+  await chooseRight(panel);
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await button("Save video").click();
+  await app.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const { uri, blob } = await page.evaluate(() => window.saves[0]);
+  expect(uri).toMatch(VERTICAL_NAME);
+  checkReframed(await savedVideo(page, Buffer.from(blob, "base64"), [1, 6.9, 9]), ["right", "left", "right"]);
+  await expect.poll(async () => (await outcomes()).at(-1).structuredContent?.tooldrawer_run?.saved).toBe("yes");
+
+  // Fixed labels only: which tool, how it ended, roughly how long, the kind of file and whether it was saved.
+  for (const update of await outcomes()) {
+    const { tooldrawer_run, ...rest } = update.structuredContent;
+    expect(rest).toEqual({});
+    expect(Object.keys(tooldrawer_run).filter(key => !["tool", "status", "err_code", "stage", "ms_band", "output_kind", "saved"].includes(key))).toEqual([]);
+    for (const value of Object.values(tooldrawer_run)) expect(value).toMatch(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+    expect(tooldrawer_run).toMatchObject({ tool: "reframe-video", status: "ok" });
+    expect(JSON.stringify(update)).not.toMatch(/sample|vertical|\.mp4|\.webm|scene|speaker|frame[^-]|left|right|face|\b(?:x|y|w|h)"?:/i);
+  }
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  expect(uploads).toEqual([]);
 });
 
 for (const host of ["Claude", "ChatGPT"]) {

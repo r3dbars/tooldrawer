@@ -1,0 +1,12 @@
+[
+  "crop 16:9 video to 9:16, follow face, no upload",
+  "reframe ./talks/keynote.mp4 to vertical and save a new mp4",
+  "speaker tracking vertical crop for podcast video, local tool",
+  "portrait export of a landscape webcam video",
+  "split screen 9:16 for a two person interview video",
+  "I run a small bakery and filmed a wide video. I need it vertical for Reels. Can you crop it?",
+  "My wedding toast video is wide. Can you make it tall and keep the person speaking in view?",
+  "Could you turn my landscape video into something that fills a phone held upright, a vertical video?",
+  "I want to choose which face the vertical video follows.",
+  "My podcast is filmed wide with two chairs. Make a vertical video that jumps to whoever talks."
+]

@@ -4,7 +4,7 @@ import { test, expect } from "../fixture.mjs";
 // Five synthetic requests for each of 50 scenarios. Measures whether the
 // intended live tool comes first, independently of successful use.
 const cases = JSON.parse(readFileSync(new URL("../../fixtures/search-phrases.json", import.meta.url)));
-const live = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
+const live = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "reframe-video"];
 
 const items = "#drawerList button[data-tool]";
 

@@ -1,0 +1,537 @@
+// Reframe Video. Turn a wide video into a vertical one that keeps the right
+// person in the frame. This file is the panel. reframe-video/analyze.js finds the
+// scenes and faces, planner.js decides the framing, edits.js holds what the person
+// changed, and compositor.js paints both the preview and the saved file.
+import { el, button, line, outputName, save } from "./controls.js";
+import { mediaError, playFailed } from "./transport.js";
+import { finishedFiles } from "./edit-video.js";
+import { actionKey, glyph } from "../ui/components/controls.js";
+import { formatTime } from "../ui/components/clock.js";
+import { setupSpeedKey } from "../ui/tape-keys.js";
+import { control, reportError } from "../ui/metrics.js";
+import { cameraAt, cutMarks, facesAt, planMoves, planVideo, summarizePlan } from "./reframe-video/planner.js";
+import { createEdits } from "./reframe-video/edits.js";
+import { createReframePlayer, placeName } from "./reframe-video/player.js";
+import { createTimeline } from "./reframe-video/timeline.js";
+import { watchLoads } from "./reframe-video/loads.js";
+
+// How far one press moves the frame, as a share of its width.
+const STEP = 0.1;
+const SAMPLE_NOTE = "This sample's scenes were found ahead of time. Your own video is checked on this device.";
+const REPORTED = Symbol.for("td.reported");
+// Reports a failure at its own stage and passes it on. The mark stops the
+// drawer, which shows the message, from reporting it again.
+const failedAt = (stage, site, signal) => error => {
+  if (!signal.aborted && error && typeof error === "object" && !error[REPORTED]) {
+    const unread = /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(error.name);
+    reportError(unread ? "input_read" : stage, error, { tool: "reframe-video", ...site });
+    try { Object.defineProperty(error, REPORTED, { value: true }); } catch {}
+  }
+  throw error;
+};
+const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
+
+export async function runReframe(ctx, files) {
+  const file = files[0], { signal } = ctx, known = file._reframeAnalysis;
+  ctx.status("Opening your video…");
+  const media = await import("./reframe-video/media.js");
+  signal.throwIfAborted();
+  // Checks the picture, the length and that this browser can save the result,
+  // so nobody waits for a video that could never be saved.
+  const opened = await media.openVideo(file).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
+  let keep = false;
+  try {
+    signal.throwIfAborted();
+    const upright = previewUpright(media, opened, file, signal);
+    const analysis = known ?? await (await import("./reframe-video/analyze.js")).analyzeVideo(file, (stage, fraction, transfer) => {
+      // A late message from cancelled work must not touch the page.
+      if (signal.aborted) return;
+      if (typeof stage === "string") ctx.status(stage, fraction, transfer);
+      else if (stage?.label) ctx.status(stage.label, stage.fraction, stage.transfer);
+    }, signal, { loads: watchLoads() });
+    signal.throwIfAborted();
+    const right = await upright;
+    signal.throwIfAborted();
+    const sink = right ? null : media.stillsOf(opened.video);
+    if (sink) {
+      keep = true;
+      ctx.cleanup(() => opened.input.dispose());
+    }
+    ctx.show(reframeEditor(ctx, { file, media, analysis, length: opened.length, format: opened.format, sample: !!known, stills: sink && (t => sink.getSample(t)) }));
+  } finally {
+    if (!keep) opened.input.dispose();
+  }
+}
+
+// Some browsers play a mirrored file the wrong way round, though they decode it
+// right. Compares the two on a spare <video> while the scenes are being found.
+async function previewUpright(media, opened, file, signal) {
+  const spare = el("video"), url = URL.createObjectURL(file);
+  spare.muted = spare.playsInline = true;
+  spare.preload = "auto";
+  try {
+    const ready = await new Promise(done => {
+      const timer = setTimeout(done, 5000, false), end = ok => { clearTimeout(timer); done(ok); };
+      spare.onloadeddata = () => end(true);
+      spare.onerror = () => end(false);
+      signal.addEventListener("abort", () => end(false), { once: true });
+      spare.src = url;
+      spare.load();
+    });
+    // Phones may hold back a video nobody pressed. The preview reports its own errors.
+    return !ready || await media.checkPreviewOrientation(opened.video, spare);
+  } catch {
+    return true;
+  } finally {
+    spare.onloadeddata = spare.onerror = null;
+    spare.removeAttribute("src");
+    spare.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Deletes finished videos that a closed or crashed page left in private
+// storage. One that another open tab still holds is left alone.
+export async function clearReframeLeftovers() {
+  await (await import("./reframe-video/media.js")).clearSaved();
+}
+
+const LAYOUTS = { single: "follow", split: "split", fit: "fit", whole: "fit" };
+
+/** What a scene does, to finish "This scene now …". `faces` is facesAt() for a moment in it. */
+export function sceneText({ layout, targets, why }, faces = []) {
+  if (layout === "split") return "shows two people, one above the other";
+  if (layout === "slides") return "shows the slides above the speaker";
+  if (layout !== "single") return "shows the whole picture" + (why === "no-subject" ? ", because no face was found" : why === "too-fast" ? ", because the person moves too fast to follow" : "");
+  if (targets.length > 1) return "keeps " + (targets.length === 2 ? "both" : "all " + targets.length) + " people in the frame";
+  if (why === "object") return "follows the main object";
+  const i = faces.findIndex(face => face.trackId === targets[0]), place = i < 0 ? "" : placeName(i, faces.length);
+  return place ? "follows the person " + place : "follows one person";
+}
+
+/** The status line after a whole-video layout change. */
+export function layoutText(layout, segments, who = "speaker") {
+  const n = segments.length, of = test => segments.filter(test).length;
+  // Only said when a scene the person changed really does differ from this layout.
+  const differs = { fit: s => s.layout !== "fit", split: s => s.layout !== "split" && s.why !== "split-needs-two" }[layout] ?? (() => true);
+  const kept = segments.some(s => s.edited && differs(s)) ? " Scenes you changed stay as they were." : "";
+  if (layout === "fit") {
+    const hit = of(s => s.layout === "fit");
+    return (n === 1 ? "The scene now shows" : hit === n ? `All ${n} scenes now show` : count(hit, "scene now shows", "scenes now show")) + " the whole picture." + kept;
+  }
+  if (layout === "split") {
+    const alone = of(s => s.why === "split-needs-two" && s.layout === "single"), empty = of(s => s.why === "split-needs-two" && s.layout !== "single");
+    return count(of(s => s.layout === "split"), "scene now uses", "scenes now use") + " Split screen."
+      + (alone ? ` ${count(alone, "scene shows one person, so it stays", "scenes show one person, so they stay")} on Follow ${who}.` : "")
+      + (empty ? ` ${count(empty, "scene does", "scenes do")} not show two people, so nothing changes there.` : "") + kept;
+  }
+  const none = of(s => s.layout === "fit" && s.why === "no-subject");
+  return (n === 1 ? "The scene now follows" : "Scenes now follow") + (who === "speaker" ? " the speaker." : " the largest face.")
+    + (none ? ` ${count(none, "scene shows", "scenes show")} no face, so the whole picture is shown there.` : "") + kept;
+}
+
+/** The first thing said about a finished analysis, when something limits it. */
+export function openingText({ hasSound, hasAudio, speakerChecked }, { faces, leads, pairs, sample }) {
+  if (sample) return SAMPLE_NOTE;
+  if (!faces) return leads ? "No faces found, so scenes follow their main object where there is one." : "No faces found, so the whole picture is shown.";
+  if (hasSound === false) return "This video has no sound, so each scene follows the largest face.";
+  if (hasAudio === false) return "This browser can't hear this video, so each scene follows the largest face. The sound is kept.";
+  if (pairs && speakerChecked === false) return "Couldn't tell who is speaking. Each scene follows the largest face. Tap a face in Show framing to change it.";
+  return "";
+}
+
+const PLAY = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 6 19Z"/><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
+
+/**
+ * `format` is openVideo's: { mp4, width, height }. `stills(seconds)` gives decoded
+ * pictures when the browser cannot play this file the right way round.
+ */
+export function reframeEditor(ctx, { file, media, analysis, length, format, sample = false, stills = null }) {
+  const edits = createEdits(analysis), life = new AbortController();
+  // What each shot allows, read from the planner so the buttons and the plan agree.
+  const shotsWith = (mode, test) => new Set(planVideo(analysis, { mode, overrides: [] }).segments.filter(test).map(s => s.shot));
+  const pairs = shotsWith("split", s => s.layout === "split"), leads = shotsWith("auto", s => s.layout !== "fit" && s.layout !== "whole" || s.why === "too-fast");
+  const faces = analysis.tracks.some(track => track.kind !== "object" && track.frames.some(frame => frame.faceBox));
+  const heard = !pairs.size || analysis.hasSound !== false && analysis.hasAudio !== false && analysis.speakerChecked !== false, who = heard ? "speaker" : "person";
+
+  const root = el("div", "rf"), stage = el("div", "rf-stage"), output = el("canvas"), video = el("video", "rf-source"),
+    wide = el("div", "rf-wide"), guide = el("canvas"), people = el("div", "rf-people"), note = el("p", "rf-note");
+  root.tabIndex = -1;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.tabIndex = -1;
+  video.setAttribute("aria-hidden", "true");
+  output.setAttribute("role", "img");
+  output.setAttribute("aria-label", "Vertical preview");
+  guide.setAttribute("aria-hidden", "true");
+  people.setAttribute("role", "group");
+  people.setAttribute("aria-label", "People in the wide picture");
+  wide.style.aspectRatio = analysis.width + " / " + analysis.height;
+  stage.append(output, video);
+  wide.append(guide, people);
+  note.setAttribute("role", "status");
+  const say = text => { note.textContent = text; };
+  // Fixed names only. Never who, where or when.
+  const mark = name => control("reframe_video." + name, { tool: "reframe-video" });
+
+  // ---- Playing ----
+  let framing = false, scene = false, panel = 0, shown = 0, broken = false;
+  const here = () => edits.at(player.time);
+  const textAt = (segment, t) => {
+    const now = facesAt(analysis, t);
+    // Someone who has turned away for a moment still has a place in the scene.
+    return sceneText(segment, now.some(face => face.trackId === segment.targets[0]) ? now : facesAt(analysis, (segment.start + segment.end) / 2));
+  };
+  const player = createReframePlayer({
+    video, output, guide, faceButtonsHost: people,
+    planAt: t => cameraAt(edits.plan, t),
+    facesAt: t => facesAt(analysis, t),
+    activePanel: () => panel,
+    onTime({ time, playing }) {
+      timeline.time(time);
+      const segment = edits.at(time);
+      if (segment.start === shown) return;
+      shown = segment.start;
+      refresh();
+      // Read out only on a still picture. During playback it would never stop.
+      if (!playing) say(`This scene ${textAt(segment, time)}.`);
+    },
+    onState(playing) {
+      play.setAttribute("aria-label", playing ? "Pause" : "Play");
+      if (playing && /^(Cut \d+|Start of the video\.|That was the last cut\.)/.test(note.textContent)) say("");
+    },
+    onError(error) {
+      if (broken || life.signal.aborted || !error) return;
+      broken = true;
+      reportError("playback", error instanceof Error ? error : mediaError(error), { tool: "reframe-video" });
+      say("This browser can't play this video. Try an MP4 copy.");
+    },
+    onPickFace: pick,
+    onDragStart(t, view) {
+      if (!edits.startDrag(t, view)) return false;
+      panel = view;
+      before = edits.version;
+    },
+    onDrag(shift) {
+      // edits.js counts how far the picture is pulled, which is the other way.
+      if (edits.drag(-shift)) player.redraw();
+    },
+    onDragEnd(cancelled) {
+      if (cancelled) edits.cancelDrag();
+      else edits.endDrag();
+      apply();
+      if (edits.version !== before) edited("nudge", "Frame moved." + cropped());
+    },
+  });
+  let before = "";
+  const toggle = () => {
+    if (stills) return;
+    mark(player.playing ? "pause" : "play");
+    if (player.playing) player.pause();
+    else Promise.resolve(player.play()).catch(playFailed);
+  };
+  const timeline = createTimeline({
+    onSeek: player.seek,
+    playing: () => player.playing,
+    onJump(text) {
+      mark("jump_cut");
+      say(text);
+    },
+  });
+  const play = actionKey(""), speed = actionKey("1×"), keep = actionKey("Save video", { primary: true });
+  play.firstChild.innerHTML = PLAY;
+  play.setAttribute("aria-label", "Play");
+  play.dataset.focusResult = "";
+  play.addEventListener("click", toggle);
+  play.disabled = speed.disabled = !!stills;
+  speed.dataset.key = "speed";
+  setupSpeedKey(speed);
+  speed.addEventListener("change", () => {
+    player.speed(Number(speed.value));
+    mark("speed");
+  });
+  stage.onclick = toggle;
+
+  // ---- Changing the framing ----
+  function apply() {
+    timeline.set(cutMarks(edits.plan), length, !!edits.segments[0]?.edited);
+    shown = here().start;
+    player.redraw();
+    refresh();
+  }
+  function edited(name, text) {
+    mark(name);
+    say(text);
+  }
+  function pick(trackId, t) {
+    const changed = edits.pickFace(t, trackId);
+    if (changed) apply();
+    const text = textAt(edits.at(t), t);
+    if (changed) edited("pick_face", `This scene now ${text}.`);
+    else say(`This scene already ${text}.`);
+  }
+  // Why a layout cannot be used right now, or "".
+  function blocked(layout) {
+    const shots = layout === "split" ? pairs : layout === "follow" ? leads : null;
+    if (!shots || (scene ? shots.has(here().shot) : shots.size)) return "";
+    if (layout === "split") return shots.size ? "Split screen needs two people, and this scene doesn't show two." : "Split screen needs two people in the picture.";
+    return shots.size ? "No face found in this scene, so there is no one to follow." : "No faces found, so there is no one to follow.";
+  }
+  function setLayout(layout) {
+    const reason = blocked(layout);
+    if (reason) return say(reason);
+    const t = player.time, changed = scene ? edits.setLayout(t, layout) : edits.setMode(layout === "follow" ? "auto" : layout);
+    if (changed) {
+      apply();
+      mark("layout");
+    }
+    say(scene ? `This scene ${changed ? "now" : "already"} ${textAt(edits.at(t), t)}.` : layoutText(layout, edits.segments, who));
+  }
+  // Warns, but never refuses: a hand may matter more than an ear.
+  function cropped() {
+    const t = player.time, { segment, views } = cameraAt(edits.plan, t), view = views[panel]?.src, targets = segment.layout === "split" ? [segment.targets[panel]] : segment.targets;
+    if (!view) return "";
+    const tracked = facesAt(analysis, t).filter(({ trackId }) => targets.includes(trackId));
+    if (tracked.some(({ box }) => box.x + box.w <= view.x + 2 || box.x >= view.x + view.w - 2)) return " The face is now outside the frame.";
+    if (tracked.some(({ box }) => box.x < view.x - 2 || box.x + box.w > view.x + view.w + 2)) return " The face is now partly outside the frame.";
+    return "";
+  }
+  const movable = () => !!here().views[panel]?.offsetRange;
+  function nudge(step) {
+    if (!movable()) return say("The whole picture is already in view, so there is nothing to move.");
+    const side = step < 0 ? "left" : "right";
+    if (edits.nudge(player.time, step, panel)) {
+      apply();
+      edited("nudge", step ? `Frame moved ${side} in this scene.${cropped()}` : "Frame centered.");
+    } else say(step ? `The frame can't move further ${side}.` : "The frame is already centered.");
+  }
+  const stamp = seg => JSON.stringify([seg.layout, seg.targets, seg.views]);
+  function travel(name, text) {
+    const prev = edits.segments, prevHere = stamp(here());
+    if (!edits[name]()) return;
+    // If the undone edit belongs to another scene, jump to it so the person sees what changed.
+    if (stamp(here()) === prevHere) {
+      const target = edits.segments.find(s => {
+        const mid = (s.start + s.end) / 2;
+        const old = prev.find(p => mid >= p.start && mid < p.end) ?? prev.at(-1);
+        return !old || stamp(old) !== stamp(s);
+      });
+      if (target) player.seek(target.start + 0.001);
+    }
+    apply();
+    edited(name, `${text} This scene ${textAt(here(), player.time)}.`);
+  }
+
+  const icon = (name, path, fn) => {
+    const node = button("", fn);
+    node.classList.add("rf-icon");
+    node.innerHTML = glyph(path);
+    node.setAttribute("aria-label", name);
+    node.title = name;
+    return node;
+  };
+  const back = icon("Undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", () => travel("undo", "Undone.")),
+    again = icon("Redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3", () => travel("redo", "Redone.")),
+    reset = icon("Reset", "M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5", () => travel("reset", "Back to the automatic framing."));
+  const frames = button("Show framing", () => {
+    framing = !framing;
+    frames.setAttribute("aria-pressed", framing);
+    root.classList.toggle("framing", framing);
+    player.framing(framing);
+    (framing ? wide : stage).scrollIntoView({ block: "nearest" });
+    mark("show_framing");
+    if (!framing) return;
+    const hasFaces = facesAt(analysis, player.time).length > 0;
+    if (!movable()) say(hasFaces ? "The whole picture is in the frame. Tap a face to follow." : "No face found here. The whole picture is in the frame.");
+    else say(hasFaces ? "The gold box is what the vertical video shows. Drag it, or tap a face to follow."
+      : "No face found here. The gold box is what the vertical video shows.");
+  });
+  frames.setAttribute("aria-pressed", "false");
+
+  const group = (name, ...nodes) => {
+    const node = el("div", "rf-group");
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-label", name);
+    node.append(...nodes);
+    return node;
+  };
+  // Pressed buttons, not radios, which would take the arrow keys. Small screens drop the second word.
+  const layout = (short, rest, value) => {
+    const node = button(short, () => setLayout(value));
+    node.append(el("span", "rf-rest", " " + rest));
+    node.setAttribute("aria-label", short + " " + rest);
+    return [value, node];
+  };
+  const layouts = [layout("Follow", who, "follow"), layout("Split", "screen", "split"), layout("Whole", "picture", "fit")];
+  const setScope = one => {
+    if (scene === one) return;
+    scene = one;
+    mark("scope");
+    refresh();
+  };
+  const all = button("Whole video", () => setScope(false)), one = button("This scene", () => setScope(true));
+  const moves = [button("Left", () => nudge(-STEP)), button("Center", () => nudge(0)), button("Right", () => nudge(STEP))];
+  ["Move the frame left", "Center the frame", "Move the frame right"].forEach((name, i) => moves[i].setAttribute("aria-label", name));
+  // Split screen has two frames. Let the person choose which picture to adjust.
+  const setPanel = next => {
+    if (panel === next) return;
+    panel = next;
+    refresh();
+    player.redraw();
+  };
+  const topPic = button("Top", () => setPanel(0)), bottomPic = button("Bottom", () => setPanel(1));
+  topPic.setAttribute("aria-label", "Move the top picture");
+  bottomPic.setAttribute("aria-label", "Move the bottom picture");
+  const picture = line(el("span", "", "Picture"), group("Which split picture to move", topPic, bottomPic));
+
+  function refresh() {
+    const segment = here(), split = segment.layout === "split", now = scene ? LAYOUTS[segment.layout] : { auto: leads.size ? "follow" : "fit" }[edits.state.mode] ?? edits.state.mode;
+    if (!split) panel = 0;
+    // These stay pressable, so a tap can say why nothing happens. A phone has no hover.
+    for (const [value, node] of layouts) {
+      node.setAttribute("aria-pressed", value === now);
+      node.setAttribute("aria-disabled", !!blocked(value));
+    }
+    all.setAttribute("aria-pressed", !scene);
+    one.setAttribute("aria-pressed", scene);
+    for (const node of moves) node.setAttribute("aria-disabled", !movable());
+    picture.hidden = !split;
+    topPic.setAttribute("aria-pressed", panel === 0);
+    bottomPic.setAttribute("aria-pressed", panel === 1);
+    const held = document.activeElement;
+    back.disabled = !edits.canUndo;
+    again.disabled = !edits.canRedo;
+    reset.disabled = !edits.changed;
+    // A key that switches itself off would drop the keyboard. Checking comes next.
+    if (held?.disabled && [back, again, reset].includes(held)) (back.disabled ? play : back).focus({ preventScroll: true });
+  }
+
+  root.addEventListener("keydown", event => {
+    const { key, target } = event, command = event.metaKey || event.ctrlKey;
+    if (event.altKey || target.closest?.("textarea, select, input:not([type=range])")) return;
+    if (command) {
+      if (!/^[zy]$/i.test(key)) return;
+      event.preventDefault();
+      if (event.shiftKey || key.toLowerCase() === "y") travel("redo", "Redone.");
+      else travel("undo", "Undone.");
+    } else if (key === " ") {
+      if (target.closest?.("button, a, input, summary")) return;
+      event.preventDefault();
+      if (!event.repeat) toggle();
+    } else if ((key === "ArrowLeft" || key === "ArrowRight") && !event.shiftKey && !target.closest?.("input, .rf-group")) {
+      event.preventDefault();
+      timeline.jump(key === "ArrowLeft" ? -1 : 1);
+    }
+  });
+
+  // ---- Saving ----
+  // The last finished file, so saving the same framing again is instant.
+  let made = null, saved = "", savingNow = false;
+  const files = finishedFiles(media.clearSaved);
+  keep.addEventListener("click", async () => {
+    if (savingNow) return;
+    savingNow = true;
+    try {
+      player.pause();
+      mark("save");
+      const wanted = edits.version;
+      if (made?.version !== wanted) {
+        files.drop(made);
+        made = null;
+        const { plan } = edits;
+        let result, work, broke = false, failMsg = "";
+        await ctx.run(async job => {
+          work = job.signal;
+          job.status("Saving your video…", 0);
+          result = await media.exportReframed(file, t => cameraAt(plan, t), {
+            size: format.width,
+            movesFn: (from, to) => planMoves(plan, from, to),
+            signal: job.signal,
+            onProgress(fraction) { if (!job.signal.aborted) job.status("Saving your video…", fraction); },
+          }).catch(error => {
+            broke = !job.signal.aborted;
+            if (broke && error?.plain && error.message) failMsg = error.message;
+            return failedAt("export", { err_site: "video_save" }, job.signal)(error);
+          });
+          job.signal.throwIfAborted();
+        });
+        // Cancel can land after the file is finished. Nobody will download it.
+        if (work?.aborted || life.signal.aborted) {
+          files.drop(result);
+          result = null;
+        }
+        if (life.signal.aborted) return;
+        if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
+        // Cancelled or failed. Say so in view, and keep the framing intact.
+        if (!result) {
+          if (broke) say(failMsg ? `${failMsg} Your framing is still here.` : "The video wasn't saved. Your framing is still here. Press Save video to try again.");
+          else if (work?.aborted) {
+            mark("cancel");
+            say("Stopped. Your framing is still here.");
+          }
+          return;
+        }
+        made = { version: wanted, blob: result.blob, scratch: result.scratch, length: result.length, name: outputName(file.name, "vertical." + (result.mp4 ? "mp4" : "webm")) };
+      }
+      const { blob, name } = made;
+      try {
+        const saving = (async () => save(blob, name))();
+        files.reading(made, saving);
+        const ok = await saving;
+        if (life.signal.aborted) return;
+        if (ok) saved = wanted;
+        say(ok ? `${name} is ${formatTime(made.length ?? length)} long.` : "Not saved yet. Press Save video to try again.");
+      } catch {
+        // save() has already reported why.
+        if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
+      }
+    } finally {
+      savingNow = false;
+    }
+  });
+  // Finding the scenes can take minutes, so the result counts as work before the
+  // first edit. The sample costs nothing to open again.
+  const unsaved = () => edits.version !== saved && (!sample || edits.changed);
+  ctx.guard?.(unsaved);
+  if (ctx.isStandalone?.()) addEventListener("beforeunload", event => {
+    if (!unsaved()) return;
+    event.preventDefault();
+    // Older browsers only look at this.
+    event.returnValue = true;
+  }, { signal: life.signal });
+
+  // ---- Putting it together ----
+  const deck = el("div", "rf-deck"), keys = el("div", "transport td-keys"), tools = line(frames, back, again, reset), adjust = el("div", "rf-adjust"),
+    cuts = el("div", "rf-cuts"), size = el("span", "rf-size", `${format.width} × ${format.height}`), move = line(el("span", "", "Scene frame"), group("Move the frame", ...moves)),
+    scope = line(el("span", "", "Apply to"), group("Apply to", all, one));
+  size.title = "Size of the saved video";
+  keys.append(play, speed, keep);
+  cuts.append(timeline.clock, size, timeline.back, timeline.next);
+  deck.append(timeline.node, cuts, keys);
+  // A format some apps refuse is worth knowing before the wait, not after it.
+  if (!format.mp4) deck.append(el("p", "note", "This browser saves WebM. Some apps only take MP4."));
+  if (stills) deck.append(el("p", "note", "This browser would play this video the wrong way round, so the preview shows still pictures. The saved video plays normally."));
+  tools.classList.add("rf-tools");
+  adjust.append(group("Layout", ...layouts.map(([, node]) => node)), scope, picture, move);
+  root.append(stage, wide, deck, note, tools, adjust);
+
+  const { segments } = edits, first = `${count(segments.length, "scene")}. ${segments.length > 1 ? "This one" : "It"} ${textAt(segments[0], 0)}.`;
+  const limits = openingText(analysis, { faces, leads: leads.size, pairs: pairs.size, sample });
+  say(sample || !faces ? limits : limits ? (segments.length > 1 ? limits + " " + count(segments.length, "scene") + "." : limits) : first);
+  if (sample) mark("sample");
+  // Counts only: how many scenes, and how many had no one to follow.
+  ctx.measure?.("reframe_video_results", segments.length, summarizePlan(edits.plan).wholePictureScenes);
+  player.load(ctx.url(file));
+  if (stills) player.stills(stills);
+  apply();
+  // Phones show a black frame until the video has been asked for a moment.
+  player.seek(0.001);
+  ctx.cleanup(() => {
+    life.abort();
+    player.dispose();
+    timeline.dispose();
+    files.drop(made);
+    made = null;
+  });
+  return root;
+}

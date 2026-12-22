@@ -1,4 +1,4 @@
-// The six tools run on the paired physical iPhone in Safari against production, each
+// The website's tools run on the paired physical iPhone in Safari against production, each
 // from a real tap through to its saved file, and each saved file is checked: decoded PCM,
 // PNG pixels, transcript words, video tracks and cuts. scripts/qa-iphone-six.mjs drives the phone and measures;
 // this file judges. The voice WAV is also transcribed on this Mac with the local CLI, so the
@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { check } from "../contract.mjs";
-import { MUTATIONS, TOOLS, VOICE_TEXT, wer } from "../../qa-iphone-six.mjs";
+import { MUTATIONS, REFRAME_LOOKS, TOOLS, VOICE_TEXT, wer } from "../../qa-iphone-six.mjs";
 
 function run(cmd, args, { cwd, env, timeoutMs }) {
   return new Promise((done, fail) => {
@@ -107,18 +107,33 @@ export const JUDGE = {
       check("edit-video: every spoken line is whole", a?.weakest_line >= 0.85, "match >= 0.85", a?.weakest_line),
     ];
   },
+  // The sample is ten drawn seconds of two people. Nothing is cut, so the length stays.
+  "reframe-video": r => {
+    const v = r.video, a = r.sound;
+    return [
+      check("reframe-video: a tapped face is followed", r.picked, "the first scene follows the person on the right", r.picked),
+      check("reframe-video: preview plays to its end", r.preview?.total_s === 10 && r.preview.at_s >= 9, "ends at 10 s", r.preview && `${r.preview.at_s} of ${r.preview.total_s} s`),
+      check("reframe-video: saved MP4 with picture and sound", !!v?.name_ok && v.mp4 && v.video === "avc" && v.audio === "aac" && v.frames >= 200,
+        "*-vertical.mp4, avc + aac, >= 200 frames", v && `${v.mp4 ? "mp4" : "not mp4"}, ${v.video} + ${v.audio}, ${v.frames} frames`),
+      check("reframe-video: vertical 720 x 1280", v?.width === 720 && v.height === 1280, "720x1280", v && `${v.width}x${v.height}`),
+      check("reframe-video: the whole length, picture and sound", within(v?.video_s, 9.8, 10.2) && Math.abs(v.video_s - v.audio_s) <= 0.25,
+        "10 s, within 0.25 s", v && `${v.video_s} and ${v.audio_s} s`),
+      check("reframe-video: the voices are audible", a?.rms_dbfs > -40 && a.nonzero_fraction >= 0.2, "rms > -40 dBFS", a && `rms ${a.rms_dbfs}, nonzero ${a.nonzero_fraction}`),
+      ...REFRAME_LOOKS.map(([t, who]) => check(`reframe-video: shows only the person on the ${who} at ${t} s`, r.shows?.[t] === who, who, r.shows?.[t])),
+    ];
+  },
 };
 
-// The Edit Video mutation leaves the run able to finish, so a run that stops early (no release yet, a
+// The video mutations leave the run able to finish, so a run that stops early (no release yet, a
 // phone out of memory) is a failed run and never counts as catching it.
 export function savedCheck(tool, r, mutation = null) {
   const saved = check(tool + ": result saved on the phone", r?.ok, "saved file", r ? (r.ok ? "saved in " + r.ms + " ms" : "failed at " + r.step + ": " + r.error) : "not run");
-  return mutation && tool === "edit-video" ? { ...saved, infra: true } : saved;
+  return mutation && ["edit-video", "reframe-video"].includes(tool) ? { ...saved, infra: true } : saved;
 }
 
 export const proof = {
   id: "iphone-six",
-  title: "The six tools on a physical iPhone against production",
+  title: "The website's tools on a physical iPhone against production",
   needs: ["iphone", "production", "network"],
   mutations: Object.entries(MUTATIONS).map(([id, m]) => ({ id, describe: m.describe, env: { IPHONE_SIX_MUTATION: id } })),
   async run(ctx) {

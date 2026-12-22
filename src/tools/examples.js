@@ -8,6 +8,7 @@ const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose
 
 export async function examples(id, ctx) {
   if (id === "edit-video") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx)];
+  if (id === "reframe-video") return [await (await import("./reframe-video/sample.js")).reframeSampleVideo(ctx)];
   // Keep dedicated homepage demos tied to the image the visitor saw there.
   const site = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase;
   const showcase = site && (globalThis.location?.hash === "#example"

@@ -22,11 +22,15 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "istupakov/firered-vad-onnx": "firered-vad-onnx-a9f00d6",
   "istupakov/marblenet-vad-onnx": "marblenet-vad-onnx-7ab92aa",
   "istupakov/silero-vad-onnx": "silero-vad-onnx-4eb4457",
+  "lucasjacks0n/LeanScene": "leanscene-dd250be",
   "mispeech/ced-tiny": "ced-tiny-ace276d",
   "onnx-asr": "onnx-asr-086b6b8",
   "onnx-community/cohere-transcribe-2.0-nano-ONNX": "cohere-transcribe-2-0-nano-onnx-772ddbc",
+  "onnx-community/dfine-nano-coco-ONNX": "dfine-nano-coco-onnx-89df95b",
   "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
   "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
+  "pollen-robotics/face_detection_yunet_2026may": "face-detection-yunet-2026may-2b8e922",
+  "saracen9/lr-asd-talkset": "lr-asd-talkset-9a8dada",
 });
 
 // Pinned `package@version` -> `runtime` label.

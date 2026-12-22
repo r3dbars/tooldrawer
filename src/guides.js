@@ -20,6 +20,7 @@ const LICENSES = {
   cutout: "Apache 2.0",
   upscale: "BSD 3-Clause",
   "edit-video": "Apache 2.0",
+  "reframe-video": "MIT",
 };
 const names = voices => voices.map(v => v.name).join(", ");
 const accent = reg => names(KOKORO_VOICES.filter(v => v.reg === reg));
@@ -28,6 +29,27 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "reframe-video": {
+    summary: `Free vertical video maker, in your browser. Turn a wide video up to ${MAX_VIDEO_MINUTES} minutes into a 9:16 one that follows the person talking. Check every scene, change any of them and save the vertical copy. No account, and the video stays on your device.`,
+    input: "One wide MP4, MOV or WebM video",
+    output: "A vertical 9:16 video, up to 1080 × 1920, with the same length and sound. MP4 where the browser can make one, otherwise WebM",
+    extra: [["Browser", "Chrome on a computer. Phones and other browsers are not tested yet"]],
+    limit: `Videos up to ${MAX_VIDEO_MINUTES} minutes. It changes the shape and nothing else: no highlights, captions or music. A crop shows about a third of the width, so a 4K original looks sharper than a 1080p one. The choice of speaker can be wrong, so check each scene.`,
+    modelNote: ". Small models find the scenes, faces, people and speech: LeanScene, YuNet and Silero VAD (MIT) and D-FINE Nano (Apache 2.0). Full notices are at /licenses/reframe-video.txt",
+    downloadNote: ". A long video takes a while, so keep the tab open",
+    linkText: "Make a wide video vertical",
+    title: "Reframe Video | Make a Wide Video Vertical, 9:16",
+    description: "Turn a wide video into a vertical 9:16 one that follows the speaker. Check each scene, stack two people or keep the whole picture. It stays on your device.",
+    heading: "How to turn a wide video vertical",
+    steps: [
+      `Open this page in Chrome on a computer and choose a wide video up to ${MAX_VIDEO_MINUTES} minutes long. To see how it works first, try the sample.`,
+      "Play the vertical preview and step through the cuts. If a scene follows the wrong person, pick another face or move the frame. Split screen stacks two people. Whole picture keeps everything over a blurred copy.",
+      "Choose Save video. Watch the saved file once before you post it.",
+    ],
+    question: "Should I cut the video first?",
+    answer: "Yes. Take out ums, pauses and mistakes in Edit Video, save that copy, then make it vertical here. Your original stays as it was.",
+    related: ["edit-video"],
+  },
   "edit-video": {
     summary: `Free video editing by transcript, in your browser. Cut words, ums and long pauses from an English video up to ${MAX_VIDEO_MINUTES} minutes, preview the cuts and save a new video. No account, and the video stays on your device.`,
     input: "One MP4, MOV or WebM video with English speech",
@@ -47,7 +69,7 @@ export const guides = {
     ],
     question: "Does this change my original video?",
     answer: "No. Save video makes a new file and leaves the original alone. Keep the original until you have watched the new one through.",
-    related: ["clean-audio", "transcribe"],
+    related: ["reframe-video", "clean-audio", "transcribe"],
   },
   upscale: {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",

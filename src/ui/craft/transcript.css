@@ -1,5 +1,5 @@
 /* Shared frame for the standalone website tools. */
-body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"],[data-panel="edit-video"]):not([hidden])) {
+body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"],[data-panel="edit-video"],[data-panel="reframe-video"]):not([hidden])) {
   --page-width: 648px;
   :is(#allToolsLink, #toolSwitchKbd, .sb-add) {
     display: none;
@@ -303,4 +303,8 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   :where(body.standalone) :is(#tx-editor, #tx-output, .tx-edit-actions .ghost, .tx-deck-acts .act):focus-visible {
     outline-color: Highlight;
   }
+}
+/* Reframe Video shows vertical preview and wide framing side by side on desktop. */
+body.standalone:has(main[data-panel="reframe-video"]:not([hidden])) {
+  --page-width: 832px;
 }

@@ -8,5 +8,6 @@ These PNGs show the /mcp/claude build in a simulated host with sample data. They
 - cutout.png — Remove the background from this photo.
 - upscale.png — Enlarge this small picture so I can see the detail.
 - edit-video.png — Cut the ums and long pauses from this video.
+- reframe-video.png — Make this wide video vertical and follow whoever is talking.
 
 The separate tooldrawer.png file is the listing icon.

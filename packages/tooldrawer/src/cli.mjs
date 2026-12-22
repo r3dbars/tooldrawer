@@ -12,6 +12,7 @@ import { retiredCommand, suggestCommand } from "./suggest.mjs";
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
   ["edit_video", "edit-video"],
+  ["reframe_video", "reframe-video"],
 ]);
 
 function unknownCommandError(name) {
@@ -227,6 +228,7 @@ function mainHelpText() {
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
     "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    "  tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -353,6 +355,39 @@ const COMMAND_HELP = {
     "  tooldrawer transcribe update-edited.mp4 -o update.srt --json",
   ].join("\n"),
 
+  "reframe-video": [
+    "Usage: tooldrawer reframe-video <file> [options]",
+    "",
+    "Turn a wide video up to 30 minutes long into a vertical 9:16 MP4 (up to 1080x1920)",
+    "that follows whoever is speaking. The length and sound stay the same, and so does",
+    "the original file.",
+    "",
+    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
+    "command stops. Chrome runs in the background and opens no window.",
+    "Check yours with `tooldrawer doctor`.",
+    "The first run downloads about 23 MB of model files. The video is never uploaded.",
+    "",
+    "The choice of speaker can be wrong. Watch the result before you post it. To change",
+    "single scenes, use https://tooldrawer.app/reframe-video in desktop Chrome.",
+    "A 720p source saves at 720x1280, and 1080p or larger at 1080x1920.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output MP4 path (default: <name>-vertical.mp4)",
+    "  --mode <mode>        auto   follow the speaker (default)",
+    "                       split  stack two people; a scene with one keeps following them",
+    "                       fit    keep the whole picture over a blurred copy; no models needed",
+    "  --overwrite          Replace the output file if it already exists",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+    "",
+    "Cut the words first, then change the shape:",
+    "  tooldrawer edit-video talk.mp4 -o talk-edited.mp4 --json",
+    "  tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4 --json",
+  ].join("\n"),
+
   install: [
     "Usage: tooldrawer install [client] [options]",
     "",
@@ -391,10 +426,10 @@ const COMMAND_HELP = {
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale, clean-audio or edit-video.",
-    "edit-video downloads about 580 MB, so it first checks that Chrome here can save an",
-    "MP4 and stops if not. --skip-check saves the files anyway, for example to copy the",
-    "cache to another computer.",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, edit-video or",
+    "reframe-video. edit-video downloads about 580 MB and reframe-video about 23 MB, so",
+    "each first checks that Chrome here can save an MP4 and stops if not. --skip-check",
+    "saves the files anyway, for example to copy the cache to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -406,7 +441,8 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
-    "For edit-video it opens Chrome in the background and asks if it can save an MP4.",
+    "For edit-video and reframe-video it opens Chrome in the background and asks if it",
+    "can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -1198,6 +1234,73 @@ async function executeCli(args, io) {
             formatBytes(cleaned.bytes),
           ];
           writeOut(`${cleaned.path}\n${meta.filter(Boolean).join(" · ")}`);
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "reframe-video": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            mode: { type: "string" },
+            overwrite: { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["reframe-video"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer reframe-video <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values.mode !== undefined && !["auto", "split", "fit"].includes(values.mode)) {
+          throw inputError(`Unknown mode "${values.mode}".`, "Use --mode auto, split or fit.");
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const reframe = async (cancelled) => {
+          const { reframeVideo } = await import("./tools/reframe-video.mjs");
+          return reframeVideo({
+            inputPath: positionals[0],
+            outputPath: values.out,
+            mode: values.mode,
+            overwrite: Boolean(values.overwrite),
+            offline: Boolean(values.offline),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const made = sanitizeJson(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...made, ...deliveryFields() }));
+        } else if (quiet) {
+          writeOut(made.path);
+        } else {
+          const { shots, speakerCuts, wholePictureScenes } = made;
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+          const meta = [
+            `${made.width}x${made.height}`,
+            `${made.durationSec.toFixed(2)}s`,
+            values.mode === "fit" ? "whole picture" : count(shots, "camera shot"),
+            speakerCuts > 0 && count(speakerCuts, "speaker change"),
+            values.mode !== "fit" && wholePictureScenes > 0 && `${count(wholePictureScenes, "scene")} kept whole`,
+            formatBytes(made.bytes),
+          ];
+          writeOut(`${made.path}\n${meta.filter(Boolean).join(" · ")}`);
         }
         return EXIT_CODES.OK;
       }

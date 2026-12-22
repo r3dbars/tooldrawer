@@ -27,8 +27,8 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
 const PRELOAD = join(ROOT, "scripts/qa/capture-local-events.mjs");
 // Commands that load a model: the ones `tooldrawer cache prepare` fetches files for, Tesseract
-// for ocr and redact (an image input), RNNoise, bundled with clean-audio, and Edit Video's own list.
-export const MODEL_COMMANDS = new Set([...Object.keys(PREPARE_TARGETS), "ocr", "redact", "clean-audio", "edit-video"]);
+// for ocr and redact (an image input), RNNoise, bundled with clean-audio, and the two video tools' own lists.
+export const MODEL_COMMANDS = new Set([...Object.keys(PREPARE_TARGETS), "ocr", "redact", "clean-audio", "edit-video", "reframe-video"]);
 
 const { values } = parseArgs({ options: { tools: { type: "string" }, port: { type: "string" } } });
 const port = Number(values.port || process.env.QA_PORT || 8937);
@@ -67,6 +67,8 @@ async function argsFor(command) {
     // A short narrated clip. It needs Google Chrome, and `tooldrawer cache prepare edit-video` first,
     // or this run downloads about 580 MB inside its time limit.
     case "edit-video": return ["edit-video", example("story.mp4"), "-o", out("edited.mp4"), "--json"];
+    // The same clip. Its models are about 23 MB.
+    case "reframe-video": return ["reframe-video", example("story.mp4"), "-o", out("vertical.mp4"), "--json"];
     case "upscale": return ["upscale", example("butterfly.png"), "-o", out("butterfly.png"), "--json"];
     case "youtube": return ["youtube", "--paste", "0:01\nA synthetic orchard talk begins.\n0:04\nThe periwinkle lantern glows.", "--json"];
     case "ocr": return ["ocr", await syntheticScan(), "-o", out("scan.txt"), "--json"];

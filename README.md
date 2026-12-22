@@ -44,6 +44,12 @@ Open [Edit Video](https://tooldrawer.app/edit-video) in Chrome on a computer and
 
 The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [What to check and where the models come from](docs/edit-video.md)
 
+## Make a wide video vertical
+
+Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Step through the scenes. If one follows the wrong person, pick another face, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
+
+The models are about 23 MB. If you want to cut words as well, do that in Edit Video first. [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
+
 ## Why I built it
 
 <img align="right" width="182" src="public/art/justin-gpu.webp" alt="Hi, I’m Justin.">
@@ -104,7 +110,7 @@ Play `kite.wav` and compare it with the transcript. You should see “The red ki
 
 The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
 
-The `edit-video` command isn’t on npm yet. From a source checkout, it cuts the ums and long pauses out of an English video and saves an MP4. Your agent can pass that file to `transcribe` for a separate subtitle file. [Set up `edit-video`](docs/agent-cli.md#edit-video-from-a-source-checkout).
+The `edit-video` command isn’t on npm yet. From a source checkout, it cuts the ums and long pauses out of an English video and saves an MP4. Your agent can pass that file to `transcribe` for a separate subtitle file. [Set up `edit-video`](docs/agent-cli.md#edit-video-from-a-source-checkout). The same checkout has `reframe-video`, which saves a vertical 9:16 MP4 of a wide video.
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
@@ -118,8 +124,9 @@ If your agent needs to read and write files, [connect the local MCP server](llms
 | [Background Remover](https://tooldrawer.app/cutout) | `cutout` |
 | [Image Upscaler](https://tooldrawer.app/upscale) | `upscale` |
 | [Edit Video](https://tooldrawer.app/edit-video) | `edit_video` |
+| [Reframe Video](https://tooldrawer.app/reframe-video) | `reframe_video` |
 
-The hosted server has 6 panels available through 6 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
+The hosted server has 7 panels available through 7 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
 
 [CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
 

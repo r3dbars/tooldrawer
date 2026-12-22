@@ -15,7 +15,7 @@ test("@site closing the tool menu keeps the search local", async ({ page }) => {
   await expect(page.locator("#drawerSheet")).toBeHidden();
   await page.goto("/tools");
   await expect(page).toHaveURL(/\/tools$/);
-  await expect(page.locator("#tools a.tool")).toHaveCount(6);
+  await expect(page.locator("#tools a.tool")).toHaveCount(7);
   expect(await page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]))).not.toContain(query);
   expect(leaks).toEqual([]);
 });

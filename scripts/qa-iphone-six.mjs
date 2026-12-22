@@ -1,4 +1,4 @@
-// The six tools on a physical iPhone in Safari, against production.
+// The website's tools on a physical iPhone in Safari, against production.
 //
 //   QA_IPHONE_UDID=<paired id> node scripts/qa-iphone-six.mjs > receipt.json
 //
@@ -44,6 +44,7 @@ export const MUTATIONS = {
   "upscale-blank-png": { tool: "upscale", kind: "image", describe: "Image Upscaler encodes blank canvases instead of the picture" },
   "transcribe-truncated-text": { tool: "transcribe", kind: "text", describe: "Speech to Text keeps only the first word of each result from its model" },
   "edit-video-unedited-save": { tool: "edit-video", kind: "video", describe: "Edit Video saves the original video under the edited name, with every um and pause still in it" },
+  "reframe-video-original-save": { tool: "reframe-video", kind: "video", describe: "Reframe Video saves the original wide video under the vertical name" },
 };
 
 export const HOOKS = {
@@ -84,8 +85,8 @@ export const HOOKS = {
     const add = Worker.prototype.addEventListener;
     Worker.prototype.addEventListener = function (type, fn, o) { return add.call(this, type, type === "message" ? wrap(fn) : fn, o); };
   })()`,
-  // Hand the save the video that was opened instead of the edited one. The file is a sound MP4
-  // with the right name, so only a check of what was cut can catch it. The opened video is a
+  // Hand the save the video that was opened instead of the new one. The file is a sound MP4 with
+  // the right name, so only a check of what was cut, or of the picture, can catch it. The opened video is a
   // File and the finished one a plain Blob (sample.js, media.js).
   video: `(() => {
     const make = URL.createObjectURL;
@@ -344,6 +345,17 @@ export async function videoTracks(bytes) {
     input.dispose();
   }
 }
+
+// The Reframe Video sample is drawn (src/tools/reframe-video/sample.js): someone in teal on the
+// left, someone in amber on the right. The shirt says who a picture shows.
+const SHIRTS = [[47, 143, 131], [217, 150, 43]];
+export function whoIsShown({ teal, amber }) {
+  const left = teal > 0.03, right = amber > 0.03;
+  return left && right ? "both" : left ? "left" : right ? "right" : "nobody";
+}
+// When to look at the saved sample. The flow gives the first scene, up to 3.44 s, to the person on
+// the right. At 6.8 s the person on the left speaks, and after 7.92 s only the right one is there.
+export const REFRAME_LOOKS = [[1, "right"], [6.8, "left"], [9, "right"]];
 
 // ---- The phone run.
 
@@ -640,6 +652,75 @@ export const FLOWS = {
       v.src = url;
       v.load();`, [], 30000);
     if (row.picture.error) throw Error(row.picture.error);
+  },
+
+  // The sample opens without the models: its scenes were found ahead of time. This checks the
+  // framing, the encoder and the save on the phone, not how well the phone finds people.
+  async "reframe-video"({ s, row, qaRun, outDir, hook }) {
+    const main = 'main[data-panel="reframe-video"]', play = main + " .td-keys button";
+    const $ = (sel, rest = "") => `document.querySelector(${JSON.stringify(main + " " + sel)})${rest}`;
+    await openTool(s, "reframe-video", qaRun, hook);
+    row.step = "sample";
+    const t = performance.now();
+    await tapButton(s, "reframe-video", "Try a sample");
+    row.step = "preview ready";
+    const says = $(".activity .readout", '?.textContent.trim() || ""');
+    const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
+      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t save/.test(${says}))`;
+    await s.until(`!window.__six || ${$(".rf")} || ${stopped}`, 2 * 60000, 500);
+    const state = await s.js(`return { reloaded: !window.__six, ready: !!${$(".rf")}, says: ${says} }`);
+    if (state.reloaded) throw Error("the page reloaded while the sample was opening");
+    if (!state.ready) throw Error("the panel stopped: " + state.says.slice(0, 180));
+    row.ready_ms = ms(t);
+    await s.until(`!${$(".output", ".inert")}`, 10000);
+    // Follow the other person in the first scene, as someone correcting the choice would.
+    row.step = "pick a face";
+    await tapButton(s, "reframe-video", "Show framing");
+    const face = main + ' .rf-people [aria-label="Follow the person on the right"]';
+    await s.until(`document.querySelector(${JSON.stringify(face)})`, 20000);
+    await s.click(face);
+    row.picked = await s.js(`return ${$(".rf-note", ".textContent")} === "This scene now follows the person on the right."`);
+    await tapButton(s, "reframe-video", "Show framing");
+    row.step = "preview";
+    const label = `document.querySelector(${JSON.stringify(play)})?.getAttribute("aria-label")`;
+    await s.click(play);
+    await s.until(label + ' === "Pause"', 20000);
+    await s.until(label + ' === "Play"', 60000);
+    const clock = await s.js(`return ${$(".timecode", ".textContent")}`);
+    row.preview = { at_s: clockSeconds(clock.split("/")[0]), total_s: clockSeconds(clock.split("/")[1]) };
+    row.step = "save video";
+    await tapButton(s, "reframe-video", "Save video");
+    const file = await takeSave(s, 0, VIDEO_SAVE);
+    row.ms = ms(t);
+    row.step = "measure";
+    row.backend = await backend(s);
+    row.file = keep(outDir, "reframe-video", file);
+    row.video = { name_ok: /-vertical\.mp4$/.test(file.name), ...await videoTracks(file.bytes) };
+    row.sound = wavStats(decodeSound(file.bytes, "mp4"));
+    // The phone reopens the saved file and looks for the shirts.
+    row.step = "reopen";
+    const seen = await s.jsAsync(`const v = document.createElement("video"), url = URL.createObjectURL(window.__six.saves[0].blob);
+      const [times, shirts] = arguments, looks = [], shares = [];
+      const end = value => { v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); done(value); };
+      v.muted = v.playsInline = true;
+      v.preload = "auto";
+      v.onerror = () => end({ error: "the saved video does not open" });
+      v.onloadedmetadata = () => { v.currentTime = times[0]; };
+      v.onseeked = () => setTimeout(() => {
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = 90;
+        c.height = 160;
+        g.drawImage(v, 0, 0, 90, 160);
+        const px = g.getImageData(0, 0, 90, 160).data, near = shirts.map(() => 0);
+        for (let i = 0; i < px.length; i += 4) shirts.forEach((s, n) => { if (Math.hypot(px[i] - s[0], px[i + 1] - s[1], px[i + 2] - s[2]) < 40) near[n]++; });
+        looks.push({ t: times[looks.length], teal: near[0] * 4 / px.length, amber: near[1] * 4 / px.length });
+        if (looks.length < times.length) v.currentTime = times[looks.length];
+        else end({ looks });
+      }, 300);
+      v.src = url;
+      v.load();`, [REFRAME_LOOKS.map(([t]) => t), SHIRTS], 60000);
+    if (seen.error) throw Error(seen.error);
+    row.shows = Object.fromEntries(seen.looks.map(look => [look.t, whoIsShown(look)]));
   },
 };
 

@@ -27,7 +27,7 @@ test("@site @mobile setup dialog copies the connector and the text pages fit", a
   }
 });
 
-test("@site @desktop keyboard search, switch through all six website apps and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all seven website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");

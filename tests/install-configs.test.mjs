@@ -217,7 +217,7 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 6: "six", 10: "ten" };
+    const words = { 5: "five", 6: "six", 7: "seven", 10: "ten" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
@@ -225,20 +225,23 @@ test("README, package README, llms-install.md, docs and /install match the catal
 });
 
 test("setup never says the npm release has a command it lacks", () => {
-  assert.deepEqual(NOT_ON_NPM, ["edit-video"]);
+  assert.deepEqual(NOT_ON_NPM, ["edit-video", "reframe-video"]);
   for (const id of NOT_ON_NPM) {
     assert.ok(LOCAL_TOOLS.some((tool) => tool.id === id), `${id} is in this checkout`);
     assert.equal(INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local, null, id);
-    for (const file of [...DOCS, "docs/edit-video.md", "docs/mcp-tools.md"]) {
+    for (const file of [...DOCS, "docs/edit-video.md", "docs/reframe-video.md", "docs/mcp-tools.md"]) {
       assert.doesNotMatch(read(file), new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
     }
   }
   const page = installMarkdown("https://tooldrawer.app");
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
   // It ships inside the package, so it can't name a release. It says how to check instead.
-  const shipped = read("packages/tooldrawer/README.md").split("## Clean up a video\n")[1].split("\n## ")[0];
-  assert.ok(shipped.indexOf("npx -y tooldrawer list") < shipped.indexOf("```sh"), "check the release before the command");
-  assert.match(shipped, /your release doesn't include it/);
+  const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
+  for (const title of ["Clean up a video", "Make a wide video vertical"]) {
+    const check = shipped(title).indexOf("npx -y tooldrawer list");
+    assert.ok(check > 0 && check < shipped(title).indexOf("```sh"), title + ": check the release before the command");
+  }
+  assert.match(shipped("Clean up a video"), /your release doesn't include it/);
 });
 
 test("the Edit Video guide sets up a checkout, then hands the MP4 to transcribe", async () => {
@@ -260,6 +263,22 @@ test("the Edit Video guide sets up a checkout, then hands the MP4 to transcribe"
   for (const { name, arguments: args } of calls) for (const key of Object.keys(args)) assert.ok(key in schema[name].input.properties, `${name}.${key}`);
   assert.equal(calls[1].arguments.inputPath, calls[0].arguments.outputPath);
   for (const key of Object.keys(schema.edit_video.input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
+});
+
+test("the Reframe Video guide matches the command, and reframes the edited video last", async () => {
+  const guide = read("docs/agent-cli.md").split("### 7. Reframe Video")[1].split("\n## ")[0];
+  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const sink = { write: () => true };
+  for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
+  const edit = commands.find(([command]) => command === "edit-video"), last = commands.at(-1);
+  assert.deepEqual([last[0], last[1]], ["reframe-video", edit[edit.indexOf("-o") + 1]], "it reads the edited file");
+
+  const { input, output } = LOCAL_TOOLS.find((tool) => tool.id === "reframe-video").jsonSchema;
+  const result = JSON.parse(guide.match(/```json\n([\s\S]*?)```/)[1]);
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(output.properties).sort());
+  assert.ok(output.properties.layout.enum.includes(result.layout));
+  for (const key of Object.keys(input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
+  for (const mode of input.properties.mode.enum) assert.ok(guide.includes(`\`--mode ${mode}\``) && guide.includes(`\`mode: "${mode}"\``), mode);
 });
 
 test("the generated client section of install-links.md is up to date", () => {

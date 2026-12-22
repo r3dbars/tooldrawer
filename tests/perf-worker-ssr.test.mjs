@@ -74,6 +74,7 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Edit Video"],
+      [origin + "/reframe-video", "Reframe Video"],
     ]);
   }
   const hostile = landingHead('https://a"><script>x');

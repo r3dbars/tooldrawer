@@ -5,7 +5,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists eight calls. Six open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- Each endpoint lists nine calls. Seven open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
 
@@ -172,6 +172,15 @@ With `{}`, the local call returns the web link and makes no file. The local call
 - **Saving.** Up to 200 MiB, a video can go through the host's save request after the person allows it. Above that the save dialog offers a direct browser download, as Clean Up Audio does, because the host requires one base64 string.
 
 Run `QA_PORT=9456 npm run qa -- embedded.spec.mjs --grep '@edit-video'`. The full job in a panel also needs `QA_MODEL_CACHE=1` and the cached models, and skips without them. Real signed-in hosts have not been checked.
+
+### Reframe Video in chat
+
+`reframe_video` takes `{}` and opens the Reframe Video panel. The person picks a wide video up to 30 minutes long, checks the vertical preview and saves it there. The hosted call returns a panel or a `webUrl`, and nothing has been reframed yet. The local stdio call has the same name. It takes `inputPath`, with optional `outputPath`, `mode`, `overwrite` and `offline`, and returns a finished MP4 at `path` ([from a source checkout](agent-cli.md#7-reframe-video--reframe-video--mcp-reframe_video-source-checkout)).
+
+- **Shared files.** It uses the same `/edit-video-local-<hash>.js` file, `/edit-video-runtime/` folder and `blob:` worker as Edit Video, so the notes above apply. Its own models are about 23 MB, all from Hugging Face.
+- **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder` and `OffscreenCanvas` ([support.js](../src/tools/reframe-video/support.js)). If one is missing it says so and links to the website before the file picker opens.
+
+Real signed-in hosts have not been checked.
 
 ### Long recordings in Clean Up Audio
 

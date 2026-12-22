@@ -7,7 +7,7 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { editedProblems } from "./media.mjs";
+import { savedVideoProblems } from "./media.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = ROOT + "packages/tooldrawer/bin/tooldrawer.mjs";
@@ -53,7 +53,7 @@ export async function stdioClient(env) {
 // Runs one case on one package surface. Writes the result to <dir>/<surface><ext> and returns
 // { file, ms, problems }. Text results are written as the text itself. `problems` says what is wrong
 // with a saved video on its own, as the browser run checks its videos. The file stays for the comparison.
-export async function runPackage(c, surface, { inputs, dir, env, mcp, check = editedProblems }) {
+export async function runPackage(c, surface, { inputs, dir, env, mcp, check = savedVideoProblems }) {
   await mkdir(dir, { recursive: true });
   const input = c.input.file ? join(inputs, c.input.file) : null;
   const file = join(dir, surface + ext[c.output]);

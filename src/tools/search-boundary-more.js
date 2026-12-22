@@ -21,6 +21,7 @@ export const toolResults = {
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
   upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
+  "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
 };
 
 // One frame of a video is an image, and the image tools take those.
@@ -65,6 +66,8 @@ export const moreBoundaryRules = [
     instead: ["upscale"],
     test: (q) =>
       boundaryVideo.test(q) && !boundaryStill.test(q) && !boundarySound.test(q) &&
+      // "Make this video 1080p vertical" is a change of shape, which Reframe Video does.
+      !(/\b(?:vertical|portrait)\b/.test(q) && !/\b(?:upscal\w*|enlarge\w*|sharpen\w*)\b/.test(q)) &&
       /\b(?:upscal\w*|enlarge\w*|sharpen\w*|unblur|super ?resolution|(?:increase|improve|raise|boost) (?:\w+ ){0,3}resolution|(?:(?:to|in|into)|make (?:\w+ ){0,2}(?:videos?|footage|film|movie|reel)) (?:hd|4k|8k|1080p?|2160p?)|higher res\w*)\b/.test(q),
   },
   {
@@ -149,6 +152,8 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     test: (q) =>
       /\b(?:resiz\w*|crop|rotate|flip (?:it|this|the|them|horizontally|vertically|image|photo|picture)|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|white balance|exposure|brightness|contrast|saturation|make (?:it|the \w+) (?:blue|brighter|darker|warmer|cooler|pop)|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      // "Landscape" and "portrait" are also the shapes of a video, which Reframe Video changes.
+      !(boundaryVideo.test(q) && !boundaryStill.test(q) && /\b(?:landscape|portrait)\b/.test(q)) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
       !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
   },

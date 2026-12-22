@@ -1,0 +1,217 @@
+/* Reframe Video. Only what the shared drawer styles do not already cover. */
+.studio .rf {
+  --gold: light-dark(#a77a08, #f5cc58);
+  /* The shape of the vertical video. Save stays on screen under it. */
+  --stage: clamp(200px, min(58svh, 100svh - 330px), 480px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  outline: none;
+}
+/* A chat frame grows with its contents, so its own height says nothing. */
+body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .58), 480px) }
+.studio .rf p { margin: 0 }
+.rf-stage {
+  position: relative;
+  justify-self: center;
+  height: var(--stage);
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0d0f;
+  cursor: pointer;
+}
+.rf canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100% }
+/* Kept in the layout. A video that is not displayed stops handing out frames. */
+.studio video.rf-source {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  opacity: .01;
+  pointer-events: none;
+}
+.rf-wide {
+  position: relative;
+  display: none;
+  align-self: center;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d0d0f;
+}
+.rf.framing .rf-wide { display: block }
+/* On a small screen the wide picture takes the stage's place. The stage keeps a
+   sliver of itself because the video inside it must stay in the layout. */
+.rf.framing .rf-stage { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none }
+.rf { position: relative }
+
+/* Sideways drags move the gold box. Up and down still scroll the page. */
+.rf-people { position: absolute; inset: 0; touch-action: pan-y; cursor: ew-resize }
+.rf-face {
+  position: absolute;
+  translate: -50% -50%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.rf-face[hidden] { display: none }
+.studio .rf-face:focus-visible { outline: 3px solid #fff; outline-offset: 1px; box-shadow: 0 0 0 6px #0d0d0f }
+
+/* ---- The scrub bar and its marks ---- */
+.rf-deck { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0 }
+.rf-line { position: relative; --thumb: 18px }
+/* Bar, then marks, then thumb, so a mark is never hidden by the bar. */
+.rf-line::before {
+  content: "";
+  position: absolute;
+  inset: 20px calc(var(--thumb) / 2);
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.studio .rf-line input[type="range"] {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.rf-line input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.rf-line input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+/* The thumb's middle never reaches the ends of the bar, so the marks stop there too. */
+.rf-marks { position: absolute; inset: 0 calc(var(--thumb) / 2) }
+.rf-marks i {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 2px;
+  background: var(--gold);
+}
+.rf-marks .start { background: none }
+.rf-marks .shot { width: 2px; height: 30px; background: var(--mute) }
+.rf-marks .edited::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 1px);
+  width: 6px;
+  height: 6px;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+.rf-cuts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0 }
+.rf-size { margin-right: auto; font: 500 13px var(--sans); font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap }
+.studio .rf .timecode { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--soft) }
+.studio .rf .td-keys {
+  --height: 52px;
+  --travel: 5px;
+  grid-template-columns: minmax(52px, .8fr) minmax(52px, .7fr) minmax(0, 2.2fr);
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+/* Save leads here. Play and speed sit on a quiet face that still shows as a key. */
+.studio .rf .td-keys button[data-key]:not([data-key=primary]) { --face: light-dark(#ececee, #333336); color: var(--text) }
+/* Chat has no colors of its own for the leading key. */
+body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--text); color: var(--card) }
+.rf [aria-label="Play"] path:last-child, .rf [aria-label="Pause"] path:first-child { display: none }
+
+/* ---- Changing the framing ---- */
+.rf-adjust { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0 }
+.studio .rf .rail { flex-wrap: nowrap; gap: 6px }
+.studio .rf-adjust .rail > span { flex: none; width: 82px }
+.studio .rf .rail > .studio-btn { flex: none; min-width: 44px; margin: 0 }
+.studio .rf-tools > .studio-btn:first-child { flex: 0 1 auto; margin-right: auto; padding-inline: 12px }
+.studio .rf .rf-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.studio .rf-adjust .rail > .studio-btn { padding-inline: 10px }
+.rf-icon svg { width: 19px; height: 19px }
+.rf-group { display: flex; flex: 1; gap: 3px; min-width: 0; padding: 3px; border-radius: 14px; background: var(--card-2) }
+.studio .rf-group .studio-btn {
+  flex: 1 1 auto;
+  min-width: 44px;
+  padding-inline: 4px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.studio .rf-group .studio-btn[aria-pressed="true"] { border-color: var(--line-strong); background: var(--card); color: var(--text) }
+.studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
+.studio .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--mute) }
+/* Two lines, so a longer message does not move the controls. */
+.rf-note { min-height: 2.8em; font: 500 14px/1.4 var(--sans); color: var(--soft); overflow-wrap: anywhere; text-wrap: pretty }
+
+.studio .output[inert] .rf { opacity: .65 }
+@container (max-width: 480px) {
+  .rf-rest { display: none }
+}
+@container (max-width: 380px) {
+  .rf-cuts { gap: 4px 6px }
+  .studio .rf-tools > .studio-btn:first-child { padding-inline: 8px; white-space: nowrap }
+  .studio .rf-adjust .rail { flex-wrap: wrap; row-gap: 4px }
+  .studio .rf-adjust .rail > span { flex: 1 0 100%; width: auto }
+}
+/* Room for both pictures. The chat panel stays on the phone layout until here too. */
+@container (min-width: 760px) {
+  .studio .rf {
+    --stage: clamp(320px, 100svh - 330px, 640px);
+    grid-template: "stage wide" auto "stage note" auto "stage tools" auto "stage adjust" minmax(0, 1fr) "deck deck" auto / auto minmax(0, 1fr);
+    column-gap: 20px;
+  }
+  body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .7), 560px) }
+  .rf-stage, .rf.framing .rf-stage { position: relative; grid-area: stage; width: auto; height: var(--stage); opacity: 1; pointer-events: auto }
+  .rf-wide { grid-area: wide }
+  .rf-adjust { grid-area: adjust }
+  .rf-tools { grid-area: tools }
+  .rf-note { grid-area: note }
+  .rf-deck { grid-area: deck }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rf *, .rf *::before { transition: none !important; animation: none !important }
+}
+@media (forced-colors: active) {
+  .rf-line::before { background: CanvasText }
+  .rf-marks i { background: Highlight }
+  .rf-marks .shot, .rf-marks .edited::before { background: CanvasText }
+  .rf-line input::-webkit-slider-thumb { background: ButtonText }
+  .studio .rf [aria-pressed="true"] { border-color: Highlight; border-width: 2px }
+}

@@ -1,38 +1,42 @@
-// Builds the Edit Video editor as one separate file, /edit-video-local-<hash>.js.
+// Builds the video tools, Edit Video and Reframe Video, as one separate file,
+// /edit-video-local-<hash>.js. Sharing it means one copy of the media library.
 //
-// The editor, its styles, its sample and the media library are far too big for
-// the self-contained chat documents, and nobody needs them on the website
+// The editors, their styles, their samples and the media library are far too big
+// for the self-contained chat documents, and nobody needs them on the website
 // before choosing a video. Both surfaces fetch this file on first use. (The
 // speech runtime and its worker are built separately.)
 //
 // The file must not carry a second copy of app modules that keep state: another
 // copy of metrics.js would report into a visit that never started, and another
 // controls.js would miss the chat host's save handler. So every module outside
-// src/tools/edit-video is borrowed from the page that loads the file:
+// src/tools/edit-video and src/tools/reframe-video is borrowed from the page
+// that loads the file:
 //
 //   page bundle                            /edit-video-local-<hash>.js
 //   import("./edit-video.js")  ->  stub    import { save } from "./controls.js"
 //   the stub publishes { save, … }   ->    reads it from the published object
 //
 // Which names to lend is read from the editor's own imports, so there is no
-// list to maintain here. Two things do need care:
+// list to maintain here. Three things do need care:
 //   - A new way in from the rest of the app must be added to ENTRIES.
 //   - Only async functions can be called through a stub.
+//   - Import mediabunny's exports by name. An import() of the whole library in
+//     Reframe Video kept all of it, which added 300 KB to this file.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { parse } from "acorn";
 
 // Modules the rest of the app may import(). Each becomes a stub in the page.
-export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js"];
-// Small modules the page needs without the editor: the check that runs before a
+export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js", "src/tools/reframe-video.js", "src/tools/reframe-video/sample.js"];
+// Small modules the page needs without an editor: the checks that run before a
 // video is chosen, and the model files that the download controls list and remove.
-export const IN_PAGE = ["src/tools/edit-video/support.js", "src/tools/edit-video/assets.js"];
-const STYLES = "src/tools/edit-video/editor.css";
+export const IN_PAGE = ["src/tools/edit-video/support.js", "src/tools/edit-video/assets.js", "src/tools/reframe-video/support.js", "src/tools/reframe-video/assets.js"];
+const STYLES = ["src/tools/edit-video/editor.css", "src/tools/reframe-video/reframe.css"];
 const LENT = "globalThis.tdEditVideo";
 
 const slash = file => file.replaceAll("\\", "/");
-const isEditor = file => /^src\/tools\/edit-video(?:\.js$|\/)/.test(file);
+const isEditor = file => /^src\/tools\/(?:edit|reframe)-video(?:\.js$|\/)/.test(file);
 const names = list => [...new Set(list)].sort();
 
 function ast(root, file) {
@@ -105,7 +109,7 @@ export async function buildEditVideo({ root, minifyCss }) {
         build.onResolve({ filter: /edit-video-local\.js$/ }, args => args.path === entry ? { path: entry, namespace: "edit-video-entry" } : undefined);
         build.onLoad({ filter: /.*/, namespace: "edit-video-entry" }, () => ({
           contents: `const style = document.createElement("style");
-style.textContent = ${JSON.stringify(minifyCss(fs.readFileSync(path.join(root, STYLES), "utf8")))};
+style.textContent = ${JSON.stringify(STYLES.map(file => minifyCss(fs.readFileSync(path.join(root, file), "utf8"))).join(""))};
 document.head.append(style);
 ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stringify(path.join(root, file))};`).join("\n")}`,
           loader: "js",
@@ -165,7 +169,7 @@ async function fetchEditor() {
     setup(build) {
       build.onResolve({ filter: /^edit-video-loader$/ }, () => ({ path: "loader", namespace: "edit-video-page" }));
       build.onResolve({ filter: /^\/edit-video-local-/ }, ({ path: spec }) => ({ path: spec, external: true }));
-      build.onResolve({ filter: /^\.\.?\/.*edit-video/ }, ({ path: spec, importer }) => {
+      build.onResolve({ filter: /^\.\.?\/.*(?:edit|reframe)-video/ }, ({ path: spec, importer }) => {
         const from = slash(path.relative(root, importer)), target = resolve(from, spec);
         if (!isEditor(target) || IN_PAGE.includes(target)) return;
         if (!stubs.has(target)) throw Error(`${from} imports ${target}, which would put the video editor in every page. Import one of these instead, or add it to ENTRIES in scripts/edit-video-asset.mjs: ${ENTRIES.join(", ")}`);
