@@ -17,7 +17,7 @@ const hooks = registerHooks({
     return { ...mod, source: source + `
       export async function replay(text) {
         const engine = { run: async () => ({ text }), ready: false };
-        const queue = [-1, 0], job = 1, current = 1, totalChunks = 1, pcm = new Float32Array(16);
+        const queue = [-1, 0], job = 1, current = 1, totalChunks = 1, pcm = new Float32Array(16), head = 8, cuts = [0, 16];
         const stats = {}, segments = [], texts = [], draft = {};
         const firstWords = () => {}, flush = () => {};
         let heardAudio = false, compute = 0, processed = 0;
