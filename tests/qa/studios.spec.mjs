@@ -5,8 +5,9 @@ import { checkEdited, cleanUp, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_V
 const panel = page => page.locator("main:not([hidden]) .studio");
 const button = (p, name) => p.getByRole("button", { name, exact: true });
 async function ready(p, timeout = 120_000) {
-  await expect(p.getByRole("progressbar")).toBeHidden({ timeout });
-  await expect(p.locator(".readout")).toHaveText("");
+  // The words come first: the progress bar waits a moment before it shows.
+  await expect(p.locator(".readout")).toHaveText("", { timeout });
+  await expect(p.getByRole("progressbar")).toBeHidden();
 }
 async function png(page, data, x = 0, y = 0) {
   expect(data.toString("ascii", 1, 4)).toBe("PNG");
