@@ -9,7 +9,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { errors, maskScores } from "../bench/metrics.mjs";
 import { score, validateScore } from "../loop/contracts.mjs";
-import { readImage, readWav, sha256 } from "./media.mjs";
+import { readImage, readVideo, readWav, sha256 } from "./media.mjs";
 import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
 
 // Cross-runtime limits, measured from repeated runs (docs/parity.md has the numbers and why each
@@ -18,6 +18,8 @@ import { SAME_RUNTIME, pairsOf } from "./cases.mjs";
 //   wav: pcm_mae (mean |a-b| / full scale), duration_diff_ms, heard_wer (words heard in each)
 //   png: pixel_mae (mean |a-b| over RGBA / 255), alpha_iou (alpha >= 128), alpha_mae
 //   text: wer, cer
+//   video: tracks_equal (codecs, picture size, sample rate, channels), duration_diff_ms, frames_diff,
+//     pixel_mae (over every frame, scaled down), pcm_mae, heard_wer
 //
 // Each limit is the largest value measured in repeated runs at one commit (docs/parity.md, "Measured").
 // Every surface is deterministic, so the runs agree exactly and the limit is that value, rounded
@@ -46,35 +48,52 @@ export const TOLERANCES = {
 };
 
 const EXACT = { pcm_mae: 0, duration_diff_ms: 0, rate_equal: 1, heard_wer: 0, size_equal: 1, pixel_mae: 0, alpha_iou: 1, alpha_mae: 0,
-  text_equal: 1, wer: 0, cer: 0 };
+  text_equal: 1, wer: 0, cer: 0, tracks_equal: 1, frames_diff: 0 };
 // The direction a field improves in, and its unit.
 const FIELDS = {
   hash_equal: ["bool", "none"],
   rate_equal: ["bool", "higher"], duration_diff_ms: ["ms", "lower"], pcm_mae: ["ratio", "lower"], heard_wer: ["ratio", "lower"],
   size_equal: ["bool", "higher"], pixel_mae: ["ratio", "lower"], alpha_iou: ["ratio", "higher"], alpha_mae: ["ratio", "lower"],
+  tracks_equal: ["bool", "higher"], frames_diff: ["count", "lower"],
   text_equal: ["bool", "higher"], wer: ["ratio", "lower"], cer: ["ratio", "lower"],
 };
 const opFor = better => (better === "higher" ? ">=" : "<=");
 
 // A result file's type from its extension.
-const TYPES = { ".wav": "wav", ".png": "png", ".txt": "text" };
+const TYPES = { ".wav": "wav", ".png": "png", ".txt": "text", ".mp4": "video", ".webm": "video" };
 // The words of a transcript. The website's TXT puts each part of a long recording in its own
 // paragraph after its start time ("[00:24] "); the CLI and local MCP return the words alone.
 export const transcriptWords = s => String(s).replace(/^\[(?:\d+:)?\d+:\d{2}\] /gm, "").replace(/\s+/g, " ").trim();
 
-// Reads every surface's saved result for one tool: { surface: { type, bytes, sha } }.
+// Reads every surface's saved result for one tool: { surface: { type, bytes, sha } }. A video is
+// decoded here too (`video`); one that ffmpeg cannot open is no result.
 export async function readResults(dir) {
   const out = {};
   let names = [];
   try { names = await readdir(dir); } catch { return out; }
   for (const name of names) {
-    const m = /^(web|panel|directory|cli|local-mcp)(\.(?:wav|png|txt))$/.exec(name);
+    const m = /^(web|panel|directory|cli|local-mcp)(\.(?:wav|png|txt|mp4|webm))$/.exec(name);
     if (!m) continue;
     const [, surface, ext] = m;
     const bytes = await readFile(join(dir, name));
-    out[surface] = { type: TYPES[ext], bytes, sha: sha256(bytes) };
+    const result = { type: TYPES[ext], bytes, sha: sha256(bytes) };
+    if (result.type === "video") {
+      try { result.video = await readVideo(join(dir, name)); } catch { continue; }
+    }
+    out[surface] = result;
   }
   return out;
+}
+
+const meanDiff = (a, b, scale) => {
+  const n = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += Math.abs(a[i] - b[i]);
+  return n ? sum / n / scale : 1;
+};
+async function heardWer(a, b, hear) {
+  const [x, y] = [transcriptWords(await hear(a)), transcriptWords(await hear(b))];
+  return x ? errors(x, y, "word").rate : (y ? 1 : 0);
 }
 
 // Field differences between two results of the same type. `hear` turns a WAV into words, for
@@ -86,14 +105,8 @@ export async function fieldDiff(a, b, { hear } = {}) {
     const x = readWav(a.bytes), y = readWav(b.bytes);
     f.rate_equal = x.rate === y.rate && x.channels === y.channels ? 1 : 0;
     f.duration_diff_ms = Math.abs(x.samples.length - y.samples.length) / x.rate * 1000;
-    const n = Math.min(x.samples.length, y.samples.length);
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += Math.abs(x.samples[i] - y.samples[i]);
-    f.pcm_mae = n ? sum / n / 32768 : 1;
-    if (hear) {
-      const [x, y] = [transcriptWords(await hear(a)), transcriptWords(await hear(b))];
-      f.heard_wer = x ? errors(x, y, "word").rate : (y ? 1 : 0);
-    }
+    f.pcm_mae = meanDiff(x.samples, y.samples, 32768);
+    if (hear) f.heard_wer = await heardWer(a, b, hear);
   } else if (a.type === "png") {
     const x = await readImage(a.bytes), y = await readImage(b.bytes);
     f.size_equal = x.width === y.width && x.height === y.height ? 1 : 0;
@@ -112,6 +125,14 @@ export async function fieldDiff(a, b, { hear } = {}) {
         f.alpha_mae = m.alphaMAE;
       }
     }
+  } else if (a.type === "video") {
+    const x = a.video, y = b.video;
+    f.tracks_equal = x.tracks === y.tracks ? 1 : 0;
+    f.duration_diff_ms = Math.abs(x.duration - y.duration) * 1000;
+    f.frames_diff = Math.abs(x.times.length - y.times.length);
+    f.pixel_mae = meanDiff(x.frames, y.frames, 255);
+    f.pcm_mae = meanDiff(x.samples, y.samples, 32768);
+    if (hear) f.heard_wer = await heardWer(a, b, hear);
   } else if (a.type === "text") {
     const x = transcriptWords(a.bytes.toString("utf8")), y = transcriptWords(b.bytes.toString("utf8"));
     f.text_equal = x === y ? 1 : 0;
@@ -130,7 +151,7 @@ export function limitFor(id, pair, field, tolerances = TOLERANCES) {
 // One transcription per saved file, however many pairs it is in.
 const heardCache = new WeakMap();
 const memo = hear => result => {
-  if (!heardCache.has(result)) heardCache.set(result, hear(result.bytes));
+  if (!heardCache.has(result)) heardCache.set(result, hear(result.video?.wav ?? result.bytes));
   return heardCache.get(result);
 };
 const within = (value, limit, better) => (better === "higher" ? value >= limit : value <= limit);

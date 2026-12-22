@@ -52,7 +52,8 @@ function search(query, scope, rank, terms) {
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
   const candidates = rank(query)
-    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+    .filter((r) => r.id !== "edit-video" || jobTerms.namesVideo(query));
   const challenger = candidates[0]?.id;
   const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
   // On short requests, an input alone can push several plausible tools

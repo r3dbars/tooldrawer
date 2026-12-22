@@ -67,6 +67,8 @@ Run `npm run qa -- --grep '@upscale|@embedded'` for real local models and the si
 
 Run `npm run models -- --cache` once to verify the public weights and keep them under `dist/qa-models`. Then use `QA_MODEL_CACHE=1 npm run qa -- --grep @voice`. Chrome still loads the real model, synthesizes speech and decodes the WAV. Playwright serves matching model files from disk. The scripts-only Grok playback test always fetches weights from the public model host because that sandbox blocks local redirects. Missing files, runtime scripts and samples still need a connection. The cache contains public weights only.
 
+Edit Video's 580 MB comes from Hugging Face and PyPI, not our mirror. `npm run models -- --cache` keeps those files too. To fetch only them, run `node scripts/qa/video-models.mjs`. Add `--from <folder>` to copy files you already have. Each one is checked against its pin, and files already cached are not fetched again. Then `QA_MODEL_CACHE=1 npm run qa -- --grep @edit-video` runs the real models from disk. The simulated directory host enforces a content policy, so [its spec](../tests/qa/directory-acceptance.spec.mjs) also allows the local model server while the flag is set. Run it once without the flag to check the declared domains against the real download redirects.
+
 Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
 
 Run `QA_MODEL_CACHE=1 npm run qa -- embedded.spec.mjs --grep "cached Kokoro converts"` to test the FP32 to Q8 conversion. The test seeds the pinned FP32 model in a disposable Chrome profile, plays and exports speech from three simulated cards, then checks the Q8 digest and compares the WAV files. It exercises a successful patch, direct Q8 reuse and fallback after a corrupt patch. The mock hosts share one storage partition. Separate applications may have isolated storage.
@@ -122,7 +124,7 @@ npm run qa -- demo-links.spec.mjs demo-labels.spec.mjs botanical-example.spec.mj
 - **Search** checks that the in-tool switcher puts the right tool first for a fixed set of synthetic phrases. The directory tests carry the typed filter to `/tools` through session storage and fail if the phrase appears in any URL or request.
 - **Demo links** open each demo at `/<tool>#example`. The tool must show its sample and wait for a click before fetching the sample or starting speech. The example specs then run the daisy, butterfly, noisy recording and podcast samples through real models and check the saved files.
 
-`QA_MODEL_CACHE=1` only serves weights already stored by `npm run models -- --cache`. Libraries, samples and upstream model hosts still go over the network. The chat views here are simulated, so they say nothing about a real Claude or ChatGPT client or a physical phone. Check those separately with the [device checklist](device-qa.md).
+`QA_MODEL_CACHE=1` only serves weights already stored by `npm run models -- --cache`. Libraries, samples and upstream model hosts still go over the network, except Edit Video's pinned files. The chat views here are simulated, so they say nothing about a real Claude or ChatGPT client or a physical phone. Check those separately with the [device checklist](device-qa.md).
 
 ## Stress tests and connector checks
 

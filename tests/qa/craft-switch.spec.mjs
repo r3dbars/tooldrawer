@@ -24,7 +24,7 @@ for (const { width, height, scheme } of [
 ]) {
   test("@craft shuffled switch keeps history and drafts at " + width, async ({ page }) => {
     test.setTimeout(180_000);
-    expect(siteTools.map(t => t.id)).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
+    expect(siteTools.map(t => t.id)).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"]);
     const seed = Number(process.env.QA_SEED ?? 0xb186199) + width;
     const { order, rnd } = shuffled(seed);
     const draft = "QA " + seed + " · Keep my draft 🪁.";

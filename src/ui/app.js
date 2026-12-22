@@ -547,7 +547,7 @@ export function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {})
   switchBtn.focus({ preventScroll: true });
 }
 
-const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1"]);
+const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1", "td-edit-video-v1"]);
 
 // Shared by the web header button and the library's Device & privacy button,
 // so the app.clear_cache control is counted here once for either.

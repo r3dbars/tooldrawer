@@ -39,6 +39,12 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
       assert.ok(Buffer.byteLength(code) < 440_000 && gzip(code) < 125_000, "chat decoder exceeds budget");
       continue;
     }
+    // The video editor with its media reader and writer, fetched after a
+    // video is chosen (scripts/edit-video-asset.mjs).
+    if (name.startsWith("/edit-video-local-")) {
+      assert.ok(Buffer.byteLength(code) < 632_000 && gzip(code) < 168_000, `video editor is ${kb(Buffer.byteLength(code))}, ${kb(gzip(code))} gzipped, over budget`);
+      continue;
+    }
     const bytes = Buffer.byteLength(code);
     assert.ok(bytes < 119_000, `${name} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
   }
@@ -56,7 +62,7 @@ test("each page's first load stays inside its size budget", { skip: !fs.existsSy
   const fetcher = await workerFetcher();
   for (const [page, limit] of Object.entries({
     "/": 54_000, "/voice": 135_000, "/transcribe": 118_000,
-    "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000,
+    "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000, "/edit-video": 99_000,
   })) {
     const { total } = await measurePage(page, fetcher);
     assert.ok(total < limit, `${page} first load is ${kb(total)} gzipped, over the ${limit} byte budget`);

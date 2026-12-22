@@ -5,10 +5,12 @@ import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { devices } from "@playwright/test";
+import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["edit_video", "edit-video", "Edit Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
@@ -243,7 +245,8 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")) {
+// Edit Video downloads far more than the others and has its own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -371,6 +374,104 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     }
   });
 }
+
+async function openEditVideo(page, request, host = "Claude", policy = "") {
+  // The panel asks the website for its worker. Answer from this build and check
+  // that a page on another origin may load every file it asks for.
+  const runtime = [];
+  await page.context().route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    const response = await request.get(pathname + search);
+    runtime.push({ pathname, status: response.status(), cors: response.headers()["access-control-allow-origin"] });
+    await route.fulfill({ response });
+  });
+  await connect(page, request, true, host, null, policy);
+  const result = await rpc(request, "tools/call", { name: "edit_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "edit-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").getByRole("main");
+  await expect(panel).toHaveAttribute("data-panel", "edit-video");
+  return { panel, runtime };
+}
+
+for (const missing of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) {
+  test(`@mcp @edit-video @connectors a chat without ${missing} offers the website before the file picker`, async ({ page, request }) => {
+    await page.addInitScript(name => { delete globalThis[name]; }, missing);
+    const requests = [];
+    page.on("request", req => {
+      if (/edit-video-runtime|models\.tooldrawer|huggingface|\.onnx/i.test(req.url())) requests.push(req.url());
+    });
+    const { panel } = await openEditVideo(page, request, "Restricted");
+    await panel.evaluate(() => {
+      window.intake = 0;
+      document.addEventListener("click", e => { if (e.target.type === "file") { e.preventDefault(); window.intake++; } }, true);
+    });
+    for (const name of ["Choose a video", "Try a sample"]) {
+      await panel.getByRole("button", { name }).click();
+      const notice = panel.locator(".readout div.note");
+      await expect(notice).toContainText("This chat can't edit video");
+      await expect(notice.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
+    }
+    expect(await panel.evaluate(() => window.intake)).toBe(0);
+    expect(requests).toEqual([]);
+    expect(await page.evaluate(() => [window.sent.length, window.saves.length])).toEqual([0, 0]);
+  });
+}
+
+// The whole job in a panel: a real transcript, both cleanups, and an MP4 that is
+// shorter than the sample. It needs about 580 MB of models, so it runs only
+// against the verified local cache (npm run models -- --cache).
+// No models: a stand-in worker answers, so this checks only how the editor arrives.
+test("@mcp @edit-video a chat fetches the editor once, after a video is chosen", async ({ page, request }) => {
+  const { panel, runtime } = await openEditVideo(page, request);
+  await standInSpeech(page.context());
+  const editors = () => runtime.filter(file => file.pathname.startsWith("/edit-video-local-"));
+  expect(editors()).toEqual([]);
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+  await expect(panel.locator(".ev-text")).toHaveCSS("overflow-y", "auto");
+  expect(editors()).toEqual([{ pathname: editors()[0].pathname, status: 200, cors: "*" }]);
+});
+
+test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Edit Video models");
+  test.setTimeout(900_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  const { panel, runtime } = await openEditVideo(page, request);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await button("Try a sample").click();
+  await expect(panel.getByRole("textbox", { name: "Transcript" })).toContainText(/two more days/i, { timeout: 600_000 });
+  const video = panel.locator("video").first();
+  const before = await video.evaluate(v => v.duration);
+  await button("Remove fillers").click();
+  await button("Shorten pauses").click();
+  await expect(button("Undo")).toBeEnabled();
+  await button("Save video").click();
+  await page.frameLocator("iframe").getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const saved = await page.evaluate(async () => {
+    const { uri, mimeType, blob } = window.saves[0];
+    const v = document.createElement("video");
+    v.src = "data:" + mimeType + ";base64," + blob;
+    await new Promise((resolve, reject) => { v.onloadedmetadata = resolve; v.onerror = () => reject(Error("saved video does not open")); });
+    return { uri, mimeType, seconds: v.duration, width: v.videoWidth };
+  });
+  expect(saved.uri).toMatch(/-edited\.mp4$/);
+  expect(saved.mimeType).toBe("video/mp4");
+  expect(saved.width).toBeGreaterThan(0);
+  expect(saved.seconds).toBeGreaterThan(1);
+  expect(saved.seconds).toBeLessThan(before - 1);
+  expect(runtime.length).toBeGreaterThan(0);
+  for (const file of runtime) expect(file, file.pathname).toMatchObject({ status: 200, cors: "*" });
+  // No video, words or file name leaves the panel on its own.
+  expect(uploads).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
 
 for (const host of ["Claude", "ChatGPT"]) {
   test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: ["@lab", "@transcribe"] }, async ({ page, request }) => {

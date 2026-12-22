@@ -1,6 +1,6 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
-import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -314,6 +314,56 @@ export const SEARCH_PAGES = [
     ],
     related: ["/remove-background"],
   },
+  {
+    path: "/remove-filler-words",
+    tool: "edit-video",
+    title: "Remove Filler Words From a Video Free, No Upload | ToolDrawer",
+    description:
+      "Cut ums, repeated words and long pauses from an English video by deleting them in the transcript. Preview every cut and save a new video. No upload.",
+    h1: "Remove ums and pauses from a video",
+    lede: `Choose an English video up to ${MAX_VIDEO_MINUTES} minutes long. Delete words in its transcript, preview the result and save a new video. Your original stays as it was.`,
+    sections: [
+      {
+        h: "Try it on a clip with two ums",
+        steps: [
+          "Open [Edit Video with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
+          "Choose Remove fillers, then Shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
+          "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
+        ],
+      },
+      {
+        h: "Take out a sentence you said twice",
+        steps: [
+          "Find the first attempt in the transcript. Click its first word and the preview jumps there.",
+          "Select the whole attempt, including any half-finished word at the end, and press Delete.",
+          "Play from a few words earlier. If the join sounds abrupt, choose Undo and move the cut to a breath.",
+        ],
+      },
+      {
+        h: "Which ums it leaves in",
+        p: [
+          "Remove fillers skips a hesitation when cutting it could clip the word beside it or someone else’s voice. You can still select and delete it yourself. Pauses marked “review” also stay, because the picture changes during them.",
+          "Speech recognition sometimes leaves an um out of the transcript. Listen through once before you publish.",
+        ],
+      },
+      {
+        h: "What to expect from the first run",
+        list: [
+          `The models download once, about ${DOWNLOAD_SIZE["edit-video"]}. Use Wi-Fi. Your browser keeps them for next time.`,
+          "The words are read on your processor. A long video takes a while, so keep the tab open and the computer plugged in.",
+          "Use Chrome on a computer. We have not tested it on phones yet, so don’t start the download on one. A browser without video encoding cannot save the result.",
+          "It only removes parts. Captions, music, zooms and transitions need a video editor.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my video uploaded?", a: "No. The transcript, the preview and the new file are all made in your browser." },
+      { q: "Will viewers see the cuts?", a: "Often, yes. When a speaker moves, a cut looks like a small jump. Covering it with a slide or a second shot is a job for a video editor." },
+      { q: "What file do I get?", a: "An MP4 where the browser can make one, otherwise a WebM. The picture is encoded again so that cuts can land between key frames." },
+      { q: "Can I only clean up the sound?", a: "Yes. [Clean Up Audio](/clean-audio) reduces steady noise and saves a WAV without changing the picture." },
+    ],
+    related: ["/remove-background-noise", "/video-dialogue"],
+  },
   ...workflowPages(),
 ];
 
@@ -343,6 +393,7 @@ function workflowPages() {
     "clean-audio": "/remove-background-noise",
     cutout: "/remove-background",
     upscale: "/upscale-small-image",
+    "edit-video": "/remove-filler-words",
   };
   const guides = {
     "/podcast-intro": {

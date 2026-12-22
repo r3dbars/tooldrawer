@@ -34,7 +34,7 @@ function safeJsonFragment(value) {
 
 const TITLE = "ToolDrawer | Free AI tools that run on your device";
 export const DESCRIPTION =
-  "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.";
+  "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.";
 
 const SITE_TOKEN = "__TOOLDRAWER_SITE_ORIGIN__";
 const JSON_LD_PARTS = safeJson({

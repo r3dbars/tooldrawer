@@ -41,7 +41,7 @@ test("@site @mobile all tools is reachable after the demos and from the homepage
   await expect(page).toHaveURL("/");
 });
 
-test("@site directory lists just the five homepage tools with their artwork", async ({ page }) => {
+test("@site directory lists just the six homepage tools with their artwork", async ({ page }) => {
   await page.goto("/tools");
   const cards = page.locator(".tool:visible");
   await expect(cards).toHaveCount(live.length);

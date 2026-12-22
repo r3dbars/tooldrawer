@@ -1,8 +1,9 @@
-import { allowDownload } from "./model-storage.js";
+import { allowDownload, downloadMB } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
+import { canEditVideo } from "./edit-video/support.js";
 
 function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
@@ -33,6 +34,15 @@ export function inputNoun(tool) {
 export function privacyLine(tool) {
   const noun = inputNoun(tool);
   return "Your " + noun + (/s$/.test(noun) ? " stay" : " stays") + " on this device";
+}
+
+// Edit Video keeps a finished video in private storage. A page that closed or
+// crashed can leave one behind. Look before loading the editor, which clears it.
+async function clearLeftovers() {
+  try {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("edited-videos");
+    for await (const _ of folder.keys()) return await (await import("./edit-video.js")).clearLeftovers();
+  } catch { /* No storage here, or nothing in it. */ }
 }
 
 // The warm worker each tool's jobs use. While the tool is open, it loads the
@@ -85,7 +95,7 @@ export function mountDrawer(tool, options) {
       hero.focus();
     } : () => {
       ctl("studio.start_over");
-      reset();
+      ifDiscarded("Start over", reset);
     });
   pick.type = "file";
   pick.accept = tool.accept;
@@ -107,7 +117,9 @@ export function mountDrawer(tool, options) {
   } else {
     const label = el("span");
     label.append(el("small", "", tool.formats));
-    const modelSize = typeof __SITE_BUILD__ === "undefined" && downloadHint(tool);
+    // The website's shared model line covers the tools it lists. For any other
+    // tool, say the size here, before someone commits to the download.
+    const modelSize = (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
     if (modelSize) label.append(el("small", "", modelSize));
     hero.append(el("strong", "", tool.pick), label);
     hero.setAttribute("aria-label", tool.pick);
@@ -129,7 +141,8 @@ export function mountDrawer(tool, options) {
   studio.append(pick, face, head, body, activity);
   container.append(studio);
   let activation = 0;
-  let job,
+  // unsaved: set by a result that holds edits, through ctx.guard.
+  let job, unsaved, asking = false, tidied = false,
     urls = [],
     disposers = [];
   const view = () => {
@@ -158,6 +171,13 @@ export function mountDrawer(tool, options) {
     warn(message, options.browserLink(), " in your browser.");
   }
   function canOpen() {
+    // Checked before the picker opens, so nobody chooses a video for nothing.
+    if (tool.id === "edit-video" && !canEditVideo()) {
+      recordBlock(tool.id, "runtime-blocked");
+      if (options.isStandalone()) warn("This browser can't edit video. Use a current desktop version of Chrome, Edge or Safari.");
+      else unavailable("This chat can't edit video. Open ");
+      return false;
+    }
     if (options.isStandalone() || canCompile()) return true;
     recordBlock(tool.id, "wasm-blocked");
     unavailable("This chat blocks on-device processing. Open ");
@@ -168,10 +188,33 @@ export function mountDrawer(tool, options) {
     job = null;
     warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
+  // Runs `go` at once, unless it would throw away edits nobody has saved. Then
+  // the person decides, and keeping them changes nothing, Undo included. The
+  // dialog works in chat frames, where window.confirm is often blocked. It
+  // shares the save dialog's class, so switching tools closes it.
+  function ifDiscarded(action, go) {
+    if (asking) return;
+    if (!unsaved?.()) return go();
+    asking = true;
+    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
+      message = el("div", "note", action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.");
+    dialog.setAttribute("aria-label", "Unsaved edits");
+    message.id = tool.id + "-unsaved";
+    dialog.setAttribute("aria-describedby", message.id);
+    content.append(message, line(button("Keep editing", () => dialog.close()), button("Discard edits", () => dialog.close("discard"))));
+    dialog.append(content);
+    dialog.addEventListener("close", () => {
+      asking = false;
+      dialog.remove();
+      if (dialog.returnValue === "discard") go();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   function reset() {
     container.querySelector(".td-feedback")?.remove();
     job?.abort();
-    job = retry.onclick = null;
+    job = retry.onclick = unsaved = null;
     for (const f of disposers) f();
     disposers = [];
     for (const url of urls) URL.revokeObjectURL(url);
@@ -215,6 +258,11 @@ export function mountDrawer(tool, options) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
         if (!signal.aborted && typeof check === "string" && n(items) && n(issues))
           quality("checked", { check, items, issues });
+      },
+      // `check` says whether the result holds edits that Start over or
+      // another file would lose.
+      guard(check) {
+        if (!signal.aborted) unsaved = check;
       },
       cleanup(f) {
         if (signal.aborted) f();
@@ -334,6 +382,10 @@ export function mountDrawer(tool, options) {
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
     if (clean && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
+    if (unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
+      reset();
+      acceptFiles(files, sample, pasted, again, via);
+    });
     if (job || face.hidden) reset();
     retry.onclick = null;
     retry.onclick = () => {
@@ -371,6 +423,8 @@ export function mountDrawer(tool, options) {
           return (await import("./local-vision.js")).cutout(ctx, file);
         case "clean-audio":
           return (await import("./sound.js")).soundTool(ctx, file);
+        case "edit-video":
+          return (await import("./edit-video.js")).run(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
       }
@@ -475,6 +529,11 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      if (tool.id === "edit-video" && !tidied) {
+        tidied = true;
+        // A download begun just before a reload may still be reading its file.
+        setTimeout(clearLeftovers, 60000);
+      }
       clearTimeout(warmTimer);
       if (typeof __SITE_BUILD__ !== "undefined") {
         if (warm[tool.id]) hold(warm[tool.id]);

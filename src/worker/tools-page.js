@@ -15,7 +15,7 @@ export function renderToolsPage(origin) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
 <title>All tools | ToolDrawer</title>
-<meta name="description" content="Browse free tools for audio and images. Pick a tool and open it in your browser.">
+<meta name="description" content="Browse free tools for audio, images and video. Pick a tool and open it in your browser.">
 <link rel="canonical" href="${escape(origin)}/tools">
 <meta property="og:image" content="${escape(origin)}${shareImage}">
 <meta property="og:image:alt" content="${escape(shareImageAlt)}">

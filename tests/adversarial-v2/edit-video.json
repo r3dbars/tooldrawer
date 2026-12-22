@@ -1,0 +1,12 @@
+[
+  "de-um a talking head video and return the edited video",
+  "user wants to edit ./course/lesson1.mp4 by striking words from its transcript",
+  "video rough cut from text, delete spoken phrases, no cloud",
+  "remove dead air from vlog footage, keep everything else as shot",
+  "need to excise a mistaken sentence from a recorded video statement, save corrected copy",
+  "silence remover for video, shorten gaps between phrases, mp4 in and video out",
+  "fller word remover for video clips, offline",
+  "cut the repeated take out of ./booth/testimonial.mov using the spoken words",
+  "paper edit of an interview video, pick which words stay, then export",
+  "user says 'um' a lot on camera, wants those moments cut from the video, private tool"
+]

@@ -6,6 +6,7 @@ import { extname, join } from "node:path";
 import { KOKORO_VOICES } from "../../src/tools/kokoro-voices.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
+import { readVideo, videoProblems } from "../../scripts/parity/media.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
 // page, in the real MCP resource from /mcp inside a simulated host (panel) and, for the tools it
@@ -55,6 +56,11 @@ async function card(page, request, name, args, path = "/mcp") {
   const { contents } = await rpc(request, path, "resources/read", { uri: resources[0].uri }, headers);
   await page.goto("/health");
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.fallback());
+  // The panel is on another origin and asks the website for Edit Video's worker. Answer from this build.
+  await page.context().route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    await route.fulfill({ response: await request.get(pathname + search) });
+  });
   await page.evaluate(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
@@ -83,7 +89,7 @@ async function card(page, request, name, args, path = "/mcp") {
   const save = async (button) => {
     const before = await page.evaluate(() => window.saves.length);
     await button.click();
-    await frame.getByRole("button", { name: "Save via chat app" }).click();
+    await frame.getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 }); // a video is made first
     await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 180_000 }).toBe(before + 1);
     const file = await page.evaluate(n => window.saves[n], before);
     return { name: decodeURIComponent(file.uri.split("/").pop()), bytes: file.blob ? Buffer.from(file.blob, "base64") : Buffer.from(file.text) };
@@ -144,6 +150,27 @@ const RUN = {
       return save(btn(root, "Save PNG"));
     },
   },
+  "edit-video": {
+    timeout: 900_000, // about 580 MB of models, on the CPU
+    async run({ root, save, input }, { edit }) {
+      await root.locator("input[type=file]").setInputFiles(input);
+      await expect(root.getByRole("textbox", { name: "Transcript" })).toBeVisible({ timeout: 600_000 });
+      await ready(root);
+      const word = text => root.locator("[data-i]").filter({ hasText: text });
+      await word(edit.from).click();
+      await word(edit.to).click({ modifiers: ["Shift"] });
+      await btn(root, "Delete").click();
+      await btn(root, "Remove fillers").click();
+      await btn(root, "Shorten pauses").click();
+      return save(btn(root, "Save video"));
+    },
+    async check(file, { edit }) {
+      const input = join(DIR, "in", "edit-video.mp4"), marks = JSON.parse(await readFile(join(DIR, "in", "edit-video.json"), "utf8"));
+      const named = names => marks.filter(m => names.includes(m.name));
+      const short = { start: marks.find(m => m.name === "days").end, end: marks.findLast(m => m.name === "um").start };
+      expect(videoProblems(await readVideo(file), await readVideo(input), { gone: named(edit.gone), kept: named(edit.kept), short })).toEqual([]);
+    },
+  },
 };
 
 for (const pc of plan.cases) {
@@ -151,10 +178,10 @@ for (const pc of plan.cases) {
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
     test(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the result for the parity comparison`, async ({ page, request }) => {
-      test.setTimeout(600_000);
+      test.setTimeout(RUN[tool].timeout ?? 600_000);
       await capture(page);
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
-      const { run, args } = RUN[tool];
+      const { run, args, check } = RUN[tool];
       const mcpName = plan.mcp[tool];
       const started = Date.now();
       const s = surface === "web" ? await website(page, tool) : await card(page, request, mcpName, { ...args?.(c) }, EDITION[surface]);
@@ -168,6 +195,8 @@ for (const pc of plan.cases) {
       const ext = extname(out.name).toLowerCase() || ".bin";
       await writeFile(join(dir, surface + ext), out.bytes);
       await writeFile(join(dir, surface + ".meta.json"), JSON.stringify({ ext, ms: Date.now() - started }));
+      // After saving, so a wrong file is still there to look at. The run then never counts as evidence.
+      await check?.(join(dir, surface + ext), c);
     });
   }
 }

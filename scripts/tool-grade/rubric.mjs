@@ -55,6 +55,7 @@ export const NEAR_SIBLINGS = [
   // Finding and cutting audio
   ["clip", "clip_proof"], ["clip", "edit_audio"], ["clip", "find_sound"], ["clip_proof", "find_sound"], ["clip", "takes"],
   ["edit_audio", "bleep"], ["edit_audio", "clean_audio"], ["bleep", "clean_audio"],
+  ["edit_video", "clean_audio"],
   // Reading documents
   ["extract", "searchable_pdf"], ["extract", "handwriting"], ["extract", "spreadsheet"], ["extract", "charts"],
   ["spreadsheet", "missing_receipts"], ["spreadsheet", "charts"],

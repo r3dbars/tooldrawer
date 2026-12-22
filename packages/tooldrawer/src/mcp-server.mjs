@@ -207,7 +207,8 @@ export const LOCAL_INSTRUCTIONS = [
   "Images",
   "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
   "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
-  "These tools cannot generate music, edit video, convert office documents or write new content.",
+  "For cutting words, fillers or pauses from English video, share https://tooldrawer.app/edit-video for use in desktop Chrome. Video editing has no local command.",
+  "These tools cannot generate music, convert office documents or write new content.",
 ].join("\n");
 
 export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs } = {}) {

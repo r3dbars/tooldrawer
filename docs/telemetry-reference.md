@@ -383,7 +383,7 @@ One event per failure, with the original error object, reported before the page 
 | --- | --- |
 | action | An [error stage](#error-vocabulary) |
 | `err_name`, `err_code` | Fixed [names and codes](#error-vocabulary) |
-| `err_site` | Which catch site in our own code reported it, a fixed id from `ERROR_SITES` in [vocab.js](../src/telemetry/vocab.js), such as `recent_tools`, `storage_estimate` or `tour_clip`. When the error itself gives no reason (a bare `TypeError` from a storage API, a media element with no `MediaError` code), the site's own code replaces `unknown`: `storage_blocked`, `cache_unavailable`, `idb_failed`, `module_load_failed`, `fetch_failed` or `media_failed`. Never derived from the error. |
+| `err_site` | Which catch site in our own code reported it, a fixed id from `ERROR_SITES` in [vocab.js](../src/telemetry/vocab.js), such as `recent_tools`, `storage_estimate` or `tour_clip`. When the error itself gives no reason (a bare `TypeError` from a storage API, a media element with no `MediaError` code), the site's own code replaces `unknown`: `storage_blocked`, `cache_unavailable`, `idb_failed`, `module_load_failed`, `fetch_failed`, `media_failed`, `decode_failed` or `encode_failed`. Never derived from the error. |
 | `status` | HTTP status, 0–599, when known |
 | `online` | `navigator.onLine` at the time |
 | `model_id`, `backend`, `attempt` (≤ 10), `fallback`, `ms` | When the caller knows them |
@@ -412,7 +412,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | Field | Values |
 | --- | --- |
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
-| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `other` |
+| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
 | `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
 | `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
@@ -455,6 +455,7 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `voice` | [voice.js](../src/telemetry/controls/voice.js) | Text to Speech: play, pause, replay, generate, speed, scrub and seek, sentence jump, voice picker, audition, samples, edits, model, save, copy, send, device-voice fallback buttons |
 | `transcribe` | [transcribe.js](../src/telemetry/controls/transcribe.js) | Speech to Text: edit save and cancel, handoffs to Voice, Redact and Sort notes |
 | `clean_audio` | [clean_audio.js](../src/telemetry/controls/clean_audio.js) | Empty on purpose. Clean Audio presses stay in `td_audio_control`. |
+| `edit_video` | [edit_video.js](../src/telemetry/controls/edit_video.js) | Edit Video: cut, put back, remove fillers, shorten pauses, undo, redo, seek by word. `count` is how many words and pauses changed |
 | `player` | [player.js](../src/telemetry/controls/player.js) | Shared audio transport: play, pause, scrub drag, seek, key seek, speed |
 | `studio` | [studio.js](../src/telemetry/controls/studio.js) | File tool shell: pick, sample, cancel, retry, start over |
 | `documents` | [documents.js](../src/telemetry/controls/documents.js) | Quote check and review player |
@@ -736,6 +737,8 @@ The precision of a file whose name does not state it was read from the file once
 | Blur Faces | BlazeFace short range | `fp16` | `mediapipe-vision-0-10-21` |
 | Face Landmarker (Dumpling) | Face Landmarker | `fp16` | `mediapipe-vision-0-10-21` |
 | YAMNet | YAMNet | `fp32` | `mediapipe-audio-0-10-21` |
+| Edit Video, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
+| Edit Video, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
 | Denoiser | `rnnoise-weights-2025-1-5` | `bundled` | `rnnoise-2025-1-5` |
 
 The Erase worker tells the page whether the graph it opened was the decoded compact file. A cache entry saved by this build records which file it holds. An entry saved by an older build is hashed once and compared with the compact file's decoded SHA-256.
@@ -752,6 +755,7 @@ Related errors outside the timeline:
 * Worker messages that cannot be read (`messageerror`): the job fails at once with `worker_failed` at stage `worker`, instead of waiting out the 90 or 120 second stall timer. Image, embedding, name, Whisper and visual workers, and the shared engine.
 * WebGPU device lost: the shared engine watches each device the model library asks for during a GPU load. A lost device fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, and the CPU retry follows as for any GPU failure, so the error has `fallback: true` when the retry runs. A device lost while idle fails the next job the same way.
 * Cancels and skipped uncached downloads are never errors.
+* Edit Video: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
 
 Known gaps:
 

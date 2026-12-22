@@ -61,6 +61,7 @@ const FILE_DRAWERS = [
   { name: "clean_audio", tab: "clean-audio" },
   { name: "cutout", tab: "cutout" },
   { name: "upscale", tab: "upscale" },
+  { name: "edit_video", tab: "edit-video" },
 ];
 const ALIASES = [];
 const DRAWERS = [
@@ -219,7 +220,7 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
@@ -233,6 +234,15 @@ for (const asset of [
   }
 }
 console.log("Homepage artwork and font OK");
+
+// Edit Video starts its worker from the website and from chat panels on another origin.
+const runtime = await fetch(BASE + "/edit-video-runtime/worker.js");
+assert(runtime.ok && runtime.headers.get("content-type")?.startsWith("text/javascript"), "Missing Edit Video worker");
+assert(runtime.headers.get("access-control-allow-origin") === "*", "Chat panels cannot load the Edit Video worker");
+assert(runtime.headers.get("cross-origin-resource-policy") === "cross-origin", "Edit Video worker resource policy");
+assert(runtime.headers.get("cross-origin-embedder-policy") === "require-corp", "Edit Video threads need the embedder policy");
+assert(runtime.headers.get("cache-control")?.includes("no-cache"), "The plain worker address must check back after a deploy");
+assert((await fetch(BASE + "/edit-video-runtime/worker.js", { method: "POST", body: "x" })).status === 404, "The runtime route takes no uploads");
 
 // Exclude previously prepared model chunks from the website deployment.
 if (health.release === "local") {
@@ -282,7 +292,7 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -348,7 +358,7 @@ for (const [route, marker] of [
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
@@ -686,7 +696,7 @@ deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved 
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "open_tool", "find_tool",
+  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

@@ -90,7 +90,7 @@ const unsupportedFindTool = {
   "fix the TypeError in my python script": ["code", []],
   "strip EXIF GPS data from my vacation photos": ["metadata", []],
   "detect the BPM and key of a song": ["make-audio", []],
-  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", []],
+  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", ["edit-video"]],
   "rip the audio track from talk.mov as an mp3": ["media-format", []],
   "make a bar chart from these sales numbers": ["make-chart", []],
   "design an infographic about recycling": ["make-chart", []],
@@ -101,7 +101,7 @@ const unsupportedFindTool = {
   "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
   "convert this floor plan scan into a dwg": ["file-format", []],
   "convert ./notes/a.m4a to mp3": ["media-format", []],
-  "trim my video so it only keeps the first 30 seconds": ["video-trim", []],
+  "trim my video so it only keeps the first 30 seconds": ["video-trim", ["edit-video"]],
   "make animated gif from video clip": ["media-edit", []],
   "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
   "write an excel formula that adds up column b": ["spreadsheet-edit", []],
@@ -166,7 +166,7 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
     assert.match(result.boundary.message, /^ToolDrawer can't /);
     assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
 
-    // The search box says so too, moves nothing up and keeps all five tools listed.
+    // The search box says so too, moves nothing up and keeps every tool listed.
     const found = rankTools(query, startingTools);
     assert.deepEqual(likely(found), [], `site search moved up [${web(query)}]`);
     assert.equal(found.message, result.boundary.message);
@@ -188,6 +188,8 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  "cut the first two ums from my video": "edit-video",
+  "remove the hesitations from the last 5 minutes of my mp4": "edit-video",
   // Near the rules for video, web links, object removal and voice imitation.
   "remove background noise from a video": "clean-audio",
   "remove the background from a video thumbnail": "cutout",
