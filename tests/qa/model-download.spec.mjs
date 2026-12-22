@@ -72,7 +72,14 @@ test("@site @upscale single-pass progress shows a percentage, announces estimate
   await page.goto("/upscale");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   const studio = page.locator('main[data-panel="upscale"] .studio');
-  await studio.getByRole("button", { name: "Try a sample" }).click();
+  // The largest photo that is still one pass, so there is time to press Cancel.
+  const photo = await page.evaluate(() => {
+    const c = document.createElement("canvas"), g = c.getContext("2d");
+    c.width = c.height = 388;
+    for (let i = 0; i < 388; i += 4) { g.fillStyle = `hsl(${i} 60% 50%)`; g.fillRect(i, 0, 4, 388 - i); }
+    return c.toDataURL().split(",")[1];
+  });
+  await studio.locator('input[type="file"]').setInputFiles({ name: "bars.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });
   const bar = studio.getByRole("progressbar", { name: "Enlarging photo" });
   await expect(bar).toHaveAttribute("aria-valuetext", /^estimated [1-9]\d?%$/);
   await expect(studio.locator(".work-progress > :nth-child(2)")).toHaveText(/^[1-9]\d?%$/);
