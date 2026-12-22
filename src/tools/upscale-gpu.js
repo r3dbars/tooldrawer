@@ -5,6 +5,7 @@
 // Phones, Linux, low memory and data saver stay on the CPU (cpuPolicyReason),
 // and any GPU failure sends the photo there too.
 import { cachedModel } from "./cached-model.js";
+import { downloadPinned } from "./pinned-download.js";
 import { tilePlan, webUpscaler } from "./real-upscale.js";
 import { cpuPolicyReason, noteBackend, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
@@ -49,16 +50,16 @@ export function gpuUpscaleFailed(tool) {
 }
 
 export function upscaleGpuScript() {
-  const file = { url: webUpscaler.url, bytes: webUpscaler.bytes, integrity: webUpscaler.integrity,
-    runtime: RUNTIME, runtimeBytes: RUNTIME_BYTES, check: CHECK };
-  return `(${upscaleGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${tilePlan.toString()});`;
+  const { url, object, bytes, integrity } = webUpscaler;
+  const file = { url, object, bytes, integrity, runtime: RUNTIME, runtimeBytes: RUNTIME_BYTES, check: CHECK };
+  return `(${upscaleGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${tilePlan.toString()}, ${downloadPinned.toString()});`;
 }
 
 // Serialized: no imports or outside variables. Speaks the same messages as
 // compactWorker() in compact-worker.js, and answers with the same RGB pixels.
-export function upscaleGpu(file, loadCached, plan) {
+export function upscaleGpu(file, loadCached, plan, downloadCopy) {
   const TILE = 324;
-  let loading, ready = false, fetched = false;
+  let loading, ready = false, fetched = false, switched;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
   let stage = "model_fetch";
   const coded = (message, code, more) => Object.assign(Error(message), { code, ...more });
@@ -69,40 +70,28 @@ export function upscaleGpu(file, loadCached, plan) {
   async function download() {
     if (self.onlyCachedModels) throw coded("Not cached", "cancelled");
     fetched = true;
-    const total = file.bytes + file.runtimeBytes;
-    let received = 0, last = -Infinity;
-    async function read(response, size) {
-      const bytes = size && new Uint8Array(size), reader = response.body.getReader();
-      for (let at = 0; ;) {
+    let weights = 0, runtime = 0;
+    const show = () => self.postMessage({ status: "Loading model…",
+      transfer: { received: weights + runtime, total: file.bytes + file.runtimeBytes, unpacking: true } });
+    fetch(base("cdn") + "ort-wasm-simd-threaded.asyncify.wasm").then(async response => {
+      const reader = response.body.getReader();
+      for (let last = -Infinity; ;) {
         const { done, value } = await reader.read();
-        if (done) return bytes?.subarray(0, at);
-        bytes?.set(value, at);
-        at += value.length;
-        received += value.length;
+        if (done) return;
+        runtime += value.length;
         const now = performance.now();
-        if (now - last < 90 && received !== total) continue;
+        if (now - last < 90 && runtime !== file.runtimeBytes) continue;
         last = now;
-        self.postMessage({ status: "Loading model…", transfer: { received, total, unpacking: true } });
+        show();
       }
-    }
-    fetch(base("cdn") + "ort-wasm-simd-threaded.asyncify.wasm").then(r => read(r)).catch(() => {});
-    for (let again = false; ; again = true) {
-      const response = await fetch(file.url, { credentials: "omit", cache: "no-store" }).catch(e => e);
-      if (response.ok) {
-        const bytes = await read(response, file.bytes), hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-        if ("sha256-" + btoa(String.fromCharCode(...hash)) === file.integrity) return bytes;
-        throw coded("Model download failed verification.", "hash_mismatch");
-      }
-      // This file has one host. Try it once more after a brief failure.
-      if (again || response.status < 500)
-        throw response.status ? Object.assign(Error("Model download failed with HTTP " + response.status), { status: response.status }) : response;
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    }).catch(() => {});
+    return downloadCopy(file, received => { weights = received; show(); }, reason => { switched = reason; });
   }
 
   async function load() {
     stage = "model_fetch";
     fetched = false;
+    switched = undefined;
     const runtime = (async () => {
       let from = base("cdn"), ort;
       try {
@@ -195,6 +184,7 @@ export function upscaleGpu(file, loadCached, plan) {
     return out;
   }
 
+  const loadedNote = () => ({ loaded: true, cache: !fetched, ...(switched && { fallback_reason: switched }) });
   self.onmessage = async ({ data: { input, prepare, preload, fetch: download } }) => {
     const failure = e => ({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
       errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
@@ -210,7 +200,7 @@ export function upscaleGpu(file, loadCached, plan) {
         }
         await (loading ??= load());
         ready = true;
-        self.postMessage({ prepare: true, loaded: true, cache: !fetched });
+        self.postMessage({ prepare: true, ...loadedNote() });
       } catch (e) {
         loading = null;
         if (e?.code !== "cancelled") self.postMessage({ prepare: true, ...failure(e) });
@@ -228,7 +218,7 @@ export function upscaleGpu(file, loadCached, plan) {
       }
       ready = true;
       // A preload waits for this answer, even from a worker that is ready.
-      if (fresh || preload) self.postMessage({ loaded: true, cache: !fetched });
+      if (fresh || preload) self.postMessage(loadedNote());
       if (preload) return;
       stage = "model_infer";
       const result = await enlarge(run, input);

@@ -1,5 +1,6 @@
 import { realUpscale, tilePlan, webUpscaler } from "./real-upscale.js";
 import { cachedModel } from "./cached-model.js";
+import { downloadPinned } from "./pinned-download.js";
 import { upscaleTiles } from "./upscale-tiles.js";
 
 // The Upscaler model. The package pins the same file in
@@ -29,7 +30,7 @@ export function resizeUpscaler(graph, width, height) {
 // The worker program for upscale. `threads` applies on an isolated page only.
 export function compactScript(threads = 1) {
   if (typeof __SITE_BUILD__ !== "undefined") {
-    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads});`;
+    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads}, undefined, ${downloadPinned.toString()});`;
   }
   return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads}, ${resizeUpscaler.toString()});`;
 }
@@ -39,10 +40,11 @@ export function compactScript(threads = 1) {
 // message loads only weights already in Cache Storage, unless it says fetch.
 // loadCached is cachedModel, enlargeTiles is upscaleTiles and resize is
 // resizeUpscaler, passed in because a serialized function cannot import them.
-export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resize) {
-  // Whether the model came over the network, for load telemetry, and whether a
-  // load that may download is still running.
-  let loaded, fetched = false, fetching = false;
+// downloadCopy is downloadPinned, for the website's model.
+export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resize, downloadCopy) {
+  // Whether the model came over the network and why it left our server, for
+  // load telemetry, and whether a load that may download is still running.
+  let loaded, fetched = false, switched, fetching = false;
   self.onmessage = async ({ data }) => {
     if (!data) return;
     const { type, input, prepare, preload } = data, cachedOnly = prepare && !data.fetch;
@@ -51,7 +53,8 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
     let stage = "model_fetch";
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
-      async function read(response, total, runtime = false) {
+      const transfer = (received, total, more) => self.postMessage({ status: "Loading model…", transfer: { received, total, ...more } });
+      async function readRuntime(response, total) {
         if (!response.ok) throw Error("Download failed. Try again.");
         if (!response.body) return new Uint8Array(await response.arrayBuffer());
         const reader = response.body.getReader();
@@ -65,7 +68,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
           const now = performance.now();
           if (now - last >= 90 || received === total) {
             last = now;
-            self.postMessage({ status: "Loading model…", transfer: { received, total, runtime } });
+            transfer(received, total, { runtime: true });
           }
         }
         if (received !== total) throw Error("Incomplete download. Try again.");
@@ -74,17 +77,10 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
       async function download() {
         if (cachedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
+        if (downloadCopy)
+          return downloadCopy(model, (received, unpacking) => transfer(received, model.bytes, { unpacking }), reason => { switched = reason; });
         for (let again = false; ; again = true) {
-          // Website progress needs a streaming response. Verify it before caching.
-          const options = model.runtimeBytes ? { cache: "no-store" } : { integrity: model.integrity };
-          const response = await fetch(model.url, { credentials: "omit", ...options }).catch(e => e);
-          if (response.ok && model.runtimeBytes) {
-            const bytes = await read(response, model.bytes);
-            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-            if ("sha256-" + btoa(String.fromCharCode(...hash)) !== model.integrity)
-              throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
-            return bytes;
-          }
+          const response = await fetch(model.url, { credentials: "omit", integrity: model.integrity }).catch(e => e);
           if (response.ok) return new Uint8Array(await response.arrayBuffer());
           // This file has one host. Try it once more after a brief failure.
           if (again || response.status < 500)
@@ -110,7 +106,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
         if (model.runtimeBytes && !prepare) {
           const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
-          const bytes = await read(wasm, model.runtimeBytes, true);
+          const bytes = await readRuntime(wasm, model.runtimeBytes);
           // Not wasmBinary: with threads, this runtime version then looks for its
           // file beside a blob: module and stops with "Invalid URL".
           local = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
@@ -143,12 +139,13 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         if (!prepare) tell("Loading the local model…");
         else if (!cachedOnly) self.postMessage({ prepare: true, fetching: true });
         fetched = false;
+        switched = undefined;
         fetching = !cachedOnly;
         ready = await (loaded = load()).catch((e) => {
           loaded = null;
           throw e;
         }).finally(() => { fetching = false; });
-        self.postMessage({ prepare, loaded: true, cache: !fetched });
+        self.postMessage({ prepare, loaded: true, cache: !fetched, ...(switched && { fallback_reason: switched }) });
         // A preload waits for this answer, even from a worker that is ready.
       } else if (joined || preload) self.postMessage({ loaded: true, cache: !fetched });
       if (prepare || preload) return;

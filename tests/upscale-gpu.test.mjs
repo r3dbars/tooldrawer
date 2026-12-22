@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { realUpscale, tilePlan, webUpscaler } from "../src/tools/real-upscale.js";
 import { compactScript } from "../src/tools/compact-worker.js";
+import { downloadPinned } from "../src/tools/pinned-download.js";
 import { CHECK, upscaleGpu, upscaleGpuScript } from "../src/tools/upscale-gpu.js";
 
 // ---- Tiles. ----
@@ -57,13 +58,13 @@ test("the website's CPU worker program stands alone", t => {
   const program = compactScript(4), scope = {};
   new Function("self", program)(scope);
   assert.equal(typeof scope.onmessage, "function");
-  assert.ok(program.includes(webUpscaler.url) && program.includes("function tilePlan"));
+  assert.ok([webUpscaler.url, webUpscaler.object, "function tilePlan", "function downloadPinned"].every(part => program.includes(part)));
 });
 
 // ---- The worker, with the runtime mocked. ----
 // A stand-in network repeats each pixel 4 by 4. On the self-check's pattern, the first run,
 // it gives the CPU's answers.
-function worker({ check = CHECK, create, cached = true, network } = {}) {
+function worker({ check = CHECK, create, cached = true, network, down = () => false } = {}) {
   const posted = [], shapes = [], self = { postMessage: (m, transfer = []) => posted.push(transfer.length ? { ...m, transfer } : m) };
   let sessions = 0;
   const ort = {
@@ -90,10 +91,11 @@ function worker({ check = CHECK, create, cached = true, network } = {}) {
     return cached ? new Uint8Array(size) : download();
   };
   const bytes = new Uint8Array(5000).fill(3), integrity = "sha256-" + createHash("sha256").update(bytes).digest("base64"), fetched = [];
-  const fetch = async url => { fetched.push(url); return new Response(/\.wasm$/.test(url) ? new Uint8Array(20000) : bytes); };
+  const fetch = async url => { fetched.push(url); if (down(url)) return new Response("", { status: 503 }); return new Response(/\.wasm$/.test(url) ? new Uint8Array(20000) : bytes); };
   const source = upscaleGpu.toString().replace(/await import\(/g, "await __import(");
+  const copy = new Function("fetch", "return " + downloadPinned.toString())(fetch);
   new Function("self", "__import", "fetch", "return (" + source + ")")(self, async () => ort, fetch)(
-    { url: "https://example.test/model.onnx", integrity, bytes: 5000, runtime: "runtime@1", runtimeBytes: 20000, check: CHECK }, load, tilePlan);
+    { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", runtimeBytes: 20000, check: CHECK }, load, tilePlan, copy);
   return { self, posted, shapes, fetched, sessions: () => sessions, send: data => self.onmessage({ data }) };
 }
 
@@ -127,11 +129,18 @@ test("a first visit downloads the model and the runtime together, with one count
   await w.send({ prepare: true });
   assert.deepEqual([w.posted, w.fetched], [[], []], "opening the tool downloads nothing by itself");
   await w.send({ input: photo(8, 8) });
-  assert.deepEqual(w.fetched, ["https://cdn.jsdelivr.net/npm/runtime@1/dist/ort-wasm-simd-threaded.asyncify.wasm", "https://example.test/model.onnx"]);
+  assert.deepEqual(w.fetched, ["https://cdn.jsdelivr.net/npm/runtime@1/dist/ort-wasm-simd-threaded.asyncify.wasm", "https://ours.test/model.bin.gz"]);
   const counts = w.posted.filter(m => m.transfer?.total).map(m => m.transfer);
   assert.ok(counts.length && counts.every(c => c.total === 25000 && c.received <= 25000));
   assert.equal(w.posted.find(m => m.loaded).cache, false);
   assert.ok(w.posted.at(-1).result);
+});
+
+test("a model from the backup host says why on the note that ends the load", async () => {
+  const w = worker({ cached: false, down: url => url.startsWith("https://ours.test/") });
+  await w.send({ preload: true });
+  assert.deepEqual(w.fetched.slice(1), ["https://ours.test/model.bin.gz", "https://ours.test/model.bin", "https://example.test/model.onnx"]);
+  assert.deepEqual(w.posted.at(-1), { loaded: true, cache: false, fallback_reason: "mirror_http_5xx" });
 });
 
 test("wrong numbers and a missing device both stop before a photo is enlarged", async () => {
@@ -159,7 +168,7 @@ test("the worker program stands alone, on the runtime the Background Remover use
   assert.equal(typeof scope.onmessage, "function");
   const runtime = file => readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8").match(/onnxruntime-web@[\w.-]+/)[0];
   assert.equal(runtime("upscale-gpu.js"), runtime("cutout-gpu.js"));
-  assert.ok(program.includes(webUpscaler.url), "the file the CPU path uses");
+  assert.ok([webUpscaler.url, webUpscaler.object].every(part => program.includes(part)), "the file the CPU path uses");
 });
 
 // ---- The page's choice of GPU or CPU. ----
@@ -234,6 +243,12 @@ test("a GPU failure sends the same photo to the CPU, and the page stays there", 
   await t.test("a failed model download is the photo's error, not the GPU's", async t => {
     workers(t, [{ error: "Model download failed", errorStage: "model_fetch", errorCode: "timeout" }]);
     await assert.rejects(enlargePhoto(context(), input), { stage: "model_fetch" });
+  });
+  await t.test("Cancel during the download stops the worker, and the CPU does not start it again", async t => {
+    const made = workers(t, [{ status: "Loading model…", transfer: { received: 1, total: 2 } }]), stop = new AbortController();
+    const job = enlargePhoto({ ...context(), signal: stop.signal, status: () => stop.abort() }, input);
+    await assert.rejects(job, { name: "AbortError" });
+    assert.deepEqual(made.map(w => [w.sent.length, w.dead]), [[1, true]]);
   });
   await t.test("a new worker that fails hands the photo to the CPU", async t => {
     const made = workers(t, [failed, { result }, { result }]), ctx = context();
