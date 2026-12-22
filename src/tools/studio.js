@@ -1,3 +1,5 @@
+import { allowDownload } from "./model-storage.js";
+import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
@@ -39,6 +41,7 @@ const warm = { upscale: "upscale", cutout: "cutout" };
 
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
+  let preparation;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
@@ -104,7 +107,7 @@ export function mountDrawer(tool, options) {
   } else {
     const label = el("span");
     label.append(el("small", "", tool.formats));
-    const modelSize = downloadHint(tool);
+    const modelSize = typeof __SITE_BUILD__ === "undefined" && downloadHint(tool);
     if (modelSize) label.append(el("small", "", modelSize));
     hero.append(el("strong", "", tool.pick), label);
     hero.setAttribute("aria-label", tool.pick);
@@ -194,8 +197,10 @@ export function mountDrawer(tool, options) {
       start = urls.length;
     // A run that streamed speech reports its gaps (Audiobook chapters).
     const heard = () => ctx.continuity?.() || {};
-    let done = false;
+    const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
+    let done = false, presentResult;
     signal.onabort = () => {
+      meter?.reset();
       finish("cancelled", heard());
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
@@ -221,19 +226,29 @@ export function mountDrawer(tool, options) {
         urls.push(url);
         return url;
       },
-      status(message, fraction) {
+      status(message, fraction, transfer, singlePassUnits) {
         signal.throwIfAborted();
         if (job !== local) return;
+        if (meter) {
+          if (!transfer) return meter.update(message, fraction, singlePassUnits);
+          meter.reset();
+          return showTransfer(notice, transfer);
+        }
         notice.textContent = message;
         if (fraction == null) progress.removeAttribute("value");
         else progress.value = fraction;
       },
       show(...nodes) {
         signal.throwIfAborted();
-        face.hidden = true;
-        body.replaceChildren(...nodes);
-        // The first rendered result after the person's input.
-        valueShown(ctx);
+        const present = () => {
+          face.hidden = true;
+          body.replaceChildren(...nodes);
+          valueShown(ctx);
+        };
+        // Keep the intake in place through the final tick. Live results
+        // (such as playable chapters) still appear as soon as they're ready.
+        if (meter && !live) presentResult = present;
+        else present();
       },
     };
     if (!reporting()) ctx.measure = undefined;
@@ -242,7 +257,12 @@ export function mountDrawer(tool, options) {
     try {
       await work(ctx);
       signal.throwIfAborted();
-      valueShown(ctx);
+      if (meter) {
+        await meter.finish();
+        signal.throwIfAborted();
+      }
+      if (presentResult) presentResult();
+      else valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
       finish("step_complete", {warm:ctx.warm, ...heard()});
@@ -308,6 +328,7 @@ export function mountDrawer(tool, options) {
   // via: how the files arrived when the caller knows (drop, paste, prefill, other).
   const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (!canOpen()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && (clean || warm[tool.id]) && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
@@ -327,6 +348,20 @@ export function mountDrawer(tool, options) {
         files = await (await import("./examples.js")).examples(tool.id, ctx);
         ctx.signal.throwIfAborted();
         fileName.textContent = files[0].name;
+      }
+      // A file chosen mid-download takes over the same worker and progress.
+      const pending = preparation;
+      if (pending) {
+        const stop = () => pending.controller.abort();
+        ctx.signal.addEventListener("abort", stop, { once: true });
+        pending.report = transfer => {
+          if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, transfer);
+        };
+        if (pending.latest) pending.report(pending.latest);
+        else ctx.status("Preparing model…");
+        try { await pending.task; }
+        finally { ctx.signal.removeEventListener("abort", stop); }
+        ctx.signal.throwIfAborted();
       }
       const file = files[0];
       switch (tool.id) {
@@ -392,12 +427,59 @@ export function mountDrawer(tool, options) {
   });
   view();
   return {
+    get modelBusy() { return !!job; },
+    async preloadModel(report, signal) {
+      const key = warm[tool.id];
+      if (job || preparation || (!clean && !key) || !canCompile()) return;
+      const controller = new AbortController();
+      const pending = preparation = { controller, report };
+      const cancel = () => controller.abort();
+      signal.addEventListener("abort", cancel, { once: true });
+      const ctx = {
+        tool, signal: controller.signal, preloadOnly: true,
+        status(_message, _fraction, transfer) {
+          if (transfer && !controller.signal.aborted) pending.report(pending.latest = transfer);
+        },
+      };
+      pending.task = (async () => {
+        if (clean) {
+          const audio = await import("./sound.js");
+          ctx.signal.throwIfAborted();
+          await audio.prepareNoise(ctx);
+        } else {
+          const { infer } = await import("./inference.js");
+          ctx.signal.throwIfAborted();
+          hold(key);
+          await infer(ctx, key);
+        }
+        return !ctx.signal.aborted;
+      })().catch(() => false);
+      try { return await pending.task; }
+      finally {
+        signal.removeEventListener("abort", cancel);
+        if (preparation === pending) preparation = null;
+      }
+    },
+    async releaseModel() {
+      clearTimeout(warmTimer);
+      activation++;
+      const key = warm[tool.id];
+      if (key) {
+        release(key);
+        hold(key);
+      }
+      if (clean) await (await import("./sound.js")).releaseNoise();
+    },
     acceptFiles,
     onHashChange: syncSample,
     onActivate() {
       syncSample();
       view();
       clearTimeout(warmTimer);
+      if (typeof __SITE_BUILD__ !== "undefined") {
+        if (warm[tool.id]) hold(warm[tool.id]);
+        return;
+      }
       // Let the panel paint first. Skip on data saver and slow connections.
       const opened = activation, key = warm[tool.id];
       if (key) warmTimer = setTimeout(() => {
@@ -415,6 +497,7 @@ export function mountDrawer(tool, options) {
     },
     dispose: reset,
     onDeactivate() {
+      preparation?.controller.abort();
       activation++;
       clearTimeout(pickerTimer);
       clearTimeout(warmTimer);

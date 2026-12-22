@@ -9,7 +9,7 @@ import { keepVoice } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
-import { deliveredImport } from "./verified-import.js";
+import { deliveredImport, forgetImport } from "./verified-import.js";
 
 const REPORTED = Symbol.for("td.reported");
 function reported(err) {
@@ -470,7 +470,19 @@ const DENOISE_LABELS = modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled"
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
 // The module is pinned in model-files.json ("rnnoise") and comes from the model
 // mirror, with its pinned jsDelivr URL as the fallback.
-async function loadNoiseModel() {
+export async function releaseNoise() {
+  const { models } = await import("./model-manifest.js");
+  await noiseModel?.catch(() => {});
+  noiseModel = null;
+  firstDenoise = false;
+  forgetImport(models.rnnoise);
+}
+
+export function prepareNoise(ctx) {
+  return noiseModel ??= loadNoiseModel(ctx).catch(error => { noiseModel = null; throw error; });
+}
+
+async function loadNoiseModel(ctx) {
   const timer = modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS });
   const net = {};
   let stage = "model_fetch";
@@ -478,7 +490,9 @@ async function loadNoiseModel() {
     timer.mark("start", { tool: CLEAN });
     timer.mark("fetch_start");
     const { models } = await import("./model-manifest.js");
-    const { Rnnoise } = await deliveredImport(models.rnnoise, net);
+    const { Rnnoise } = await deliveredImport(models.rnnoise, net, (_, received, total, unpacking) => {
+      if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, { received, total, unpacking });
+    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await Rnnoise.load();
@@ -487,7 +501,8 @@ async function loadNoiseModel() {
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
-    timer.fail(error, stage, { tool: CLEAN });
+    if (ctx.signal.aborted) timer.mark("cancelled", { tool: CLEAN });
+    else timer.fail(error, stage, { tool: CLEAN });
     throw error;
   }
 }
@@ -514,6 +529,9 @@ async function denoise(ctx, pcm, model, first, source) {
     // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.
     // Process two padded frames so the final syllable survives at EOF.
     const delay = 2 * size;
+    // Short clips can finish before the usual three-second progress tick.
+    const stride = typeof __SITE_BUILD__ !== "undefined"
+      ? size * Math.max(1, Math.min(300, Math.ceil(pcm.length / size / 100))) : size * 300;
     for (let i = 0; i < pcm.length + delay; i += size) {
       // Reads past the end of a typed array are slow, so pad the last frame instead.
       const read = Math.min(size, pcm.length - i);
@@ -528,8 +546,8 @@ async function denoise(ctx, pcm, model, first, source) {
         for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
         if ((i - delay) / size < voice.length) voice[(i - delay) / size] = heard || 0;
       }
-      const progress = i % (size * 300) === 0;
-      if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
+      const progress = i % stride === 0;
+      if (progress) ctx.status(typeof __SITE_BUILD__ !== "undefined" ? "Reducing noise" : "Quieting background noise…", Math.min(1, i / pcm.length));
       if (progress || performance.now() - slice > 8) {
         await nextTask();
         ctx.signal.throwIfAborted();
@@ -779,7 +797,7 @@ export async function soundTool(ctx, file) {
         throw error;
       }
     })(),
-    noiseModel ??= loadNoiseModel().catch(error => { noiseModel = null; throw error; }),
+    prepareNoise(ctx),
   ]);
   ctx.signal.throwIfAborted();
   // Time the first frame after a fresh load on its own, apart from decoding the file.

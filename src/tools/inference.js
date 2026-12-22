@@ -18,7 +18,9 @@ const modelOf = type => MODEL_OF[type] || "other";
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
 export const LABELS_OF = {
   cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
-  upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  upscale: typeof __SITE_BUILD__ !== "undefined"
+    ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
+    : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
   // Background Remover's second opinion, loaded only for holes inside the subject.
   "cutout-second": modelLabels("IS-Net", "fp32", TRANSFORMERS),
 };
@@ -171,7 +173,7 @@ export function inference(model, photo, align, chunkWords, threads, repair, seco
       const isnet = await (checker ??= lib.AutoModel.from_pretrained(second.model, {
         device: "wasm", dtype: "fp32",
         progress_callback(p) {
-          if (p.status !== "progress" || !p.loaded) return;
+          if (self.tdMeasured || p.status !== "progress" || !p.loaded) return;
           sizes.set(p.file, p.loaded);
           const mb = Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6);
           self.postMessage({ status: "Double-checking with a second model · " + mb + " MB" });
@@ -246,7 +248,7 @@ export function inference(model, photo, align, chunkWords, threads, repair, seco
         dtype: "q8",
         progress_callback(p) {
           if (p.status === "done" && /\.onnx$/.test(p.file)) session = true;
-          if (p.status === "progress" && p.loaded) {
+          if (!self.tdMeasured && p.status === "progress" && p.loaded) {
             sizes.set(p.file, p.loaded);
             self.postMessage({
               status:
@@ -269,7 +271,7 @@ export function inference(model, photo, align, chunkWords, threads, repair, seco
       throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
-  self.onmessage = async ({ data: { input, first, length, cached, prepare } }) => {
+  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
@@ -309,9 +311,10 @@ export function inference(model, photo, align, chunkWords, threads, repair, seco
       const why = net?.mirror_fallback ? { fallback_reason: net.fallback_reason || "other" } : {};
       if (fresh && (photo || why.fallback_reason))
         self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined, ...why });
+      if (preload) return;
       stage = "model_infer";
       if (photo) {
-        self.postMessage({ status: "Separating subject…" });
+        self.postMessage({ status: "Separating subject…", singlePassUnits: 1 });
         // Decode once: the pipeline reads its input twice.
         const raw = await RawImage.read(input);
         // A PNG that is already transparent keeps its own alpha. Copy it
@@ -391,7 +394,12 @@ export function cutoutScript(models) {
   const second = isnet ? `{ name: ${JSON.stringify(SECOND)}, model: ${JSON.stringify(isnet.repo)}, guard: ${secondGuard.toString()},
     cutoutHoles: ${cutoutHoles.toString()}, secondInput: ${secondInput.toString()}, secondMask: ${secondMask.toString()}, fillHoles: ${fillHoles.toString()} }` : "null";
   return `const files = ${JSON.stringify(lock)};
-    (${installDelivery.toString()})(files, self, self.tdDelivery = {}${decode});
+    const delivery = (${installDelivery.toString()})(files, self, self.tdDelivery = {}${decode});
+    delivery.onBytes = (file, received, total, unpacking) => {
+      self.tdMeasured = true;
+      const first = file === "onnx/model_quantized.onnx";
+      self.postMessage({ status: first ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
+    };
     (${inference.toString()})(${JSON.stringify(entry?.repo || "onnx-community/" + key)}, true, null, null, ${cutoutThreads()},
       (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${second});`;
 }
@@ -680,12 +688,21 @@ export async function infer(ctx, type, input) {
         else if (data.error) failed(data);
         else if (data.loaded) {
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
+          if (ctx.preloadOnly) {
+            const first = ({ data }) => {
+              if (data?.result === undefined) return;
+              main.removeEventListener("message", first);
+              cold?.result();
+            };
+            main.addEventListener("message", first);
+            return resolve();
+          }
           // A job timed by timeModel (workflow-models.js) reads the reason there.
-          else if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
+          if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
           arm();
         } else if (data.status) {
           if (/^Loading/.test(data.status)) cold?.loading();
-          ctx.status(data.status, data.fraction);
+          ctx.status(data.status, data.fraction, data.transfer, data.singlePassUnits);
           arm();
         } else {
           cold?.result();
@@ -694,7 +711,7 @@ export async function infer(ctx, type, input) {
           resolve(data.result);
         }
       };
-      return main.postMessage({ type, input });
+      return main.postMessage(ctx.preloadOnly ? { type, preload: true } : { type, input });
     }
     // Overlapping windows (speechWindows). Windows are independent, so helper workers can
     // take later ones. Joining them in order gives the same words as one worker.
