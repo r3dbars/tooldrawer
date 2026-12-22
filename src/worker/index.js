@@ -176,7 +176,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "add_captions",
-    "Burn word-by-word captions into an English video and save a captioned copy. For text use transcribe_audio. To remove words or pauses use edit_video. " + panelCall("a video") + " Up to 30 minutes. Check the words before saving. If chat blocks video, share webUrl for desktop Chrome."
+    "Burn word-by-word captions into an English video and save a captioned copy. For text use transcribe_audio. To remove words or pauses use edit_video. " + panelCall("a video") + " Use a video up to 30 minutes long. Check the words before saving. If chat blocks video, share webUrl for desktop Chrome."
   ),
 ];
 

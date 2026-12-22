@@ -189,6 +189,22 @@ export const moreBoundaryRules = [
     test: (q) => /\b(?:(?:repair|recover|fix|restore|rescue) (?:\w+ ){0,3}(?:corrupt\w*|broken|damaged|truncated)|corrupt(?:ed)? (?:\w+ )?(?:file|video|mov|mp4|pdf|zip|archive|photo))\b/.test(q),
   },
   {
+    id: "remove-captions",
+    message: "ToolDrawer can't remove captions already in a video.",
+    test: q => /\b(?:remove|erase|strip|delete) (?:\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q) && boundaryVideo.test(q),
+  },
+  {
+    id: "subtitle-track",
+    message: "ToolDrawer can't add a selectable subtitle track to a video.",
+    test: q => /\b(?:srt|vtt|webvtt|subtitles?|captions?)\b/.test(q) && /\b(?:selectable|optional|switchable) (?:subtitle |caption )?track\b/.test(q),
+  },
+  {
+    id: "import-subtitles",
+    message: "ToolDrawer can't burn an existing SRT or VTT file into a video.",
+    instead: ["add-captions"],
+    test: q => /\b(?:srt|vtt|webvtt)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|overlay)\b/.test(q),
+  },
+  {
     id: "subtitle-timing",
     message: "ToolDrawer can't shift or retime existing subtitles.",
     test: (q) =>

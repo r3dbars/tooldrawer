@@ -24,7 +24,7 @@ const failed = (message, fields) => Object.assign(new Error(message), fields);
 // post receives, in order:
 //   { type: "progress", fraction, label, transfer? }  transfer is { received, total } in bytes, only while downloading
 //   { type: "words", words, fraction }                newly read words, with their times
-// Resolves to { pieces, held }. pieces is empty when nobody speaks. Rejects with
+// Resolves to { words } for captions or { pieces, held } for edits. Rejects with
 // signal.reason on cancel, else an error whose message can be shown as it is.
 export async function analyze(pcm, post, signal, { wordsOnly = false } = {}) {
   signal?.throwIfAborted();

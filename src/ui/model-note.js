@@ -169,15 +169,25 @@ export function showModelNote(id, bar, instance) {
     const controller = running = new AbortController();
     remove.hidden = true;
     meter.textContent = "Preparing model…";
-    panel.hidden = false;
+    // A fast automatic load can finish within a few frames. Avoid moving
+    // the controls down and back up just to flash a Cancel button.
+    let latest;
+    const reveal = setTimeout(() => {
+      if (running !== controller) return;
+      if (latest) showTransfer(meter, latest);
+      panel.hidden = false;
+    }, 150);
     try {
       const ready = await tool.preloadModel(transfer => {
-        if (running === controller) showTransfer(meter, transfer);
+        if (running !== controller) return;
+        if (panel.hidden) latest = transfer;
+        else showTransfer(meter, transfer);
       }, controller.signal);
       if (running === controller) prepared = !!ready;
     } catch {
       // A speculative failure must leave the normal file, recording or Play path usable.
     } finally {
+      clearTimeout(reveal);
       if (running === controller) {
         running = null;
         panel.hidden = true;

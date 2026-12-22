@@ -13,6 +13,9 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "show word by word captions on my video": "add-captions",
+  "put the words on my video as I talk": "add-captions",
+  "make subtitles for my mp4": "transcribe",
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
   "make this photo bigger": "upscale",
@@ -60,6 +63,8 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "burn my SRT into an MP4": ["import-subtitles", ["add-captions"]],
+  "remove the existing captions from this video": ["remove-captions", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
   "Count the words in this contract": ["document-statistics", []],
