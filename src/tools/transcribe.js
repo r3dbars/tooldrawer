@@ -1,3 +1,5 @@
+import { allowDownload, automatic } from "./model-storage.js";
+import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
@@ -164,6 +166,7 @@ export function createTranscribeTool({
   // The web status and controls share one row so the input never jumps.
   if (simple) $(".tx-actions").after(progDeck);
   const progLabel = $("#tx-progLabel");
+  const meter = site ? processingMeter(progLabel, "transcribe") : null;
   const progPct = $("#tx-progPct");
   const progFill = $("#tx-progFill");
   const cancelBtn = $("#tx-cancel");
@@ -366,8 +369,10 @@ export function createTranscribeTool({
     if (status.textContent !== message) status.textContent = message;
   }
 
-  function setProgress(pct, label, announcement = label) {
+  function setProgress(pct, label, announcement = label, work) {
     if (pct === null) {
+      meter?.reset();
+      if (meter) progLabel.replaceChildren();
       draft.hidden = true;
       draft.textContent = "";
       progDeck.hidden = true;
@@ -376,6 +381,12 @@ export function createTranscribeTool({
     if (!progDeck.hidden) pct = Math.max(pct, +progPct.getAttribute("aria-valuenow"));
     progDeck.hidden = false;
     cancelBtn.hidden = false;
+    if (meter) {
+      progPct.hidden = true;
+      meter.update(label, work?.fraction, work?.singlePassUnits);
+      announce(announcement);
+      return;
+    }
     setProgressFill(progFill, pct, progPct);
     if (label) {
       progLabel.textContent = label;
@@ -459,6 +470,7 @@ export function createTranscribeTool({
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
   async function transcribe(source, filename, kind, extra, via) {
     if (busy || recorder || !canTranscribeHere()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload("transcribe")) return;
     // Time to first value: a retry keeps the clock of a take with no words yet.
     inputGiven(toolId, kind === "mic" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
     const warmStart = engine.ready;
@@ -566,7 +578,10 @@ export function createTranscribeTool({
       let shown = 0, wake;
       // Show the earliest chunk still in progress.
       const processing = () => {
-        setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
+        // Completed audio duration includes helpers, excluding the overlapping preview.
+        if (meter) setProgress(0, "Transcribing", "Transcribing", totalChunks > 1
+          ? { fraction: processed / durationSec } : { singlePassUnits: durationSec });
+        else setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
         onStatus?.({ strong: "Transcribing", rest: ` · ${shown + 1}/${totalChunks}` });
@@ -613,7 +628,7 @@ export function createTranscribeTool({
             const hear = (from, to) => eng.run(pcm.slice(from, to), main ? event => {
               // The JavaScript engine reports how far it got through this chunk.
               if (event.phase === "infer") {
-                if (job === current && i === shown) setProgress(45 + 55 * (shown + Math.min(1, event.fraction || 0)) / totalChunks);
+                if (!meter && job === current && i === shown) setProgress(45 + 55 * (shown + Math.min(1, event.fraction || 0)) / totalChunks);
                 return;
               }
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
@@ -628,6 +643,12 @@ export function createTranscribeTool({
                 onCacheChanged?.();
                 processing();
                 assist();
+              } else if (typeof __SITE_BUILD__ !== "undefined" && event.transfer) {
+                progDeck.hidden = cancelBtn.hidden = false;
+                progPct.hidden = true;
+                progPct.removeAttribute("aria-valuenow");
+                meter.reset();
+                showTransfer(progLabel, event.transfer);
               } else {
                 const mb = Math.round(event.mb || 0);
                 // A card without Web Crypto checks the download natively, with no byte counts.
@@ -681,6 +702,10 @@ export function createTranscribeTool({
         if (!queue.length) await new Promise(resolve => { wake = resolve; });
       }
       if (job !== current) return;
+      if (meter) {
+        await meter.finish();
+        if (job !== current) return;
+      }
       if (source instanceof Blob) {
         load(source, durationSec);
         replay = forRun();
@@ -793,6 +818,7 @@ export function createTranscribeTool({
       return;
     }
     if (!canTranscribeHere()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload("transcribe")) return;
     showError("");
     pauseReplay();
     if (micBlocked) return openCapture();
@@ -930,8 +956,9 @@ export function createTranscribeTool({
         globalThis.addEventListener("blur", pickerBlur, { once: true });
       }
       fileInput.click();
-      // On the website, load the model while the person finds their file.
-      if (isStandalone() && loadsEarly()) engine.preload();
+      // The website loads a model on open only when this device has no copy.
+      // Get a saved one ready while the person finds their file.
+      if (isStandalone() && loadsEarly() && automatic("transcribe", navigator.connection, navigator.onLine)) engine.preload();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();
@@ -1078,12 +1105,24 @@ export function createTranscribeTool({
   return {
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
+    get modelBusy() { return busy || !!recorder; },
+    async preloadModel(report, signal) {
+      if (busy || recorder || engine.ready || !canTranscribeHere()) return;
+      const cancel = () => { if (!busy && !recorder) engine.clear(); };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        await engine.preload(true, event => { if (event.transfer) report(event.transfer); });
+        return engine.ready;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
     onHashChange: syncSample,
     onActivate() {
       syncSample();
       container.parentElement.querySelector("main[hidden] > .tx")?.remove();
       if (!root.parentNode) container.prepend(root);
-      void engine.warm();
+      if (typeof __SITE_BUILD__ === "undefined") void engine.warm();
       sourceStatus();
       syncHostButton();
     },

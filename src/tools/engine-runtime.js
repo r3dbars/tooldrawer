@@ -251,10 +251,25 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       if (!pcm) return {};
       return pack(pcm, model.sampleRate || 24000);
     }
+    // Keep concurrent speech assets together. A retry replaces the previous
+    // attempt for that file. Only the aggregate leaves the worker.
+    const streams = new Map();
+    let latest;
+    function count(name, bytes, size, expanded) {
+      streams.set(name, { bytes, size, expanded });
+      let received = 0, total = 0, unpacking = false;
+      for (const file of streams.values()) {
+        received += file.bytes;
+        total += file.size;
+        unpacking ||= file.expanded;
+      }
+      latest = { received, total, unpacking };
+      progress({ phase: "transfer", transfer: latest, gpu });
+    }
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
-        model = await compact(true, note).kitten(input.quick === "kitten08");
+        model = await compact(true, note).kitten(input.quick === "kitten08", count);
         progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
@@ -264,11 +279,19 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       const began = now();
       for (const key in stats) delete stats[key];
       // Overlap the selected weights with the library import on explicit Play.
+      if (startTransfer) startTransfer.onBytes = count;
       const release = kind === "voice" && input?.prepare && startTransfer
         ? startTransfer(kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx"))
         : null;
-      try { await load(kind, gpu, progress, began, note); }
-      finally { release?.(); }
+      try {
+        await load(kind, gpu, event => {
+          if (event.phase === "download" && latest) event.transfer = latest;
+          progress(event);
+        }, began, note);
+      } finally {
+        release?.();
+        if (startTransfer) startTransfer.onBytes = null;
+      }
     }
     if (!current()) return;
     if (input === null || input.prepare) return {};

@@ -1,4 +1,3 @@
-import { showResultExample } from "./result-examples.js";
 const footer = document.getElementById("standaloneBar");
 const cache = footer.querySelector(".sb-left");
 let help, dialog;
@@ -28,7 +27,6 @@ function showHelpButton(guide) {
 // Keep the original guide and cache controls, including their event handlers,
 // when switching between tools or using browser history.
 export function layoutGuide(id, guide) {
-  showResultExample(id);
   if (["voice", "transcribe", "clean-audio", "cutout", "upscale"].includes(id) && !guide.hidden) {
     showHelpButton(guide);
     return;

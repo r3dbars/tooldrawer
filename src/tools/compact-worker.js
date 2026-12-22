@@ -1,3 +1,4 @@
+import { realUpscale, webUpscaler } from "./real-upscale.js";
 import { cachedModel } from "./cached-model.js";
 import { upscaleTiles } from "./upscale-tiles.js";
 
@@ -11,6 +12,9 @@ export const UPSCALE_MODEL = {
 
 // The worker program for upscale. `threads` applies on an isolated page only.
 export function compactScript(threads = 1) {
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, ${realUpscale.toString()}, ${threads});`;
+  }
   return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads});`;
 }
 
@@ -25,18 +29,46 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
   let loaded, fetched = false, fetching = false;
   self.onmessage = async ({ data }) => {
     if (!data) return;
-    const { type, input, prepare } = data, cachedOnly = prepare && !data.fetch;
-    const tell = (status, fraction) => self.postMessage({ status, fraction });
+    const { type, input, prepare, preload } = data, cachedOnly = prepare && !data.fetch;
+    const tell = (status, fraction, singlePassUnits) => self.postMessage({ status, fraction, singlePassUnits });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
+      async function read(response, total, runtime = false) {
+        if (!response.ok) throw Error("Download failed. Try again.");
+        if (!response.body) return new Uint8Array(await response.arrayBuffer());
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(total);
+        let received = 0, last = -Infinity;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes.set(value, received);
+          received += value.byteLength;
+          const now = performance.now();
+          if (now - last >= 90 || received === total) {
+            last = now;
+            self.postMessage({ status: "Loading model…", transfer: { received, total, runtime } });
+          }
+        }
+        if (received !== total) throw Error("Incomplete download. Try again.");
+        return bytes;
+      }
       async function download() {
         if (cachedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         for (let again = false; ; again = true) {
-          // With integrity, the browser checks the whole file before fetch settles.
-          const response = await fetch(model.url, { credentials: "omit", integrity: model.integrity }).catch(e => e);
+          // Website progress needs a streaming response. Verify it before caching.
+          const options = model.runtimeBytes ? { cache: "no-store" } : { integrity: model.integrity };
+          const response = await fetch(model.url, { credentials: "omit", ...options }).catch(e => e);
+          if (response.ok && model.runtimeBytes) {
+            const bytes = await read(response, model.bytes);
+            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+            if ("sha256-" + btoa(String.fromCharCode(...hash)) !== model.integrity)
+              throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+            return bytes;
+          }
           if (response.ok) return new Uint8Array(await response.arrayBuffer());
           // This file has one host. Try it once more after a brief failure.
           if (again || response.status < 500)
@@ -60,6 +92,11 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         // A saved copy that fails its size or SHA-256 check is deleted and downloaded again.
         const graph = await loadCached(model.url, model.integrity, model.bytes, undefined, download, "tooldrawer-compact-v1",
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
+        if (model.runtimeBytes && !prepare) {
+          const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
+          ort.env.wasm.wasmBinary = await read(wasm, model.runtimeBytes, true);
+          tell("Preparing model…");
+        }
         stage = "model_session";
         const session = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"] });
         stage = "model_fetch";
@@ -78,12 +115,15 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
           throw e;
         }).finally(() => { fetching = false; });
         self.postMessage({ prepare, loaded: true, cache: !fetched });
-      } else if (joined) self.postMessage({ loaded: true, cache: !fetched });
-      if (prepare) return;
+        // A preload waits for this answer, even from a worker that is ready.
+      } else if (joined || preload) self.postMessage({ loaded: true, cache: !fetched });
+      if (prepare || preload) return;
       stage = "model_infer";
       const { ort, session } = ready;
       const result = await enlargeTiles(input, ort, session, (tile, total) =>
-        tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
+        !model.runtimeBytes ? tell("Enlarging · " + tile + " of " + total, (tile - 1) / total)
+          : total > 1 ? tell("Enlarging photo", (tile - 1) / total)
+          : tell("Enlarging photo", undefined, input.width * input.height / (256 * 256)));
       self.postMessage({ result }, [result.buffer]);
     } catch (e) {
       const error = e?.message || "Could not finish this job. Try again.";

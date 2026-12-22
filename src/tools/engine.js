@@ -627,12 +627,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (warming === task) { warming = null; deferReset(); }
       } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
     },
-    // Start loading for a job the person already began, such as a chosen file
-    // or a recording in progress, so the load overlaps reading, decoding or
-    // capture. Unlike warm() it may download. The loaded model stays, as it
+    // The standalone tool can start this on open. A file or recording can
+    // join that load while reading or decoding the audio. Unlike warm()
+    // it may download. The loaded model stays, as it
     // would after a job, until the tool closes. A failed load is the next
     // job's failure unless `again` starts a fresh one.
-    preload(again = true) {
+    preload(again = true, report) {
       if (ready || pending || warming || (preloadError && !again)) return;
       const revision = generation;
       preloadError = loadedEvent = null;
@@ -643,6 +643,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         clear(idleTimer);
         await attempt({ prepare: true }, gpu, event => {
           if (event.phase === "ready") loadedEvent = event;
+          if (!listener) report?.(event);
           if (listener) {
             listener(event);
             if (event.phase === "ready") loadedEvent = true;
@@ -653,6 +654,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       }).finally(() => {
         if (warming === task) warming = null;
       });
+      return task;
     },
     async run(input, onProgress = noop) {
       const busy = localMsg("engine is already working.");
