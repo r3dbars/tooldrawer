@@ -2,42 +2,6 @@ import { test, expect, download } from "./fixture.mjs";
 
 test.use({ viewport: { width: 320, height: 680 }, hasTouch: true });
 
-test("@cluster @mobile real groups, editable drafts and private TXT export", async ({ page }) => {
-  const requests = [];
-  page.on("request", r => requests.push(r.url()));
-  await page.goto("/cluster");
-  const panel = page.getByRole("main");
-  const source = [
-    "Book a flight to Rome", "Send the invoice", "Reserve a hotel in Rome", "Send the invoice",
-  ];
-  await panel.locator('input[type="file"]').setInputFiles({
-    name: "private-47a6.md", mimeType: "text/markdown", buffer: Buffer.from(source.join("\r\n")),
-  });
-  await panel.getByText("Group notes", { exact: true }).click();
-  const output = panel.getByLabel("Grouped notes");
-  await expect(output).toBeVisible({ timeout: 115000 });
-  const grouped = await output.inputValue();
-  expect(grouped).toContain(source[0] + "\n" + source[2]);
-  expect(grouped).toContain("Send the invoice\nSend the invoice");
-  const edit = grouped.replace(/^# .*/, "# Travel plans");
-  await output.fill(edit);
-  const count = panel.getByLabel("Number of groups");
-  await count.selectOption("1");
-  expect((await output.inputValue()).split("\n").slice(1)).toEqual(source);
-  await count.selectOption("auto");
-  await expect(output).toHaveValue(edit);
-  await panel.getByText("Copy", { exact: true }).click();
-  expect(await page.evaluate(() => window.copied)).toBe(edit);
-  const save = panel.getByText("Save TXT", { exact: true });
-  expect((await download(page, save, /\.txt$/)).toString()).toBe(edit);
-  await panel.locator("summary").filter({ hasText: "Source notes" }).click();
-  await panel.getByLabel("Source notes").fill("Only one note");
-  await expect(save).toHaveCount(0);
-  await panel.getByText("Group notes", { exact: true }).click();
-  await expect(panel.locator(".readout")).toContainText("2 to 120 notes");
-  expect(decodeURIComponent(requests.join(" "))).not.toMatch(/private-47a6|Rome|Travel plans|Send the invoice/);
-});
-
 test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha", async ({ page }) => {
   await page.goto("/upscale");
   const panel = page.getByRole("main");
@@ -151,34 +115,4 @@ test("@upscale @mobile sample improves fidelity to the original drawer artwork",
   expect(enhanced).toBeGreaterThan(baseline);
   await test.info().attach("drawer-psnr.json", { contentType: "application/json",
     body: JSON.stringify({ enhanced, baseline }) });
-});
-
-test("@cluster @mobile cancelled model load preserves pasted notes for retry", async ({ page, context }) => {
-  await page.goto("/cluster");
-  const panel = page.getByRole("main");
-  const notes = "Pick up a library book\nReserve a library book\nPlan a train trip";
-  await panel.getByLabel(/Or paste notes/).fill(notes);
-  await panel.getByText("Continue", { exact: true }).click();
-  const group = panel.getByText("Group notes", { exact: true });
-  const url = "**/TaylorAI/bge-micro-v2/**/model_quantized.onnx";
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
-  // Terminating the worker already cancels its in-flight request in Chrome.
-  await context.route(url, () => gate, { times: 1 });
-  try {
-    const started = page.waitForRequest(url);
-    const worker = page.waitForEvent("worker");
-    await group.click();
-    await started;
-    const closed = (await worker).waitForEvent("close");
-    await panel.getByText("Cancel", { exact: true }).click();
-    await closed;
-    await expect(panel.getByLabel("Source notes")).toHaveValue(notes);
-    await expect(panel.getByLabel("Grouped notes")).toHaveCount(0);
-  } finally {
-    release();
-    await context.unroute(url);
-  }
-  await group.click();
-  await expect(panel.getByLabel("Grouped notes")).toHaveValue(/Reserve a library book/, { timeout: 115000 });
 });

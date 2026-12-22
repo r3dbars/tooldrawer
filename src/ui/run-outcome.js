@@ -29,7 +29,7 @@ const STATUS = {
   failed: "failed", timeout: "failed", blocked: "failed",
 };
 // Tools whose own panels always produce one kind of result.
-const KIND_BY_TOOL = { __proto__: null, voice: "audio", transcribe: "text", youtube: "text" };
+const KIND_BY_TOOL = { __proto__: null, voice: "audio", transcribe: "text" };
 // A saved blob's MIME family to an output kind.
 const KIND_BY_FORMAT = { __proto__: null, audio: "audio", video: "video", image: "image", text: "text", application: "file", other: "file" };
 

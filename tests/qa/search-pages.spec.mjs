@@ -32,7 +32,7 @@ test("@site @search-pages @upscale a transparent 128 px icon saves at 384 px", a
   });
   const save = panel.getByRole("button", { name: "Save PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 120_000 });
-  const png = await download(page, save, /enlarged-3x\.png$/);
+  const png = await download(page, save, /square-upscaled\.png$/);
   const result = await page.evaluate(async data => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
     const g = new OffscreenCanvas(image.width, image.height).getContext("2d");
@@ -53,4 +53,23 @@ test("@site @search-pages benchmark links to each working tool at narrow and des
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+});
+
+test("@site model directory filters by task, license and text without sending queries", async ({ page }) => {
+  await page.goto("/local-models.html");
+  const cards = page.locator("article");
+  await expect.poll(() => cards.count()).toBeGreaterThan(199);
+  const requests = [];
+  page.on("request", r => requests.push(r.url()));
+  await page.getByRole("searchbox").fill("kokoro-82m-v1.0-onnx");
+  await page.getByRole("combobox", {name:"Task",exact:true}).selectOption("text-to-speech");
+  await page.getByRole("combobox", {name:"License tag",exact:true}).selectOption("apache-2.0");
+  await expect(page.getByText(/11 errors in 265 words/)).toBeVisible();
+  for (const width of [320,390,1280]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.getByRole("searchbox").fill("fictional-query");
+  await expect(page.getByText(/No matches/)).toBeVisible();
+  expect(requests.some(url => url.includes("fictional-query"))).toBe(false);
 });

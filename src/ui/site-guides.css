@@ -2,26 +2,15 @@
 :root{--text:#432f62;--soft:#493e5b}
 /* Give the audio icon, title, shortcut and All tools link space on one row. */
 @media screen and (min-width:600px){
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){max-width:624px}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:624px}
 }
 .sw-ico img[src^="/art/flat/"]{filter:none}
 .switcher,.dr-name b,.wave .tip,.tb-link,.tb-back,.sb-link,.app .hd #sound[aria-pressed],
 .app .voices summary #v-voiceMeta,
 .app .hw-btn:not(.primary){color:#5421e2}
-
-/* Tab capture only runs on the standalone site. */
-#yt-form.sharing-tab > :not(.tab-audio){display:none}
-.tab-guide summary{cursor:pointer;color:var(--purple-ink);padding:12px 0}
-.tab-guide[open],.tab-live{background:var(--purple-tint);padding:14px;border-radius:14px}
-.tab-guide[open] summary{padding-top:0}
-.tab-guide button{width:100%;margin:9px 0}
-.tab-audio .tab-live{display:grid;gap:9px}
-.tab-audio a{display:block;color:var(--purple-ink);margin:0 0 6px;font-weight:600}
-.tab-audio button{min-height:44px;justify-content:center;font-size:14px}
-.tab-audio [role=alert]{margin-top:10px;color:var(--text)!important}
+.tab-live{background:var(--purple-tint);padding:14px;border-radius:14px}
 .tab-live span{font:600 24px var(--mono);color:var(--purple-ink)}
 .tab-live strong::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#d94915;margin-right:8px}
-#yt-finish{background:#5421e2;color:white}
 /* Secondary reading after the interactive tool. */
 .js-notice {
   max-width: 832px;
@@ -138,8 +127,8 @@
   #tool-guide details[open] { padding-bottom: 12px }
   #tool-guide nav a { padding: 8px 13px }
 }
-#tool-guide:is([data-tool=voice],[data-tool=transcribe],[data-tool=youtube]):has(> details > summary h2) { padding: 0; }
-#tool-guide:is([data-tool=voice],[data-tool=transcribe],[data-tool=youtube]) > details:has(summary h2) { margin: 0; border: none; background: none; }
+#tool-guide:is([data-tool=voice],[data-tool=transcribe]):has(> details > summary h2) { padding: 0; }
+#tool-guide:is([data-tool=voice],[data-tool=transcribe]) > details:has(summary h2) { margin: 0; border: none; background: none; }
 #tool-guide summary h2 { display: inline; font-size: 15px; letter-spacing: -.02em; font-weight: 600; }
 #standaloneBar:has(> details) { column-gap: 16px; }
 #standaloneBar summary { padding: 13px 0; min-height:44px; cursor:pointer; }

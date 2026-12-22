@@ -1,5 +1,5 @@
 // Score record values for the document, OCR and data tool tasks, by task, from a bench row's
-// scores (scripts/bench/tasks/docs.mjs and tasks/youtube.mjs). Merged into QUALITY in scores.mjs.
+// scores (scripts/bench/tasks/docs.mjs). Merged into QUALITY in scores.mjs.
 const key = (name) => String(name).toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
 const each = (scores, metric, field, unit, better) =>
   scores.map((s) => ({ metric: metric + "." + key(s.name), value: s[field] ?? null, unit, better, seed: s.seed }));
@@ -22,9 +22,4 @@ export const DOC_QUALITY = {
     ...each(s, "whole_figure", "wholeRate", "ratio", "higher")],
   redact: (s) => [...each(s, "span_recall", "spanRecall", "ratio", "higher"), ...each(s, "word_precision", "wordPrecision", "ratio", "higher"),
     ...each(s, "legible_spans", "legible", "count", "lower"), ...each(s, "export_clean", "exportClean", "bool", "higher")],
-  youtube: (s) => [...each(s, "cue_match", "matchRate", "ratio", "higher"), ...each(s, "cue_text_match", "textMatchRate", "ratio", "higher"),
-    ...each(s, "cue_exact", "exactRate", "ratio", "higher"),
-    ...each(s, "start_mae_ms", "startMaeMs", "ms", "lower"), ...each(s, "transcript_wer", "wer", "ratio", "lower"),
-    ...s.map((x) => ({ metric: "stamp_error_ms." + key(x.name), value: x.stampErrorS == null ? null : x.stampErrorS * 1000, unit: "ms", better: "lower", seed: x.seed })),
-    ...each(s, "extra_cues", "extra", "count", "lower")],
 };

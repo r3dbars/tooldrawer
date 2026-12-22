@@ -100,7 +100,7 @@ Read the [rules](telemetry.md#rules). Use fixed labels for the tool and action, 
 
 ### 9. QA and benchmark
 
-Use the [quality checklist](tool-quality.md). Add a [sample and export check](sample-checks.md) and a browser test. Confirm the tool appears in `npm run qa -- --list`. Test narrow and wide screens, keyboard use, cancellation and replacement input. Reopen the export and check the contents. Compare the [surfaces](parity.md) and keep simulated chat evidence separate from [signed-in tests](host-acceptance.md).
+Use the [quality checklist](tool-quality.md). Add a [sample and export check](sample-checks.md) and a browser test. Confirm the tool appears in `npm run qa -- --list` and passes `npm run qa:required`, which every release needs. Test narrow and wide screens, keyboard use, cancellation and replacement input. Reopen the export and check the contents. Compare the [surfaces](parity.md) and keep simulated chat evidence separate from [signed-in tests](host-acceptance.md).
 
 ### 10. Release
 

@@ -15,7 +15,8 @@
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
-[hidden], .tabbed :is(h2,h3) { display: none; }
+[hidden] { display: none !important; }
+.tabbed [role="tabpanel"] :is(h2,h3) { display: none; }
 body { width: min(100% - 36px, 648px); margin: auto; overflow-wrap: anywhere; }
 header { padding: 20px 0; }
 .brand { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
@@ -94,7 +95,22 @@ footer a { color: inherit; }
 .primary{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;background:var(--gold);color:#17150f;border:0;border-radius:12px;font:600 16px/1.3 Inter,system-ui,sans-serif;text-decoration:none}
 .primary:hover{background:#ffda79;color:#17150f}
 .hint{margin:18px 0 12px}
+.lede{margin:0 0 28px;color:#c6c6cc;text-wrap:pretty}
 #setup-prompt{font:inherit;color:#c6c6cc;margin:6px 0 18px}
-#manual>label{margin:12px 0}
-#manual>summary,#prompt-details>summary,#chat-steps>summary{color:var(--gold)}
-@media(max-width:375px){.tabs button{font-size:13px;padding-inline:3px}}
+#agents>label{margin:0 0 20px}
+#prompt-details>summary,#chat-steps>summary{color:var(--gold)}
+#tools{border-top:1px solid var(--line);margin-top:28px;padding-top:22px}
+#tools h2{margin:0 0 6px;font-size:1.1rem;font-weight:580}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400;overflow-wrap:normal}
+thead th,th span{color:#b2b2ba;font-size:.8rem}
+th span{display:block}
+th a{display:inline-flex;align-items:center;min-height:24px}
+th:last-child,td:last-child{padding-right:0}
+td code{font-size:13px;white-space:nowrap}
+@media(max-width:375px){th,td{padding-right:8px}td code{font-size:11.5px}.tabs button{font-size:13px;padding-inline:3px}}
+@media (max-width:639px),(pointer:coarse) and (max-height:520px){
+  /* Keep the last links above the phone browser's floating bottom bar. */
+  html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+  footer{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}

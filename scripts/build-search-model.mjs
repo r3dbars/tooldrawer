@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { requestFeatures } from "../src/tools/search-terms.js";
 
-export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"];
+export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
 const OUT = new URL("../src/tools/search-model.generated.js", import.meta.url);
 
 export function buildModel(sets = TRAINING_SETS) {
@@ -25,6 +25,13 @@ export function buildModel(sets = TRAINING_SETS) {
         for (const f of requestFeatures(query)) bag.set(f, (bag.get(f) ?? 0) + 1);
       }
     }
+  }
+  // A word pair seen once says nothing its words don't, and a bare number names no job.
+  // Without them the model is under half the size.
+  const totals = new Map();
+  for (const bag of counts.values()) for (const [f, n] of bag) totals.set(f, (totals.get(f) ?? 0) + n);
+  for (const bag of counts.values()) {
+    for (const f of [...bag.keys()]) if ((f.includes("_") && totals.get(f) < 2) || /^\d+$/.test(f)) bag.delete(f);
   }
   // Sorted with the default string order: src/tools/search-model.js binary-searches it.
   const vocab = [...new Set([...counts.values()].flatMap((bag) => [...bag.keys()]))].sort();

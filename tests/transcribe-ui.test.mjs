@@ -27,8 +27,8 @@ test("decodeTo16kMono passes ArrayBuffer directly without eager slice(0) and re-
 });
 
 test("chat intake copy reflects Moonshine Tiny Q8 download size and avoids premature alert flash", () => {
-  assert.match(transcribeJs, /About 21 MB on first use/);
-  assert.doesNotMatch(transcribeJs, /About 50 MB on first use/);
+  // tests/tool-facts.test.mjs holds the constant to the pinned files.
+  assert.ok(transcribeJs.includes("About ${DOWNLOAD_SIZE.transcribe} on first use"));
   // File picker helper watches window blur and uses a soft status role instead of a 1s alert flash.
   assert.match(transcribeJs, /addEventListener\("blur",\s*pickerBlur/);
   assert.match(transcribeJs, /pickerHelp\(true\)/);

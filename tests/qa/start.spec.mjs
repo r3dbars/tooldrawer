@@ -84,7 +84,7 @@ test("@site footer links land on the requested support section", async ({ page }
   }
 });
 
-test("@site homepage anchors stay local and demo bookmarks keep their chapter", async ({ page }) => {
+test("@site homepage anchors stay local and old chapter bookmarks open their tool", async ({ page }) => {
   await page.goto("/#drawer");
   await expect(page.getByRole("navigation", { name: "Choose a tool" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#drawer$/);
@@ -95,8 +95,8 @@ test("@site homepage anchors stay local and demo bookmarks keep their chapter", 
   await expect(page.getByRole("heading", { name: "Why I built it" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#why$/);
   await page.goto("/#m-cutout");
-  await expect(page).toHaveURL(/demo=1#m-cutout$/);
-  await expect(page.locator("#chat-story")).toBeVisible();
+  await expect(page).toHaveURL(/\/cutout$/);
+  await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
 });
 
 test("@site @mobile all five tool links open their own panel directly", async ({ page }) => {

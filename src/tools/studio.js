@@ -1,5 +1,4 @@
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
-import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 
@@ -13,20 +12,15 @@ import { actionKey } from "../ui/components/controls.js";
 // so the drawer does not report the same failure twice.
 const REPORTED = Symbol.for("td.reported");
 // Plain words for the entry screen. Model names belong in How it works.
-const DOWNLOAD_SIZE = {
-  "OR-MBG": "44 MB",
-};
 export function downloadHint(tool) {
-  const size = String(tool.size || DOWNLOAD_SIZE[tool.model] || "").replace(/^~\s*/, "");
+  const size = String(tool.size || "");
   if (!size) return undefined;
   if (!/\d/.test(size)) return "No download needed";
   return "First use downloads about " + size;
 }
 
 // What the person hands over, in their own words.
-const INPUT_NOUN = {};
 export function inputNoun(tool) {
-  if (INPUT_NOUN[tool.id]) return INPUT_NOUN[tool.id];
   const accept = String(tool.accept || "");
   if (accept.includes("audio")) return "recording";
   if (/^video\/\*$/.test(accept)) return "video";
@@ -134,11 +128,7 @@ export function mountDrawer(tool, options) {
   let activation = 0;
   let job,
     urls = [],
-    disposers = [],
-    edited = false,
-    paste,
-    prefilled,
-    mode;
+    disposers = [];
   const view = () => {
     const busy = !!job;
     retry.hidden = busy || !retry.onclick;
@@ -175,11 +165,10 @@ export function mountDrawer(tool, options) {
     job = null;
     warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
-  function reset(preserveInput = false) {
+  function reset() {
     container.querySelector(".td-feedback")?.remove();
     job?.abort();
     job = retry.onclick = null;
-    if (preserveInput !== true) edited = false;
     for (const f of disposers) f();
     disposers = [];
     for (const url of urls) URL.revokeObjectURL(url);
@@ -189,10 +178,6 @@ export function mountDrawer(tool, options) {
       m.removeAttribute("src");
       m.load();
     });
-    if (paste && preserveInput !== true) {
-      paste.value = "";
-      paste.oninput();
-    }
     face.hidden = false;
     body.replaceChildren();
     fileName.textContent = "";
@@ -220,7 +205,6 @@ export function mountDrawer(tool, options) {
       tool,
       body,
       signal,
-      mode: mode?.value,
       run,
       measure(check, items, issues = 0) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
@@ -302,7 +286,7 @@ export function mountDrawer(tool, options) {
           retry.onclick = null;
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if ((typeof __SITE_BUILD__ !== "undefined" || typeof __PANEL_BUILD__ !== "undefined") && /dynamically imported module|Importing a module script failed/i.test(e?.message))
+        else if (typeof __SITE_BUILD__ !== "undefined" && /dynamically imported module|Importing a module script failed/i.test(e?.message))
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
@@ -327,12 +311,12 @@ export function mountDrawer(tool, options) {
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
-    if (tool.id === "redact" && face.hidden && !job)
+    if (clean && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
-    if (job || face.hidden) reset(pasted);
+    if (job || face.hidden) reset();
     retry.onclick = null;
     retry.onclick = () => {
-      if (face.hidden) reset(true);
+      if (face.hidden) reset();
       acceptFiles(files, sample, pasted, true, via);
     };
     inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"), { keep: again });
@@ -409,43 +393,6 @@ export function mountDrawer(tool, options) {
   view();
   return {
     acceptFiles,
-    applyInput({ text }, { host = false } = {}) {
-      if (!paste || typeof text !== "string" || !text) return false;
-      const replace = () => {
-        paste.value = text;
-        prefilled = host ? text : undefined;
-        paste.oninput();
-      };
-      if (!edited && !job && !face.hidden) {
-        replace();
-        return true;
-      }
-      // Replayed host input cannot discard a review. An explicit handoff
-      // from another panel lets the user decide which document to keep.
-      if (host || document.querySelector("dialog[open]")) return false;
-      const dialog = el("dialog", "host-save");
-      dialog.setAttribute("aria-label", "Replace current document?");
-      const content = el("div", "studio");
-      const keep = button("Keep current", () => {
-        ctl("studio.replace_keep");
-        dialog.close();
-      });
-      const accept = button("Replace document", () => {
-        ctl("studio.replace_accept");
-        reset();
-        replace();
-        dialog.close("replaced");
-      }, true);
-      content.append(el("div", "note", "Replace the current document and its edits with the extracted text?"), line(keep, accept));
-      dialog.append(content);
-      dialog.onclose = () => {
-        dialog.remove();
-        if (dialog.returnValue === "replaced" && !container.hidden) paste.focus();
-      };
-      document.body.append(dialog);
-      dialog.showModal();
-      keep.focus();
-    },
     onHashChange: syncSample,
     onActivate() {
       syncSample();
@@ -455,6 +402,8 @@ export function mountDrawer(tool, options) {
       const opened = activation, key = warm[tool.id];
       if (key) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
+        // A job is already loading the model. Keep its worker, not a second one.
+        if (job) return hold(key);
         const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
         import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);

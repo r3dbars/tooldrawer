@@ -84,7 +84,7 @@ const seen = new Set();
 const add = (key, req) => { if (!seen.has(key) && seen.size < MAX_REQUESTS) { seen.add(key); queue.push({ key, ...req }); } };
 const health = JSON.parse((await call({ method: "GET", path: "/health" })).bytes);
 for (const p of health.routes) if (p !== "/mcp" && p !== "/mcp/claude") add("GET " + p, { method: "GET", path: p });
-for (const [p, v] of [["/tools.js", "JS"], ["/tools.css", "CSS"], ["/guides.js", "GUIDE"], ["/home.js", "HOME"], ["/home.css", "HOME"]])
+for (const [p, v] of [["/tools.js", "JS"], ["/tools.css", "CSS"], ["/guides.js", "GUIDE"]])
   add("GET " + p + "?v=", { method: "GET", path: p + "?v=" + generated[v + "_VERSION"] });
 for (const p of Object.keys(generated.CHUNKS).sort()) add("GET " + p, { method: "GET", path: p });
 for (const p of publicTextFiles()) add("GET " + p, { method: "GET", path: p });

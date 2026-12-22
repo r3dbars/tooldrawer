@@ -42,7 +42,7 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   assert.ok(ui.shortDescription.trim() && ui.shortDescription.length <= 30);
   assert.ok(submission.includes(ui.shortDescription));
   assert.equal(ui.defaultPrompt.length, 3);
-  for (const [i, tool] of ["Text to Speech", "Cutout", "Clean Audio"].entries())
+  for (const [i, tool] of ["Text to Speech", "Background Remover", "Clean Up Audio"].entries())
     assert.ok(submission.split("\n").some(row => row.startsWith("| " + tool + " ·") && row.includes(ui.defaultPrompt[i])), tool);
   for (const { cmd } of CLI_COMMANDS) assert.ok(readme.includes(cmd), cmd);
   for (const host of ["claude", "chatgpt"]) for (const tool of TOOL_REGISTRY) {
@@ -108,4 +108,13 @@ test("Add buttons use the custom setup until a directory listing URL is set", as
   }
   assert.equal(INVITES.claude, SETUP.claude.href);
   if (DIRECTORY_LISTINGS.chatgpt) assert.equal(INVITES.chatgpt, DIRECTORY_LISTINGS.chatgpt);
+});
+
+test("the Claude screenshot set covers exactly the tools the directory build opens", async () => {
+  const { directoryIds } = await import("../src/edition.js");
+  const read = f => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  const prompts = [...read("plugin/claude-review/prompts.md").matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
+  assert.deepEqual(prompts.toSorted(), [...directoryIds].sort());
+  const steps = read("scripts/capture-claude-review.mjs").match(/const STEPS = \{([\s\S]*?)\n\};/)[1];
+  for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
 });

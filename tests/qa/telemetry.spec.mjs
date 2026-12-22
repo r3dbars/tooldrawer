@@ -17,7 +17,7 @@ test("@telemetry web choice gates reports and WAV export stays audible", async (
   const events = await capture(page);
   await page.goto("/voice");
   await expect(page.locator("#v-playBtn")).toBeVisible();
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   const choice = page.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   expect(events).toEqual([]);
@@ -39,12 +39,12 @@ test("@telemetry web choice gates reports and WAV export stays audible", async (
   expect(results[0]).toMatchObject({ run: run.run, action: "ready", audio_s: Math.round(seconds) });
   expect(events.some((e) => e.event === "issue")).toBe(true);
   verify(events, "web");
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   await choice.uncheck();
   const count = events.length;
   await page.goto("/voice");
   await expect(page.locator("#v-playBtn")).toBeVisible();
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   await expect(choice).not.toBeChecked();
   expect(events).toHaveLength(count);
 });
@@ -109,33 +109,34 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
   await page.evaluate((result) => window.deliver(result), result);
   await expect.poll(() => events.some((e) => e.action === "unchanged")).toBe(true);
   expect(events.filter((e) => e.action === "result").at(-1).call_id).toBeUndefined();
-  const contacts = await rpc(request, "tools/call", { name: "clean_contacts", arguments: {} });
+  const transcribe = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
   const runRef = crypto.randomUUID();
-  contacts._meta["tooldrawer/call"] = runRef;
-  await page.evaluate((result) => window.deliver(result), contacts);
-  const panel = app.locator('main[data-panel="clean-contacts"]');
+  transcribe._meta["tooldrawer/call"] = runRef;
+  await page.evaluate((result) => window.deliver(result), transcribe);
+  const panel = app.locator('main[data-panel="transcribe"]');
   await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  // A file that cannot be decoded runs from start to finish without a model download.
+  await panel.locator("#tx-file").setInputFiles({ name: canary + ".wav", mimeType: "audio/wav", buffer: Buffer.from(canary) });
   await expect
     .poll(
       () =>
-        events.some((e) => e.event === "host" && e.action === "result" && e.tool === "clean-contacts") &&
-        events.some((e) => e.event === "run_started" && e.tool === "clean-contacts") &&
-        events.some((e) => e.event === "run_finished" && e.tool === "clean-contacts"),
+        events.some((e) => e.event === "host" && e.action === "result" && e.tool === "transcribe") &&
+        events.some((e) => e.event === "run_started" && e.tool === "transcribe") &&
+        events.some((e) => e.event === "run_finished" && e.tool === "transcribe"),
     )
     .toBe(true);
-  const hostResult = events.find((e) => e.event === "host" && e.action === "result" && e.tool === "clean-contacts");
-  const started = events.find((e) => e.event === "run_started" && e.tool === "clean-contacts");
-  const finished = events.find((e) => e.event === "run_finished" && e.tool === "clean-contacts");
+  const hostResult = events.find((e) => e.event === "host" && e.action === "result" && e.tool === "transcribe");
+  const started = events.find((e) => e.event === "run_started" && e.tool === "transcribe");
+  const finished = events.find((e) => e.event === "run_finished" && e.tool === "transcribe");
   expect(hostResult.call_id).toBe(runRef);
   expect(started).toMatchObject({ call_id: hostResult.call_id });
   expect(finished).toMatchObject({ run: started.run, call_id: hostResult.call_id });
   verify(events, "panel");
 });
 
-test("@telemetry transcript errors and empty captions never report file names or video IDs", async ({ page }) => {
+test("@telemetry transcript errors never report file names", async ({ page }) => {
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   await page.locator("#usage-choice").check();
   await page.goto("/transcribe");
   await page
@@ -143,13 +144,6 @@ test("@telemetry transcript errors and empty captions never report file names or
     .setInputFiles({ name: canary + ".wav", mimeType: "audio/wav", buffer: Buffer.from(canary) });
   await expect(page.locator("#tx-err")).toBeVisible();
   await expect.poll(() => events.some((e) => e.action === "failed" && e.stage === "decode")).toBe(true);
-  const id = "abcDE123_-4";
-  await page.route("**/api/youtube/" + id, (r) => r.fulfill({ status: 404, json: { error: "no_captions" } }));
-  await page.route("https://i.ytimg.com/**", (r) => r.abort());
-  await page.goto("/transcribe#youtube=" + id);
-  await page.locator("#yt-submit").click();
-  await expect.poll(() => events.some((e) => e.action === "empty")).toBe(true);
-  expect(JSON.stringify(events)).not.toContain(id);
   verify(events, "web");
 });
 
@@ -160,41 +154,36 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
     localStorage.setItem("td-metrics-v1", "on");
     sessionStorage.setItem("td-metrics-v1", "malformed");
   });
-  await page.goto("/?demo=1");
-  const find = page.locator("dialog#find");
-  const search = find.getByRole("searchbox", { name: "Search tools" });
-  const results = find.locator("#results a");
-  await page.keyboard.press("/");
-  await expect(find).toBeVisible();
-  await expect(search).toBeFocused();
+  await page.goto("/voice");
+  const search = page.locator("#drawerSearch");
+  const results = page.locator("button.dr-item:visible");
+  await page.locator("#toolSwitch").click();
+  await expect(search).toBeVisible();
+  const listed = await results.count();
   await search.fill(canary);
-  await expect(results).toHaveCount(0);
-  await expect(find.locator("#results")).toContainText("No matching tools");
+  await expect(page.locator("#drawerList h3")).toBeVisible();
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_empty")).toBe(true);
   await search.fill("transcribe");
-  const hits = await results.count();
-  expect(hits).toBeGreaterThan(0);
+  await expect(results.first()).toHaveAttribute("data-tool", "transcribe");
+  await expect(results).toHaveCount(listed);
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_hit")).toBe(true);
   expect(events.filter(e => e.action === "search_empty")).toEqual([expect.objectContaining({ matches: 0 })]);
-  expect(events.filter(e => e.action === "search_hit")).toEqual([expect.objectContaining({ matches: hits })]);
-  await find.getByRole("button", { name: "Close search" }).click();
-  await expect(find).toBeHidden();
+  expect(events.filter(e => e.action === "search_hit")).toEqual([expect.objectContaining({ matches: 1 })]);
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
   expect(events.every(e => e.ram === 1)).toBe(true);
-  await page.goto("/#add-claude");
-  const modal = page.locator("td-add-to-ai");
-  await expect(modal).toBeVisible();
-  await expect(modal.getByRole("link", { name: "Add to Claude" })).toBeInViewport();
-  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "claude")).toBe(true);
+  await page.locator("#topbar [data-open-add]").click();
+  const modal = page.locator("#addModal");
+  await expect(modal.getByRole("link", { name: /Connect Claude/ })).toBeVisible();
+  await modal.getByRole("tab", { name: "ChatGPT" }).click();
+  await expect.poll(() => events.some(e => e.event === "control" && e.action === "extras.add_host_chatgpt")).toBe(true);
   // Keep the setup click local. The connector test separately checks the popup.
-  const chat = modal.getByRole("link", {name:"Add to ChatGPT"});
+  const chat = modal.getByRole("link", { name: /Open ChatGPT/ });
   await chat.evaluate(el => el.addEventListener("click", e => e.preventDefault(), {once:true}));
   await chat.click();
-  await expect(page).toHaveURL(/#add-chatgpt$/);
-  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "chatgpt")).toBe(true);
-  await expect.poll(() => events.some(e => e.action === "install_open" && e.target === "chatgpt")).toBe(true);
-  await expect.poll(() => events.some(e => ["copied","copy_failed"].includes(e.action) && e.target === "mcp")).toBe(true);
+  await expect.poll(() => events.some(e => e.event === "control" && e.action === "extras.add_open_chatgpt")).toBe(true);
   verify(events,"web");
 });
 
@@ -202,21 +191,16 @@ test("@telemetry directory, docs and lifecycle use fixed labels and per-view seq
   const events = await capture(page);
   await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
   await page.goto("/tools?x="+canary);
-  const search = page.locator('input[aria-controls="tools"]');
-  await search.fill(canary);
-  await search.blur();
-  await expect.poll(()=>events.some(e=>e.action==="search_empty")).toBe(true);
-  await search.fill("transcribe");
   const link = page.locator("#tools a.tool:visible").first();
   await link.evaluate(el => el.addEventListener("click", e => e.preventDefault(), {once:true}));
   await link.click();
   await expect.poll(() => events.some(e => e.action === "tool_card" && e.rank === 1)).toBe(true);
   await page.evaluate(()=>window.dispatchEvent(new Event("offline")));
   await expect.poll(() => events.some(e => e.action === "offline")).toBe(true);
-  await page.goto("/docs");
+  await page.goto("/docs#connect");
   await page.locator(".codebox button").first().click();
   await expect.poll(()=>events.some(e=>["copied","copy_failed"].includes(e.action))).toBe(true);
-  expect(events.map(e=>e.action)).toEqual(expect.arrayContaining(["tools","edited","offline","docs","button"]));
+  expect(events.map(e=>e.action)).toEqual(expect.arrayContaining(["tools","tool_card","offline","docs","button"]));
   const views = new Set(events.map(e=>e.view_id));
   expect(views.size).toBe(2);
   for (const id of views) {

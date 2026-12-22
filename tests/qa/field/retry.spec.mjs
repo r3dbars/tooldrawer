@@ -39,7 +39,7 @@ test("@retry @clean-audio interrupted sample retries the asset and exports a cle
   await expect(studio.locator(".filename")).toHaveText("street.m4a");
   await expect(status).toBeHidden();
   await expect(retry).toBeHidden();
-  expect(wav(await download(page, save, /^clean\.wav$/))).toBeGreaterThan(0);
+  expect(wav(await download(page, save, /-clean\.wav$/))).toBeGreaterThan(0);
   await startOver();
 });
 

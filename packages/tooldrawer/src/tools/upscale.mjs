@@ -4,19 +4,31 @@ import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
+import { IMAGE_TYPES, imageError } from "../core/image-error.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { upscaleTiles } from "../shared/upscale-tiles.js";
 
+const MAX_PIXELS = 600000;
+
 async function readImage(path) {
   if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
-  const invalid = () => inputError("Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.");
-  const image = sharp(path, { limitInputPixels: 600000, failOn: "error" });
-  const meta = await image.metadata().catch(() => { throw invalid(); });
-  if (meta.pages > 1 || Math.max(meta.width, meta.height) > 1024 ||
-      !["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) throw invalid();
+  const image = sharp(path, { limitInputPixels: MAX_PIXELS, failOn: "error" });
+  // Read the size without the pixel limit so the error can name it. This decodes nothing.
+  const meta = await sharp(path, { limitInputPixels: false }).metadata().catch((err) => { throw imageError(err, path); });
+  // sharp reports AVIF as heif too. HEIC itself fails in the decode below.
+  if (!["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) {
+    throw inputError(`Image Upscaler cannot read ${meta.format.toUpperCase()} files.`, IMAGE_TYPES, { path });
+  }
+  if (meta.pages > 1) {
+    throw inputError(`This file holds ${meta.pages} images or animation frames.`, "Choose a single still image.", { path });
+  }
+  const { width, height } = meta.autoOrient;
+  if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
+    throw inputError(`This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
+  }
   const { data, info } = await image.autoOrient().toColourspace("srgb").ensureAlpha().raw()
-    .toBuffer({ resolveWithObject: true }).catch(() => { throw invalid(); });
+    .toBuffer({ resolveWithObject: true }).catch((err) => { throw imageError(err, path); });
   // Canvas discards hidden color. Keep it out of neighboring detail here too.
   for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
   return { rgb: data, width: info.width, height: info.height };
@@ -43,9 +55,7 @@ export async function upscale({
   signal?.throwIfAborted();
   if (!Number.isInteger(detail) || detail < 0 || detail > 100) throw inputError("Detail must be an integer from 0 to 100.");
   const input = await ensureReadableFile(inputPath);
-  const resolved = resolveOutputPath(input, outputPath, "png", "-upscaled");
-  if (resolved === input || !/\.png$/i.test(resolved)) throw inputError("Choose a separate .png output file.");
-  const path = await assertOutputPathAllowed(resolved, { overwrite, inputPaths: [input] });
+  const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "png", "-upscaled"), { overwrite, inputPaths: [input] });
   const source = await readImage(input);
   const w = source.width * 3, h = source.height * 3;
   if (width === undefined) width = w;

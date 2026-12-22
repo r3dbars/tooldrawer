@@ -29,11 +29,11 @@ export function inventory() {
 
   // Read the pinned model declaration without running a worker.
   const compact = source("compact-worker");
-  const m = compact.match(/"([^"]+\/[^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+\.onnx)"/);
+  const m = compact.match(/"(https:\/\/huggingface\.co\/([^"]+)\/resolve\/[0-9a-f]{40}\/[^"]+\.onnx)"/);
   if (m) {
-    const [, repo, revision, path] = m;
+    const [, url, repo] = m;
     const mirrored = new Set(Object.values(models).map((x) => x.repo));
-    if (!mirrored.has(repo)) add("upscale", "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + path);
+    if (!mirrored.has(repo)) add("upscale", url);
   }
   const runtime = source("kokoro-js/runtime");
   const path = runtime.match(/const LEXICON_PATH = "([^"]+)"/)[1];

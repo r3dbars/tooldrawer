@@ -40,7 +40,7 @@ export const HARNESS = {
   signed_in_hosts: false,
 };
 
-const PANEL_TAGS = new Set(["embedded", "connectors", "host-output", "mcp", "compact", "widget", "connector-fuzz", "first-result"]);
+const PANEL_TAGS = new Set(["embedded", "connectors", "host-output", "mcp", "compact", "widget", "connector-fuzz", "first-result", "directory-acceptance"]);
 const LONG_TAGS = new Set(["lab", "e2e", "webgpu", "connectors", "corpus"]);
 const DEVICE_TAGS = { desktop: "desktop", mobile: "phone", iphone: "phone", android: "phone", touch: "phone", tablet: "tablet" };
 const PROFILE_TAGS = ["iphone", "android", "tablet", "desktop", "mobile"];
@@ -68,6 +68,13 @@ function visit(group, titles, out) {
   const path = group.title && !group.title.endsWith(".spec.mjs") ? [...titles, group.title] : titles;
   for (const spec of group.specs || []) out.push({ spec, titles: path });
   for (const sub of group.suites || []) visit(sub, path, out);
+}
+
+// Every spec in a Playwright JSON report, with the describe titles above it.
+export function specsIn(report) {
+  const out = [];
+  for (const suite of report.suites || []) visit(suite, [], out);
+  return out;
 }
 
 // Shell-quote one argument.
@@ -107,10 +114,8 @@ export function toolsFor(tags, label, tools, titles = []) {
 //   devices    emulated viewport classes from tags; empty means the config default unless the spec overrides it
 //   env        env the flow needs to register or to run (from GATES and "Set X=1" skip reasons)
 export function flowsFromReport(report, { tools = new Map(), env = {}, durations = new Map() } = {}) {
-  const entries = [];
-  for (const suite of report.suites || []) visit(suite, [], entries);
   const flows = [];
-  for (const { spec, titles } of entries) {
+  for (const { spec, titles } of specsIn(report)) {
     const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))].sort();
     const label = flowLabel(spec.file);
     const toolSet = toolsFor(tags, label, tools);
@@ -180,9 +185,7 @@ export function lastDurations(root = ROOT) {
     if (!existsSync(file)) continue;
     let report;
     try { report = JSON.parse(readFileSync(file, "utf8")); } catch { continue; }
-    const entries = [];
-    for (const s of report.suites || []) visit(s, [], entries);
-    for (const { spec } of entries)
+    for (const { spec } of specsIn(report))
       for (const t of spec.tests || [])
         for (const r of t.results || [])
           if (r.status === "passed" && Number.isFinite(r.duration)) {

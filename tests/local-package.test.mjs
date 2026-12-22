@@ -102,6 +102,23 @@ describe("tarball checks", () => {
   });
 });
 
+describe("bundled dependencies", () => {
+  const pkg = { ...JSON.parse(GOOD_PACKAGE["package/package.json"]), bundleDependencies: ["@example/kit"] };
+  const base = { ...GOOD_PACKAGE, "package/package.json": JSON.stringify(pkg) };
+  const kit = "package/node_modules/@example/kit";
+  const problems = (files) => tarballProblems(readTarGz(tarGz(files)));
+
+  it("accepts a bundled dependency with its license", () => {
+    assert.deepEqual(problems({ ...base, [`${kit}/package.json`]: "{}", [`${kit}/LICENSE`]: "MIT\n" }), []);
+  });
+
+  it("flags a missing bundle, a missing license and node_modules nobody declared", () => {
+    assert.deepEqual(problems(base), ["@example/kit is not bundled. Run npm ci in the package before packing."]);
+    assert.deepEqual(problems({ ...base, [`${kit}/package.json`]: "{}" }), ["node_modules/@example/kit ships without its license file."]);
+    assert.match(problems({ ...GOOD_PACKAGE, [`${kit}/package.json`]: "{}" }).join("\n"), /looks like node_modules/);
+  });
+});
+
 describe("version checks", () => {
   it("passes when every version agrees", () => {
     const serverJson = { version: "1.2.3", packages: [{ registryType: "npm", identifier: "tooldrawer", version: "1.2.3" }] };

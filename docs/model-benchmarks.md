@@ -365,9 +365,21 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 
 - **Shipped q8 WASM, one thread.** The session run takes 10.0–10.9 s here and about 5 s on a quieter machine. That is over 95% of a Cutout. Decoding, resizing, preprocessing, the mask and both PNG encodes take about 160 ms together.
 - **FP32 or FP16 on WASM.** 9.6–10.6 s, so no faster. Both downloads are larger.
-- **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. This needs COOP and COEP headers on the site, which chat hosts may not allow in the embedded panel.
+- **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. The website sends the COOP and COEP headers this needs, and uses up to 4 threads on computers since December 21, 2026. In the page, a 1200 × 900 photo went from 4.4 s to 2.4 s (medians of 6, same PNG bytes). Chat hosts may not isolate the embedded panel, which then runs one thread.
 - **WebGPU.** q8 takes 10.7 s because `ConvInteger` falls back to the CPU. FP32 takes 62–82 ms and FP16 51–57 ms after a first run of about 470 ms. Mask IoU against q8 is 0.998–0.9999, with a maximum alpha difference of 12–22 and 108 on one ambiguous synthetic image.
 - **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Shipping it needs the WebGPU runtime build, a WASM fallback and checks on phones.
+
+**What a desktop GPU path would save after the move to 4 threads.** Measured December 21, 2026 in desktop Chrome 159 on the shared M5 Max, medians of 5 fresh workers per path in alternating order, with a synthetic 1200 × 900 photo and files already saved. The GPU path ran the rebuilt float graph as a prepared file. It is not in the app.
+
+| Step | CPU, 4 threads (shipped) | WebGPU |
+| --- | ---: | ---: |
+| Session | 177 ms (162–232) | 480 ms (425–523) |
+| First photo, PNG included | 2,348 ms (2,203–2,524) | 176 ms (170–193) |
+| Worker start to first PNG | 2,534 ms (2,372–2,741) | 668 ms (604–728) |
+| Next photo | 2,314 ms (2,215–2,468) | 158 ms (152–174) |
+| Compressed runtime download | 2.70 MB | 5.56 MB |
+
+So it would save about 1.9 s on the first photo and 2.2 s on each one after it. The first session in a new browser profile took 1.4 s on the GPU and 0.9 s on the CPU (one run each). Rebuilding the graph in the worker would add about 0.1 s (scaling 44 million weights and checking the result's hash, timed in Node). On this one photo the mask IoU was 0.99997 with a maximum alpha difference of 6. Still needed before shipping: the held-out photos, a CPU fallback and a physical phone. Chat panels, which usually run one thread, would gain the most where the host allows WebGPU.
 
 ## Background Remover model candidates
 

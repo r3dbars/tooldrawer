@@ -1,6 +1,9 @@
 // Run from dev. A check never writes to GitHub or Cloudflare.
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { score } from "./loop/contracts.mjs";
@@ -18,7 +21,8 @@ function requireState(ok, message) {
 // The site advertises `npx -y tooldrawer` (llms.txt, tools.json, the server
 // card, SKILL.md and the tool guides), and the server card names the npm
 // version from server.json. That version is the one packages/tooldrawer
-// publishes, so it must already be on npm before the site goes live.
+// publishes, so it must already be on npm before the site goes live, with the
+// same files: 0.6.0 on npm and 0.6.0 here were once different products.
 export function packageVersion(read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8")) {
   const pkg = JSON.parse(read("packages/tooldrawer/package.json"));
   const server = JSON.parse(read("server.json"));
@@ -29,6 +33,36 @@ export function packageVersion(read = path => readFileSync(new URL("../" + path,
     "server.json and packages/tooldrawer/package.json name different versions (" +
     (listed?.version ?? server.version) + " and " + pkg.version + "). Make them equal and review again.");
   return pkg.name + "@" + pkg.version;
+}
+
+// Every file npm would install from a package spec, as path -> SHA-256.
+export function packedFiles(spec) {
+  const dir = mkdtempSync(join(tmpdir(), "tooldrawer-pack-"));
+  try {
+    execFileSync("npm", ["pack", spec, "--silent", "--pack-destination", dir], { stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync("tar", ["-xzf", readdirSync(dir).find(name => name.endsWith(".tgz")), "package"], { cwd: dir });
+    const root = join(dir, "package");
+    return new Map(readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
+      const file = join(entry.parentPath, entry.name);
+      return [relative(root, file).replaceAll("\\", "/"), createHash("sha256").update(readFileSync(file)).digest("hex")];
+    }));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+export function changedFiles(published, local) {
+  return [...new Set([...published.keys(), ...local.keys()])].filter(file => published.get(file) !== local.get(file)).sort();
+}
+
+const LOCAL_PACKAGE_DIR = fileURLToPath(new URL("../packages/tooldrawer", import.meta.url));
+// The same version number must mean the same files. The owner can accept a difference with a reason.
+export function requireSamePackage(spec = packageVersion(), { allow = null, files = packedFiles, log = console.log } = {}) {
+  const changed = changedFiles(files(spec), files(LOCAL_PACKAGE_DIR));
+  if (!changed.length) return changed;
+  const list = changed.slice(0, 20).map(file => "  " + file).join("\n") + (changed.length > 20 ? "\n  and " + (changed.length - 20) + " more" : "");
+  const what = spec + " on npm differs from packages/tooldrawer in " + changed.length + " file" + (changed.length === 1 ? "" : "s") + ":\n" + list;
+  requireState(allow, what + "\nThe site would describe a package people can't install. Raise the version and publish it first. " +
+    "To release the site anyway, run again with --allow-package-drift \"<reason>\".");
+  log(what + "\nAllowed by --allow-package-drift: " + allow);
+  return changed;
 }
 
 export function requirePublishedPackage(spec = packageVersion(),
@@ -53,19 +87,18 @@ function verify(sha) {
   requireState(!git("tag", "--points-at", sha, "--list", "live-*"), "Already released.");
 }
 
-// npm run release [-- --allow-regression "<reason>"]
-// npm run release -- --publish <sha> [--allow-regression "<reason>"]
+// npm run release [-- --allow-regression "<reason>"] [--allow-package-drift "<reason>"]
+// npm run release -- --publish <sha> [the same flags]
 export function parseReleaseArgs(args, sha) {
   const rest = [...args];
-  let allow = null;
-  const at = rest.indexOf("--allow-regression");
-  if (at >= 0) {
-    allow = parseReason(rest[at + 1]);
-    rest.splice(at, 2);
-  }
+  const take = flag => {
+    const at = rest.indexOf(flag);
+    return at < 0 ? null : parseReason(rest.splice(at, 2)[1], flag);
+  };
+  const allow = take("--allow-regression"), allowDrift = take("--allow-package-drift");
   const publish = rest.length === 2 && rest[0] === "--publish" && rest[1] === sha;
   requireState(!rest.length || publish, "Run npm run release to check the current commit first.");
-  return { publish, allow };
+  return { publish, allow, allowDrift };
 }
 
 // The release runs check and local-package itself (check also runs the discovery sets), never the
@@ -93,7 +126,7 @@ export function requireScores(sha, { allow = null, gate = scoreGate, write = wri
 
 async function release() {
   const sha = git("rev-parse", "HEAD");
-  const { publish, allow } = parseReleaseArgs(process.argv.slice(2), sha);
+  const { publish, allow, allowDrift } = parseReleaseArgs(process.argv.slice(2), sha);
   verify(sha);
   // Bootstrap or rotate only the three ingestion secrets, with the approved
   // Worker version. Normal releases retain the existing Worker secrets.
@@ -110,19 +143,21 @@ async function release() {
   }
   requireCandidateScores(sha);
   requirePublishedPackage();
+  const drift = requireSamePackage(undefined, { allow: allowDrift });
   run("node", "scripts/models.mjs", "--verify");
   run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");
   run("npm", "run", "check");
   verify(sha);
   const gate = requireScores(sha, { allow });
-  const allowFlag = allow ? " --allow-regression " + JSON.stringify(allow) : "";
+  const allowFlag = (allow ? " --allow-regression " + JSON.stringify(allow) : "") +
+    (allowDrift ? " --allow-package-drift " + JSON.stringify(allowDrift) : "");
   if (!publish) {
     console.log("Checked only. After approval run npm run release -- --publish " + sha + allowFlag);
     return;
   }
 
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
-  await publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow });
+  await publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow, allowDrift: drift.length ? allowDrift : null });
 }
 
 // The published release becomes the next baseline: keep its scores and the fact it shipped.
@@ -139,7 +174,7 @@ export const rollbackCommand = sha => "wrangler rollback --message \"Roll back T
 export async function publishRelease(sha, tag, {
   secrets, site = "https://tooldrawer.app", run: exec = run, git: gitOut = git,
   fetch: get = fetch, delay: wait = delay, log = console.log, published = requirePublishedPackage,
-  wrangler: wranglerBin = wrangler, gate = null, allow = null, recordPublished = recordRelease,
+  wrangler: wranglerBin = wrangler, gate = null, allow = null, allowDrift = null, recordPublished = recordRelease,
 } = {}) {
   // Check again just before the site goes live: the check above may be minutes old.
   published();
@@ -179,7 +214,8 @@ export async function publishRelease(sha, tag, {
     "Remote main does not point at " + sha + " after the push. Production serves it. Check main before retrying.");
   const allowed = gate?.allowed ? "\n\nScore regressions allowed by the owner: " + allow + "\n" +
     gate.failing.map(r => r.status + " " + r.key).join("\n") : "";
-  exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed);
+  const drifted = allowDrift ? "\n\nThe npm package differs from this commit, allowed by the owner: " + allowDrift : "";
+  exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed + drifted);
   exec("git", "push", "origin", "refs/tags/" + tag);
   recordPublished(sha);
   log("Health and MCP checks passed for " + tag + ". Still on dev.");

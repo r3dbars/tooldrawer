@@ -69,6 +69,28 @@ function posixJoin(dir, rel) {
   return parts.join("/");
 }
 
+const LICENSE_FILE = /^(licen[cs]e|copying)/i;
+
+// Dependencies shipped inside the tarball (bundleDependencies), so an install
+// never resolves them from npm. npm packs without them, and without an error,
+// when node_modules is missing; and each one's license must travel with it.
+function bundleProblems(files, pkg) {
+  const problems = [];
+  for (const name of pkg.bundleDependencies ?? []) {
+    if (!files.has(`node_modules/${name}/package.json`)) {
+      problems.push(`${name} is not bundled. Run npm ci in the package before packing.`);
+    }
+  }
+  const dirs = new Set([...files.keys()].flatMap((path) =>
+    path.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/)?.[0] ?? []));
+  for (const dir of dirs) {
+    const licensed = [...files.keys()].some((path) =>
+      path.startsWith(dir + "/") && LICENSE_FILE.test(path.slice(dir.length + 1)));
+    if (!licensed) problems.push(`${dir} ships without its license file.`);
+  }
+  return problems;
+}
+
 // Returns a list of problems with a packed package. Each problem is a short
 // sentence a release reviewer can act on.
 export function tarballProblems(entries, { maxFileBytes = 1024 * 1024 } = {}) {
@@ -108,7 +130,10 @@ export function tarballProblems(entries, { maxFileBytes = 1024 * 1024 } = {}) {
     if (!files.has(posixJoin("", target))) problems.push(`exports target ${target} is missing.`);
   }
 
+  problems.push(...bundleProblems(files, pkg));
+  const bundled = (path) => path.startsWith("node_modules/") && pkg.bundleDependencies?.length;
   for (const [path, entry] of files) {
+    if (bundled(path)) continue;
     for (const [pattern, label] of FORBIDDEN_PATHS) {
       if (pattern.test(path)) problems.push(`${path} looks like ${label} and should not ship.`);
     }

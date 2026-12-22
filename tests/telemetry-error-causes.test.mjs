@@ -69,7 +69,7 @@ test("a media element's MediaError classifies by its number, never as unknown", 
 });
 
 test("every catch site has a fixed id and a fallback code from the error vocabulary", () => {
-  assert.ok(ERROR_SITES.length >= 15);
+  assert.ok(ERROR_SITES.length >= 10);
   for (const site of ERROR_SITES) {
     assert.match(site, /^[a-z][a-z0-9_]{0,39}$/, site);
     assert.ok(ERROR_CODES.includes(ERROR_SITE_CODES[site]), site);
@@ -85,10 +85,10 @@ test("each former unknown site now reports a specific code and its site, at basi
   const cases = [
     // Speech to Text playback in a chat card: the element's raw MediaError.
     ["playback", new MediaError(3), { err_site: "review_player" }, "decode_failed"],
-    ["playback", new MediaError(4), { err_site: "story_player" }, "unsupported_format"],
-    // A homepage sample whose element has no MediaError.
-    ["playback", new Error("Sample audio failed"), { tool: "home", err_site: "tour_clip" }, "media_failed"],
-    ["playback", new MediaError(2), { tool: "home", err_site: "card_preview" }, "fetch_failed"],
+    ["playback", new MediaError(4), { err_site: "review_player" }, "unsupported_format"],
+    // A player whose element has no MediaError.
+    ["playback", new Error("Sample audio failed"), { tool: "voice", err_site: "review_player" }, "media_failed"],
+    ["playback", new MediaError(2), { tool: "voice", err_site: "review_player" }, "fetch_failed"],
     // A storage API missing in a webview: a bare TypeError with no useful wording.
     ["storage", new TypeError("Cannot read properties of undefined (reading 'estimate')"), { err_site: "storage_estimate" }, "storage_blocked"],
     ["storage", new TypeError("undefined is not an object"), { err_site: "recent_tools" }, "storage_blocked"],

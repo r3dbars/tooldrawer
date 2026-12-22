@@ -125,7 +125,7 @@ test("the chat packer leaves the serialized cutout helpers independent of its pr
     'cutoutScript({"IS-Net": {repo:"test"}})',
   ].join("\n");
   const worker = runInNewContext(compactChat(source), {
-    SECOND: "IS-Net", installDelivery() {}, inference() {}, decodeKokoroCompact() {},
+    SECOND: "IS-Net", installDelivery() {}, inference() {}, decodeKokoroCompact() {}, dropDamaged() {}, cutoutThreads: () => 2,
   });
   for (const fn of helpers) assert.ok(worker.includes(fn.toString()), fn.name);
 });
@@ -346,6 +346,17 @@ for (const [why, options] of [
     assert.deepEqual([result(w).holes, result(w).filled], [2, 0]);
   });
 }
+
+test("a damaged saved IS-Net is deleted after it fails, so the next check downloads a good one", async () => {
+  const first = maskWith(EYES), isnet = isnetFixture(), dropped = [];
+  const w = worker({ first, second: "session failed", isnet, serve: serveAll(isnet) });
+  const [path] = Object.keys(isnet.entry.files), saved = "https://huggingface.co/" + isnet.entry.repo + "/resolve/main/" + path;
+  w.sandbox.caches = { open: async () => ({ match: async url => url === saved ? new Response(Buffer.from("damaged")) : undefined,
+    put: async () => {}, keys: async () => [], delete: async url => Boolean(dropped.push(url)) }) };
+  await w.run();
+  assert.deepEqual(dropped, [saved]);
+  assert.deepEqual([...result(w).result.alpha], [...first]);
+});
 
 test("on a phone the second model is never loaded and the first mask is kept", async () => {
   const first = maskWith(EYES), isnet = isnetFixture();

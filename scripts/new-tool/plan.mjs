@@ -36,7 +36,7 @@ export function plan(o) {
   files.push({ file: `public/art/flat/${o.id}.svg`, content: t.flatIcon(o), why: "flat icon stub" });
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, false), why: "discovery phrases (placeholders)" });
   // Every discovery set in tests/discovery-bench.mjs needs ten phrases per live tool.
-  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"])
+  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"])
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
@@ -103,7 +103,6 @@ export function plan(o) {
     `  // ${todo}: build the reference fixture, add a bench task in scripts/bench/run.mjs, then set tasks and thresholds.
   ${q(o.id)}: { todo: true, tasks: [], reference: ${q("scripts/bench/references/" + o.id + ".json")}, thresholds: {} },
 `, "quality metric slot");
-  add("src/ui/atelier/icons.json", "after", "{\n", `  ${q(o.id)}: ${q(t.atelierIcon)},\n`, "site search icon stub");
   add("tests/catalog.test.mjs", "before", "};\n\ntest(\"each live tool has one direct MCP call",
     `  ${o.snake}: ${q(o.id)},\n`, "catalog calls");
   add("tests/mcp-smoke.mjs", "before", "];\nconst ALIASES = [",

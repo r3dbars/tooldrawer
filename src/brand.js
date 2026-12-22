@@ -49,8 +49,6 @@ const smallT = `<g transform="translate(${tileSize/2} ${tileSize/2 + tile.top})"
 const svg = 'xmlns="http://www.w3.org/2000/svg" aria-hidden="true"';
 export const wordmarkSvg = `<svg ${svg} class="td-wordmark" viewBox="0 -2 ${wordWidth} 170" fill="currentColor"><g class="initial" transform="translate(${initialX} 0)">${letterT(drawerPose())}</g><g class="spelling">${letters.map(d => `<path d="${d}"/>`).join("")}</g></svg>`;
 // Small, violet wordmark for the shared standalone stylesheet.
-export const toolWordmark = wordmarkSvg.replace("currentColor", purple).replace('stroke-width="2"', 'stroke-width="8"');
-export const markSvg = `<svg ${svg} class="drawer-t" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}">${smallT}</svg>`;
 export const iconBackground = "#17171a";
 export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="#ececee"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${iconBackground}"/>${smallT.replaceAll(orange, "#f3c443")}</svg>`;
 // The tab, home screen and plugin use the same dark mark as the app.
@@ -63,11 +61,10 @@ export const appIconDarkSvg = appIconSvg.replace(
 
 // Keep all page shells on the same revision when the exported artwork changes.
 // Keep the SVG as firstElementChild and the text span as lastElementChild for
-// the opening animations (src/ui/atelier/opening.client.js, mark.client.js),
-// while exposing full "ToolDrawer" text to crawlers, extractors and assistive tech.
+// scripts that animate the mark, while exposing full "ToolDrawer" text to crawlers, extractors and assistive tech.
 export const siteName = '<span class="atelier-name"><svg aria-hidden="true" viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span><span class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0">T</span>oolDrawer</span></span>';
 export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=6"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=6">';
 import { tagline } from "./tagline.js";
 export { tagline };
 export const shareImage = "/art/minimal/share.jpg?v=6";
-export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, audio and spreadsheet tools.";
+export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, headphone and microphone tools.";

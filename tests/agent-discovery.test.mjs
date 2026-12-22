@@ -163,7 +163,7 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
 
 test("agent skill: digest, description, every tool and call, valid commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const index = await (await get("/.well-known/agent-skills/index.json")).json();
-  assert.equal(index.skills.length, 1);
+  assert.equal(index.skills.length, 8);
   const [entry] = index.skills;
   const skill = await (await get(entry.url)).text();
   assert.equal(entry.digest, "sha256:" + createHash("sha256").update(skill).digest("hex"), "index.json digest matches SKILL.md");
@@ -238,5 +238,57 @@ test("the five local recipes match stdio schemas and link the output checks from
       assert.ok(text.includes(check), id);
       assert.ok(text.includes(cliCommand), id);
     }
+  }
+});
+
+for (const endpoint of ["/mcp", "/mcp/claude"]) {
+  test(endpoint + " exposes verified skill resources independently of the UI panel", {skip: !generated}, async () => {
+    const index = await (await get("/.well-known/agent-skills/index.json")).json();
+    async function rpc(method, params = {}) {
+      const res = await worker.fetch(new Request(ORIGIN + endpoint, {
+        method: "POST",
+        headers: {"content-type":"application/json", accept:"application/json, text/event-stream"},
+        body: JSON.stringify({jsonrpc:"2.0", id:42, method, params}),
+      }), env, ctx);
+      return res.json();
+    }
+    const init = await rpc("initialize", {protocolVersion:"2025-11-25"});
+    assert.deepEqual(init.result.capabilities.extensions["io.modelcontextprotocol/skills"], {});
+    const {result} = await rpc("skills/list");
+    assert.equal(result.resultType, "complete");
+    assert.deepEqual(result.skills.map(s => s.frontmatter.name), index.skills.map(s => s.name));
+    for (const entry of index.skills) {
+      const uri = "skill://tooldrawer/" + entry.name + "/SKILL.md";
+      const text = await (await get(entry.url)).text();
+      const digest = "sha256:" + createHash("sha256").update(text).digest("hex");
+      assert.equal(entry.digest, digest);
+      const {skill} = (await rpc("skills/get", {uri})).result;
+      assert.deepEqual(skill, result.skills.find(s => s.uri === uri));
+      assert.deepEqual(skill.frontmatter, {name:entry.name, description:entry.description});
+      assert.ok(text.startsWith("---\nname: " + entry.name + "\ndescription: " + entry.description + "\n---\n"));
+      assert.deepEqual(skill.resources, [{uri, digest, size:Buffer.byteLength(text)}]);
+      assert.deepEqual((await rpc("resources/read",{uri})).result.contents, [{uri,mimeType:"text/markdown",text}]);
+    }
+    for (const uri of ["skill://tooldrawer/unknown/SKILL.md","skill://tooldrawer/../SKILL.md","file:///example",null]) {
+      for (const method of ["skills/get","resources/read"]) assert.equal((await rpc(method,{uri})).error.code,-32602);
+    }
+  });
+}
+
+test("model directory contains unique, pinned metadata for the measured exports", () => {
+  const rows = readJson("public/local-models.json");
+  const manifest = readJson("src/tools/model-files.json");
+  assert.ok(rows.length >= 200);
+  assert.equal(new Set(rows.map(r => r.name)).size, rows.length);
+  for (const row of rows) {
+    assert.match(row.name, /^[A-Za-z0-9_.-]+$/);
+    assert.match(row.revision, /^[a-f0-9]{40}$/);
+    assert.match(row.file, /^onnx\/[^/]+\.onnx$/);
+    assert.ok(Number.isSafeInteger(row.bytes) && row.bytes > 0);
+    assert.ok(row.license && row.task);
+    assert.equal(typeof row.transformers, "boolean");
+  }
+  for (const id of ["Kokoro-82M-v1.0-ONNX","moonshine-tiny-ONNX","ormbg-ONNX"]) {
+    assert.equal(rows.find(row => row.name === id)?.revision, manifest[id].revision);
   }
 });

@@ -42,15 +42,6 @@ for (const { id, path } of DRAWERS) {
     const intake = page.getByRole("main").locator(".studio .intake");
     await checkTarget(intake.locator("button.pick"));
     await checkTarget(intake.locator("button.example"), 32);
-    if (id === "spreadsheet") {
-      const layout = intake.getByRole("combobox", { name: "Layout" });
-      await layout.selectOption("table");
-      await checkTarget(layout, 44);
-    }
-    if (id === "redact" || id === "audiobook") {
-      await intake.locator("textarea").fill("A short text for review.");
-      await checkTarget(intake.locator("button.primary"));
-    }
   });
 }
 

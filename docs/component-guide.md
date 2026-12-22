@@ -25,7 +25,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Piece | Where | Use it when | API |
 | --- | --- | --- | --- |
 | Element helpers | `src/tools/controls.js` | Drawer rows and buttons. | `el(tag, class, text)`, `button(label, fn, primary)`, `line(...nodes)` for a row, `select(label, options)`, `editor(text, label)`. |
-| Privacy and download line | `src/tools/studio.js` | Every entry screen. Say what stays on the device and what the first use downloads, in the person's words. Keep model names in How it works. | `privacyLine(tool)` gives "Your photo stays on this device". `downloadHint(tool)` gives "First use downloads about 44 MB". Add a noun to `INPUT_NOUN` when the accepted types do not name the input well. |
+| Privacy and download line | `src/tools/studio.js` | Every entry screen. Say what stays on the device and what the first use downloads, in the person's words. Keep model names in How it works. | `privacyLine(tool)` gives "Your photo stays on this device". `downloadHint(tool)` gives "First use downloads about 30 MB". Add a noun to `INPUT_NOUN` when the accepted types do not name the input well. |
 | Save a file | `src/tools/controls.js` | Every download. It counts the export, handles chat hosts that save for us and shows Saved or Download started. | `save(blob, name)` |
 | Copy, Save TXT, Send to chat | `src/tools/controls.js` | Any text result in a drawer. Handles Copied, a blocked clipboard and a late host connection. | `actions(ctx, textarea, name)` returns `{ bar, resetFeedback }`. Use `appendShare(ctx, bar, button)` for another Send button. |
 | Text result with review gate | `src/tools/workflow-kit.js` | Editable text people should check before it leaves. | `report(ctx, text, review)` |
@@ -62,6 +62,7 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 
 - **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
 - **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs an entry in `RUNNERS` in `src/tools/workflows.js`; a missing one fails at load. Inner routers (`textWorkflow`, `audioWorkflow`, `images`) throw a coded error for an id they do not handle.
+- **Page load.** The server sends the tool's heading, an empty panel and its example result, so the page has its final shape before any script runs. If the panel is not about 191 px tall, give it a height next to `main:empty` in `src/ui/template.html`. `npm run qa -- page-load.spec.mjs` fails when something jumps.
 - **Samples.** Add the sample to `src/tools/examples.js` or to `SAMPLES` in `src/tools/workflows.js`, which every workflow needs. Text tools with a paste box are listed in `studio.js`.
 - **Command menu.** A save button appears in the command menu only if its label matches the `SAVE` pattern in `src/ui/craft/actions.js`. Prefer an existing label such as `Save PNG`.
 

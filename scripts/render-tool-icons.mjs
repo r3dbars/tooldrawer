@@ -5,12 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { tilePurple as plum, tileCream as cream, tileOrange as orange } from "../src/brand.js";
 
-const purpleTiles = new Set([
-  "voice", "youtube", "redact", "extract", "caption", "audiobook", "trace",
-  "client-check", "dumpling", "upscale", "find-source", "clip-proof", "blur-faces",
-  "compare-estimates", "product-photos", "bleep", "feedback", "edit-audio", "find-screenshot",
-  "listening-queue", "attention", "grab", "takes", "depth-pop",
-]);
+const purpleTiles = new Set(["voice", "upscale"]);
 
 function ramp(id, colors) {
   return `<linearGradient id="${id}" x1="0" x2=".42" y2="1">${colors.map((c,i) =>

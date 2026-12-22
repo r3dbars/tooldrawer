@@ -227,7 +227,7 @@ test("Clean audio writes the same WAV, progress and silence report as the two-fr
     assert.ok(same(new Uint8Array(pcm.buffer), new Uint8Array(input.buffer)), "input changed");
     assert.deepEqual(run.progress, expected.progress);
     assert.deepEqual(run.measured(), ["clean_audio_output", 1, expected.silent]);
-    assert.equal(run.files[0].name, "clean.wav");
+    assert.equal(run.files[0].name, "fictional-podcast-clean.wav");
     assert.ok(same(await bytes(run.files[0]), await bytes(originalWav(expected.out, 48000))),
       "clean WAV differs for " + pcm.length + " samples");
   }

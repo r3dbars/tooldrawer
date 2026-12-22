@@ -109,3 +109,8 @@ export function prefersMarkdown(accept) {
   const bestHtml = html >= 0 ? html : textAny >= 0 ? textAny : any >= 0 ? any : 0;
   return (md >= 0 ? md : 0) > bestHtml;
 }
+
+export const acceptsBrotli = (acceptEncoding) => (acceptEncoding || "").toLowerCase().split(",").some(entry => {
+  const semi = entry.indexOf(";");
+  return (semi < 0 ? entry : entry.slice(0, semi)).trim() === "br" && (semi < 0 || parseQ(entry, semi, entry.length) > 0);
+});

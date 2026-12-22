@@ -1,5 +1,7 @@
 // Static catalog of ToolDrawer's local tools.
-// Kept dependency-free so `tooldrawer list` and `tooldrawer schema` start instantly.
+// Kept free of heavy imports so `tooldrawer list` and `tooldrawer schema` start instantly.
+
+import { VOICE_LIST } from "./tools/voices.mjs";
 
 export const LOCAL_TOOLS = Object.freeze([
   Object.freeze({
@@ -34,7 +36,7 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             default: "af_heart",
             description:
-              "Voice ID, name, or natural description. Supported voices: af_heart (Heart, warm US female), af_bella (Bella, soft US female), af_nova (Nova, bright US female), af_sky (Sky, airy US female), am_michael (Michael, deep US male), am_adam (Adam, crisp US male), bf_emma (Emma, British female), bm_george (George, British male).",
+              `Voice ID, name, or natural description. Supported voices: ${VOICE_LIST}.`,
           },
           speed: {
             type: "number",
@@ -77,6 +79,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sampleRate: { type: "integer", default: 24000 },
           bytes: { type: "integer", description: "WAV size in bytes." },
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
+          warning: { type: "string", description: "Names the words left out because the voice reads English text only." },
         },
         required: ["path", "voice", "speed", "durationSec", "sha256"],
       },
@@ -103,7 +106,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file.",
+            description: "Path to a local audio file, up to 12 hours long.",
           },
           outputPath: {
             type: "string",
@@ -118,8 +121,7 @@ export const LOCAL_TOOLS = Object.freeze([
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
-            default: "text",
-            description: "Transcript output format.",
+            description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
           chunkSec: {
             type: "number",
@@ -140,7 +142,8 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "transcribe" },
           inputPath: { type: "string" },
-          outputPath: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          path: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          outputPath: { type: ["string", "null"], description: "The same as path, kept for older scripts." },
           model: { type: "string" },
           text: { type: "string", description: "Full plain-text transcript." },
           srt: { type: "string", description: "SRT subtitle output." },
@@ -258,7 +261,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file to denoise.",
+            description: "Path to a local audio file to denoise, up to 12 hours long.",
           },
           outputPath: {
             type: "string",
@@ -288,6 +291,11 @@ export const LOCAL_TOOLS = Object.freeze([
             maximum: 30000,
             default: 900,
             description: "Minimum quiet interval in milliseconds eligible for shortening.",
+          },
+          offline: {
+            type: "boolean",
+            default: false,
+            description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
           },
         },
       },

@@ -28,12 +28,12 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
 }) => {
   const events = await capture(context);
   const privacy = await context.newPage();
-  await privacy.goto("/privacy");
+  await privacy.goto("/privacy#usage");
   const choice = privacy.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   await choice.check();
 
-  await page.goto("/?demo=1");
+  await page.goto("/voice");
   await expect.poll(() => events.find((e) => e.event === "page_viewed")).toBeTruthy();
   const firstVisit = events.find((e) => e.event === "page_viewed").visit;
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-report-day"))).toMatch(/^\d+$/);
@@ -45,12 +45,11 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).toBeNull();
 
   const count = events.length;
-  const find = page.locator("dialog#find");
-  const search = find.getByRole("searchbox", { name: "Search tools" });
-  await page.getByRole("button", { name: "Search tools" }).click();
-  await expect(find).toBeVisible();
-  await search.fill("redact");
-  await expect(find.locator("#results a").first()).toBeVisible();
+  const search = page.locator("#drawerSearch");
+  const results = page.locator("button.dr-item:visible");
+  await page.locator("#toolSwitch").click();
+  await search.fill("remove background");
+  await expect(results.first()).toBeVisible();
   await search.blur();
   await page.waitForTimeout(700);
   expect(events).toHaveLength(count);
@@ -59,14 +58,13 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await choice.check();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).not.toBeNull();
   await search.fill("transcribe");
-  const hits = await find.locator("#results a").count();
-  expect(hits).toBeGreaterThan(0);
+  await expect(results.first()).toHaveAttribute("data-tool", "transcribe");
   await search.blur();
   await expect
     .poll(() => events.slice(count).find((e) => e.event === "action_taken" && e.action === "search_hit"))
     .toBeTruthy();
   expect(events.slice(count).filter((e) => e.action === "search_hit")).toEqual([
-    expect.objectContaining({ matches: hits }),
+    expect.objectContaining({ matches: 1 }),
   ]);
 
   const resumed = events.slice(count);

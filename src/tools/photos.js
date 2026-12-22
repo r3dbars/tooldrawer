@@ -1,4 +1,4 @@
-import { el, button, line, save, scrollSafe } from "./controls.js";
+import { el, button, line, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { infer } from "./inference.js";
@@ -161,18 +161,18 @@ async function enlarge(ctx, file, step) {
         }
         job.status?.("Saving PNG...");
         const w = widthField.valueAsNumber;
-        let file;
-        if (w === photo.width) file = await png(photo);
+        let result;
+        if (w === photo.width) result = await png(photo);
         else {
           resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
-          file = await png(resized, true);
+          result = await png(resized, true);
           resized = null;
         }
         job.signal.throwIfAborted();
-        await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+        await save(result, outputName(file.name, "upscaled.png", w === photo.width ? "enlarged-3x.png" : "resized.png"));
       } catch (err) {
         if (resized) vision.release(resized);
         failed(job, "export", err);

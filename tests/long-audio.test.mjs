@@ -128,7 +128,7 @@ test("Clean Audio builds the interleaved comparison only when Original is first 
     const { ctx, urls, shown } = context("clean-audio");
     await soundTool(ctx, new File([new Uint8Array(8)], "fictional-porch.wav"));
     assert.equal(contexts, 0, "no comparison before Original is chosen");
-    assert.deepEqual(urls.map((file) => file.name), ["clean.wav"]);
+    assert.deepEqual(urls.map((file) => file.name), ["fictional-porch-clean.wav"]);
     const [compare] = shown();
     const [before, after] = compare.children;
     const player = findAudio(shown());

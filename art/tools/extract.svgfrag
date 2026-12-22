@@ -1,5 +1,0 @@
-<path d="M27 42V34Q27 25 36 25H44M76 25H84Q93 25 93 34V42M93 74V82Q93 91 84 91H76M44 91H36Q27 91 27 82V74" fill="none" stroke="url(#main)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<g fill="url(#main)"><rect x="39" y="33.5" width="42" height="7" rx="3.5"/><rect x="39" y="44" width="30" height="7" rx="3.5"/></g>
-<g fill="url(#soft)"><rect x="39" y="65" width="42" height="7" rx="3.5"/><rect x="39" y="75.5" width="24" height="7" rx="3.5"/></g>
-<rect x="22" y="54.5" width="76" height="7" rx="3.5" fill="url(#accent)"/>
-<rect x="27" y="55.5" width="36" height="2" rx="1" fill="#ffffff" opacity=".35"/>

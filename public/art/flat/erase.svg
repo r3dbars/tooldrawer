@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Erase a Distraction">
-  <g transform="rotate(39 30 30)">
-  <rect x="16" y="5" width="30" height="48" rx="6" fill="#FF591F"/>
-  <rect x="16" y="5" width="30" height="28" rx="5" fill="#5915BD"/>
-  <rect x="16" y="25" width="30" height="5" rx="0" fill="#FFFFFF"/>
-  </g>
-  <rect x="23" y="55" width="38" height="5" rx="2" fill="#279EEB"/>
-</svg>

@@ -19,7 +19,7 @@ test("reports are optional, isolated, content-free and best effort", async t => 
   });
   const run = async () => {
     await assetLookup(async()=>({cached:true}),[]);
-    await download(async()=>Buffer.alloc(30),[]);
+    await download(async()=>({bytes:Buffer.alloc(30)}),[]);
     return {text:"secret"};
   };
   delete process.env.TOOLDRAWER_DIAGNOSTICS;

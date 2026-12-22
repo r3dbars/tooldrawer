@@ -1,9 +1,0 @@
-<path fill="url(#main)" d="M25 28Q25 20 33 20H69Q77 20 77 28V90L72.7 96L68.3 90L64 96L59.7 90L55.3 96L51 90L46.7 96L42.3 90L38 96L33.7 90L29.3 96L25 90Z"/>
-<rect fill="url(#base)" x="33" y="30" width="36" height="6" rx="3"/>
-<rect fill="url(#base)" x="33" y="42" width="26" height="6" rx="3"/>
-<rect fill="url(#base)" x="33" y="54" width="32" height="6" rx="3"/>
-<rect fill="url(#soft)" x="33" y="68" width="16" height="7" rx="3.5"/>
-<circle fill="url(#base)" cx="78" cy="78" r="20.5"/>
-<circle fill="url(#accent)" cx="78" cy="78" r="16"/>
-<rect fill="url(#base)" x="69.5" y="75" width="17" height="6" rx="3"/>
-<path fill="#ffffff" opacity=".28" d="M67 69.5A11 11 0 0 1 77 66A2.5 2.5 0 0 1 77 71A7 7 0 0 0 70.5 73A2.5 2.5 0 0 1 67 69.5Z"/>

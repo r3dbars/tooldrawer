@@ -170,11 +170,11 @@
   }
 
   /* Tab capture panel on the YouTube page. */
-  .standalone :is(.tab-guide[open], .tab-live) {
+  .standalone :is( .tab-live) {
     background: var(--card-2);
     border-radius: var(--control-radius);
   }
-  .standalone :is(.tab-guide summary, .tab-audio a, .tab-live span) {
+  .standalone :is( .tab-live span) {
     color: var(--text);
   }
   .standalone .tab-live strong::before {

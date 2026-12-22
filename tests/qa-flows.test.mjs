@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
@@ -95,6 +95,27 @@ test("every QA spec file appears in the JSON listing and each command selects on
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
   const untested = TOOL_REGISTRY.map(t => t.id).filter(id => !listing.flows.some(f => f.tools.includes(id)));
   assert.deepEqual(untested, []);
+});
+
+// The guides kept naming tags and specs of tools that were removed, so a copied command ran nothing.
+test("every browser flow the guides name still selects a test", async () => {
+  const { flows } = await buildListing();
+  const names = flows.map(f => [f.file, ...f.title_path, ...f.tags.map(t => "@" + t)].join(" "));
+  const docs = new URL("../docs/", import.meta.url), wrong = [];
+  const specs = new Set(specFiles());
+  for (const doc of readdirSync(docs).filter(f => f.endsWith(".md"))) {
+    const text = readFileSync(new URL(doc, docs), "utf8");
+    // Each alternative outside parentheses is a flow of its own.
+    for (const [, pattern] of text.matchAll(/--grep ["']([^"'<\n]+)["']/g))
+      for (const part of pattern.split(/\|(?![^(]*\))/)) if (!names.some(n => new RegExp(part, "i").test(n))) wrong.push(`${doc}: --grep ${part}`);
+    for (const [, args] of text.matchAll(/npm run qa -- ((?:[\w./-]+ ?)+)/g))
+      for (const arg of args.trim().split(" ").filter(a => /^(?:tests\/qa\/)?\w[\w/.-]*$/.test(a) && /[/.]/.test(a) && !a.startsWith("...")))
+        if (![...specs].some(s => ("tests/qa/" + s).includes(arg))) wrong.push(`${doc}: ${arg}`);
+    for (const [, spec] of text.matchAll(/`((?:design|field|perf|stress|swarm)\/[\w-]+)`/g)) if (!specs.has(spec + ".spec.mjs")) wrong.push(`${doc}: ${spec}`);
+    for (const [, spec] of text.matchAll(/(?<![\w/.<-])(?:tests\/qa\/)?((?:[\w-]+\/)*[\w-]+\.spec\.mjs)/g))
+      if (![...specs].some(s => s === spec || s.endsWith("/" + spec))) wrong.push(`${doc}: ${spec}`);
+  }
+  assert.deepEqual([...new Set(wrong)], []);
 });
 
 test("a spec that cannot load names itself and the build step, not just the failed command", () => {

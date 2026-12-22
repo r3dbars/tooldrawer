@@ -1,14 +1,14 @@
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
-import { websiteApps } from "../website.js";
+import { websiteApps, websiteArt, websiteIntros } from "../website.js";
 import { browseTools } from "./browse-tools.js";
 import { opened, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
 import { setOutcomeSink, outcomeContext } from "./run-outcome.js";
-import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
+import { getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
@@ -16,7 +16,7 @@ import { browserLink } from "../tools/controls.js";
 import { closest } from "./closest.js";
 import { tick } from "./sfx.js";
 import { renderChunkRecovery } from "./chunk-recovery.js";
-import { site, drawerTools, drawerTool, toolIcon, createDrawerView } from "./drawer.js";
+import { site, toolIcon, createDrawerView } from "./drawer.js";
 
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
 
@@ -53,8 +53,7 @@ export const state = {
   modalOpen: false,
   drawerOpen: false,
   drawerQuery: "",
-  drawerIntent: null,
-  suggestions: [],
+  drawerMatched: 0,
   drawerCat: "all",
   drawerKb: -1,
   drawerLastFocus: null,
@@ -65,11 +64,9 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
 // Telemetry for the shell. Fixed labels only; reportError and control never throw.
 // A lazy chunk that fails to import is a network failure; anything else that
-// rejects while restoring a handoff or clearing storage is a storage failure.
+// rejects while clearing storage is a storage failure.
 export const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
 export const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
-// handoff.js reports its own storage failures, so only a chunk that failed to load is reported here.
-export const chunkFailed = (err) => { if (classifyError(err) === "module_load_failed") reportError("network", err, { err_site: "lazy_chunk" }); };
 // Same classification as reportHostError in host-input.js, which only the panel loads.
 function hostFailed(err, data) {
   try {
@@ -350,10 +347,14 @@ export function ensureTool(id) {
   if (existing) return existing;
   const def = toolById(id);
   if (!def) return;
-  const panel = document.createElement("main");
-  panel.dataset.panel = id;
+  // The server sends the first tool's empty panel, which holds its place while the code loads.
+  let panel = panelsEl.querySelector(`main[data-panel="${id}"]:empty`);
+  if (!panel) {
+    panel = document.createElement("main");
+    panel.dataset.panel = id;
+    panelsEl.appendChild(panel);
+  }
   panel.hidden = id !== state.activeTab;
-  panelsEl.appendChild(panel);
   try {
     const instance = def.mount({
       container: panel,
@@ -391,7 +392,7 @@ export function ensureTool(id) {
             if (target.transcribeFile) target.transcribeFile(payload, "other");
             else target.acceptFiles?.([payload], false, false, false, "other");
           }
-          else target.applyInput(payload);
+          else target.applyInput?.(payload);
         };
         if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
           loadTool(id).then(finish, (err) => {
@@ -435,41 +436,18 @@ export function stopActiveTool() {
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
-const voiceModes = document.getElementById("voiceModes");
-const hasVoiceModes = drawerTool("voice") && drawerTool("audiobook");
-for (const button of voiceModes.children) {
-  button.onclick = (event) => {
-    if (button.dataset.voiceMode === state.activeTab) return;
-    control("app.voice_mode", { tool: button.dataset.voiceMode });
-    state.chosePanel = true;
-    state.panelRevision = (state.panelRevision || 0) + 1;
-    setActiveTab(button.dataset.voiceMode, false);
-    if (event.detail === 0) (state.activeTab === "voice" ? switchBtn : button).focus();
-  };
-}
-
 export function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
-  const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
-  // Keep the alternate input available without making it a first-run decision.
-  if (tabId === "voice" && hasVoiceModes) {
-    (document.getElementById("v-actions") || appEl.querySelector(".tool-info")).prepend(voiceModes);
-  } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
   const audioTool = ["transcribe", "clean-audio"].includes(tabId);
   const target = appEl.querySelector((site && websiteApps[tabId]) || tabId === "voice" || audioTool ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
-  voiceModes.hidden = !narration;
-  if (narration) {
-    for (const button of voiceModes.children)
-      button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
-  }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = narration || audioTool ? "" : site && tabId === "cutout" ? "Cut out the subject of a photo." : def.blurb + ".";
-  switchIconEl.innerHTML = site && websiteApps[tabId] ? `<img alt="" width="60" height="42" src="/art/tools/${tabId}.svg">` : toolIcon(def.id);
-  const ready = drawerTools.length;
+  introEl.querySelector("p").textContent = (site ? websiteIntros[tabId] : audioTool ? "" : undefined) ?? def.blurb + ".";
+  switchIconEl.innerHTML = site && websiteApps[tabId] ? websiteArt(tabId) : toolIcon(def.id);
+  const ready = startingTools.length;
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -502,20 +480,8 @@ export function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
   loadSearch();
-  if (!getIntentHelpers()) {
-    loadIntentHelpers().then(() => {
-      if (state.drawerOpen && state.drawerQuery.trim()) {
-        const h = getIntentHelpers();
-        state.drawerIntent = h ? (h.workflowIntent(state.drawerQuery) || h.intentFor(state.drawerQuery)) : null;
-        syncDrawerCats();
-        renderDrawerList();
-      }
-    }).catch(lazyFailed());
-  }
   state.drawerLastFocus = opener;
   state.drawerQuery = "";
-  state.drawerIntent = null;
-  state.suggestions = [];
   state.drawerCat = "all";
   drawerSearch.value = "";
   state.drawerKb = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
@@ -602,7 +568,6 @@ export async function clearDownloads(button) {
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
     await Promise.all([
       deletion,
-      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(chunkFailed),
       import("./clear-ocr.js").then(m => m.clearOCR()).catch(err => { denied = true; lazyFailed(null, "storage")(err); }),
     ]);
     await refreshCacheInfo();
@@ -652,7 +617,6 @@ export function showLibrary() {
     state.mountedTools.set("home", home);
   }
   clearRecovery();
-  voiceModes.hidden = true;
   state.activeTab = "home";
   opened("home","library");
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
@@ -678,22 +642,11 @@ function chooseTool(id) {
   closeDrawer({ focusSwitcher: true });
 }
 
-function resetDrawerFilters() {
-  state.drawerQuery = "";
-  state.drawerIntent = null;
-  state.suggestions = [];
-  state.drawerCat = "all";
-  state.drawerKb = 0;
-  drawerSearch.value = "";
-  syncDrawerCats();
-  renderDrawerList();
-}
-
 export function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
   if (typeof __SITE_BUILD__ !== "undefined") {
     drawerBrowse.addEventListener("click", e => browseTools(e, drawerSearch.value));
-    drawerSearch.placeholder = "Search " + drawerTools.length + " tools";
+    drawerSearch.placeholder = "Search " + startingTools.length + " tools";
   }
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   drawerSheet.tabIndex = -1;
@@ -709,25 +662,12 @@ export function setupDrawer() {
 
   drawerSearch.addEventListener("change", () => {
     if (!drawerSearch.value.trim()) return;
-    const matches = state.suggestions.length ? 0 : drawerList.querySelectorAll("button.dr-item").length;
-    metric("action_taken", matches ? "search_hit" : "search_empty", {
-      matches, intent: classifyIntent(drawerSearch.value), fallback: !!state.suggestions.length,
-    });
+    const matches = state.drawerMatched;
+    metric("action_taken", matches ? "search_hit" : "search_empty", { matches, intent: classifyIntent(drawerSearch.value) });
   });
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
-    const h = getIntentHelpers();
-    state.drawerIntent = h ? (h.workflowIntent(state.drawerQuery) || h.intentFor(state.drawerQuery)) : null;
-    if (!h && state.drawerQuery.trim()) {
-      loadIntentHelpers().then(() => {
-        if (state.drawerOpen && state.drawerQuery.trim()) {
-          const loaded = getIntentHelpers();
-          state.drawerIntent = loaded ? (loaded.workflowIntent(state.drawerQuery) || loaded.intentFor(state.drawerQuery)) : null;
-          syncDrawerCats();
-          renderDrawerList();
-        }
-      }).catch(lazyFailed());
-    }
+    loadSearch();
     state.drawerKb = 0;
     syncDrawerCats();
     renderDrawerList();
@@ -757,13 +697,6 @@ export function setupDrawer() {
         syncDrawerCats();
         renderDrawerList();
       }
-      return;
-    }
-    if (closest(e.target, "[data-drawer-reset]")) {
-      control("app.drawer_show_all");
-      tick(true);
-      resetDrawerFilters();
-      drawerSearch.focus({ preventScroll: true });
       return;
     }
     if (drawerSearchBox.contains(e.target) && e.target !== drawerSearch) {
@@ -811,7 +744,7 @@ export function setupDrawer() {
           e.stopPropagation();
           const open = () => drawerList.querySelector("button.dr-item.kb")?.click();
           const pending = pendingSearch();
-          if (typeof __SITE_BUILD__ !== "undefined" && pending && state.drawerQuery.trim()) {
+          if (pending && state.drawerQuery.trim()) {
             const query = state.drawerQuery;
             pending.then(() => {
               if (state.drawerOpen && document.activeElement === drawerSearch && state.drawerQuery === query) open();

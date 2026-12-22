@@ -10,9 +10,9 @@ import manifest from "../src/shared/model-files.json" with { type: "json" };
 import { runCli } from "../src/cli.mjs";
 import { EXIT_CODES } from "../src/core/errors.mjs";
 import {
-  MIN_NODE, compareModels, compareVersions, diskBand, formatDoctor, manifestDigest, modelRows, probePath,
-  resolveSite, runDoctor,
+  compareModels, diskBand, formatDoctor, isGlobalInstall, manifestDigest, modelRows, probePath, resolveSite, runDoctor,
 } from "../src/core/doctor.mjs";
+import { MIN_NODE, compareVersions } from "../src/version.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const GB = 1024 ** 3;
@@ -26,10 +26,14 @@ const statusBody = (over = {}) => ({
   models: Object.entries(modelRows(manifest)).map(([id, row]) => ({ id, ...row, mirror_path: "/v1/x.bin" })),
   ...over,
 });
-// Fake network: HEAD to the model host, GET of the site's status.
-function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [] } = {}) {
+// Fake network: HEAD to the model host, GET of the site's status and of npm's latest version.
+function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [], npm = "0.5.2" } = {}) {
   return async (url, init = {}) => {
     calls.push([String(url), init.method ?? "GET"]);
+    if (String(url).startsWith("https://registry.npmjs.org/")) {
+      if (npm === "down") throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ version: npm }));
+    }
     if (String(url).startsWith("https://models.tooldrawer.app/")) {
       if (mirror === "down") throw new TypeError("fetch failed");
       return new Response(null, { status: mirror });
@@ -52,7 +56,7 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
     assert.deepEqual(report.problems, []);
     const c = report.checks;
-    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "network", "site"]);
+    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "network", "site", "release"]);
     assert.deepEqual(c.node, { status: "ok", version: "22.3.0", required: ">=" + MIN_NODE });
     assert.deepEqual(c.disk, { status: "ok", free_band: "over_20gb" });
     assert.equal(c.cache.writable, true);
@@ -67,7 +71,9 @@ describe("doctor checks", () => {
     assert.deepEqual(calls, [
       ["https://models.tooldrawer.app" + probePath(manifest), "HEAD"],
       ["https://example.com/api/status", "GET"],
+      ["https://registry.npmjs.org/tooldrawer/latest", "GET"],
     ]);
+    assert.equal(c.release.status, "ok");
     assert.match(formatDoctor(report), /\nOK$/);
   });
 
@@ -165,9 +171,41 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
   });
 
+  it("names an old copy, and a global install as the reason npx keeps running it", async () => {
+    const old = (over) => runDoctor(options({ fetch: fakeFetch({ npm: "0.6.0" }), ...over }));
+    const global = await old({ globalInstall: true });
+    assert.equal(global.exitCode, EXIT_CODES.OK);
+    assert.equal(global.checks.release.status, "warn");
+    const [problem] = global.problems;
+    assert.match(problem.message, /This is ToolDrawer 0\.5\.2\. npm has 0\.6\.0/);
+    assert.match(problem.hint, /npm uninstall -g tooldrawer/);
+    const [other] = (await old({ globalInstall: false })).problems;
+    assert.doesNotMatch(other.hint, /-g/);
+    assert.match(other.hint, /npx -y tooldrawer@latest/);
+    const down = await runDoctor(options({ fetch: fakeFetch({ npm: "down" }) }));
+    assert.equal(down.checks.release.status, "skipped");
+    assert.deepEqual(down.problems, []);
+  });
+
+  it("never recommends the global install that causes it", async () => {
+    const report = await runDoctor(options({ fetch: fakeFetch({ body: statusBody({ manifest_sha: "0" }) }) }));
+    assert.equal(report.checks.site.manifest_match, false);
+    assert.doesNotMatch(JSON.stringify(report.problems), /install -g/);
+  });
+
+  it("tells a global install from npx, a project, pnpm and a checkout", () => {
+    const none = () => false;
+    assert.equal(isGlobalInstall("/usr/local/lib/node_modules/tooldrawer/src/core/doctor.mjs", none), true);
+    assert.equal(isGlobalInstall("C:\\npm\\node_modules\\tooldrawer\\src\\core\\doctor.mjs", none), true);
+    assert.equal(isGlobalInstall("/home/a/.npm/_npx/1f/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
+    assert.equal(isGlobalInstall("/work/app/node_modules/tooldrawer/src/core/doctor.mjs", () => true), false);
+    assert.equal(isGlobalInstall("/work/app/node_modules/.pnpm/tooldrawer@0.6.0/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
+    assert.equal(isGlobalInstall("/work/tooldrawer/packages/tooldrawer/src/core/doctor.mjs", none), false);
+  });
+
   it("helpers", () => {
-    assert.ok(compareVersions("20.10.0", MIN_NODE) === 0);
-    assert.ok(compareVersions("20.9.9", MIN_NODE) < 0);
+    assert.ok(compareVersions("20.12.0", MIN_NODE) === 0);
+    assert.ok(compareVersions("20.11.1", MIN_NODE) < 0, "20.11 cannot decode the compact voice model");
     assert.ok(compareVersions("24.0.0", MIN_NODE) > 0);
     assert.deepEqual(compareModels(modelRows(manifest), statusBody().models), []);
     assert.equal(probePath({}), null);
@@ -179,11 +217,6 @@ describe("doctor checks", () => {
     for (const bad of ["http://example.com", "ftp://example.com", "nonsense", "https://user:pw@example.com"]) {
       assert.throws(() => resolveSite(bad), { code: "invalid_input" });
     }
-  });
-
-  it("MIN_NODE matches the package engines field", async () => {
-    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-    assert.equal(pkg.engines.node, ">=" + MIN_NODE);
   });
 });
 

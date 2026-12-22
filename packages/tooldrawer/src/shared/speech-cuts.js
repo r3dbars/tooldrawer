@@ -1,0 +1,55 @@
+// Shared with packages/tooldrawer (scripts/sync-cli-shared.mjs), so every
+// surface hands the recognizer the same chunks. speechCuts is also serialized
+// into the bench page: keep it self-contained.
+
+// Cut near pauses so the recognizer rarely gets half a word. Keep at least
+// two seconds for the final segment and prefer the latest equally quiet gap.
+// Chunks run to 25 seconds by default and end within the last 4 (or the last
+// half of a chunk under 8 seconds).
+export function speechCuts(pcm, rate, seconds = 25) {
+  const cuts = [0];
+  const most = Math.round(seconds * rate), least = most - Math.round(Math.min(4, seconds / 2) * rate);
+  let start = 0;
+  while (pcm.length - start > most) {
+    const limit = Math.min(start + most, pcm.length - 2 * rate);
+    let best = Infinity;
+    let cut = limit;
+    for (let at = limit; at >= start + least; at -= rate / 50) {
+      let energy = 0;
+      for (let j = at - rate * .08; j < at + rate * .08; j += 4) {
+        energy += pcm[j] * pcm[j];
+      }
+      if (energy < best) {
+        best = energy;
+        cut = at;
+      }
+    }
+    cuts.push(cut);
+    start = cut;
+  }
+  if (pcm.length) cuts.push(pcm.length);
+  return cuts;
+}
+
+// The recognizer can answer nothing when a chunk opens with about two seconds
+// of room noise. This is the part of a chunk that stands out from its own noise,
+// for a second try. Returns [from, to] in samples, or null when there is nothing
+// to leave out or no sound that stands out.
+export function speechSpan(pcm, rate) {
+  const hop = Math.round(rate * .02), frames = Math.ceil(pcm.length / hop), pad = Math.round(rate * .3);
+  const level = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const end = Math.min(pcm.length, (f + 1) * hop);
+    let sum = 0;
+    for (let i = f * hop; i < end; i++) sum += pcm[i] * pcm[i];
+    level[f] = 10 * Math.log10(sum / (end - f * hop) + 1e-12);
+  }
+  const sorted = level.slice().sort(), floor = sorted[Math.floor(frames * .1)], peak = sorted[Math.floor(frames * .99)];
+  if (!(peak > -80 && peak - floor >= 12)) return null;
+  const quiet = Math.max(-80, peak - 40, Math.min(peak - 12, floor + .35 * (peak - floor)));
+  let first = 0, last = frames;
+  while (level[first] <= quiet) first++;
+  while (level[last - 1] <= quiet) last--;
+  const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, last * hop + pad);
+  return from || to < pcm.length ? [from, to] : null;
+}

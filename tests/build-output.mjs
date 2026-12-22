@@ -18,7 +18,7 @@ export function withBuildFiles(gen) {
   const assets = {};
   for (const [route, entry] of Object.entries(gen.STATIC_ASSETS || {})) assets[route] = { ...entry, data: readPublic(entry.file) };
   out.ASSETS = assets;
-  for (const [name, route] of [["TOOLS_JS", "/tools.js"], ["TOOLS_CSS", "/tools.css"], ["GUIDE_JS", "/guides.js"], ["CLIENT_JS", "/home.js"], ["HOME_CSS", "/home.css"]]) {
+  for (const [name, route] of [["TOOLS_JS", "/tools.js"], ["TOOLS_CSS", "/tools.css"], ["GUIDE_JS", "/guides.js"]]) {
     if (assets[route]) out[name] = assets[route].data;
   }
   return out;

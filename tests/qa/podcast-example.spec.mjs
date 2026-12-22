@@ -1,6 +1,6 @@
-import { test, expect } from "./fixture.mjs";
+import { test, expect, download } from "./fixture.mjs";
 
-test("@transcribe /transcribe#example transcribes the podcast clip as plain text", async ({ page }) => {
+test("@transcribe /transcribe#example transcribes the podcast clip and saves it as plain text", { tag: "@required" }, async ({ page }) => {
   const clips = [];
   page.on("request", request => {
     const { pathname } = new URL(request.url());
@@ -17,6 +17,9 @@ test("@transcribe /transcribe#example transcribes the podcast clip as plain text
   await expect(page.locator("#tx-meta")).toContainText(/^Podcast sample · \d+ words$/);
   expect(clips).toContain("/examples/podcast.mp3");
   expect(clips).not.toContain("/examples/jfk.wav");
+
+  const saved = (await download(page, page.locator("#tx-txtBtn"), /\.txt$/)).toString("utf8");
+  expect(saved.replace(/\s+/g, " ").trim()).toBe((await output.innerText()).replace(/\s+/g, " ").trim());
 
   await expect(output).not.toContainText(/\[\d+:\d+\]|<\/?script|function\s*\(|=>|\b(?:const|import)\s/);
 });

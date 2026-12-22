@@ -95,6 +95,28 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   return (await saved()) || fresh();
 }
 
+// The model libraries read their own Cache Storage copies without checking
+// them, so one damaged file would stop a tool on every visit. After a saved
+// model failed to start, delete each file that no longer matches its pin, so
+// the next load downloads it. Resolves true when it deleted one. Serialized
+// into the workers: no imports or outside variables.
+export async function dropDamaged(models, name) {
+  const { repo, files } = models[name];
+  let dropped = false;
+  try {
+    const cache = await caches.open("transformers-cache");
+    for (const path in files) {
+      const file = files[path], url = "https://huggingface.co/" + (repo || "onnx-community/" + name) + "/resolve/main/" + path;
+      const hit = await cache.match(url);
+      if (!hit) continue;
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await hit.arrayBuffer()));
+      const expected = hit.headers.has("x-tooldrawer-decoded") ? file.compact?.decoded : file.sha256;
+      if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== expected) dropped = await cache.delete(url) || dropped;
+    }
+  } catch { /* Without storage there is no saved copy to repair. */ }
+  return dropped;
+}
+
 export function modelBytes(url, sha, size, signal, note) {
   const integrity = "sha256-" + btoa(String.fromCharCode(...sha.match(/../g).map(x => parseInt(x, 16))));
   return cachedModel(url, integrity, size, signal, async () => {

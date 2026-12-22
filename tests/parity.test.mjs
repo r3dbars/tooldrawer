@@ -3,13 +3,12 @@
 // comparison and its score records behave as the runner relies on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { surfaceMatrix, hostedSurfaces, hostedEditions, EDITION_SURFACES, SURFACES, localMcpNames, cliForWebTool, multiSurface, parityGaps, surfacesOf } from "../scripts/parity/inventory.mjs";
-import { PARITY_CASES, SAMPLE_CASES, DIRECTORY_SAMPLES, SAME_RUNTIME, pairsOf } from "../scripts/parity/cases.mjs";
-import { SEEDED_CASES, SEED } from "../scripts/parity/seeded.mjs";
-import { plan } from "../scripts/parity/run.mjs";
+import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairsOf } from "../scripts/parity/cases.mjs";
+import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { compareCase, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
@@ -24,6 +23,8 @@ const tmp = () => mkdtempSync(join(tmpdir(), "parity-"));
 
 test("every tool on two or more surfaces has a parity case covering exactly its surfaces", () => {
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
+  // A second case runs on the same surfaces as its tool's first.
+  for (const [tool, c] of Object.entries(SECOND_CASES)) assert.deepEqual(c.surfaces, PARITY_CASES[tool].surfaces, tool);
   assert.equal(multiSurface(matrix).length, 5, "the matrix reads the whole catalog");
 });
 
@@ -59,7 +60,6 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   assert.deepEqual(inDirectory, want);
   assert.equal(inDirectory.length, 5, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
-  for (const tool of DIRECTORY_SAMPLES) assert.ok(SAMPLE_CASES[tool], tool);
 });
 
 test("a tool that leaves the directory edition without its case changing fails", () => {
@@ -84,12 +84,13 @@ test("pairs: same-runtime pairs must be exact, cross-runtime pairs use measured 
   for (const pair of ["web:directory", "panel:directory"]) assert.ok(SAME_RUNTIME.has(pair), pair);
   assert.equal(limitFor("transcribe", "panel:directory", "wer"), 0);
   for (const pair of SAME_RUNTIME) for (const field of ["pcm_mae", "pixel_mae", "wer", "cer"]) assert.equal(limitFor("cutout", pair, field), 0);
+  const cases = Object.fromEntries(Object.values(VARIANTS).flatMap(Object.values).map(c => [c.id, c]));
   for (const [tool, limits] of Object.entries(TOLERANCES)) {
-    assert.ok(PARITY_CASES[tool], tool);
+    assert.ok(cases[tool], tool);
     for (const [field, v] of Object.entries(limits)) {
       assert.ok(v === null || Number.isFinite(v), tool + " " + field);
       // A sample difference left unlimited needs another check on the content: the words heard.
-      if (v === null) assert.ok(field === "pcm_mae" && PARITY_CASES[tool].heard, tool + " " + field);
+      if (v === null) assert.ok(field === "pcm_mae" && cases[tool].heard, tool + " " + field);
     }
   }
   assert.equal(limitFor("voice", "web:cli", "pcm_mae"), null, "reported, not limited");
@@ -124,7 +125,7 @@ test("compare: identical audio matches, a changed sample does not, a missing sur
 });
 
 test("compare: text is exact after trimming, with word and character errors", async () => {
-  const c = { tool: "redact", surfaces: ["web", "cli"] };
+  const c = { tool: "transcribe", surfaces: ["web", "cli"] };
   const ok = await compareCase(c, results({ "web.txt": "Send it to [redacted].\n", "cli.txt": "Send it to [redacted]." }));
   assert.equal(ok.pairs[0].match, 1);
   assert.equal(ok.pairs[0].fields.hash_equal, 0, "bytes differ, the text does not");
@@ -132,47 +133,6 @@ test("compare: text is exact after trimming, with word and character errors", as
   assert.equal(bad.pairs[0].match, 0);
   assert.ok(bad.pairs[0].fields.wer > 0 && bad.pairs[0].fields.cer > 0);
   assert.deepEqual(bad.pairs[0].failing.sort(), ["cer", "text_equal", "wer"]);
-});
-
-test("compare: images by size, pixels and alpha; PDFs without their save dates", async () => {
-  const { sharp } = await import("../scripts/parity/media.mjs");
-  const png = async (alpha) => sharp(Buffer.alloc(8 * 8 * 4, alpha), { raw: { width: 8, height: 8, channels: 4 } }).png().toBuffer();
-  const c = { tool: "cutout", surfaces: ["web", "panel"] };
-  const r = await compareCase(c, results({ "web.png": await png(0), "panel.png": await png(0) }));
-  assert.equal(r.pairs[0].match, 1);
-  // A date that compresses to another length moves every later offset in the xref stream.
-  const { deflateSync } = await import("node:zlib");
-  const pdf = (d, offset = "0000000017") => Buffer.concat([Buffer.from(`%PDF-1.7\n/CreationDate (D:${d})\n/ID [<${d}>]\nBT (Harbor) Tj ET\n` +
-    "9 0 obj\n<<\n/Type /XRef\n/Length 12\n>>\nstream\n"), deflateSync(Buffer.from(offset)), Buffer.from("\nendstream\nendobj\nstartxref\n" + offset.length)]);
-  const p = await compareCase({ tool: "searchable-pdf", surfaces: ["web", "panel"] }, results({ "web.pdf": pdf("20261218"), "panel.pdf": pdf("20261219", "0000000023") }));
-  assert.equal(p.pairs[0].match, 1);
-  assert.equal(p.pairs[0].fields.hash_equal, 0);
-  const changed = await compareCase({ tool: "searchable-pdf", surfaces: ["web", "panel"] },
-    results({ "web.pdf": pdf("20261218"), "panel.pdf": Buffer.from(pdf("20261218").toString("latin1").replace("Harbor", "Harbour"), "latin1") }));
-  assert.equal(changed.pairs[0].match, 0, "a change in the page content still differs");
-});
-
-test("every website-and-panel tool has a seeded second case, chosen the way a person would", async () => {
-  assert.deepEqual(Object.keys(SEEDED_CASES).sort(), Object.keys(SAMPLE_CASES).sort());
-  const p = await plan({ tools: ["voice", "cutout"] });
-  assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), [
-    "cutout web,panel,directory,cli,local-mcp", "voice web,panel,directory,cli,local-mcp"]);
-});
-
-test("a seeded case scores beside the sample: seeded.<pair>.<field>", async () => {
-  const c = { tool: "feedback", id: "feedback+seeded", variant: "seeded", surfaces: ["web", "panel", "directory"] };
-  const r = await compareCase(c, results({ "web.txt": "Shipping: 2\n", "panel.txt": "Shipping: 2", "directory.txt": "Shipping: 3" }));
-  assert.deepEqual(r.pairs.map(p => p.pair + "=" + p.match), ["web:panel=1", "web:directory=0", "panel:directory=0"]);
-  const sample = await compareCase({ tool: "feedback", surfaces: ["web", "panel"] }, results({ "web.txt": "a", "panel.txt": "a" }));
-  const partial = parityScores({ cases: [sample, r], partial: true }, { git });
-  assert.equal(partial.filter(x => x.check === "parity.partial").length, 3);
-  assert.ok(!partial.some(x => x.check === "parity"));
-  const records = parityScores({ cases: [sample, r] }, { git });
-  const metrics = records.filter(x => x.check === "parity.feedback").map(x => x.metric);
-  assert.ok(metrics.includes("web:panel.match") && metrics.includes("seeded.web:panel.match") && metrics.includes("seeded.web:directory.text_equal"));
-  assert.ok(metrics.includes("seeded.surfaces_ran") && metrics.includes("surfaces_ran"));
-  assert.equal(new Set(records.map(x => x.check + "|" + x.metric)).size, records.length, "no key twice");
-  assert.equal(records.find(x => x.metric === "pairs_mismatched").value, 2);
 });
 
 test("embedded depth examples are local only for allowed example requests", async () => {
@@ -185,31 +145,66 @@ test("embedded depth examples are local only for allowed example requests", asyn
     assert.equal(localMedia(route(other), { examples: true }), undefined);
 });
 
-test("parity compares the content of each stored batch member and requires unknown formats to match", async () => {
-  function archive(answer, time) {
-    const entry = (name, body) => {
-      const header = Buffer.alloc(30);
-      header.writeUInt32LE(0x04034b50);
-      header.writeUInt16LE(time, 10);
-      header.writeUInt32LE(body.length, 18);
-      header.writeUInt16LE(name.length, 26);
-      return Buffer.concat([header, Buffer.from(name + body)]);
-    };
-    return Buffer.concat([entry("first.pdf", "one"), entry("second.pdf", answer), Buffer.from([80, 75, 1, 2])]);
-  }
-  const c = { tool: "fill-forms", surfaces: ["web", "panel"] };
-  const match = async files => (await compareCase(c, results(files))).pairs[0].match;
-  assert.equal(await match({ "web.zip": archive("two", 1), "panel.zip": archive("two", 2) }), 1);
-  assert.equal(await match({ "web.zip": archive("two", 1), "panel.zip": archive("bad", 1) }), 0);
-  assert.equal(await match({ "web.bin": "one", "panel.bin": "two" }), 0);
+test("compare: images by size, pixels and alpha", async () => {
+  const { sharp } = await import("../scripts/parity/media.mjs");
+  const png = async (alpha) => sharp(Buffer.alloc(8 * 8 * 4, alpha), { raw: { width: 8, height: 8, channels: 4 } }).png().toBuffer();
+  const c = { tool: "cutout", surfaces: ["web", "panel"] };
+  const r = await compareCase(c, results({ "web.png": await png(0), "panel.png": await png(0) }));
+  assert.equal(r.pairs[0].match, 1);
+  const off = await compareCase(c, results({ "web.png": await png(0), "panel.png": await png(255) }));
+  assert.deepEqual(off.pairs[0].failing, ["pixel_mae", "alpha_iou", "alpha_mae"]);
 });
 
-test("Takes gives the recorded fixture a finite duration without changing its tracks", async () => {
-  const { timedRecording } = await import("../scripts/parity/inputs.mjs");
-  const live = Buffer.from("1549a966872ad7b1830f42401654ae6b", "hex");
-  const timed = timedRecording(live, 6400);
-  assert.equal(timed[4], 0x92);
-  assert.equal(timed.readDoubleBE(15), 6400);
-  assert.deepEqual(timed.subarray(-4), live.subarray(-4));
-  assert.throws(() => timedRecording(Buffer.alloc(0), 6400), /header/);
+test("the second cases bring what the short ones cannot show", async () => {
+  // Several sentences, so a surface that cuts a script elsewhere sounds different.
+  assert.ok(VOICE_SCRIPT.match(/[.?!]/g).length >= 5 && VOICE_SCRIPT.length > 220);
+  assert.notEqual(SECOND_CASES.voice.input.voice, PARITY_CASES.voice.input.voice);
+  // A compressed recording at another rate, so every surface decodes and resamples.
+  for (const tool of ["transcribe", "clean-audio"]) assert.equal(SECOND_CASES[tool].input.file, "recording.mp3");
+  const p = await plan({ tools: ["voice", "cutout"] });
+  assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), ["cutout", "voice", "voice+second"].map(id => id + " " + SURFACES.join(",")));
+  assert.deepEqual((await plan({ tools: ["voice"], variants: ["second"] })).cases.map(c => c.id), ["voice+second"]);
+});
+
+test("a second case scores beside the first: second.<pair>.<field>, with its own limits", async () => {
+  const files = { "web.txt": "The boat leaves at noon.\n", "panel.txt": "The boat leaves at noon.", "directory.txt": "The boat leaves at nine." };
+  const surfaces = ["web", "panel", "directory"];
+  const second = await compareCase({ ...SECOND_CASES.transcribe, surfaces }, results(files));
+  assert.deepEqual(second.pairs.map(p => p.pair + "=" + p.match), ["web:panel=1", "web:directory=0", "panel:directory=0"]);
+  const first = await compareCase({ ...PARITY_CASES.transcribe, surfaces: ["web", "panel"] }, results(files));
+  const partial = parityScores({ cases: [first, second], partial: true }, { git });
+  assert.equal(partial.filter(x => x.check === "parity.partial").length, 3);
+  assert.ok(!partial.some(x => x.check === "parity"));
+  const records = parityScores({ cases: [first, second] }, { git });
+  const metrics = records.filter(x => x.check === "parity.transcribe").map(x => x.metric);
+  for (const metric of ["web:panel.match", "second.web:panel.match", "second.web:directory.text_equal", "second.surfaces_ran", "surfaces_ran"])
+    assert.ok(metrics.includes(metric), metric);
+  assert.equal(new Set(records.map(x => x.check + "|" + x.metric)).size, records.length, "no key twice");
+  assert.equal(records.find(x => x.metric === "pairs_mismatched").value, 2);
+});
+
+test("a failed browser run still reports, and a run of nothing is refused", async (t) => {
+  t.after(() => rmSync(new URL("../dist/parity-9399", import.meta.url), { recursive: true, force: true }));
+  const run = async (args, runner) => {
+    const said = [], records = [];
+    const code = await main(["--port", "9399", ...args], { log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
+    return { code, said: said.join(""), records };
+  };
+  // The browser run fails before any surface saves a file.
+  const failed = await run(["--tools", "cutout"], async (p, { dir }) => { mkdirSync(dir, { recursive: true }); return true; });
+  assert.equal(failed.code, 1);
+  assert.match(failed.said, /cutout +web:panel +FAILED \(no result from web, panel\)/);
+  assert.equal(failed.records.find(r => r.metric === "pairs_failed").value, 10);
+  assert.ok(failed.records.some(r => r.check === "parity.partial"), "never release evidence");
+  // Cutout has no second case.
+  const none = await run(["--tools", "cutout", "--variants", "second"], () => assert.fail("nothing to run"));
+  assert.equal(none.code, 2);
+  assert.match(none.said, /No cases selected/);
+});
+
+test("a transcript's words are compared, not the website's start times", async () => {
+  const c = { ...SECOND_CASES.transcribe, surfaces: ["web", "cli"] };
+  const web = "[00:00] The boat leaves at noon.\n\n[00:24] It is back [by] nine.\n";
+  assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back [by] nine." }))).pairs[0].match, 1);
+  assert.equal((await compareCase(c, results({ "web.txt": web, "cli.txt": "The boat leaves at noon. It is back by nine." }))).pairs[0].match, 0);
 });

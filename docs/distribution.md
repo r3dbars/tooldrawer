@@ -82,7 +82,7 @@ Each later release must bump all three versions together, as [the agent CLI guid
 
 Checked December 18, 2026. The official registry lists `io.github.r3dbars/tooldrawer` 0.5.2 as latest, with the remote and the npm package. Drafts, install links and owner steps are in [listings](listings/README.md). The [publish packet](listings/publish-packet.md) ranks every channel by reach per hour of Justin's time and has the exact copy and checks for each step. Do not submit, open pull requests or create accounts on these without Justin's request.
 
-Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
+Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`.
 
 | # | Target | Who finds us there | Fits | Method | State | Next step |
 | --- | --- | --- | --- | --- | --- | --- |
