@@ -89,7 +89,12 @@ export function keptRanges(pieces, length) {
     const from = Math.min(length, piece.cutStart ?? piece.start);
     const to = Math.min(length, piece.cutEnd ?? piece.end);
     if (to <= from) continue;
-    const least = last && (last.spoken || piece.spoken) ? BREATH + 1e-6 : SLIVER;
+    // The pause detector can reserve 550 ms on one side of a 400 ms
+    // cut in a 1.05 s gap. Remove that margin only inside a selection
+    // that deletes the pause and its neighbour together. Separate cleanup
+    // actions keep their beat, and long untranscribed stretches survive.
+    const selectedMargin = last && last.cut === piece.cut && (last.pause || piece.pause);
+    const least = selectedMargin ? 0.55 + 1e-6 : last && (last.spoken || piece.spoken) ? BREATH + 1e-6 : SLIVER;
     if (from - at >= least || spared && from > at) kept.push([at, from]);
     at = Math.max(at, to);
     spared = false;

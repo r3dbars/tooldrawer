@@ -1,5 +1,6 @@
 // Which moments of the recording a set of cuts keeps, and how time maps across them.
 import test from "node:test";
+import { createEdits } from "../src/tools/edit-video/edits.js";
 import assert from "node:assert/strict";
 import { keptLength, keptRanges, precisePieces, quietest, tidyRanges, toEdited, toSource } from "../src/tools/edit-video/cuts.js";
 
@@ -50,6 +51,25 @@ test("deleting words around a pause leaves no flashes and preserves the introduc
     ], 5);
     pieces.forEach(piece => { piece.cut = 1; });
     assert.deepEqual(keptRanges(pieces, 5), [[0, pieces[0].cutStart], [pieces[2].cutEnd, 5]]);
+  }
+});
+
+test("one selection removes the margins around a pause beside an um or a noisy gap", () => {
+  const pause = (start, end) => ({ pause: true, text: "", start, end });
+  const um = (start, end) => ({ ...word("Um,", start, end), filler: true });
+  for (const middle of [
+    [pause(1.13, 3.37), um(3.485, 3.9)],
+    [um(1.1, 1.45), pause(1.565, 3.87)],
+    [pause(1.32, 1.72), word("also", 2.04, 3.9)],
+  ]) {
+    const pieces = precisePieces([word("before", 0.25, 1), ...middle, word("after", 4, 4.4), word("keep", 5, 5.5)], 6);
+    const edits = createEdits(pieces, 6);
+    edits.cut(0, 3);
+    assert.deepEqual(edits.kept, [[0, pieces[0].cutStart], [pieces[3].cutEnd, 6]]);
+    edits.undo();
+    assert.deepEqual(edits.kept, [[0, 6]]);
+    edits.redo();
+    assert.equal(edits.kept.length, 2);
   }
 });
 
