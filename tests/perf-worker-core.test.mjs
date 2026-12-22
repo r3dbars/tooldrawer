@@ -25,8 +25,6 @@ if (!existsSync(generatedUrl)) {
     DIRECTORY_HASH: JSON.stringify("dir12345"),
     DIRECTORY_HTML_JSON: JSON.stringify(JSON.stringify("<!doctype html><script>/*dir*/</script>")),
     GUIDE_VERSION: JSON.stringify("guide1234567"),
-    STORY_HTML: JSON.stringify("<section>story</section>"),
-    HOME_VERSION: JSON.stringify("home12345678"),
     JS_VERSION: JSON.stringify("jsversion123"),
     CSS_VERSION: JSON.stringify("cssversion12"),
     STATIC_ASSETS: JSON.stringify({
@@ -240,20 +238,20 @@ test("Worker hot routes return fresh readable responses with exact headers, redi
   // Hashed chunks are static files with their own headers, never Worker routes.
   assert.equal((await worker.fetch(new Request(origin + generatedMod.ENGINE_PATH), assetsEnv)).status, 404);
   const rules = readFileSync(new URL("../public/_headers", import.meta.url), "utf8");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local"]) {
     const block = rules.split(/\n\n+/).find(b => b.split("\n").includes(`/${prefix}-*`));
     assert.ok(block?.includes("Cache-Control: public, max-age=31536000, immutable"), prefix);
     assert.equal(block.includes("Access-Control-Allow-Origin: *"), !["chunk", "panel"].includes(prefix), prefix);
   }
   if (built) {
     for (const path of generatedRaw.CHUNK_PATHS) {
-      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local)-[\w-]+\.js$/, path);
+      assert.match(path.slice(1), /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/, path);
       assert.ok(existsSync(new URL("../public" + path, import.meta.url)), path);
     }
   }
 
   // Tool pages and the Claude directory pages revalidate by ETag instead of no-store.
-  for (const page of ["/voice", "/claude/home", "/voice?comparison=1"]) {
+  for (const page of ["/voice", "/claude/home"]) {
     const res = await worker.fetch(new Request(origin + page), {});
     assert.equal(res.headers.get("cache-control"), "no-cache", page);
     const tag = res.headers.get("etag");
@@ -407,23 +405,6 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.deepEqual(emptyBatch, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 });
 
-test("a warm chat demo shows the new year after New Year's Eve", async () => {
-  const realNow = Date.now;
-  const year = async () => {
-    const res = await worker.fetch(new Request("https://year.example/?demo=1"), {});
-    return /© (\d{4}) ToolDrawer/.exec(await res.text())?.[1];
-  };
-  try {
-    Date.now = () => Date.UTC(2026, 11, 31, 23, 59);
-    assert.equal(await year(), "2026");
-    assert.equal(await year(), "2026");
-    Date.now = () => Date.UTC(2027, 0, 1, 0, 1);
-    assert.equal(await year(), "2027");
-  } finally {
-    Date.now = realNow;
-  }
-});
-
 test("Kokoro patch serves exactly one layer of Brotli and no request credentials", async () => {
   const url = "https://tooldrawer.app/voice/32c7d09e86ad.bin";
   const bytes = readFileSync(new URL("../public/voice/32c7d09e86ad.br", import.meta.url));
@@ -473,8 +454,6 @@ test("site HTML sets security headers and only voice-engine stays framable by ho
       assert.equal(res.headers.get("content-security-policy"), "frame-ancestors 'self'; object-src 'none'; base-uri 'self'", path);
     }
   }
-  const compare = await worker.fetch(new Request(origin + "/compare-apps", { method: "HEAD" }), env);
-  assert.match(compare.headers.get("content-security-policy"), /frame-ancestors 'self'/);
   // Tool pages keep cross-origin isolation for the in-browser models.
   const tool = await worker.fetch(new Request(origin + "/voice"), env);
   assert.equal(tool.headers.get("cross-origin-embedder-policy"), "require-corp");

@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { runInNewContext } from "node:vm";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
-import { rank } from "../src/ui/atelier/rank.client.js";
-import { siteTools } from "../src/worker/site-tools.js";
+import { rankTools } from "../src/tools/intent.js";
+import { startingTools } from "../src/tools/registry.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
 
-// Both searches people meet: find_tool in chat and the website's search box.
+// Both searches people meet: find_tool in chat, and the search box on the website and in the chat panel.
 const mcp = (q) => searchCatalog(q).liveMatches.map((t) => t.id);
-const web = (q) => rank(siteTools, q, { suggest: true }).map((t) => t.id);
+const likely = ({ tools, matched }) => tools.slice(0, matched).map((t) => t.id);
+const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
@@ -21,8 +21,7 @@ const natural = {
 for (const [query, id] of Object.entries(natural)) {
   test(`"${query}" ranks ${id} first where available`, () => {
     assert.equal(mcp(query)[0], id, `find_tool got [${mcp(query)}]`);
-    if (siteTools.some(t => t.id === id)) assert.equal(web(query)[0], id);
-    else assert.ok(!web(query).includes(id));
+    assert.equal(web(query)[0], id);
   });
 }
 
@@ -91,7 +90,7 @@ const unsupportedFindTool = {
   "fix the TypeError in my python script": ["code", []],
   "strip EXIF GPS data from my vacation photos": ["metadata", []],
   "detect the BPM and key of a song": ["make-audio", []],
-  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", []],
+  "cut the first 5 seconds off clip.mp4 and export the video": ["video-trim", ["edit-video"]],
   "rip the audio track from talk.mov as an mp3": ["media-format", []],
   "make a bar chart from these sales numbers": ["make-chart", []],
   "design an infographic about recycling": ["make-chart", []],
@@ -102,13 +101,24 @@ const unsupportedFindTool = {
   "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
   "convert this floor plan scan into a dwg": ["file-format", []],
   "convert ./notes/a.m4a to mp3": ["media-format", []],
-  "trim my video so it only keeps the first 30 seconds": ["video-trim", []],
+  "trim my video so it only keeps the first 30 seconds": ["video-trim", ["edit-video"]],
   "make animated gif from video clip": ["media-edit", []],
   "merge two excel workbooks into one sheet matching rows by customer id": ["spreadsheet-edit", []],
   "write an excel formula that adds up column b": ["spreadsheet-edit", []],
   "plan a three day trip to lisbon": ["question", []],
   "password protect this spreadsheet": ["file-security", []],
   "how do i get coffee stains out of a wool sweater": ["question", []],
+  "remove the background from a video": ["video-background", ["cutout"]],
+  "upscale a video to 4k": ["video-upscale", ["upscale"]],
+  "copy the text out of a scanned receipt": ["image-text", []],
+  "transcribe the podcast at this web address": ["web-media", ["transcribe"]],
+  "remove a stranger from my beach photo": ["object-removal", []],
+  "make an ai version of my grandfather's voice": ["make-audio", []],
+  "make it sound like a famous actor is talking": ["make-audio", []],
+  "burn the captions into my video": ["captions-in-video", ["transcribe"]],
+  "make this video hd": ["video-upscale", ["upscale"]],
+  "remove the background from a talking head video": ["video-background", ["cutout"]],
+  "image to text": ["image-text", []],
 };
 
 test("every can't-do agent trial prompt gets an unsupported answer", () => {
@@ -156,10 +166,11 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
     assert.match(result.boundary.message, /^ToolDrawer can't /);
     assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
 
-    const found = rank(siteTools, query, { suggest: true });
-    assert.deepEqual([...found], [], `site search listed [${web(query)}]`);
-    assert.equal(found.boundary?.id, id);
-    assert.equal(found.suggested, undefined);
+    // The search box says so too, moves nothing up and keeps every tool listed.
+    const found = rankTools(query, startingTools);
+    assert.deepEqual(likely(found), [], `site search moved up [${web(query)}]`);
+    assert.equal(found.message, result.boundary.message);
+    assert.deepEqual(found.tools, startingTools);
   });
 }
 
@@ -177,6 +188,25 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  "cut the first two ums from my video": "edit-video",
+  "remove the hesitations from the last 5 minutes of my mp4": "edit-video",
+  // Near the rules for video, web links, object removal and voice imitation.
+  "remove background noise from a video": "clean-audio",
+  "remove the background from a video thumbnail": "cutout",
+  "clean up my grandfather's voice recording": "clean-audio",
+  "transcribe my website interview recording": "transcribe",
+  "make my voice sound like a professional recording, there is a hiss": "clean-audio",
+  "cut out the person in this headshot": "cutout",
+  "sharpen the voice in my video recording": "clean-audio",
+  "remove traffic in the background from my vlog": "clean-audio",
+  "remove background from a reel cover": "cutout",
+  "transparent png of a film camera": "cutout",
+  "make logo background transparent": "cutout",
+  "sharpen film scans": "upscale",
+  "increase the resolution of old film negatives": "upscale",
+  "get text from my online video course recording": "transcribe",
+  "read my script like an actor would": "voice",
+  "text on a website read out loud": "voice",
 };
 
 for (const [query, id] of Object.entries(supported)) {
@@ -193,8 +223,8 @@ for (const query of ["book a flight to Denver", "what is the weather this weeken
   test(`"${query}" lists no tool on find_tool`, () => {
     const result = searchCatalog(query);
     assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
-    assert.ok(result.boundary, "an unsupported label");
-    assert.match(result.boundary.message, /^ToolDrawer can't /);
+    // A named rule says ToolDrawer can't. No sign of any job is only "no clear match".
+    assert.match(result.boundary?.message, result.boundary?.id === "no-tool" ? /^No clear match/ : /^ToolDrawer can't /);
   });
 }
 
@@ -204,7 +234,7 @@ test("a one-word or browse request still lists tools", () => {
 
 test("no supported request in the tuned discovery sets is treated as unsupported", () => {
   // Every tuned set, including retired sealed rounds (docs/search-measurement.md).
-  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"]) {
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       if (file === "unsupported.json") continue;
@@ -219,22 +249,4 @@ test("no supported request in the tuned discovery sets is treated as unsupported
 
 test("searchBoundary ignores blank and non-string input", () => {
   for (const q of ["", "   ", null, undefined, 3, "word", "pdf"]) assert.equal(searchBoundary(q), null);
-});
-
-// The /tools page runs rank() as one classic script with the boundary inlined.
-test("the built /tools page ranking keeps the boundary", async (t) => {
-  let build;
-  try {
-    build = await import("../src/worker/html.generated.js");
-  } catch {
-    t.skip("run npm run build:ui first");
-    return;
-  }
-  const code = build.DESIGN?.rank;
-  if (!code) return t.skip("no site ranking in this build");
-  const run = runInNewContext(`${code}\n;rank`);
-  const found = run(siteTools, "convert a PDF to Word", { suggest: true });
-  assert.equal(found.length, 0);
-  assert.equal(found.boundary.id, "word-file");
-  assert.equal(run(siteTools, "make this photo bigger", { suggest: true })[0].id, "upscale");
 });

@@ -3,10 +3,66 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, and AI enlargement of small images. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:02fb0a6fe639b32bfe5e85fdfe98eef3e9cf3372ef24dcf4027bb560fd9bac90"
+      "digest": "sha256:9c02211030726264acd389f931e3ed95ad7dc818cbef66d1b26ea7e33db2ccbf"
+    },
+    {
+      "name": "audio-cleanup",
+      "description": "Reduce steady fan noise and hiss in spoken recordings. Optionally shorten pauses in a separate edit when timing can change.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/audio-cleanup/SKILL.md",
+      "digest": "sha256:8b675f81bf6b3a748a84ccd1b65dc4ab399bbe784b37fdf1e884a46f5afd545b"
+    },
+    {
+      "name": "batch-image-processing",
+      "description": "Cut out a selected folder of PNG product images locally. Keep one transparent output per original and identify failed items.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/batch-image-processing/SKILL.md",
+      "digest": "sha256:ce9cb2f66b7b675f0cca0e6dcfd5a04f385bd9a15521941170b547e9f9d537b8"
+    },
+    {
+      "name": "free-text-to-speech",
+      "description": "Make a downloadable English narration WAV from an approved script without a speech API key. Use for voiceovers and slide narration.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/free-text-to-speech/SKILL.md",
+      "digest": "sha256:c40073f6ba21f6d35c1670d4d3ca834641539dd6aaa49ec2f31f1df5de44ebab"
+    },
+    {
+      "name": "meeting-transcription",
+      "description": "Turn an English meeting recording or memo into a local TXT transcript. Verify dates and action items with the original audio.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/meeting-transcription/SKILL.md",
+      "digest": "sha256:448c423f662275ff6643b069991e4caa5f6e1fc6b2c0e143b983e700e8aab493"
+    },
+    {
+      "name": "podcast-production",
+      "description": "Prepare a spoken podcast recording for editing with cleaner dialogue, a checked English transcript and a separate spoken introduction.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/podcast-production/SKILL.md",
+      "digest": "sha256:5fc05fd6310a640404a89784fec6102e169b414562aec032a66727fc6da70b7e"
+    },
+    {
+      "name": "product-photography",
+      "description": "Remove a product photo background and enlarge the transparent PNG for a shop listing. Use for a single small image.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/product-photography/SKILL.md",
+      "digest": "sha256:42708e9c2d108fcd581cdc6c9383f0351de2bf3ec7a7e41a18e72deaf6ed1440"
+    },
+    {
+      "name": "subtitle-generator",
+      "description": "Generate local SRT and WebVTT caption files from the final English speech track and check the cue timing.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/subtitle-generator/SKILL.md",
+      "digest": "sha256:be2a5ccbe8e2738261cdf10d733aa54197226dc877c27fafde4e6c62ce3b5bcf"
+    },
+    {
+      "name": "talking-head-video",
+      "description": "Cut the ums and long pauses out of one English talking-head video on this computer, save a new MP4, and pass the saved file to the next step, such as matching SRT subtitles. Use for updates, lessons and interviews up to 30 minutes.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
+      "digest": "sha256:7d5770b56b188f405578b1dcb39ee67e7841030a684fa250daae6f8c598e5bc6"
     }
   ]
 }

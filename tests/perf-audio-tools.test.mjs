@@ -16,7 +16,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === "mock:verified-import")
-      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model) => import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]);" };
+      return { shortCircuit: true, format: "module", source: "export function forgetImport() {} export const deliveredImport = (model) => import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]);" };
     if (url === "mock:rnnoise")
       return {
         shortCircuit: true,
@@ -227,7 +227,7 @@ test("Clean audio writes the same WAV, progress and silence report as the two-fr
     assert.ok(same(new Uint8Array(pcm.buffer), new Uint8Array(input.buffer)), "input changed");
     assert.deepEqual(run.progress, expected.progress);
     assert.deepEqual(run.measured(), ["clean_audio_output", 1, expected.silent]);
-    assert.equal(run.files[0].name, "clean.wav");
+    assert.equal(run.files[0].name, "fictional-podcast-clean.wav");
     assert.ok(same(await bytes(run.files[0]), await bytes(originalWav(expected.out, 48000))),
       "clean WAV differs for " + pcm.length + " samples");
   }

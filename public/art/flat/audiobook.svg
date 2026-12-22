@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Audiobook">
-  <path d="M9 33V28a23 22 0 0 1 46 0v5" fill="none" stroke="#FF591F" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M4 23Q15 19 30 26V58Q18 51 4 54ZM60 23Q47 19 34 26V58Q47 51 60 54Z" fill="#5915BD"/>
-  <rect x="1" y="30" width="9" height="17" rx="4" fill="#FF591F"/>
-  <rect x="54" y="30" width="9" height="17" rx="4" fill="#FF591F"/>
-</svg>

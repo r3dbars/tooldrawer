@@ -1,8 +1,8 @@
 import { websiteApps } from "../website.js";
-import { inEdition, directoryBuild } from "../edition.js";
-import { DRAWERS, FORMER_NAMES } from "./drawers.js";
+import { inEdition } from "../edition.js";
+import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "./drawers.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
-import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
+import { mountFor, loadTool } from "./registry-mounts.js";
 
 /**
  * ToolDrawer tool registry.
@@ -15,6 +15,7 @@ export const TOOL_CATEGORIES = [
   { id: "all", label: "All" },
   { id: "audio", label: "Audio" },
   { id: "images", label: "Images" },
+  { id: "video", label: "Video" },
 ];
 
 export const TOOL_REGISTRY = [
@@ -26,7 +27,7 @@ export const TOOL_REGISTRY = [
     path: "/voice",
     category: "audio",
     model: "Kokoro 82M",
-    size: "32–35 MB",
+    size: DOWNLOAD_SIZE.voice,
     blurb: "Paste text, pick a voice and listen",
     shortDesc: "Read any text aloud in a natural voice (about 35 MB on CPU or 32 MB on WebGPU, cached once)",
     tags: ["read aloud", "tts", "voice", "speech", "narrate", "wav", "kokoro"],
@@ -41,7 +42,7 @@ export const TOOL_REGISTRY = [
     path: "/transcribe",
     category: "audio",
     model: "Moonshine Tiny",
-    size: "~50 MB",
+    size: DOWNLOAD_SIZE.transcribe,
     blurb: "Turn a recording into text",
     shortDesc: "Transcribe a file or record English speech on this device",
     tags: ["transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "moonshine"],
@@ -65,7 +66,7 @@ export function toolById(id) {
 }
 
 // Keep the site order and skip panels unavailable in this chat build.
-export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById).filter(Boolean);
+export const startingTools = Object.keys(websiteApps).map(toolById).filter(Boolean);
 
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();
@@ -90,18 +91,6 @@ export function resolveTool(hint) {
 export function toolInCategory(tool, categoryId) {
   if (!categoryId || categoryId === "all") return true;
   return tool.category === categoryId || (tool.tags || []).includes(categoryId);
-}
-
-/** Match exact tool names, requested outcomes, or words in the tool listing. */
-export function toolMatchesQuery(tool, query, intent = intentOf(query)) {
-  const q = String(query || "").trim().toLowerCase();
-  if (!q) return true;
-  if (q === tool.id || q === tool.mcpToolName || namedAs(tool, q)) return true;
-  const hay = [tool.label, tool.title, ...(tool.aliases || []), tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return q.split(/\s+/).every((word) => hay.includes(word)) || intent === tool.id;
 }
 
 /** No-op in single-file chat builds; split website builds lazy-load tool modules. */

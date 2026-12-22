@@ -2,10 +2,14 @@ import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { fetchAsset } from "../core/assets.mjs";
-import { decodeAudioToMono } from "../core/audio.mjs";
+import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
+import { finishedPieces } from "../core/finished.mjs";
+import { transcriptFormat } from "../core/transcript-format.mjs";
 import { subtitles } from "../shared/formats.js";
+import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
+import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
 
 const MODEL_KEY = "moonshine-tiny-ONNX";
 const CONFIG_FILE = "config.json";
@@ -17,10 +21,8 @@ const SAMPLE_RATE = 16000;
 const DEFAULT_CHUNK_SEC = 25;
 const MIN_CHUNK_SEC = 5;
 const MAX_CHUNK_SEC = 30;
-const BOUNDARY_SEARCH_RADIUS_SEC = 2;
+// speechCuts keeps at least this much for the recording's last chunk.
 const MIN_TAIL_SEC = 2;
-const RMS_WINDOW_HALF_SEC = 0.1;
-const RMS_STEP_SEC = 0.02;
 const SILENCE_RMS_THRESHOLD = 1e-4;
 const SILENCE_WINDOW_SAMPLES = Math.round(0.02 * SAMPLE_RATE);
 const SILENCE_TRIM_TRIGGER_SAMPLES = Math.round(0.3 * SAMPLE_RATE);
@@ -28,11 +30,14 @@ const SILENCE_TRIM_PAD_SAMPLES = Math.round(0.15 * SAMPLE_RATE);
 const MIN_ENCODER_SAMPLES = 1600;
 const MAX_DECODE_TOKENS = 448;
 const MAX_CONSECUTIVE_REPEATS = 8;
-const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 const USE_CACHE_FALSE = new ort.Tensor("bool", [false], [1]);
 const USE_CACHE_TRUE = new ort.Tensor("bool", [true], [1]);
+
+// Text already heard in this process, by a hash of the exact samples. A 12-hour
+// recording is under 2 MB of text.
+const heard = finishedPieces(8 * 1024 * 1024);
 
 let cachedRuntimeKey = null;
 let cachedRuntimePromise = null;
@@ -47,25 +52,6 @@ function enqueueInference(fn) {
   return task;
 }
 
-function normalizeFormat(format = "json") {
-  if (typeof format !== "string") {
-    throw inputError(
-      `Unsupported output format: ${String(format)}`,
-      "Use one of: json, text, srt, vtt.",
-      { format },
-    );
-  }
-  const normalized = format.trim().toLowerCase();
-  if (!VALID_FORMATS.has(normalized)) {
-    throw inputError(
-      `Unsupported output format: ${format}`,
-      "Use one of: json, text, srt, vtt.",
-      { format },
-    );
-  }
-  return normalized;
-}
-
 function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
   if (typeof chunkSec !== "number" || !Number.isFinite(chunkSec) || chunkSec <= 0) {
     throw inputError(
@@ -75,19 +61,6 @@ function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
     );
   }
   return Math.min(MAX_CHUNK_SEC, Math.max(MIN_CHUNK_SEC, chunkSec));
-}
-
-function normalizeSamples(samples16k) {
-  if (samples16k instanceof Float32Array) {
-    return samples16k;
-  }
-  if (ArrayBuffer.isView(samples16k) || Array.isArray(samples16k)) {
-    return Float32Array.from(samples16k);
-  }
-  throw inputError(
-    "transcribeSamples requires a Float32Array of 16 kHz mono PCM samples.",
-    "Decode audio to 16 kHz mono Float32Array first.",
-  );
 }
 
 function computeRms(samples, start = 0, end = samples.length) {
@@ -139,69 +112,6 @@ function trimChunkSilence(samples, chunkStart, chunkEnd) {
       : chunkEnd;
 
   return end > start ? { start, end } : null;
-}
-
-function splitAudioChunks(samples, targetChunkSec) {
-  const total = samples.length;
-  if (total === 0) return [];
-
-  const targetSamples = Math.round(targetChunkSec * SAMPLE_RATE);
-  const maxSamples = MAX_CHUNK_SEC * SAMPLE_RATE;
-  const searchRadius = BOUNDARY_SEARCH_RADIUS_SEC * SAMPLE_RATE;
-  const minTail = MIN_TAIL_SEC * SAMPLE_RATE;
-  const halfWin = Math.round(RMS_WINDOW_HALF_SEC * SAMPLE_RATE);
-  const step = Math.round(RMS_STEP_SEC * SAMPLE_RATE);
-  const minChunk = Math.round(Math.min(3, targetChunkSec * 0.5) * SAMPLE_RATE);
-
-  const chunks = [];
-  let start = 0;
-
-  while (start < total) {
-    const remaining = total - start;
-    if (remaining <= targetSamples) {
-      chunks.push({ start, end: total });
-      break;
-    }
-
-    const nominal = start + targetSamples;
-    const lo = Math.max(start + minChunk, nominal - searchRadius);
-    const hi = Math.min(start + maxSamples, nominal + searchRadius, total - minTail);
-
-    if (lo > hi) {
-      if (remaining <= maxSamples) {
-        chunks.push({ start, end: total });
-        break;
-      }
-      chunks.push({ start, end: nominal });
-      start = nominal;
-      continue;
-    }
-
-    let bestCut = Math.min(nominal, hi);
-    let bestRms = Infinity;
-    let bestDist = Infinity;
-
-    for (let at = lo; at <= hi; at += step) {
-      const wStart = Math.max(start, at - halfWin);
-      const wEnd = Math.min(total, at + halfWin);
-      const rms = computeRms(samples, wStart, wEnd);
-      const dist = Math.abs(at - nominal);
-      if (rms < bestRms - 1e-6 || (Math.abs(rms - bestRms) <= 1e-6 && dist < bestDist)) {
-        bestRms = rms;
-        bestCut = at;
-        bestDist = dist;
-      }
-    }
-
-    if (bestCut <= start) {
-      bestCut = Math.min(total, nominal);
-    }
-
-    chunks.push({ start, end: bestCut });
-    start = bestCut;
-  }
-
-  return chunks;
 }
 
 function buildTokenizer(tokenizerJson, config) {
@@ -370,7 +280,7 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
   const assetOpts = {
     offline: Boolean(offline),
     signal,
-    onProgress: typeof onProgress === "function" ? onProgress : undefined,
+    onProgress,
   };
 
   const [configAsset, tokenizerAsset, encoderAsset, decoderAsset] = await Promise.all([
@@ -408,8 +318,8 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
     };
 
     const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
-      ort.InferenceSession.create(encoderAsset.path, sessionOptions),
-      ort.InferenceSession.create(decoderAsset.path, sessionOptions),
+      ort.InferenceSession.create(encoderAsset.path ?? encoderAsset.bytes, sessionOptions),
+      ort.InferenceSession.create(decoderAsset.path ?? decoderAsset.bytes, sessionOptions),
     ]));
 
     const spec = inspectRuntimeSpec(encoder, decoder, config);
@@ -553,121 +463,34 @@ function renderTranscript(format, { text, segments, durationSec, srt, vtt }) {
   }
 }
 
-export async function transcribeSamples(
-  samples16k,
-  { chunkSec = DEFAULT_CHUNK_SEC, offline = false, signal, onProgress } = {},
-) {
-  signal?.throwIfAborted();
-  const samples = normalizeSamples(samples16k);
-  const clampedChunkSec = normalizeChunkSec(chunkSec);
-  const durationSec = Number((samples.length / SAMPLE_RATE).toFixed(3));
-
-  if (samples.length === 0) {
-    return {
-      model: MODEL_KEY,
-      durationSec: 0,
-      text: "",
-      segments: [],
-      srt: subtitles([], false),
-      vtt: subtitles([], true),
-    };
+// Read the recording chunk by chunk, so its length does not decide how much
+// memory this needs. Yields each chunk that holds sound, and where it starts.
+async function* speechChunks(queue, chunkSec) {
+  for (let at = 0; ; ) {
+    const window = Math.round(chunkSec * SAMPLE_RATE) + MIN_TAIL_SEC * SAMPLE_RATE;
+    await queue.fill(window);
+    if (!queue.length) return;
+    // The next cut only depends on this window, so it is the cut the whole recording gives.
+    const chunk = queue.take(speechCuts(queue.peek(window), SAMPLE_RATE, chunkSec)[1]);
+    const heard = trimChunkSilence(chunk, 0, chunk.length);
+    if (heard) yield { at: at + heard.start, samples: chunk.slice(heard.start, heard.end) };
+    at += chunk.length;
   }
-
-  const chunks = splitAudioChunks(samples, clampedChunkSec);
-  const activeChunks = [];
-  for (const chunk of chunks) {
-    const trimmed = trimChunkSilence(samples, chunk.start, chunk.end);
-    if (trimmed) activeChunks.push(trimmed);
-  }
-
-  if (activeChunks.length === 0) {
-    if (typeof onProgress === "function") {
-      onProgress({
-        stage: "done",
-        message: "No speech detected in audio",
-        progress: 1,
-      });
-    }
-    return {
-      model: MODEL_KEY,
-      durationSec,
-      text: "",
-      segments: [],
-      srt: subtitles([], false),
-      vtt: subtitles([], true),
-    };
-  }
-
-  const runtime = await loadMoonshine({ offline, signal, onProgress });
-  signal?.throwIfAborted();
-
-  const segments = await enqueueInference(async () => {
-    const out = [];
-    for (let i = 0; i < activeChunks.length; i++) {
-      signal?.throwIfAborted();
-      const chunk = activeChunks[i];
-      if (typeof onProgress === "function") {
-        onProgress({
-          stage: "transcribe",
-          message:
-            activeChunks.length > 1
-              ? `Transcribing chunk ${i + 1} of ${activeChunks.length}`
-              : "Transcribing audio",
-          progress: 0.25 + (i / activeChunks.length) * 0.7,
-        });
-      }
-
-      const slice = samples.subarray(chunk.start, chunk.end);
-      const chunkText = await decodeChunk(runtime, slice, { signal });
-      if (chunkText) {
-        out.push({
-          start: Number((chunk.start / SAMPLE_RATE).toFixed(3)),
-          end: Number((chunk.end / SAMPLE_RATE).toFixed(3)),
-          text: chunkText,
-        });
-      }
-    }
-    return out;
-  });
-
-  const text = segments
-    .map((segment) => segment.text.trim())
-    .filter(Boolean)
-    .join(" ");
-  const srt = subtitles(segments, false);
-  const vtt = subtitles(segments, true);
-
-  if (typeof onProgress === "function") {
-    onProgress({
-      stage: "done",
-      message: "Transcription complete",
-      progress: 1,
-    });
-  }
-
-  return {
-    model: MODEL_KEY,
-    durationSec,
-    text,
-    segments,
-    srt,
-    vtt,
-  };
 }
 
 export async function transcribe({
   inputPath,
   outputPath,
-  format = "json",
+  format,
   chunkSec = DEFAULT_CHUNK_SEC,
   offline = false,
   overwrite = false,
   signal,
-  onProgress,
+  onProgress = () => {},
 } = {}) {
   signal?.throwIfAborted();
 
-  const normalizedFormat = normalizeFormat(format);
+  const savedFormat = transcriptFormat(format, typeof outputPath === "string" ? outputPath.trim() : outputPath);
   const clampedChunkSec = normalizeChunkSec(chunkSec);
 
   const hasOutputPath = outputPath !== undefined && outputPath !== null && outputPath !== "";
@@ -678,41 +501,63 @@ export async function transcribe({
     );
   }
 
+  if (hasOutputPath) outputPath = outputPath.trim();
   const absInput = await ensureReadableFile(inputPath);
   if (hasOutputPath) await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
   signal?.throwIfAborted();
 
-  if (typeof onProgress === "function") {
-    onProgress({
-      stage: "decode",
-      message: "Decoding audio to 16 kHz mono",
-      progress: 0,
-    });
-  }
+  onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
+  const audio = await openAudio(absInput, SAMPLE_RATE, { signal });
+  let samples = 0;
+  const queue = new SampleQueue((async function* () {
+    for await (const block of audio.blocks) {
+      samples += block.length;
+      yield block;
+    }
+  })());
 
-  const decoded = await decodeAudioToMono(absInput, SAMPLE_RATE, { signal });
-  signal?.throwIfAborted();
-
-  const result = await transcribeSamples(decoded.samples, {
-    chunkSec: clampedChunkSec,
-    offline,
-    signal,
-    onProgress:
-      typeof onProgress === "function"
-        ? (event) => {
-            if (event && typeof event.modelKey === "string" && typeof event.fileName === "string") {
-              onProgress(event);
-              return;
-            }
-            if (event?.stage === "done") return;
-            onProgress({
-              stage: event.stage,
-              message: event.message,
-              progress: 0.1 + (event.progress ?? 0) * 0.85,
-            });
-          }
-        : undefined,
+  const { texts, segments } = await enqueueInference(async () => {
+    const texts = [], segments = [];
+    let runtime;
+    try {
+      for await (const chunk of speechChunks(queue, clampedChunkSec)) {
+        signal?.throwIfAborted();
+        const done = chunk.at / SAMPLE_RATE;
+        onProgress({
+          stage: "transcribe",
+          message: audio.seconds ? `Transcribing: ${clock(done)} of ${clock(audio.seconds)}` : `Transcribing: ${clock(done)}`,
+          // A file that does not state its length has no percentage.
+          ...(audio.seconds && { progress: Math.min(0.95, done / audio.seconds) }),
+        });
+        const key = sha256(new Uint8Array(chunk.samples.buffer, chunk.samples.byteOffset, chunk.samples.byteLength));
+        let text = heard.get(key);
+        if (text === undefined) {
+          runtime ??= await loadMoonshine({ offline, signal, onProgress });
+          text = await decodeChunk(runtime, chunk.samples, { signal });
+          const span = !text && speechSpan(chunk.samples, SAMPLE_RATE);
+          if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
+          heard.add(key, text, 2 * text.length + key.length);
+        }
+        if (!text) continue;
+        texts.push(text);
+        for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {
+          segments.push({ start: Number((done + cue.start).toFixed(3)), end: Number((done + cue.end).toFixed(3)), text: cue.text });
+        }
+      }
+    } finally {
+      await queue.close();
+    }
+    return { texts, segments };
   });
+
+  const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
+  const result = {
+    durationSec: Number((samples / SAMPLE_RATE).toFixed(3)),
+    text: texts.join(" "),
+    segments,
+    srt: subtitles(captions, false),
+    vtt: subtitles(captions, true),
+  };
 
   let resolvedOut = null;
   let bytes = null;
@@ -720,39 +565,18 @@ export async function transcribe({
 
   if (hasOutputPath) {
     signal?.throwIfAborted();
-    if (typeof onProgress === "function") {
-      onProgress({
-        stage: "write",
-        message: "Writing transcript output",
-        progress: 0.96,
-      });
-    }
-    const rendered = renderTranscript(normalizedFormat, result);
-    const outBuf = Buffer.from(rendered, "utf8");
+    onProgress({ stage: "write", message: "Writing transcript output", progress: 0.96 });
+    const outBuf = Buffer.from(renderTranscript(savedFormat, result), "utf8");
     resolvedOut = await writeOutputFile(outputPath, outBuf, { overwrite, inputPaths: [absInput] });
     bytes = outBuf.byteLength;
     digest = sha256(outBuf);
   }
 
-  if (typeof onProgress === "function") {
-    onProgress({
-      stage: "done",
-      message: "Transcription complete",
-      progress: 1,
-    });
-  }
+  onProgress({
+    stage: "done",
+    message: segments.length ? "Transcription complete" : "No speech detected in audio",
+    progress: 1,
+  });
 
-  return {
-    tool: "transcribe",
-    inputPath: absInput,
-    outputPath: resolvedOut || null,
-    model: MODEL_KEY,
-    durationSec: result.durationSec,
-    text: result.text,
-    segments: result.segments,
-    srt: result.srt,
-    vtt: result.vtt,
-    bytes,
-    sha256: digest,
-  };
+  return { tool: "transcribe", inputPath: absInput, outputPath: resolvedOut, model: MODEL_KEY, ...result, bytes, sha256: digest };
 }

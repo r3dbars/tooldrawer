@@ -1,82 +1,22 @@
 import { test, expect, rpc, fits, download, wav } from "./fixture.mjs";
 import { toolById } from "../../src/tools/registry.js";
+import { AGENT_COMMANDS } from "../../src/connectors.js";
 import { websiteApps } from "../../src/website.js";
 
 const apps = Object.keys(websiteApps).map(toolById);
 
-test("@site @mobile five full-screen demos and a shortcut to every app", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?classic=1");
-  await page.locator(".welcome[data-drawer]").waitFor();
-  await page.evaluate(() => document.fonts.ready);
-  const cards = page.locator(".feature");
-  await expect(cards).toHaveCount(5);
-  for (const card of await cards.all()) {
-    const { height } = await card.boundingBox();
-    expect(height).toBeGreaterThan(844 * .85);
-    expect(height).toBeLessThan(844 * 1.15);
-  }
-  const tools = page.locator('[aria-controls="tool-menu"]');
-  const menu = page.locator("#tool-menu");
-  await tools.tap();
-  await expect(menu).toBeInViewport({ ratio: 1 });
-  await expect(menu.locator("[data-direct]")).toHaveText(Object.values(websiteApps));
-  await page.keyboard.press("Escape");
-  await expect(tools).toBeFocused();
-  await expect(menu).toBeHidden();
-  await cards.last().scrollIntoViewIfNeeded();
-  await tools.tap();
-  await menu.locator('[data-direct="voice"]').tap();
-  await expect(page).toHaveURL(/\/voice$/);
-  await fits(page);
-});
-
-test("@site @mobile landing, search, help, connect and docs", async ({ page }) => {
-  await page.goto("/?classic=1");
-  await fits(page);
-  await expect(page.locator("#story")).toBeHidden();
-  await expect(page.locator(".welcome h1")).toHaveText("Give your AI a tool drawer.");
-  await page.locator("#toolSearch").fill("make a voiceover");
-  await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
-  await page.locator("#clearSearch").click();
-  const links = page.locator("a[data-tool-card]");
-  expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname)))
-    .toEqual(apps.map(t => t.path));
-  expect(await links.evaluateAll(nodes => nodes.map(n => n.querySelector("img")?.getAttribute("src")).sort()))
-    .toEqual(apps.map(t => "/art/flat/" + t.id + ".svg").sort());
-  await page.locator("#toolSearch").fill("no-such-tool");
-  await page.locator("#resetSearch").click();
-  await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(apps.length);
-  await expect(links.locator("h2")).toHaveText(Object.values(websiteApps));
-  for (const [id, name] of Object.entries(websiteApps)) {
-    await page.locator("#toolSearch").fill(name);
-    await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("data-tool", id);
-  }
-  await page.locator("#toolSearch").fill("receipts");
-  await expect(page.locator("#drawerEmpty")).toBeVisible();
-  await page.locator("#toolSearch").fill("enhancer");
-  expect(await page.locator("a[data-tool-card]:visible").evaluateAll(nodes => nodes.map(n => n.pathname)))
-    .toEqual(["/clean-audio"]);
-  await page.locator('.foot a[href="#how"]').click();
-  await expect(page.locator("#how")).toBeInViewport();
-  await page.locator("#how [data-open-add]").click();
+test("@site @mobile setup dialog copies the connector and the text pages fit", async ({ page }) => {
   const modal = page.locator("#addModal");
-  for (const host of ["chatgpt", "claude"]) {
-    await modal.locator('[data-setup="' + host + '"]').click();
-    await expect(modal).toContainText(host === "claude" ? /Confirm in Claude/i : /Paste it in ChatGPT/i, { useInnerText: true });
-    await modal.locator(".choose-again").click();
-  }
-  await page.keyboard.press("Escape");
-  await page.goto("/?atelier=1#add-claude");
+  await page.goto("/voice#add-claude");
   await page.reload();
   await expect(modal.getByRole("tab", { name: "Claude", selected: true })).toBeVisible();
-  await expect(modal.locator(".cli")).toBeHidden();
-  await modal.getByRole("tab", { name: "Code" }).press("Enter");
-  await expect(modal.locator(".cli")).toBeVisible();
-  await expect(modal.locator("[data-copy]:visible")).toHaveCount(4);
-  for (const copy of await modal.locator("[data-copy]:visible").all()) {
-    await copy.click();
-    expect(await page.evaluate(() => window.copied)).toContain("/mcp");
+  await expect(modal.locator("#cliList")).toBeHidden();
+  await modal.locator("summary", { hasText: "Coding agents" }).press("Enter");
+  const copies = modal.locator("#cliList [data-copy]");
+  await expect(copies).toHaveCount(AGENT_COMMANDS.length);
+  for (const [i, { cmd }] of AGENT_COMMANDS.entries()) {
+    await copies.nth(i).click();
+    await expect.poll(() => page.evaluate(() => window.copied)).toBe(cmd);
   }
   await page.keyboard.press("Escape");
   await expect(modal).toBeHidden();
@@ -87,22 +27,23 @@ test("@site @mobile landing, search, help, connect and docs", async ({ page }) =
   }
 });
 
-test("@site @desktop keyboard search, switch through all five website apps and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all six website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");
   const search = page.locator("#drawerSearch");
   await search.fill("no-such-tool");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(0);
+  await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
+  await expect(page.locator("button.dr-item:visible")).toHaveCount(apps.length);
   await search.fill("upscale");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/upscale$/);
   for (const tool of apps) {
     await page.locator("#toolSwitch").click();
     await expect(page.locator(".dr-item b")).toHaveText(Object.values(websiteApps));
-    await expect(page.locator(".dr-cat")).toHaveCount(3);
+    await expect(page.locator(".dr-cat")).toHaveCount(4);
     await search.fill(websiteApps[tool.id]);
-    await expect(page.locator(".dr-item")).toHaveCount(1);
+    await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", tool.id);
     await page.locator('.dr-item[data-tool="' + tool.id + '"]').click();
     await expect(page).toHaveURL(new RegExp(tool.path + "$"));
     await expect(page.locator("main:visible")).toHaveCount(1);
@@ -291,16 +232,16 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
     return [...new Uint8Array(hash)];
   })).toEqual([...new Uint8Array(await crypto.subtle.digest("SHA-256", Buffer.from(file.blob, "base64")))]);
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(1);
-  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "redact", text: "Test note" } });
+  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "cutout" } });
   await notify("ui/notifications/tool-result", result);
-  await expect(app.locator(".studio textarea:visible")).toHaveValue("Test note");
+  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "cutout");
 });
 
-test("@site @connect hosted setup links, URL copy and dismissal on home and in a tool", async ({ page, context }) => {
+test("@site @connect hosted setup links, URL copy and dismissal in a tool", async ({ page, context }) => {
   const url = "https://tooldrawer.app/mcp";
   // Never visit a real account or change connector settings.
   await context.route("https://chatgpt.com/**", r => r.fulfill({ body: "Mock settings" }));
-  for (const path of ["/?atelier=1", "/voice"]) {
+  for (const path of ["/voice", "/upscale"]) {
     await page.goto(path + "#add-claude");
     const modal = page.locator("#addModal");
     await expect(modal).toBeVisible();
@@ -355,13 +296,12 @@ test("@transcribe @mic cancel discards a simulated recording and allows another"
   }
 });
 
-test("@mcp ToolDrawer home opens the searchable library when the host only returns text", async ({ page, request }) => {
+test("@mcp ToolDrawer home links to a page with every tool when the host only returns text", async ({ page, request }) => {
   const result = await rpc(request, "tools/call", {
     name: "open_tool", arguments: { tool_id: "home" },
   }, { "user-agent": "codex-cli/0.178.0" });
   const { webUrl } = JSON.parse(result.content[0].text);
   await page.goto(webUrl);
-  await page.getByRole("searchbox").fill("remove background");
   await page.locator('#tools a[href="/cutout"]').click();
   await expect(page).toHaveURL(/\/cutout$/);
 });

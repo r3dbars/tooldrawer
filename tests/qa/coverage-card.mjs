@@ -2,6 +2,7 @@
 // the actual resources/read document. No signed-in client is involved.
 import { expect, rpc } from "./fixture.mjs";
 import { routePublic } from "../../scripts/bench/mcp-perf-serve.mjs";
+import { routeVideoRuntime } from "./helpers/video.mjs";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 
 export async function cardHost(page, request, tool) {
@@ -15,6 +16,7 @@ export async function cardHost(page, request, tool) {
   const html = contents[0].text.replace("<head>", '<head><meta name="td-panel-ticket" content="' + ticket + '">');
   await page.goto("/health");
   await routePublic(page);
+  await routeVideoRuntime(page, request);
   await page.setContent('<style>body{margin:0}iframe{width:100%;height:100vh;border:0}</style><iframe></iframe>');
   await page.evaluate(({ html, result }) => {
     const frame = document.querySelector("iframe");

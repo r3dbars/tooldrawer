@@ -7,7 +7,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { hostedMcpOmits } from "../src/edition.js";
@@ -28,7 +30,9 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 7, "/mcp/claude": 7, local: 5 };
+const COUNTS = { "/mcp": 8, "/mcp/claude": 8, local: 6 };
+const VIDEO_SKILL = "talking-head-video";
+const skillPath = (name) => `/.well-known/agent-skills/${name}/SKILL.md`;
 function namesCall(text, tool) {
   return text.includes("`" + tool.mcpToolName + "`");
 }
@@ -51,7 +55,7 @@ async function get(pathname) {
   assert.equal(res.status, 200, pathname);
   return res;
 }
-async function mcpTools(endpoint) {
+async function mcpToolList(endpoint) {
   worker ??= (await import("../src/worker/index.js")).default;
   const res = await worker.fetch(new Request(ORIGIN + endpoint, {
     method: "POST",
@@ -59,8 +63,9 @@ async function mcpTools(endpoint) {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   }), env, ctx);
   assert.equal(res.status, 200, endpoint);
-  return (await res.json()).result.tools.map((tool) => tool.name);
+  return (await res.json()).result.tools;
 }
+const mcpTools = async (endpoint) => (await mcpToolList(endpoint)).map((tool) => tool.name);
 
 // Every `npx -y tooldrawer …` or `tooldrawer …` command line in a text, as argv.
 function cliCommands(text) {
@@ -140,6 +145,64 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
   for (const entry of withCli) await assertCliCommands(`tools.json ${entry.id}.localCli`, entry.localCli);
 });
 
+test("the local video command edits a file and the hosted call only opens the editor", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const local = LOCAL_TOOLS.find((tool) => tool.mcpName === "edit_video");
+  assert.deepEqual(local.jsonSchema.input.required, ["inputPath"]);
+  assert.ok(local.jsonSchema.output.required.includes("path"), "the next step needs the saved path");
+  for (const endpoint of ["/mcp", "/mcp/claude"]) {
+    const hosted = (await mcpToolList(endpoint)).find((tool) => tool.name === "edit_video");
+    assert.deepEqual(Object.keys(hosted.inputSchema.properties ?? {}).filter((key) => /path|remove|shorten/i.test(key)), [], endpoint);
+  }
+  for (const page of ["/llms.txt", "/llms-full.txt", ...["tooldrawer", VIDEO_SKILL].map(skillPath)]) {
+    assert.ok((await (await get(page)).text()).includes(`${ORIGIN}/edit-video`), page + " links the editor");
+  }
+  for (const name of ["tooldrawer", VIDEO_SKILL]) {
+    const text = await (await get(skillPath(name))).text();
+    assert.ok(text.includes("schema edit-video"), name + " checks the installed version first");
+    for (const need of [/Google Chrome/, /580 MB/, /30 minutes/, /ffmpeg/, /cannot cut (?:a )?chosen/]) assert.match(text, need, name);
+  }
+});
+
+// The skill's shell example runs as written, with stand-ins for npx and ffmpeg.
+test("the video skill hands the path it got back to the next step", async () => {
+  const [, script] = /```sh\n([\s\S]+?)```/.exec(readFileSync(path.join(PUBLIC_DIR, skillPath(VIDEO_SKILL)), "utf8"));
+  const run = (vars, stubs = ["ffmpeg"]) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "video-skill-")), bin = path.join(dir, "bin"), log = path.join(dir, "calls");
+    try {
+      mkdirSync(bin);
+      symlinkSync(process.execPath, path.join(bin, "node"));
+      symlinkSync("/bin/mkdir", path.join(bin, "mkdir"));
+      writeFileSync(path.join(bin, "npx"), `#!/bin/sh
+for arg in "$@"; do printf '%s\\t' "$arg" >> "$CALLS"; done
+printf '\\n' >> "$CALLS"
+[ "$3" = schema ] && exit "\${NO_VIDEO:-0}"
+[ "$3" = edit-video ] && printf '%s' '{"ok":true,"path":"/saved elsewhere/the edit.mp4"}'
+exit 0
+`, { mode: 0o755 });
+      for (const name of stubs) writeFileSync(path.join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+      const { status } = spawnSync("/bin/sh", ["-c", script], { cwd: dir, env: { PATH: bin, CALLS: log, ...vars } });
+      const calls = readFileSync(log, "utf8").trimEnd().split("\n").map((line) => line.replace(/\t$/, "").split("\t").slice(2));
+      return { status, calls, saved: existsSync(path.join(dir, "result")) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const plain = run({});
+  assert.equal(plain.status, 0);
+  assert.deepEqual(plain.calls.map(([command]) => command), ["schema", "edit-video"], "no subtitles unless asked");
+  const chained = run({ SUBTITLES: "yes" });
+  assert.equal(chained.status, 0);
+  assert.deepEqual(chained.calls.map(([command]) => command), ["schema", "edit-video", "transcribe"]);
+  assert.equal(chained.calls[2][1], "/saved elsewhere/the edit.mp4", "the returned path, spaces and all");
+  for (const argv of chained.calls) {
+    const { code, message } = await cliAccepts(argv);
+    assert.equal(code, 0, `tooldrawer ${argv.join(" ")}: ${message}`);
+  }
+  // Both stop before the long edit starts.
+  assert.deepEqual(run({ NO_VIDEO: "2" }), { status: 4, calls: [["schema", "edit-video"]], saved: false });
+  assert.deepEqual(run({ SUBTITLES: "yes" }, []), { status: 4, calls: [["schema", "edit-video"]], saved: false });
+});
+
 test("every LOCAL_CLI_EXAMPLES command is accepted by the CLI", async () => {
   for (const [id, command] of Object.entries(LOCAL_CLI_EXAMPLES)) {
     assert.match(command, /^npx -y tooldrawer \S/, id);
@@ -163,7 +226,7 @@ test("server card and AI catalog match server.json", { skip: !generated && "run 
 
 test("agent skill: digest, description, every tool and call, valid commands", { skip: !generated && "run npm run build:ui first" }, async () => {
   const index = await (await get("/.well-known/agent-skills/index.json")).json();
-  assert.equal(index.skills.length, 1);
+  assert.equal(index.skills.length, 9);
   const [entry] = index.skills;
   const skill = await (await get(entry.url)).text();
   assert.equal(entry.digest, "sha256:" + createHash("sha256").update(skill).digest("hex"), "index.json digest matches SKILL.md");
@@ -176,7 +239,7 @@ test("agent skill: digest, description, every tool and call, valid commands", { 
   // When to reach for it, and when not to.
   assert.match(skill, /^## When to reach for ToolDrawer$/m);
   assert.match(skill, /Do \*\*not\*\* reach for it/);
-  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup"]) {
+  for (const job of ["Speech", "Transcription", "Image cutout", "Upscaling", "Noise cleanup", "Video edit"]) {
     assert.match(skill, new RegExp(`\\*\\*${job}:\\*\\*`), `skill names the ${job} job`);
   }
 
@@ -238,5 +301,57 @@ test("the five local recipes match stdio schemas and link the output checks from
       assert.ok(text.includes(check), id);
       assert.ok(text.includes(cliCommand), id);
     }
+  }
+});
+
+for (const endpoint of ["/mcp", "/mcp/claude"]) {
+  test(endpoint + " exposes verified skill resources independently of the UI panel", {skip: !generated}, async () => {
+    const index = await (await get("/.well-known/agent-skills/index.json")).json();
+    async function rpc(method, params = {}) {
+      const res = await worker.fetch(new Request(ORIGIN + endpoint, {
+        method: "POST",
+        headers: {"content-type":"application/json", accept:"application/json, text/event-stream"},
+        body: JSON.stringify({jsonrpc:"2.0", id:42, method, params}),
+      }), env, ctx);
+      return res.json();
+    }
+    const init = await rpc("initialize", {protocolVersion:"2025-11-25"});
+    assert.deepEqual(init.result.capabilities.extensions["io.modelcontextprotocol/skills"], {});
+    const {result} = await rpc("skills/list");
+    assert.equal(result.resultType, "complete");
+    assert.deepEqual(result.skills.map(s => s.frontmatter.name), index.skills.map(s => s.name));
+    for (const entry of index.skills) {
+      const uri = "skill://tooldrawer/" + entry.name + "/SKILL.md";
+      const text = await (await get(entry.url)).text();
+      const digest = "sha256:" + createHash("sha256").update(text).digest("hex");
+      assert.equal(entry.digest, digest);
+      const {skill} = (await rpc("skills/get", {uri})).result;
+      assert.deepEqual(skill, result.skills.find(s => s.uri === uri));
+      assert.deepEqual(skill.frontmatter, {name:entry.name, description:entry.description});
+      assert.ok(text.startsWith("---\nname: " + entry.name + "\ndescription: " + entry.description + "\n---\n"));
+      assert.deepEqual(skill.resources, [{uri, digest, size:Buffer.byteLength(text)}]);
+      assert.deepEqual((await rpc("resources/read",{uri})).result.contents, [{uri,mimeType:"text/markdown",text}]);
+    }
+    for (const uri of ["skill://tooldrawer/unknown/SKILL.md","skill://tooldrawer/../SKILL.md","file:///example",null]) {
+      for (const method of ["skills/get","resources/read"]) assert.equal((await rpc(method,{uri})).error.code,-32602);
+    }
+  });
+}
+
+test("model directory contains unique, pinned metadata for the measured exports", () => {
+  const rows = readJson("public/local-models.json");
+  const manifest = readJson("src/tools/model-files.json");
+  assert.ok(rows.length >= 200);
+  assert.equal(new Set(rows.map(r => r.name)).size, rows.length);
+  for (const row of rows) {
+    assert.match(row.name, /^[A-Za-z0-9_.-]+$/);
+    assert.match(row.revision, /^[a-f0-9]{40}$/);
+    assert.match(row.file, /^onnx\/[^/]+\.onnx$/);
+    assert.ok(Number.isSafeInteger(row.bytes) && row.bytes > 0);
+    assert.ok(row.license && row.task);
+    assert.equal(typeof row.transformers, "boolean");
+  }
+  for (const id of ["Kokoro-82M-v1.0-ONNX","moonshine-tiny-ONNX","ormbg-ONNX"]) {
+    assert.equal(rows.find(row => row.name === id)?.revision, manifest[id].revision);
   }
 });

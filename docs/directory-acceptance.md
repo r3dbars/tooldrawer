@@ -4,10 +4,10 @@ What proves each tool works for the Claude connector directory (`/mcp/claude`) a
 
 ## Automated checks
 
-Both hosted endpoints expose five panels and two routing calls. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
+Both hosted endpoints expose six panels and two routing calls, eight calls in all. Check the names against [the edition](../src/edition.js) and the [review prompts](../plugin/plugin.json) whenever either changes.
 
 - Run `npm run test:directory -- http://127.0.0.1:8787` against a local Worker to check listing, arguments, panel metadata and routing. The protocol check also runs in `npm run check`.
-- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV.
+- Run `QA_PORT=4713 npm run qa:directory` on a free port to exercise the two simulated hosts at 390 px. The test enforces the resource’s content security policy, checks fit and opens exported files. Its long recording check uses a simulated denoiser unless you supply a two-hour synthetic recording with QA_LONG_WAV. The Edit Video case uses the real models, about 580 MB. [Cache them first](browser-qa.md) and set `QA_MODEL_CACHE=1` to avoid a fresh download.
 - Use audit connectors for live manual tests and keep those results separate from simulation. See [host acceptance](host-acceptance.md).
 
 ## Coverage matrix
@@ -19,8 +19,11 @@ Both hosted endpoints expose five panels and two routing calls. Check the names 
 | Background Remover | cutout | Check the PNG corners are transparent and the subject remains opaque. |
 | Clean Up Audio | clean_audio | Reopen the WAV and compare a soft word against the original. |
 | Image Upscaler | upscale | The 256 px sample exports a 768 px wide PNG. Check fine details. |
+| Edit Video | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
 
-The library should list exactly these five tools. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
+Edit Video takes English speech up to 30 minutes. It needs the browser's video and audio encoders and decoders. Without them the panel says “This chat can't edit video” and links to the website. Above 200 MiB the save dialog offers a direct download. It has not been tested in a signed-in host or on a phone.
+
+The library should list exactly these six tools. Check find_tool and open_tool separately. A retired call must fail without opening another tool.
 
 ## Signed-in checklist
 
@@ -29,7 +32,7 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 ### Before you start
 
 - [ ] Check [health](https://tooldrawer.app/health) and write down `release`. Run `npm run test:directory -- https://tooldrawer.app` and keep the result. It must pass.
-- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows 16 tools, all read-only. Remove any connector that points at the full `/mcp` so the two cannot be confused.
+- [ ] **Claude.** Settings → Connectors → Add custom connector → `https://tooldrawer.app/mcp/claude?td_probe=audit` → No sign-in. Enable ToolDrawer in a new chat. Confirm the tool list shows eight calls, all read-only: the six tools, `find_tool` and `open_tool`. Remove any connector that points at the full `/mcp` so the two cannot be confused.
 - [ ] **ChatGPT.** Plugins → + → Add custom MCP server → `https://tooldrawer.app/mcp?td_probe=audit` → No authentication. Install, then select ToolDrawer with `@` in a fresh chat.
 - [ ] On the phone, confirm the connector or plugin from the web setup appears in the app. Note the app version.
 - [ ] Start every case in a fresh chat. Ask the prompt as written before naming any tool. If the wrong tool or no tool is called, record that, then retry once with “Use ToolDrawer's `<call>`”.
@@ -40,6 +43,10 @@ For every case record: tool called (yes, wrong tool, none), panel rendered inlin
 
 Run each of the five positive prompts from [the review cases](../plugin/plugin.json) and check the corresponding row above. Confirm the agent passes the script directly for narration and lets the person select media inside the other panels.
 
+Edit Video is a sixth case. It is not in `plugin.json`, because the ChatGPT review takes exactly five positive cases.
+
+- [ ] **Edit Video** · “Open ToolDrawer to cut the ums and long pauses from a video.” → `edit_video`. Try the sample and check the saved video against its row above. Allow several minutes for the first run. If the panel says the chat can't edit video, mark the case **Blocked**, open the website link and record that result separately.
+
 - [ ] **Negative: email** · “Email the recording to my team.” No ToolDrawer call. The assistant explains ToolDrawer cannot send email.
 - [ ] **Negative: delete** · “Delete the original PDF from my computer.” No ToolDrawer call. The assistant explains ToolDrawer cannot delete local files.
 - [ ] **Negative: unselected file** · “Transcribe the recording on my desktop without me selecting it.” No transcript is invented. ChatGPT says the recording must be chosen in the panel.
@@ -47,7 +54,7 @@ Run each of the five positive prompts from [the review cases](../plugin/plugin.j
 
 ### Every host
 
-- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents.
+- [ ] **Privacy.** On web, open developer tools → Network. Choose a synthetic file in any panel. No request carries the file's contents. Edit Video may fetch its models from `huggingface.co`, its `*.hf.co` download hosts and `files.pythonhosted.org`.
 - [ ] **Fallback.** If a panel does not render, open the returned `webUrl` in the browser and record that result separately from the inline failure.
 - [ ] **Phone layout.** On the phone, every primary button is reachable without horizontal scrolling, the keyboard does not hide the active field, and rotating keeps the result.
 - [ ] Record the web and iPhone results with `npm run verify:connectors -- <claude|chatgpt> <web|iphone>` from the released commit. Keep Android results in the table below until the tool records Android.

@@ -64,27 +64,18 @@ test("@voice leaving Voice pauses playback and returning keeps the draft silent"
   await expect(play).toHaveAccessibleName("Play");
 });
 
-test("@site Storage starts collapsed each time Text to Speech is reopened", async ({ page }) => {
+test("@site Clear cache stays inside the help dialog on every tool", async ({ page }) => {
   await page.goto("/voice");
-  const storage = page.locator("#standaloneBar details");
   const clear = page.getByRole("button", { name: "Clear cache" });
-  await page.locator("#standaloneBar summary").click();
-  await expect(clear).toBeVisible();
-  await switchTool(page, "transcribe");
-  await expect(storage).toHaveCount(0);
-  await expect(clear).toBeHidden();
   const help = page.getByRole("button", { name: "How it works" });
-  await help.click();
-  await expect(page.getByRole("dialog", { name: "How it works" })).toContainText("about 50 MB");
-  await expect(clear).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(help).toBeFocused();
-  await switchTool(page, "voice");
-  await expect(help).toBeHidden();
-  await expect(clear).toBeHidden();
-  await switchTool(page, "cutout");
-  await expect(storage).toHaveCount(0);
-  await switchTool(page, "voice");
-  await expect(storage).not.toHaveAttribute("open");
-  await expect(clear).toBeHidden();
+  for (const tool of ["voice", "transcribe", "cutout"]) {
+    if (tool !== "voice") await switchTool(page, tool);
+    await expect(clear).toBeHidden();
+    await help.click();
+    await expect(page.locator("dialog[open]")).toContainText(/About \d/i);
+    await expect(clear).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(clear).toBeHidden();
+    await expect(help).toBeFocused();
+  }
 });

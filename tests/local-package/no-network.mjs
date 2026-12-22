@@ -61,6 +61,9 @@ net.Socket.prototype.connect = function connect(...args) {
 
 const originalLookup = dns.lookup;
 dns.lookup = function lookup(hostname, options, callback) {
+  // Node calls lookup even for server.listen(0, "127.0.0.1"). A literal IP
+  // uses no DNS. All outbound sockets (including to that IP) stay guarded.
+  if (hostname === "127.0.0.1") return originalLookup.call(this, hostname, options, callback);
   if (observeOnly) {
     record("dns", hostname);
     return originalLookup.call(this, hostname, options, callback);

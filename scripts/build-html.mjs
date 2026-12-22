@@ -1,10 +1,10 @@
 import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
+import { buildEditVideo } from "./edit-video-asset.mjs";
 import { projectLinks } from "../src/ui/project-links.js";
-import { wordmarkSvg, siteName, iconSvg, markSvg, tagline } from "../src/brand.js";
+import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
-import { receipt } from "../src/tools/formats.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import { deepStrictEqual } from "node:assert";
 import { Worker } from "node:worker_threads";
 import { minify } from "terser";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -340,7 +340,8 @@ parentPort.on("message", async (jobs) => {
 // so public/_headers can mark them immutable. Versioned scripts and styles go
 // under public/static/<version>/, where the Worker reads them through ASSETS to
 // answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
-export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local)-[\w-]+\.js$/;
+// No build writes panel-*.js any more. The name stays so old copies get deleted, not deployed.
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
 export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
@@ -359,6 +360,8 @@ export function writeStaticFiles({ chunks, design, versioned }, publicDir = path
     const file = `/${STATIC_DIR}/${version}${route}`;
     fs.mkdirSync(path.dirname(path.join(publicDir, file)), { recursive: true });
     fs.writeFileSync(path.join(publicDir, file), data);
+    // The edge compresses on the fly at a low level. The Worker sends this copy instead.
+    fs.writeFileSync(path.join(publicDir, file + ".br"), brotliCompressSync(data));
     staticAssets[route] = { version, file, type };
   }
   return { design: rest, staticAssets };
@@ -367,10 +370,10 @@ export function writeStaticFiles({ chunks, design, versioned }, publicDir = path
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
   const digest = crypto.createHash("sha256");
-  const sources = ["src/tools", "src/ui", "public/in-chat"].flatMap(dir =>
+  const sources = ["src/tools", "src/ui"].flatMap(dir =>
     fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
   for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
+    "scripts/build-html.mjs", "scripts/edit-video-asset.mjs", "scripts/edit-video-runtime.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
     if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
@@ -545,6 +548,10 @@ async function runBuild() {
       },
     };
 
+    // The Edit Video editor and its media library are one file that both surfaces
+    // fetch on first use. It is built first, because every page bundle names it.
+    const editVideo = await buildEditVideo({ root, minifyCss });
+
     const buildChat = (define) => {
       const focused = define.__DIRECTORY_BUILD__ === "true";
       return Bun.build({
@@ -552,17 +559,8 @@ async function runBuild() {
         target: "browser", minify: true, write: false,
         // __CHAT_RESOURCE__ drops YouTube Transcript from both chat panels (src/edition.js hostedMcpOmits).
         define: { ...define, __CHAT_RESOURCE__: "true", __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp, editVideo.plugin],
       });
-    };
-
-    const panelLightApp = {
-      name: "panel-light-app",
-      setup(build) {
-        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({
-          path: path.join(root, "src/ui/panel-app.js"),
-        }));
-      },
     };
 
     // Split voice, transcribe, studio, library, and intent-search modules out of
@@ -615,20 +613,13 @@ async function runBuild() {
       },
     };
 
-    // Launch all six Bun builds concurrently while preparing CSS/HTML assets on the main thread.
+    // Launch every Bun build concurrently while preparing CSS/HTML assets on the main thread.
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools, editVideo.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
-      }),
-      Bun.build({
-        entrypoints: [path.join(root, "src/ui/embedded.js")],
-        plugins: [inlineVersion, compactManifest, panelLightApp, splitWebsiteTools],
-        target: "browser", minify: true, splitting: true, write: false, metafile: true,
-        naming: { chunk: "panel-[hash].js" },
-        define: { __SITE_BUILD__: "undefined", __PANEL_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
@@ -658,16 +649,6 @@ async function runBuild() {
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
-    const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
-    const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
-    const storyHtml = compactHtml(ui("story.html"))
-      .replace("{{tagline}}", () => tagline)
-      .replaceAll("{{drawer-t}}", () => markSvg)
-      .replaceAll("{{app-icon}}", () => iconSvg.replace("<svg ", '<svg class="app-t" '))
-      .replace("{{rows}}", () => JSON.stringify(rows))
-      .replaceAll("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
-      .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
-    const homeCSS = minifyCss(["story.css","minimal.css","atelier/tour.css","atelier/showcase.css"].map(ui).join("\n"));
     const theme = minifyCss(["apps", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
     const panelCss = css + theme;
@@ -692,11 +673,9 @@ async function runBuild() {
       .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
-    const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
 
-    const [site, panelSite, voiceEngine, localVoice, localSpeech, localClean, uiChatBundle, dirChatBundle] = await buildsPromise;
+    const [site, voiceEngine, localVoice, localSpeech, localClean, uiChatBundle, dirChatBundle] = await buildsPromise;
     if (!site.success) throw new AggregateError(site.logs, "Site bundle failed");
-    if (!panelSite.success) throw new AggregateError(panelSite.logs, "Panel bundle failed");
     if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
     if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
@@ -707,21 +686,15 @@ async function runBuild() {
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
-    const panelEntry = panelSite.outputs.find(o => o.kind === "entry-point");
-    const panelChunks = panelSite.outputs.filter(o => o.kind === "chunk");
-    const [engineRaw, localRaw, speechRaw, entryRaw, panelEntryRaw, uiChatRaw, dirChatRaw, ...allChunkRaws] = await Promise.all([
+    const [engineRaw, localRaw, speechRaw, entryRaw, uiChatRaw, dirChatRaw, ...chunkRaws] = await Promise.all([
       voiceEngine.outputs[0].text(),
       localVoice.outputs[0].text(),
       localSpeech.outputs[0].text(),
       entry.text(),
-      panelEntry.text(),
       uiChatBundle.outputs[0].text(),
       dirChatBundle.outputs[0].text(),
       ...siteChunks.map(c => c.text()),
-      ...panelChunks.map(c => c.text()),
     ]);
-    const chunkRaws = allChunkRaws.slice(0, siteChunks.length);
-    const panelChunkRaws = allChunkRaws.slice(siteChunks.length);
 
     // A final compression pass keeps both self-contained chat resources under
     // the host payload budget. The website and chat share the same interaction code.
@@ -735,8 +708,6 @@ async function runBuild() {
     const secondaryJobs = [
       { id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 },
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
-      { id: "panel", code: compactMarkup(panelEntryRaw), options: modOpts, weight: panelEntryRaw.length },
-      { id: "home", code: homeRaw, options: topOpts, keepSmaller: true, weight: homeRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
       { id: "local", code: compactMarkup(localRaw), options: topOpts, keepSmaller: true, weight: localRaw.length },
@@ -747,13 +718,6 @@ async function runBuild() {
         options: modOpts,
         keepSmaller: true,
         weight: chunkRaws[i].length,
-      })),
-      ...panelChunks.map((chunk, i) => ({
-        id: "pchunk:/" + path.basename(chunk.path),
-        code: compactMarkup(panelChunkRaws[i]),
-        options: modOpts,
-        keepSmaller: true,
-        weight: panelChunkRaws[i].length,
       })),
     ];
 
@@ -826,62 +790,16 @@ async function runBuild() {
       .replaceAll("__KOKORO_JS_HASH__", localHash)
       .replaceAll("__MOONSHINE_JS_PATH__", speechPath)
       .replaceAll("__MOONSHINE_JS_HASH__", speechHash);
-    const chunks = { [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
+    const chunks = { [editVideo.path]: editVideo.code, [cleanPath]: cleanJs, [enginePath]: engineJs, [localPath]: localJs, [speechPath]: speechJs };
     for (const chunk of siteChunks) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
-    for (const chunk of panelChunks) {
-      const name = "/" + path.basename(chunk.path);
-      chunks[name] = pinEngines(outMap.get("pchunk:" + name));
-    }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
-    const panelJs = pinEngines(compactChat(outMap.get("panel"), "module"));
-    const panelJsVersion = crypto.createHash("sha256").update(panelJs).digest("hex").slice(0, 12);
-    const panelPreloads = [...new Set([...panelJs.matchAll(/from"\.\/(panel-[^"]+\.js)"/g)].map(m => m[1]))];
-    const panelPreloadLinks = panelPreloads.map(c => `<link rel="modulepreload" href="/${c}">`).join("");
-    const panelHtml = shell
-      .replace("<body>", '<body class="td-theme">')
-      .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<link rel="stylesheet" href="/panel.css?v=${panelCssVersion}">${panelPreloadLinks}<script type="module" src="/panel.js?v=${panelJsVersion}"></script>`)
-      .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
-
-    const panelDemoBoot = `<script>if(window.parent!==window){try{Object.defineProperty(navigator,"connection",{value:{saveData:true},configurable:true})}catch{}const f=window.fetch.bind(window);window.fetch=(i,n)=>f(typeof i==="string"&&i.startsWith("https://tooldrawer.app/examples/")?new URL(i).pathname+new URL(i).search:i,n)}</script>`;
-    const panelFrameHtml = panelHtml.replace("<head>", () => "<head>" + panelDemoBoot);
-    const panelToolChunks = {};
-    if (panelSite.metafile?.outputs) {
-      const outs = Object.entries(panelSite.metafile.outputs);
-      const staticDeps = (file, seen = new Set()) => {
-        if (seen.has(file)) return [];
-        seen.add(file);
-        const src = chunks[file];
-        if (!src) return [];
-        const out = [file];
-        for (const m of src.matchAll(/from"\.\/(panel-[^"]+\.js)"/g)) {
-          out.push(...staticDeps("/" + m[1], seen));
-        }
-        return out;
-      };
-      const findFor = (suffix) => {
-        const hit = outs.find(([, info]) => Object.keys(info.inputs || {}).some(k => k.replaceAll("\\", "/").endsWith(suffix)));
-        if (!hit) return [];
-        const base = "/" + path.basename(hit[0]);
-        return [...new Set(staticDeps(base))].filter(h => h !== "/embedded.js" && !panelPreloads.includes(h.slice(1)));
-      };
-      panelToolChunks.voice = findFor("src/tools/voice.js");
-      panelToolChunks.transcribe = findFor("src/tools/transcribe.js");
-      panelToolChunks.studio = findFor("src/tools/studio.js");
-    }
-
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, compactHtml, {
-      panelHtml, panelFrameHtml, panelToolChunks, panelCss, panelCssVersion, panelJs, panelJsVersion, panelPreloads,
-    });
+    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild);
     const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
-    const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
-    const homeVersion = crypto.createHash("sha256").update(homeCSS + home).digest("hex").slice(0, 12);
-
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a
     // parenthesized function so V8 compiles it once, without a separate
@@ -909,7 +827,9 @@ async function runBuild() {
         return out;
       };
       const findSite = (suffix) => {
-        const hit = sOuts.find(([, info]) => Object.keys(info.inputs || {}).some(k => k.replaceAll("\\", "/").endsWith(suffix)));
+        // The page imports the module's own entry chunk, which can be a small file that
+        // re-exports a shared one. Preload what the import names, then what that needs.
+        const hit = sOuts.find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(suffix));
         if (!hit) return [];
         const base = "/" + path.basename(hit[0]);
         return [...new Set(sDeps(base))].filter(h => h !== "/standalone.js" && !siteStaticPreloads.includes(h));
@@ -917,10 +837,14 @@ async function runBuild() {
       siteToolChunks.voice = findSite("src/tools/voice.js");
       siteToolChunks.transcribe = findSite("src/tools/transcribe.js");
       siteToolChunks.studio = findSite("src/tools/studio.js");
+      // standalone.js also starts the help and keyboard code on every tool page.
+      siteToolChunks.shared = [...siteStaticPreloads, ...findSite("src/ui/craft/commands.js")];
     }
-    const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.firstElementChild)return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
+    const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.querySelector("main>*,.td-recovery"))return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     // Match the website while leaving embedded panels in their host’s theme.
+    // Keep the sound switch in the bottom row from the first paint.
     const standalone = shell
+      .replace('<div class="tool-info">', '<div class="tool-info site-sound">')
       .replace(siteName, () => wordmarkSvg)
       .replace('<a class="tb-link" href="/support">Help</a>', () => projectLinks)
       .replace('<html lang="en">', '<html lang="en" data-theme="dark">')
@@ -938,8 +862,6 @@ async function runBuild() {
         "/tools.js": { version: jsVersion, data: js, type: "js" },
         "/tools.css": { version: version, data: siteCss, type: "css" },
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
-        "/home.js": { version: homeVersion, data: home, type: "js" },
-        "/home.css": { version: homeVersion, data: homeCSS, type: "css" },
       },
     });
     // The chat resources go out as JSON strings in resources/read. Encode them once here.
@@ -947,7 +869,7 @@ async function runBuild() {
       DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,
       DIRECTORY_HTML_JSON: JSON.stringify(directoryHtml), DIRECTORY_HASH: directoryHash,
       CHUNK_PATHS: Object.keys(chunks), STATIC_ASSETS: staticAssets, SITE_TOOL_CHUNKS: siteToolChunks,
-      GUIDE_VERSION: guideVersion, STORY_HTML: storyHtml, HOME_VERSION: homeVersion,
+      GUIDE_VERSION: guideVersion,
       JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
       UI_HTML_JSON: JSON.stringify(html), STANDALONE_HTML: standalone,
     };

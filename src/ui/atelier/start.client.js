@@ -27,13 +27,15 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const descriptions = [
   {
     sound: "voice",
+    seconds: 6.475,
     split: 2.875,
     lines: ["A tiny radio sat on the windowsill.", "Every morning at seven, it played the sound of the sea."],
   },
-  { sound: "transcribe", split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
+  { sound: "transcribe", seconds: 4.575, split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
   { image: "Before / After" },
   { sound: "cleaned" },
   { image: "1× / 3×" },
+  { image: "Crossed-out parts are cut" },
 ];
 let index = 0,
   track = null,
@@ -109,6 +111,7 @@ function pauseRotation() {
   stopped = true;
   syncRotation();
 }
+const unavailable = "Open the tool to listen to this sample.";
 function shortTime(s) {
   const tenths = Math.round(s * 10);
   return formatTime(tenths / 10) + "." + (tenths % 10);
@@ -116,7 +119,7 @@ function shortTime(s) {
 function reflectTime() {
   if (!track) return;
   const pos = track.currentTime,
-    total = track.duration || 0;
+    total = track.duration || descriptions[index].seconds || 0;
   const range = index === 3 ? cleanBar : bar;
   range.max = total || 1;
   range.value = pos;
@@ -140,7 +143,11 @@ function reflectTime() {
       });
     }
   }
-  const caption = index === 0 && (pos > 0 || !track.paused) ? demo.lines[Number(pos >= demo.split)] : "";
+  const caption = track.error
+    ? unavailable
+    : index === 0 && (pos > 0 || !track.paused)
+      ? demo.lines[Number(pos >= demo.split)]
+      : "";
   if (text.textContent !== caption) text.textContent = caption;
 }
 function progressPlayback() {
@@ -159,10 +166,12 @@ function reflectSound() {
 function runAudio() {
   const audio = track;
   text.textContent = "";
+  // A failed download would otherwise stay failed after the connection returns.
+  if (audio.error) audio.load();
   audio.play().catch((err) => {
     if (audio !== track || err.name === "AbortError") return;
     reflectSound();
-    text.textContent = "Open the tool to listen to this sample.";
+    text.textContent = unavailable;
   });
 }
 function useTrack(id) {
@@ -306,7 +315,7 @@ new IntersectionObserver(
   { threshold: 0.1 },
 ).observe(stage);
 for (const audio of many("audio")) {
-  for (const event of ["pause", "playing", "ended", "loadedmetadata", "seeked"]) {
+  for (const event of ["play", "pause", "playing", "ended", "loadedmetadata", "seeked"]) {
     audio.addEventListener(event, () => {
       if (audio === track) reflectSound();
     });
@@ -315,6 +324,12 @@ for (const audio of many("audio")) {
     if (audio === track) reflectTime();
   });
 }
+// Recordings download when someone reaches for the player, not with the page.
+const fetchTrack = () => {
+  if (track !== mixPlayer) track.preload = "auto";
+};
+one(".audio-demo").addEventListener("pointerover", fetchTrack);
+one(".audio-demo").addEventListener("focusin", fetchTrack);
 play.onclick = () => {
   pauseRotation();
   if (track.paused) runAudio();

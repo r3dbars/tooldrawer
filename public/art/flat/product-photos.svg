@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Product Photos">
-  <path d="M5 19V6H18M45 6H58V19M5 45V58H18M45 58H58V45" fill="none" stroke="#5915BD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M12 23L32 13 52 23 32 33Z" fill="#FFBF11"/>
-  <path d="M12 26L30 36V54L12 44Z" fill="#FF591F"/>
-  <path d="M52 26L34 36V54L52 44Z" fill="#279EEB"/>
-</svg>

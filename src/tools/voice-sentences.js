@@ -6,6 +6,56 @@ const HAS_SPOKEN_RE = /[\p{L}\p{N}]/u;
 
 export const normalizeText = s => s.replace(WS_RE, " ").trim();
 
+// Every voice reads English letters and digits. In any other script the browser
+// voices say "Chinese letter" once per character, and the package drops the
+// words. Find those words so nothing is spoken wrong and the person is told.
+// Accented letters, currency signs, emoji and curly quotes never count.
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const UNREADABLE_RE = /(?!\p{Script=Latin}|\p{Lm}|[0-9])[\p{L}\p{Nd}](?:(?!\p{Script=Latin}|[0-9])[\p{L}\p{M}\p{Nd}])*/gu;
+const READABLE_RE = /[a-z0-9]/i;
+// A lone Greek letter in English text is a symbol with a name: π, 5 µm.
+const GREEK = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda micro nu xi omicron pi rho sigma sigma tau upsilon phi chi psi omega".split(" ");
+
+export const ENGLISH_ONLY = "This voice reads English text only.";
+export const canRead = text => READABLE_RE.test(readable(text).text.normalize("NFKD"));
+
+// The words a voice can say, and the ones it has to skip.
+export function readable(text) {
+  if (!NON_ASCII_RE.test(text)) return { text, skipped: [] };
+  const words = [], skipped = [];
+  for (const word of normalizeText(text).split(" ")) {
+    // Compatibility forms first: a full-width letter or a ligature is readable.
+    let foreign = false;
+    const said = word.normalize("NFKD").replace(UNREADABLE_RE, run => {
+      foreign = true;
+      const symbol = run.length === 1 && GREEK[run.toLowerCase().charCodeAt(0) - 945];
+      if (symbol) return " " + symbol + " ";
+      skipped.push(run.normalize("NFC"));
+      return "";
+    }).replace(/ +(?=[.!?,;:]|$)/g, "").normalize("NFC").trim();
+    if (!foreign) words.push(word);
+    else if (READABLE_RE.test(said)) words.push(said);
+    else {
+      // Keep the pause or full stop the skipped word carried.
+      const end = /[.!?,;:]/.exec(said), last = words.length - 1;
+      if (end && last >= 0 && !/[.!?,;:]$/.test(words[last])) words[last] += end[0];
+    }
+  }
+  return { text: words.join(" "), skipped };
+}
+
+// What to tell the person, or nothing when every word can be read.
+export function unreadableNote(text) {
+  const words = [...new Set(readable(text).skipped)];
+  if (!words.length) return "";
+  if (!canRead(text)) return ENGLISH_ONLY;
+  const shown = words.slice(0, 3).map(word => {
+    const letters = [...word];
+    return letters.length > 20 ? letters.slice(0, 20).join("") + "…" : word;
+  });
+  return `${ENGLISH_ONLY} It skips ${shown.join(", ")}${words.length > 3 ? ` and ${words.length - 3} more` : ""}.`;
+}
+
 // Bound long unpunctuated text before Kokoro's tokenizer truncates it.
 // Prefer word boundaries and keep Unicode code points intact.
 export function splitSentences(text) {
@@ -47,6 +97,18 @@ export function splitSentences(text) {
   }
   push(start, clean.length);
   return out;
+}
+
+// The parts of a script a panel shows and voices, one take each. A sentence with
+// nothing the voice can say stays beside one that has something.
+export function voiceParts(text) {
+  const parts = [];
+  for (const part of splitSentences(text)) {
+    const last = parts.length - 1;
+    if (last >= 0 && !(canRead(part) && canRead(parts[last]))) parts[last] += " " + part;
+    else parts.push(part);
+  }
+  return parts;
 }
 
 // In the workerless player the first complete utterance gates playback.

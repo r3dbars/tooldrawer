@@ -101,13 +101,25 @@
     background: var(--card-2);
     box-shadow: none;
   }
-  .standalone .app .hd #sound[aria-pressed] {
+  body.standalone #app .tool-info.site-sound {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 0 4px;
+    border: 0;
+    min-height: 44px;
+    padding-block: 0;
+  }
+  .site-sound .status { display: none }
+  .standalone .app .site-sound #sound[aria-pressed] {
+    grid-column: 2;
+    grid-row: 1;
+    margin-left: auto;
     color: var(--mute);
   }
-  .standalone .app .hd #sound:is(:hover, [aria-pressed="true"]) {
+  .standalone .app .site-sound #sound:is(:hover, [aria-pressed="true"]) {
     color: var(--text);
   }
-  .standalone .app .hd #sound svg {
+  .standalone .app .site-sound #sound svg {
     width: 19px;
   }
 
@@ -122,12 +134,8 @@
       .dr-search,
       .script-sheet,
       .voice-row,
-      .tx-deck,
-      .wf-card,
-      .visual-card
-    ),
+      .tx-deck),
   .standalone .studio :is(input[type="text"], input[type="search"], textarea, select),
-  .standalone #yt-form :is(input, textarea),
   .standalone .tx #tx-editor {
     border-radius: var(--control-radius);
   }
@@ -151,8 +159,7 @@
   }
   .standalone .add-btn,
   .standalone .studio .pick strong,
-  .standalone .hw-btn.primary,
-  .standalone :is(#yt-submit, #yt-finish) {
+  .standalone .hw-btn.primary {
     background: var(--text);
     color: var(--card);
     border-radius: var(--control-radius);
@@ -172,8 +179,7 @@
   .standalone .add-btn:hover,
   .standalone .studio .pick:hover:enabled strong,
   .standalone .studio .studio-btn.primary:hover:enabled,
-  .standalone .hw-btn.primary:hover,
-  .standalone :is(#yt-submit, #yt-finish):hover:enabled {
+  .standalone .hw-btn.primary:hover {
     background-color: var(--action-hover);
     color: var(--card);
   }
@@ -214,45 +220,16 @@
     background: var(--card-2);
     border-radius: var(--control-radius);
   }
-  .standalone #voiceModes button,
   .standalone .script-actions :is(#v-editBtn, #v-examples, #v-undoSample) {
     font-size: 13px;
     font-weight: 500;
     border-radius: var(--control-radius);
   }
-  .standalone #voiceModes [aria-pressed="true"] {
-    box-shadow: inset 0 0 0 1px var(--line-strong);
-  }
 
   .standalone .studio :is(input:not([type="range"]), textarea, select) {
     border-color: var(--line-strong);
   }
-  .standalone .mask-words label:not([hidden]) {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    min-width: 0;
-  }
-  .standalone .mask-words label:first-child,
   .standalone .rail[aria-label="Preview background"] > span {
-    flex-basis: 100%;
-  }
-  .standalone .mask-words select {
-    flex: 1;
-    min-width: 0;
-  }
-  .standalone .mask-words input[type="checkbox"] {
-    width: 18px;
-    min-height: 18px;
-    height: 18px;
-    padding: 0;
-    margin: 0;
-    accent-color: var(--text);
-    box-shadow: none;
-  }
-  .standalone .mask-words small {
-    order: 1;
     flex-basis: 100%;
   }
   .standalone .studio :is(input, textarea, select):focus-visible {
@@ -353,7 +330,7 @@
 
 @media screen and (min-width: 600px) {
   body.standalone:has(
-      :is([data-panel="voice"], [data-panel="transcribe"], [data-panel="youtube"]):not([hidden])
+      :is([data-panel="voice"], [data-panel="transcribe"]):not([hidden])
     ) {
     --page-width: 624px;
   }
@@ -362,9 +339,20 @@
   body.standalone {
     --glyph: grayscale(1) contrast(1.15);
   }
+  .standalone .dr-sheet { max-width: 420px }
+  .standalone .dr-sheet .dr-x { display: grid }
   .standalone .dr-ico img {
-    filter: var(--glyph);
+    width: 46px;
+    height: 32px;
+    filter: none;
   }
+  .standalone .dr-list .dr-item {
+    min-height: 54px;
+    gap: 10px;
+    padding-inline: 10px 14px;
+  }
+  .standalone .dr-list .dr-name b { font-size: 15px }
+  .standalone .dr-body { padding-bottom: max(8px, env(safe-area-inset-bottom)) }
   html[data-theme="dark"] body.standalone {
     --glyph: grayscale(1) invert(1);
   }
@@ -381,4 +369,259 @@
   body.td-theme .app [data-panel="voice"] .script-sheet :is(#v-editor, #v-reader) {
     padding: 10px 12px 4px;
   }
+}
+.standalone .model-note {
+  grid-area: 1 / 1;
+  color: var(--mute);
+  font: 400 12px/1.5 var(--sans);
+  padding-block: 8px;
+  text-wrap: balance;
+}
+.model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px }
+.model-note a:hover { color: var(--text) }
+.model-note span { display: inline-block; white-space: nowrap }
+.model-note .ready::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 4px;
+  margin: 0 6px 3px 3px;
+  border: solid light-dark(#16804b, #70d9a0);
+  border-width: 0 0 1.75px 1.75px;
+  transform: rotate(-45deg);
+}
+
+.image-compare { min-width: 0 }
+.compare-frame {
+  position: relative;
+  width: min(100%, calc(52vh * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  margin-inline: auto;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--well);
+  touch-action: none;
+  user-select: none;
+  cursor: ew-resize;
+}
+.compare-frame.alpha { background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / 20px 20px }
+.compare-frame.magnified { cursor: grab }
+.compare-frame.magnified:active { cursor: grabbing }
+.compare-side { position: absolute; inset: 0; pointer-events: none }
+.compare-side:first-child { clip-path: inset(0 calc(100% - var(--split)) 0 0) }
+.compare-side:nth-child(2) { clip-path: inset(0 0 0 var(--split)) }
+.studio .compare-side canvas { display: block; width: 100%; height: 100%; max-height: none; transform: var(--view) }
+.compare-label {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font: 550 12px/1.3 var(--sans);
+  color: white;
+  background: #101013bf;
+}
+.compare-side:nth-child(2) .compare-label { left: auto; right: 10px }
+.compare-divider {
+  position: absolute;
+  inset-block: 0;
+  left: var(--split);
+  width: 48px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+}
+.compare-divider::before { content:""; position:absolute; inset-block:0; width:2px; background:white; box-shadow:0 0 4px #0009 }
+.compare-divider span {
+  position: relative;
+  background: #ffce49;
+  color: #161616;
+  border-radius: 50%;
+  font: 600 22px/34px var(--sans);
+  text-align: center;
+  width: 34px;
+  box-shadow: 0 1px 6px #0005;
+}
+.compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
+.compare-tools { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:10px }
+.compare-tools output { font:550 14px var(--sans); min-width:44px; text-align:center }
+.studio .compare-tools button.studio-btn { flex:none; min-width:44px; min-height:44px; padding:0 12px; font-size:20px }
+.studio .compare-tools button:last-child { margin-left:6px; font-size:14px }
+
+/* The same measured transfer replaces each tool's processing indicator. */
+.standalone .td-meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  width: 100%;
+  color: var(--text);
+  font: 550 14px/1.35 var(--sans);
+  text-align: left;
+  white-space: normal;
+}
+.td-meter > :nth-child(2) {
+  font: 450 13px/1.35 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.td-meter [role=progressbar] {
+  flex: 0 0 100%;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 99px;
+  background: light-dark(#dedede, #404044);
+  overflow: hidden;
+}
+.td-meter [role=progressbar] i {
+  display: block;
+  height: 100%;
+  background: light-dark(#a77a08, #f5cc58);
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-meter i { transition: transform 100ms linear }
+}
+@media (forced-colors: active) {
+  .td-meter [role=progressbar] { background: Canvas; outline: 1px solid CanvasText }
+  .td-meter [role=progressbar] i { background: Highlight; forced-color-adjust: none }
+}
+.standalone .readout:has(.td-meter) > progress,
+.standalone #tx-progDeck:has(.td-meter) .deck-prog,
+.standalone .deck-top:has(.td-meter) .lamp { display: none }
+.standalone :is(.readout .note, #tx-progLabel, #v-deckLeft, .deck-top .l):has(.td-meter) {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  overflow: visible;
+}
+
+/* Once the job takes over, it owns the progress and Cancel control. */
+.standalone .open-download:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px var(--pad) 0;
+  font: 500 14px/1.4 var(--sans);
+}
+.standalone .open-download > div { flex: 1; min-width: 0 }
+/* On phones only some of its wording fits on one line. Keep two lines throughout,
+   so the panel and the links below it hold still while the model loads. */
+@media (max-width: 480px) {
+  .standalone .open-download { min-height: 54px }
+  .standalone .open-download > div { align-self: flex-start }
+  .standalone .open-download .td-meter > :first-child { flex: 0 0 100% }
+}
+.standalone .open-download button {
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  font: 500 13px var(--sans);
+}
+.standalone .open-download button:hover { background: var(--hover) }
+.standalone .app:is(.busy, :has(main:not([hidden]) .activity progress:not([hidden]))) .open-download,
+.standalone .app:has(.open-download:not([hidden])) .remove-model { display: none }
+.standalone .app:has(.model-progress) .model-note span { display: none }
+.standalone .studio .activity:has(.td-meter) button {
+  flex: none;
+  padding-inline: 10px;
+}
+@media (max-width: 360px) {
+  .standalone .model-progress > :nth-child(2) { font-size: 12px }
+}
+
+body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+.standalone .app .site-sound:has(.remove-model:not([hidden])) #sound[aria-pressed] {
+  grid-column: 3;
+}
+.standalone .remove-model {
+  grid-area: 1 / 2;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  padding: 0;
+  background: transparent;
+  color: var(--mute);
+}
+.standalone .remove-model svg { width: 17px; vertical-align: middle }
+.standalone .remove-model:hover { background: var(--hover); color: var(--text) }
+.standalone .app:is(.busy, :has(.model-progress, .activity progress:not([hidden]))) .remove-model {
+  visibility: hidden;
+}
+
+/* Keep the same track and right-hand Cancel target during processing. */
+.standalone .work-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.standalone .work-progress [role=progressbar] { grid-column: 1 / -1; margin-top: 9px }
+.standalone .work-progress > :nth-child(2) { color: inherit; font-weight: 550 }
+.standalone .work-progress:has([role=progressbar]:not([aria-valuenow])) > :nth-child(2) {
+  color: var(--mute);
+  font-weight: 450;
+  font-size: 12px;
+}
+.work-progress [role=progressbar]:not([aria-valuenow]) i {
+  width: 34%;
+  margin-inline: auto;
+  background: linear-gradient(90deg,transparent,light-dark(#a77a08,#f5cc58) 42% 58%,transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-progress [role=progressbar]:not([aria-valuenow]) i {
+    animation: work-sweep 1.3s ease-in-out alternate infinite;
+  }
+  @keyframes work-sweep { from { transform: translateX(-96%) } to { transform: translateX(96%) } }
+}
+@media (forced-colors: active) {
+  .work-progress [role=progressbar]:not([aria-valuenow]) i { background: Highlight }
+}
+.standalone .studio .activity:has(.work-progress) { flex-wrap: nowrap; gap: 12px }
+.standalone .studio .activity:has(.work-progress) .readout { flex: 1; min-width: 0 }
+.standalone [data-panel="transcribe"] #tx-progDeck:has(.work-progress) {
+  min-height: 66px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  gap: 12px;
+}
+.standalone [data-panel="voice"] .deck-top:has(.work-progress) {
+  position: absolute;
+  inset: 0 14px 18px;
+  z-index: 1;
+  gap: 12px;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.standalone .deck-top:has(.work-progress) + #v-waveBox { visibility: hidden; margin-top: 0 }
+.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button {
+  flex: none;
+  margin: 0;
+  min-height: 44px;
+  padding: 0 11px;
+  font: 500 13px var(--sans);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  text-decoration: none;
+}
+.standalone :is(.studio .activity,#tx-progDeck,.deck .deck-top):has(.work-progress) button:hover { background: var(--hover) }
+@media (max-width: 420px) {
+  .standalone .work-progress:has([role=progressbar]:not([aria-valuenow])) {
+    grid-template-columns: 1fr;
+    row-gap: 2px;
+  }
+  .standalone .work-progress [role=progressbar]:not([aria-valuenow]) { margin-top: 5px }
 }

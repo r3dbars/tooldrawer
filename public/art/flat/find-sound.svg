@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Find a Sound">
-  <g transform="translate(0 3) scale(.78)">
-  <path d="M6 29v7M16 20v24M26 9v46M36 18v28M46 12v40M56 26v12" fill="none" stroke="#5915BD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
-  <path d="M43 43L57 57" fill="none" stroke="#FF591F" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="36" cy="36" r="16" fill="#FF591F"/>
-  <circle cx="36" cy="36" r="10" fill="#FFFFFF"/>
-</svg>

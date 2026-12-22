@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Dumpling Double">
-  <path d="M2 45Q1 17 30 8Q59 16 62 45Q60 57 32 57Q4 57 2 45Z" fill="#FFBF11"/>
-  <path d="M16 23Q20 13 31 10Q42 13 46 23M31 10v10" fill="none" stroke="#FF591F" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="20" cy="33" r="3" fill="#5915BD"/>
-  <circle cx="42" cy="33" r="3" fill="#5915BD"/>
-  <path d="M25 41Q31 49 37 41" fill="none" stroke="#5915BD" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

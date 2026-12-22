@@ -25,7 +25,7 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   const cap = play.locator(".cap");
   const checkFace = async () => {
     await expect(play).toHaveAttribute("data-key", "play");
-    await expect(cap).toHaveCSS("background-color", "rgb(23, 23, 23)");
+    await expect(cap).toHaveCSS("background-color", "rgb(250, 250, 250)");
     await expect(cap).toHaveCSS("background-image", "none");
   };
   await checkFace();

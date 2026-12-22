@@ -12,6 +12,9 @@ export const CLI_ERROR_CODES = Object.freeze([
   "hash_mismatch", "size_mismatch", "truncated", "decompress_failed", "decode_failed",
   "out_of_memory", "quota_exceeded", "permission_denied", "cancelled", "invalid_input", "not_supported", "unknown",
   "cache_unavailable",
+  // Edit Video only: what the editor's page and its worker say went wrong.
+  "too_large", "empty_input", "encode_failed", "bad_format", "module_load_failed",
+  "session_failed", "inference_failed", "worker_failed", "worker_crashed", "wasm_compile", "wasm_unsupported",
 ]);
 
 const EXACT_HTTP = new Set([400, 401, 403, 404, 408, 410, 413, 429, 500, 502, 503, 504]);

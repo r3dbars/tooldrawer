@@ -8,14 +8,14 @@ It starts a local Worker and Chrome, so run it in a heavy-job slot with your own
 
 ```sh
 npm run parity -- --port 9371                          # every case on every surface
-npm run parity -- --port 9371 --tools cutout,redact    # some tools
+npm run parity -- --port 9371 --tools cutout,voice     # some tools
 npm run parity -- --port 9371 --surfaces cli,local-mcp # no browser
-npm run parity -- --port 9371 --variants seeded        # only the seeded second cases
+npm run parity -- --port 9371 --variants second        # only the second cases
 ```
 
-It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
+It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they select no case. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
 
-The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the browser also uses (`QA_MODEL_CACHE=1` is set when that folder exists).
+The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Edit Video also needs Google Chrome, and its models are about 580 MB.
 
 ## Which tools, on which surfaces
 
@@ -31,15 +31,16 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `extract` is `tooldrawer ocr` and `voice` is `tooldrawer speak`. `convert-image` and `image-info` have no web page and keep their own ids.
+All six tools run on all five surfaces. Edit Video's command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
-Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface (a new CLI command, a new hosted tool) needs a case before `npm run check` passes.
+Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
-There are three kinds of case:
+Each surface gets the same input. On the website it is chosen or typed, and the voice is picked from the list. In the panels the text and voice go with the `read_aloud` call and files are chosen in the panel. The CLI runs as a subprocess. The local MCP server gets a real `tools/call` over stdio. Inputs are built at run time (`scripts/parity/inputs.mjs`). Nothing binary is committed.
 
-- **Deep cases**, for tools with a CLI command. Each surface gets the same input file or text. On the website it is chosen or typed; in the chat panel the text a chat would pass goes with the tool call (`read_aloud` text, `redact` text) and files are chosen in the panel; the CLI runs as a subprocess; the local MCP server gets a real `tools/call` over stdio. Image and audio inputs come from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), drawn at run time in Chrome. Nothing binary is committed.
-- **Sample cases**, for the tools on the website and the chat panel (13 of them also in the directory edition). Each surface runs the tool's built-in sample and saves its main result, following the export recipe in `tests/qa/embedded.spec.mjs`.
-- **Seeded cases**, a second case for each sample tool (`scripts/parity/seeded.mjs`). Each surface chooses the same seeded files with the panel's own file button (Compare's second version with "Choose a revision"), then runs the same steps and saves. Text files are generated from a seed in Node. Pictures, audio, PDFs and the Takes video are drawn in Chrome by `scripts/parity/seeded-page.mjs`, from the model benchmark's builders (tables, receipts, faces, toys, screenshots, the two-voice dialogue) where one exists. Their scores sit beside the sample's under `seeded.<a>:<b>.<field>`.
+There are two sets of cases:
+
+- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay.
+- **Second cases**, for the three audio tools and Edit Video. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Edit Video gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
 
@@ -48,14 +49,13 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 | Result | Fields |
 | --- | --- |
 | WAV | `rate_equal`, `duration_diff_ms`, `pcm_mae` (mean absolute sample difference over full scale); for speech, `heard_wer` (word error rate between what the package's Speech to Text hears in each file) |
+| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer` |
 | PNG and other images | `size_equal`, `pixel_mae` (mean absolute RGBA difference over 255), `alpha_iou` and `alpha_mae` when a result has transparency |
-| Text (TXT, SRT, CSV) | `text_equal` after trimming line ends, `wer`, `cer` |
-| PDF | `text_equal` with the save date and document ID removed |
-| ZIP batches | Compare each member by name and content, normalizing PDF metadata |
-| Other binary files | Require identical bytes |
-| JSON fields | `fields_equal`, `field_diff` (count of differing fields) |
+| Text | `text_equal`, `wer`, `cer` over the words. The website's TXT starts each part of a recording over 25 seconds with its time (`[00:24]`) in a new paragraph. The CLI and local MCP return the words alone, so times and line breaks are left out of the comparison |
 
-`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the tool's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`).
+Surfaces that agree can still agree on a wrong video, so each saved video is also checked on its own (`editedProblems` in `scripts/parity/media.mjs`). The clock in each frame and the sound say which moments of the original are left. The check fails when a filler or a deleted sentence is still there, a sentence that should stay is missing, the pause is too long or gone entirely, or the sound is more than 60 ms off the picture. For the CLI and local MCP, the reported paths, lengths, cut counts, bytes and SHA-256 must match the saved file. A video that fails is kept for the comparison, but the run exits 1 and its totals go under `parity.partial`.
+
+`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). Edit Video has no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
 
 ## Score records
 
@@ -63,37 +63,42 @@ The run writes its records through the shared gate writer (`writeGateScores("par
 
 | `check` | `tool` | Metrics | Threshold |
 | --- | --- | --- | --- |
-| `parity.<tool>` | the tool id | `<a>:<b>.match` (bool) for each surface pair; `<a>:<b>.<field>` for each field above; `surfaces_ran` (count); the same under `seeded.` for the seeded case | `match == 1`; each field's limit; `surfaces_ran >= surfaces` |
+| `parity.<tool>` | the tool id | `<a>:<b>.match` (bool) for each surface pair; `<a>:<b>.<field>` for each field above; `surfaces_ran` (count); the same under `second.` for the second case | `match == 1`; each field's limit; `surfaces_ran >= surfaces` |
 | `parity` | null | `pairs_matched`, `pairs_mismatched`, `pairs_failed` (count) | none mismatched or failed |
 
 A surface that saved nothing makes each of its pairs `fail` with no value, never `skip`. Compare two commits with `npm run score -- compare <base> <head>`.
 
 ## Measured
 
-On December 18, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9373, in a heavy-job slot: 5 separate runs at one commit. Every surface is deterministic: the 5 runs gave the same value for every field, so each limit is the measured value rounded up in its second significant digit.
+On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in a heavy-job slot: three separate full runs. Every surface is deterministic: the runs gave the same value for every field, so each limit is the measured value rounded up in its second significant digit.
 
-| Tool | Surfaces | Same runtime (`web:panel`, `cli:local-mcp`) | Browser vs Node (4 pairs) |
-| --- | --- | --- | --- |
-| `transcribe` | all four | exact | exact text |
-| `extract` | all four | exact | exact text |
-| `redact` | all four | exact | exact text |
-| `youtube` | web, CLI, local MCP | exact | exact text |
-| `voice` | all four | exact bytes | same words (`heard_wer` 0); 125 ms longer in Node (limit 130) |
-| `clean-audio` | all four | exact bytes | `pcm_mae` 1.82e-5, at most 24 of 32768 (limit 1.9e-5) |
-| `cutout` | all four | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
-| `upscale` | all four | exact bytes | `pixel_mae` 0.00136, at most 14 of 255 (limit 0.0014) |
-| `convert-image`, `image-info` | CLI, local MCP | exact bytes and fields | none |
-| the 36 other tools | website, chat panel | exact (PDFs without their save date) | none |
+| Case | Same runtime | Browser vs Node (6 pairs) |
+| --- | --- | --- |
+| `transcribe`, both cases | exact | exact words |
+| `voice` | exact bytes | same words (`heard_wer` 0); 125 ms longer in Node (limit 130) |
+| `voice`, second case | exact bytes | same words (`heard_wer` 0); 800 ms longer in Node over 22.4 s (limit 800) |
+| `clean-audio` | exact bytes | `pcm_mae` 1.82e-5 (limit 1.9e-5) |
+| `clean-audio`, second case | exact bytes | `pcm_mae` 1.18e-5 (limit 1.2e-5); one sample longer in Node (limit 0.021 ms) |
+| `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
+| `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014) |
 
-Why the four browser-to-Node gaps are not exact:
+Edit Video is not in this table. Its cleanup case has not been measured on the CLI and local MCP yet. If a pair differs there, find out why before adding a limit.
 
-- **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node. The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so the take is 125 ms longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead.
-- **Audio Enhancer.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output, 64.7 dB SNR. Our code around it matches: the CLI now rounds samples the way the website does.
+Why four of the tools are not exact between the browser and Node:
+
+- **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
+- **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
 - **Image Upscaler.** The model's tiles are shared code and agree. The smooth 3x base the detail is added to is canvas in the browser and a bicubic sharp affine in Node.
+
+## Subtitle timing
+
+Moonshine returns words without times. The CLI and local MCP time each subtitle cue from the audio (`src/tools/subtitle-cues.js`), matching punctuation to pauses. Subtitle files come from the CLI and local MCP only: the website saves TXT.
+
+On December 21, 2026, on 15 synthesized recordings whose sentence times are known, some with added noise, the start of a cue was off by 7 ms at the median, 31 ms at the 90th percentile and 750 ms at worst (196 starts). Cues ran 1.3 to 6.1 seconds and at most 83 characters, with every word kept and no overlap. That is synthetic speech with clear pauses. Expect larger errors in fast or overlapping talk.
 
 ## Release gate
 
 Parity is one of the release's required checks (`requiredChecks()` in `scripts/loop/release-scores.mjs`). The candidate needs all three totals from one clean, full run. `npm run score:candidate` runs parity when those totals are missing. Filtered runs and `--compare-only` store totals under `parity.partial` for diagnosis. The run totals (`pairs_matched`, `pairs_mismatched`, `pairs_failed`) are gated, so a pair that stops matching fails the release; the per-tool `parity.<tool>` records stay in history for `npm run score -- compare`.
 
-`npm run score:seed` has a `parity` part that runs the commit's own `npm run parity -- --port <port>`. A commit from before parity (the release before this gate) has no `scripts/parity/run.mjs`: the seed leaves the part out without failing, and the gate then shows the candidate's parity keys as new, not missing. `tests/release-candidate.test.mjs` covers seeding. `tests/release-scores.test.mjs` verifies that a mismatch in the candidate's first parity run still fails.
+`npm run score:seed` has a `parity` part that runs the commit's own `npm run parity -- --port <port>`. A commit from before parity has no `scripts/parity/run.mjs`: the seed leaves the part out without failing, and the gate then shows the candidate's parity keys as new, not missing. `tests/release-candidate.test.mjs` covers seeding. `tests/release-scores.test.mjs` verifies that a mismatch in the candidate's first parity run still fails.

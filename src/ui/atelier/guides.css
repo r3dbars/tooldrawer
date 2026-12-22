@@ -170,11 +170,11 @@
   }
 
   /* Tab capture panel on the YouTube page. */
-  .standalone :is(.tab-guide[open], .tab-live) {
+  .standalone :is( .tab-live) {
     background: var(--card-2);
     border-radius: var(--control-radius);
   }
-  .standalone :is(.tab-guide summary, .tab-audio a, .tab-live span) {
+  .standalone :is( .tab-live span) {
     color: var(--text);
   }
   .standalone .tab-live strong::before {
@@ -217,30 +217,3 @@
     color: var(--soft);
   }
 }
-
-/* Keep the live result on its own once the visitor chooses a file. */
-.result-example:not([hidden]){
-  display:grid;
-  gap:16px;
-  width:min(440px,calc(100% - 40px));
-  margin:24px auto;
-  color:var(--soft);
-  font:500 14px/1.45 Inter,system-ui,sans-serif;
-}
-body:has(main:not([hidden]) :is(.intake[hidden],#tx-result:not([hidden]),#tx-sampleBtn:disabled,#tx-sampleBtn[hidden])) .result-example,
-body:has(.recording) .result-example{display:none}
-.result-example figure,.result-example p{margin:0;min-width:0}
-.result-example p{font-size:16px;color:var(--text)}
-.result-example audio{display:block;width:100%;height:44px;margin-top:8px;color-scheme:dark}
-.result-example:is([data-example=cutout],[data-example=upscale]){
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:12px;text-align:center;
-}
-.result-example figure>div{
-  aspect-ratio:1;overflow:hidden;
-  border-radius:14px;margin-bottom:8px;
-  background:repeating-conic-gradient(#242427 0 25%,#343438 0 50%) 0 0/20px 20px;
-}
-.result-example img{display:block;width:100%;height:100%;object-fit:cover}
-.result-example[data-example=upscale] img{transform:scale(2.6);transform-origin:52% 36%}
-.result-example[data-example=upscale] figure:first-child img{image-rendering:pixelated}

@@ -1,0 +1,1608 @@
+{
+ "note": "Composed 2026-12-21 before reading any ranking code or fixtures. expect null = none of the five tools can do it. Holdout rows must not be used for tuning.",
+ "queries": [
+  {
+   "id": "fq-001",
+   "query": "read this article to me while I cook",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-002",
+   "query": "turn my blog post into an mp3",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-003",
+   "query": "I want to listen to my essay instead of reading it",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-004",
+   "query": "make a voiceover for my product demo",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-005",
+   "query": "narrate this bedtime story",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-006",
+   "query": "say this sentence out loud",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-007",
+   "query": "convert text to an audio file",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-008",
+   "query": "generate speech from a script",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-009",
+   "query": "can you speak this paragraph in a british accent",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-010",
+   "query": "record my newsletter as audio without using my own voice",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-011",
+   "query": "my eyes are tired, read this to me",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-012",
+   "query": "audio version of my study notes",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-013",
+   "query": "turn this chapter into an audiobook",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-014",
+   "query": "need a phone greeting recorded: thanks for calling Maple Dental",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-015",
+   "query": "hear how my speech sounds before I give it",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-016",
+   "query": "text to speach",
+   "expect": "read_aloud",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-017",
+   "query": "read alowd this email",
+   "expect": "read_aloud",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-018",
+   "query": "txt 2 voice",
+   "expect": "read_aloud",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-019",
+   "query": "make a voice ovr for my video",
+   "expect": "read_aloud",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-020",
+   "query": "I have dyslexia and long documents are hard for me",
+   "expect": "read_aloud",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-021",
+   "query": "I want to proofread by ear",
+   "expect": "read_aloud",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-022",
+   "query": "something to play my lecture notes on the bus",
+   "expect": "read_aloud",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-023",
+   "query": "make an announcement clip for our school PA system",
+   "expect": "read_aloud",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-024",
+   "query": "tts",
+   "expect": "read_aloud",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-025",
+   "query": "voiceover",
+   "expect": "read_aloud",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-026",
+   "query": "narration",
+   "expect": "read_aloud",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-027",
+   "query": "read aloud",
+   "expect": "read_aloud",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-028",
+   "query": "ai voice",
+   "expect": "read_aloud",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-029",
+   "query": "lee este texto en voz alta",
+   "expect": "read_aloud",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-030",
+   "query": "lire ce texte à voix haute",
+   "expect": "read_aloud",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-031",
+   "query": "Text vorlesen lassen",
+   "expect": "read_aloud",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-032",
+   "query": "テキストを読み上げて",
+   "expect": "read_aloud",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-033",
+   "query": "converter texto em áudio",
+   "expect": "read_aloud",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-034",
+   "query": "write down what was said in this voice memo",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-035",
+   "query": "transcribe my interview recording",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-036",
+   "query": "turn this lecture recording into notes I can search",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-037",
+   "query": "get the text out of an mp3",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-038",
+   "query": "make subtitles for my video file",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-039",
+   "query": "I need an srt file from this mp4",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-040",
+   "query": "convert speech to text",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-041",
+   "query": "what does this voicemail say",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-042",
+   "query": "type up my dictation",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-043",
+   "query": "captions for a podcast episode I recorded",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-044",
+   "query": "meeting recording to text",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-045",
+   "query": "I have a wav of a phone call and need it in writing",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-046",
+   "query": "minutes from our board meeting audio",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-047",
+   "query": "timestamps for when each thing is said in my recording",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-048",
+   "query": "turn my voice notes into text",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-049",
+   "query": "transcrbe audio",
+   "expect": "transcribe_audio",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-050",
+   "query": "speach to text",
+   "expect": "transcribe_audio",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-051",
+   "query": "trascript of my recording",
+   "expect": "transcribe_audio",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-052",
+   "query": "subtitels for my clip",
+   "expect": "transcribe_audio",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-053",
+   "query": "my friend is deaf and wants to follow my video",
+   "expect": "transcribe_audio",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-054",
+   "query": "I recorded an interview and need quotes for an article",
+   "expect": "transcribe_audio",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-055",
+   "query": "I don't want to listen to a 40 minute voice message",
+   "expect": "transcribe_audio",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-056",
+   "query": "search inside a recording for a word",
+   "expect": "transcribe_audio",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-057",
+   "query": "stt",
+   "expect": "transcribe_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-058",
+   "query": "transcription",
+   "expect": "transcribe_audio",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-059",
+   "query": "subtitles",
+   "expect": "transcribe_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-060",
+   "query": "dictation",
+   "expect": "transcribe_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-061",
+   "query": "transcript",
+   "expect": "transcribe_audio",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-062",
+   "query": "transcribir una nota de voz",
+   "expect": "transcribe_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-063",
+   "query": "transcrire un enregistrement audio",
+   "expect": "transcribe_audio",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-064",
+   "query": "Audio in Text umwandeln",
+   "expect": "transcribe_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-065",
+   "query": "音声を文字起こし",
+   "expect": "transcribe_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-066",
+   "query": "transcrever áudio para texto",
+   "expect": "transcribe_audio",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-067",
+   "query": "remove background noise from my recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-068",
+   "query": "there's a loud fan humming behind my voice",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-069",
+   "query": "clean up my podcast audio",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-070",
+   "query": "the wind ruined my interview audio, can it be fixed",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-071",
+   "query": "get rid of the hiss on this tape recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-072",
+   "query": "make my voice clearer in this recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-073",
+   "query": "reduce echo and room noise in a zoom recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-074",
+   "query": "the air conditioner is louder than me in this clip",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-075",
+   "query": "denoise a wav file",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-076",
+   "query": "take the traffic sound out of my voice memo",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-077",
+   "query": "my microphone sounds staticky, fix the file",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-078",
+   "query": "isolate speech from a noisy cafe recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-079",
+   "query": "dog barking in the background of my voiceover",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-080",
+   "query": "make my recording sound like a studio",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-081",
+   "query": "remove the buzzing from my audio",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-082",
+   "query": "remove backgroud noise",
+   "expect": "clean_audio",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-083",
+   "query": "nosie reduction for audio",
+   "expect": "clean_audio",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-084",
+   "query": "clean up adio",
+   "expect": "clean_audio",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-085",
+   "query": "get rid of statick in recording",
+   "expect": "clean_audio",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-086",
+   "query": "I recorded outside and you can barely hear me",
+   "expect": "clean_audio",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-087",
+   "query": "my podcast guest had a terrible mic",
+   "expect": "clean_audio",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-088",
+   "query": "the coffee shop was too loud when I taped this",
+   "expect": "clean_audio",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-089",
+   "query": "people complain my recordings are hard to hear",
+   "expect": "clean_audio",
+   "kind": "indirect",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-090",
+   "query": "noise removal",
+   "expect": "clean_audio",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-091",
+   "query": "denoise",
+   "expect": "clean_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-092",
+   "query": "clean audio",
+   "expect": "clean_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-093",
+   "query": "noise reduction",
+   "expect": "clean_audio",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-094",
+   "query": "speech enhancement",
+   "expect": "clean_audio",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-095",
+   "query": "quitar ruido de fondo de un audio",
+   "expect": "clean_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-096",
+   "query": "enlever le bruit de fond d'un enregistrement",
+   "expect": "clean_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-097",
+   "query": "Hintergrundgeräusche entfernen",
+   "expect": "clean_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-098",
+   "query": "音声のノイズを除去",
+   "expect": "clean_audio",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-099",
+   "query": "remover ruído do áudio",
+   "expect": "clean_audio",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-100",
+   "query": "remove the background from my headshot",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-101",
+   "query": "make a transparent png of my logo",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-102",
+   "query": "cut the person out of this photo",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-103",
+   "query": "I need my product photo on a white background",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-104",
+   "query": "get rid of the wall behind me in this picture",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-105",
+   "query": "erase the backdrop of a selfie",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-106",
+   "query": "isolate the shoe from the picture",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-107",
+   "query": "make a sticker from a photo of my cat",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-108",
+   "query": "clip out the car and drop everything around it",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-109",
+   "query": "transparent background for my ebay listing photos",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-110",
+   "query": "png without background",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-111",
+   "query": "separate the subject from the background",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-112",
+   "query": "knock out the background of this jpg",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-113",
+   "query": "replace the messy room behind me with plain white",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-114",
+   "query": "extract just the dog from this image",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-115",
+   "query": "remove backgorund",
+   "expect": "cutout",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-116",
+   "query": "transparant png maker",
+   "expect": "cutout",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-117",
+   "query": "bakground remover",
+   "expect": "cutout",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-118",
+   "query": "cutt out image",
+   "expect": "cutout",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-119",
+   "query": "my etsy photos have a cluttered kitchen behind the mugs",
+   "expect": "cutout",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-120",
+   "query": "I want to paste my face onto a birthday card",
+   "expect": "cutout",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-121",
+   "query": "passport photo needs a plain backdrop",
+   "expect": "cutout",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-122",
+   "query": "put my logo over a colored slide without the white box",
+   "expect": "cutout",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-123",
+   "query": "background remover",
+   "expect": "cutout",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-124",
+   "query": "cutout",
+   "expect": "cutout",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-125",
+   "query": "transparent png",
+   "expect": "cutout",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-126",
+   "query": "bg removal",
+   "expect": "cutout",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-127",
+   "query": "remove bg",
+   "expect": "cutout",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-128",
+   "query": "quitar el fondo de una foto",
+   "expect": "cutout",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-129",
+   "query": "supprimer l'arrière-plan d'une image",
+   "expect": "cutout",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-130",
+   "query": "Hintergrund aus Foto entfernen",
+   "expect": "cutout",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-131",
+   "query": "画像の背景を透明にする",
+   "expect": "cutout",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-132",
+   "query": "remover fundo da imagem",
+   "expect": "cutout",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-133",
+   "query": "make this small picture bigger without it going blurry",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-134",
+   "query": "increase the resolution of my photo",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-135",
+   "query": "enlarge an old family picture for printing",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-136",
+   "query": "upscale this image 4x",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-137",
+   "query": "sharpen a low res logo",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-138",
+   "query": "my thumbnail is pixelated, fix it",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-139",
+   "query": "turn a 500px image into 2000px",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-140",
+   "query": "make my profile picture HD",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-141",
+   "query": "enhance a grainy photo",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-142",
+   "query": "improve the quality of a tiny jpeg",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-143",
+   "query": "blow up a picture for a poster",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-144",
+   "query": "this screenshot is too small to read, enlarge it",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-145",
+   "query": "super resolution for my artwork",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-146",
+   "query": "get more pixels out of an old digital camera photo",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-147",
+   "query": "image looks blocky when I zoom in",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "tune"
+  },
+  {
+   "id": "fq-148",
+   "query": "upscal image",
+   "expect": "upscale",
+   "kind": "typo",
+   "split": "tune"
+  },
+  {
+   "id": "fq-149",
+   "query": "incrase photo resolution",
+   "expect": "upscale",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-150",
+   "query": "make pic biger",
+   "expect": "upscale",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-151",
+   "query": "enhanse my picture",
+   "expect": "upscale",
+   "kind": "typo",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-152",
+   "query": "the printer said my photo is only 72 dpi",
+   "expect": "upscale",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-153",
+   "query": "my wallpaper looks fuzzy on a 4k monitor",
+   "expect": "upscale",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-154",
+   "query": "I only have a tiny version of our wedding picture",
+   "expect": "upscale",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-155",
+   "query": "the shop says my artwork is too low quality for a t-shirt",
+   "expect": "upscale",
+   "kind": "indirect",
+   "split": "tune"
+  },
+  {
+   "id": "fq-156",
+   "query": "upscaler",
+   "expect": "upscale",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-157",
+   "query": "upscale",
+   "expect": "upscale",
+   "kind": "short",
+   "split": "tune"
+  },
+  {
+   "id": "fq-158",
+   "query": "4x image",
+   "expect": "upscale",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-159",
+   "query": "hi res",
+   "expect": "upscale",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-160",
+   "query": "photo enhancer",
+   "expect": "upscale",
+   "kind": "short",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-161",
+   "query": "aumentar la resolución de una imagen",
+   "expect": "upscale",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-162",
+   "query": "agrandir une photo sans perte de qualité",
+   "expect": "upscale",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-163",
+   "query": "Bild vergrößern ohne Qualitätsverlust",
+   "expect": "upscale",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-164",
+   "query": "画像を高解像度にする",
+   "expect": "upscale",
+   "kind": "lang",
+   "split": "tune"
+  },
+  {
+   "id": "fq-165",
+   "query": "aumentar resolução da foto",
+   "expect": "upscale",
+   "kind": "lang",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-166",
+   "query": "translate this paragraph into french",
+   "expect": null,
+   "kind": "translate",
+   "split": "tune"
+  },
+  {
+   "id": "fq-167",
+   "query": "translate my spanish voicemail to english",
+   "expect": null,
+   "kind": "translate",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-168",
+   "query": "language translator",
+   "expect": null,
+   "kind": "translate",
+   "split": "tune"
+  },
+  {
+   "id": "fq-169",
+   "query": "turn this german letter into english",
+   "expect": null,
+   "kind": "translate",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-170",
+   "query": "clone my voice from a sample",
+   "expect": null,
+   "kind": "clone",
+   "split": "tune"
+  },
+  {
+   "id": "fq-171",
+   "query": "make an ai version of my grandfather's voice",
+   "expect": null,
+   "kind": "clone",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-172",
+   "query": "make it sound like a famous actor is talking",
+   "expect": null,
+   "kind": "clone",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-173",
+   "query": "change my voice to sound like a robot",
+   "expect": null,
+   "kind": "clone",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-174",
+   "query": "write a song about summer",
+   "expect": null,
+   "kind": "music",
+   "split": "tune"
+  },
+  {
+   "id": "fq-175",
+   "query": "generate background music for my video",
+   "expect": null,
+   "kind": "music",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-176",
+   "query": "make a lofi beat",
+   "expect": null,
+   "kind": "music",
+   "split": "tune"
+  },
+  {
+   "id": "fq-177",
+   "query": "compose a piano melody",
+   "expect": null,
+   "kind": "music",
+   "split": "tune"
+  },
+  {
+   "id": "fq-178",
+   "query": "trim the first ten seconds off my video",
+   "expect": null,
+   "kind": "video",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-179",
+   "query": "merge two video clips",
+   "expect": null,
+   "kind": "video",
+   "split": "tune"
+  },
+  {
+   "id": "fq-180",
+   "query": "remove the background from a video",
+   "expect": null,
+   "kind": "video",
+   "split": "tune"
+  },
+  {
+   "id": "fq-181",
+   "query": "upscale a video to 4k",
+   "expect": null,
+   "kind": "video",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-182",
+   "query": "add transitions to my vacation footage",
+   "expect": null,
+   "kind": "video",
+   "split": "tune"
+  },
+  {
+   "id": "fq-183",
+   "query": "copy the text out of a scanned receipt",
+   "expect": null,
+   "kind": "ocr",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-184",
+   "query": "ocr a photo of a whiteboard",
+   "expect": null,
+   "kind": "ocr",
+   "split": "tune"
+  },
+  {
+   "id": "fq-185",
+   "query": "read the words in this picture",
+   "expect": null,
+   "kind": "ocr",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-186",
+   "query": "extract text from a screenshot",
+   "expect": null,
+   "kind": "ocr",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-187",
+   "query": "black out names in a contract",
+   "expect": null,
+   "kind": "redact",
+   "split": "tune"
+  },
+  {
+   "id": "fq-188",
+   "query": "redact phone numbers from this document",
+   "expect": null,
+   "kind": "redact",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-189",
+   "query": "blur faces in a photo",
+   "expect": null,
+   "kind": "redact",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-190",
+   "query": "find personal information in a file",
+   "expect": null,
+   "kind": "redact",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-191",
+   "query": "transcript of this youtube link",
+   "expect": null,
+   "kind": "link",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-192",
+   "query": "get the subtitles from a youtube url",
+   "expect": null,
+   "kind": "link",
+   "split": "tune"
+  },
+  {
+   "id": "fq-193",
+   "query": "download a youtube video as mp3",
+   "expect": null,
+   "kind": "link",
+   "split": "tune"
+  },
+  {
+   "id": "fq-194",
+   "query": "transcribe the podcast at this web address",
+   "expect": null,
+   "kind": "link",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-195",
+   "query": "convert a pdf to word",
+   "expect": null,
+   "kind": "pdf",
+   "split": "tune"
+  },
+  {
+   "id": "fq-196",
+   "query": "merge two pdfs",
+   "expect": null,
+   "kind": "pdf",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-197",
+   "query": "compress a pdf",
+   "expect": null,
+   "kind": "pdf",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-198",
+   "query": "pdf to jpg",
+   "expect": null,
+   "kind": "pdf",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-199",
+   "query": "draw a picture of a dragon",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-200",
+   "query": "generate a logo for my bakery",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "tune"
+  },
+  {
+   "id": "fq-201",
+   "query": "create an image from a description",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "tune"
+  },
+  {
+   "id": "fq-202",
+   "query": "colorize a black and white photo",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-203",
+   "query": "remove a stranger from my beach photo",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-204",
+   "query": "resize an image to 300kb",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-205",
+   "query": "convert heic to jpg",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "tune"
+  },
+  {
+   "id": "fq-206",
+   "query": "make a photo collage",
+   "expect": null,
+   "kind": "imagegen",
+   "split": "tune"
+  },
+  {
+   "id": "fq-207",
+   "query": "separate vocals from a song",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "tune"
+  },
+  {
+   "id": "fq-208",
+   "query": "cut an mp3 in half",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "tune"
+  },
+  {
+   "id": "fq-209",
+   "query": "make this audio louder",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-210",
+   "query": "convert wav to mp3",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "tune"
+  },
+  {
+   "id": "fq-211",
+   "query": "detect the bpm of a track",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-212",
+   "query": "identify this song",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "tune"
+  },
+  {
+   "id": "fq-213",
+   "query": "who is speaking in this recording",
+   "expect": null,
+   "kind": "audioedit",
+   "split": "tune"
+  },
+  {
+   "id": "fq-214",
+   "query": "summarize this article",
+   "expect": null,
+   "kind": "text",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-215",
+   "query": "fix the grammar in my email",
+   "expect": null,
+   "kind": "text",
+   "split": "tune"
+  },
+  {
+   "id": "fq-216",
+   "query": "write a cover letter",
+   "expect": null,
+   "kind": "text",
+   "split": "tune"
+  },
+  {
+   "id": "fq-217",
+   "query": "is this review positive or negative",
+   "expect": null,
+   "kind": "text",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-218",
+   "query": "chat with my documents",
+   "expect": null,
+   "kind": "text",
+   "split": "tune"
+  },
+  {
+   "id": "fq-219",
+   "query": "make flashcards from my notes",
+   "expect": null,
+   "kind": "text",
+   "split": "tune"
+  },
+  {
+   "id": "fq-220",
+   "query": "what is the weather tomorrow",
+   "expect": null,
+   "kind": "other",
+   "split": "tune"
+  },
+  {
+   "id": "fq-221",
+   "query": "build me a website",
+   "expect": null,
+   "kind": "other",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-222",
+   "query": "book a flight to denver",
+   "expect": null,
+   "kind": "other",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-223",
+   "query": "solve this math equation",
+   "expect": null,
+   "kind": "other",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-224",
+   "query": "scan a qr code",
+   "expect": null,
+   "kind": "other",
+   "split": "tune"
+  },
+  {
+   "id": "fq-225",
+   "query": "make a spreadsheet budget",
+   "expect": null,
+   "kind": "other",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-226",
+   "query": "remind me to call the dentist",
+   "expect": null,
+   "kind": "other",
+   "split": "tune"
+  },
+  {
+   "id": "fq-227",
+   "query": "count the calories in this meal photo",
+   "expect": null,
+   "kind": "other",
+   "split": "tune"
+  },
+  {
+   "id": "fq-228",
+   "query": "detect objects in a photo",
+   "expect": null,
+   "kind": "other",
+   "split": "holdout"
+  },
+  {
+   "id": "fq-229",
+   "query": "asdfghjkl",
+   "expect": null,
+   "kind": "other",
+   "split": "tune"
+  }
+ ]
+}

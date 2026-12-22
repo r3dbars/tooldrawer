@@ -5,13 +5,11 @@ import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { readFile } from "node:fs/promises";
 
-// End to end for the image tools: Cutout, Erase, Upscale, Blur Faces, Product
-// Photos, Trace, Find a Screenshot and Grab. Each runs on the website and in a
-// simulated chat card with synthetic pictures drawn here, presses every
+// End to end for the image tools, Cutout and Upscale. Each runs on the website
+// and in a simulated chat card with synthetic pictures drawn here, presses every
 // control in its catalog, checks the saved file itself and the reports the
 // page sent. Nothing reaches a collector: reports are fulfilled locally and
 // card reports are replayed through the real Worker in memory.
-
 
 // E2E_PROD=1 runs the same flows against production with the audit probe
 // label, so reports are kept out of adoption views. Card tickets come from the
@@ -21,9 +19,8 @@ const PROD_BASE = "https://tooldrawer.app";
 const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 if (PROD) test.use({ baseURL: PROD_BASE });
 
-// Never sent: the file name, the search words, or the extension.
+// Never sent: the file name or the extension.
 const CANARY = "canary-private-7731";
-const SECRET_WORDS = ["renews", "lemonade"];
 
 // ---- Synthetic pictures, drawn in the browser. No people, no real photos.
 async function picture(page, kind, w, h) {
@@ -58,45 +55,6 @@ async function picture(page, kind, w, h) {
       for (const [x, y, r, color] of [[0.35, 0.28, 0.1, "#8a5a32"], [0.65, 0.28, 0.1, "#8a5a32"],
         [0.5, 0.45, 0.22, "#a8713f"], [0.5, 0.52, 0.09, "#e8c9a0"], [0.42, 0.4, 0.03, "#1d1209"], [0.58, 0.4, 0.03, "#1d1209"]])
         oval(x * w, y * h, r * Math.min(w, h), r * Math.min(w, h), color);
-    } else if (kind === "distraction") {
-      // A flat lawn with one small dark object to erase.
-      g.fillStyle = "#6f9a4f";
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = "#7fae5a";
-      for (let y = 0; y < h; y += 12) g.fillRect(0, y, w, 4);
-      oval(w / 2, h / 2, 14, 14, "#111111");
-    } else if (kind === "face") {
-      // The same cartoon face as the Blur Faces sample, scaled to the canvas.
-      const s = w / 400;
-      g.fillStyle = "#a7bdc8";
-      g.fillRect(0, 0, w, h);
-      const o = (x, y, rx, ry, color) => oval(x * s, y * s, rx * s, ry * s, color);
-      o(200, 173, 123, 149, "#482919");
-      o(200, 202, 108, 136, "#efc5a3");
-      for (const x of [153, 247]) {
-        o(x, 157, 32, 7, "#62351b");
-        o(x, 181, 23, 10, "#ffffff");
-        o(x, 181, 10, 10, "#352618");
-        o(x, 181, 6, 6, "#151213");
-        o(x - 4, 178, 3, 3, "#ffffff");
-      }
-      o(200, 222, 12, 17, "#dca683");
-      o(200, 235, 20, 7, "#c28e71");
-      o(200, 237, 10, 4, "#de9f7f");
-      o(200, 274, 38, 12, "#b65b49");
-      o(200, 268, 35, 6, "#fff9ee");
-    } else if (kind.startsWith("screen")) {
-      // A phone screenshot with a status bar and two lines of large text.
-      g.fillStyle = "#ffffff";
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = "#1f2933";
-      g.fillRect(0, 0, w, 44);
-      g.fillStyle = "#111111";
-      g.font = "bold 34px Arial, sans-serif";
-      const lines = kind === "screen-a"
-        ? ["Your plan renews", "on March 3"]
-        : ["Lunch menu", "Fresh lemonade"];
-      lines.forEach((t, i) => g.fillText(t, 24, 120 + i * 56));
     }
     const blob = await c.convertToBlob({ type: "image/png" });
     return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (b) => String.fromCharCode(b)).join(""));
@@ -127,19 +85,6 @@ function pngSize(bytes) {
   expect(bytes.subarray(0, 8).toString("hex"), "PNG signature").toBe("89504e470d0a1a0a");
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
-// Stored (level 0) ZIP entries, as fflate writes them.
-function unzip(bytes) {
-  const files = {};
-  for (let i = 0; i + 30 < bytes.length && bytes.readUInt32LE(i) === 0x04034b50;) {
-    const size = bytes.readUInt32LE(i + 18), nameLength = bytes.readUInt16LE(i + 26), extra = bytes.readUInt16LE(i + 28);
-    const name = bytes.toString("utf8", i + 30, i + 30 + nameLength);
-    const start = i + 30 + nameLength + extra;
-    files[name] = bytes.subarray(start, start + size);
-    i = start + size;
-  }
-  return files;
-}
-
 // ---- Surfaces. Each gives a panel locator, a way to save, and the events sent.
 
 // The Worker in memory, with synthetic credentials. Only offers a call and
@@ -386,7 +331,8 @@ async function card(page, request, id, mcpName) {
 
 // ---- Shared drawer steps.
 async function ready(root, timeout = 180_000) {
-  await expect(root.locator("progress")).toBeHidden({ timeout });
+  // The website can hide the native progress bar while inference is still running.
+  await expect(root.getByRole("button", { name: /^Save (transparent )?PNG$/ })).toBeEnabled({ timeout });
   await expect(root.locator(".readout")).toHaveText("", { timeout: 10_000 });
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
@@ -425,7 +371,7 @@ const TOOLS = {
       "vision.cutout_save_transparent", "vision.cutout_upscale"],
     models: ["segment"],
     files: (page) => Promise.all([picture(page, "subject", 360, 270)]),
-    async run({ page, root, save, scope }) {
+    async run({ page, root, save, scope, surface }) {
       const slider = root.getByRole("slider", { name: "Reveal original photo" });
       await nudge(slider, ["ArrowRight", "ArrowRight", "ArrowRight"]);
       // A drag too: pointer down then a committed change.
@@ -435,7 +381,7 @@ const TOOLS = {
       await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2, { steps: 4 });
       await page.mouse.up();
       await nudge(slider, ["Home"]);
-      const clear = await save(btn(root, "Save transparent PNG"), /cutout\.png$/);
+      const clear = await save(btn(root, "Save transparent PNG"), /subject-cutout\.png$/);
       const cut = await pixels(page, clear);
       expect([cut.width, cut.height]).toEqual([360, 270]);
       expect(cut.at(4, 4)[3], "transparent corner").toBe(0);
@@ -445,7 +391,7 @@ const TOOLS = {
       for (let i = 3; i < cut.rgba.length; i += 4) { if (!cut.rgba[i]) clearCount++; else if (cut.rgba[i] > 240) solid++; }
       expect(clearCount / (cut.width * cut.height), "alpha mask removes the backdrop").toBeGreaterThan(0.4);
       expect(solid / (cut.width * cut.height), "alpha mask keeps the subject").toBeGreaterThan(0.1);
-      for (const [name, color, file] of [["White", 255, /cutout-white\.png$/], ["Dark", 0x22, /cutout-dark\.png$/]]) {
+      for (const [name, color, file] of [["White", 255, /subject-cutout-white\.png$/], ["Dark", 0x22, /subject-cutout-dark\.png$/]]) {
         await btn(root, name).click();
         const flat = await pixels(page, await save(btn(root, "Save with " + name.toLowerCase() + " background"), file));
         expect([flat.width, flat.height]).toEqual([360, 270]);
@@ -458,10 +404,10 @@ const TOOLS = {
       const upscale = scope.locator('main[data-panel="upscale"]');
       await expect(upscale).toBeVisible();
       await ready(upscale);
-      const big = await pixels(page, await save(btn(upscale, "Save PNG"), /enlarged-3x\.png$/));
-      expect([big.width, big.height]).toEqual([1080, 810]);
+      const big = await pixels(page, await save(btn(upscale, "Save PNG"), /subject-cutout-upscaled\.png$/));
+      expect([big.width, big.height]).toEqual(surface === "web" ? [1440, 1080] : [1080, 810]);
       expect(big.at(6, 6)[3], "alpha survives the handoff").toBe(0);
-      expect(big.at(540, 405)[3]).toBeGreaterThan(240);
+      expect(big.at(big.width / 2, big.height / 2)[3]).toBeGreaterThan(240);
       // A card keeps the upscaler's result. A later handoff into it asks for
       // Start over first, so clear it as a person would.
       await btn(upscale, "Start over").click();
@@ -469,226 +415,41 @@ const TOOLS = {
   },
   upscale: {
     mcp: "upscale",
-    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png",
-      "photos.upscale_show_enhanced", "photos.upscale_show_original", "photos.upscale_zoom"],
+    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png", "photos.upscale_zoom"],
+    panelControls: ["photos.upscale_show_enhanced", "photos.upscale_show_original"],
     models: [],
     files: (page) => Promise.all([picture(page, "toy", 160, 120)]),
-    async run({ page, root, save }) {
-      await nudge(root.getByRole("slider"), ["ArrowRight", "ArrowRight"]);
-      const detail = root.getByRole("slider");
+    async run({ page, root, save, surface }) {
+      const detail = root.getByRole("slider", { name: "Detail" });
+      await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
       const box = await detail.boundingBox();
       await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
-      await btn(root, "Original").click();
-      await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
-      await btn(root, "Enhanced").click();
-      await expect(btn(root, "Enhanced")).toHaveAttribute("aria-pressed", "true");
-      await btn(root, "View at 100%").click();
+      if (surface === "web") {
+        const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
+        await compare.press("End");
+        await expect(compare).toHaveAttribute("aria-valuenow", "100");
+        await compare.press("Home");
+        await expect(compare).toHaveAttribute("aria-valuenow", "0");
+        await btn(root, "Zoom in").click();
+        await expect(root.getByLabel("Zoom level")).toHaveText("2×");
+      } else {
+        await btn(root, "Original").click();
+        await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
+        await btn(root, "Enhanced").click();
+        await expect(btn(root, "Enhanced")).toHaveAttribute("aria-pressed", "true");
+        await btn(root, "View at 100%").click();
+      }
       await btn(root, "Fit image").click();
-      const full = await save(btn(root, "Save PNG"), /enlarged-3x\.png$/);
-      expect(pngSize(full)).toEqual({ width: 480, height: 360 });
+      const full = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
+      expect(pngSize(full)).toEqual(surface === "web" ? { width: 640, height: 480 } : { width: 480, height: 360 });
       const width = root.getByRole("spinbutton");
       await width.fill("240");
       await width.blur();
       await expect(root).toContainText("× 180 px");
-      const small = await save(btn(root, "Save PNG"), /resized\.png$/);
+      const small = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
       expect(pngSize(small)).toEqual({ width: 240, height: 180 });
-      // The enhanced 3x output differs from a plain 3x resample of the input.
       const big = await pixels(page, full);
-      expect(big.at(240, 180)[3]).toBe(255);
-    },
-  },
-  trace: {
-    mcp: "trace",
-    controls: ["photos.trace_detail", "photos.trace_ink", "photos.trace_save_pdf", "photos.trace_save_png"],
-    models: [],
-    files: (page) => Promise.all([picture(page, "toy", 300, 220)]),
-    async run({ page, root, save }) {
-      const [detail, ink] = await root.getByRole("slider").all();
-      await nudge(detail, ["ArrowRight", "ArrowRight"]);
-      await nudge(ink, ["ArrowLeft"]);
-      const outline = await pixels(page, await save(btn(root, "Save PNG"), /outline\.png$/));
-      // Fit to 512 px on multiples of 8.
-      expect([outline.width, outline.height]).toEqual([304, 224]);
-      let ink0 = 0, white = 0;
-      for (let i = 0; i < outline.rgba.length; i += 4) {
-        if (outline.rgba[i] < 128) ink0++;
-        else if (outline.rgba[i] > 245) white++;
-      }
-      expect(ink0, "outline has ink").toBeGreaterThan(200);
-      expect(white / (304 * 224), "mostly paper").toBeGreaterThan(0.6);
-      const pdf = await save(btn(root, "Save PDF"), /tracing-sheet\.pdf$/);
-      expect(pdf.toString("ascii", 0, 5)).toBe("%PDF-");
-    },
-  },
-  erase: {
-    mcp: "erase",
-    controls: ["photos.erase_apply", "photos.erase_brush_size", "photos.erase_clear", "photos.erase_compare",
-      "photos.erase_edit_marks", "photos.erase_save_png", "photos.erase_stroke", "photos.erase_undo"],
-    models: [],
-    files: (page) => Promise.all([picture(page, "distraction", 400, 300)]),
-    async run({ page, root, save, files }) {
-      const brush = root.getByRole("slider");
-      await nudge(brush, ["End"]);
-      const size = (n) => brush.evaluate((el, n) => {
-        el.value = n;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      }, n);
-      const canvas = root.locator("canvas.brush");
-      const stroke = async (fx, fy) => {
-        const b = await canvas.boundingBox();
-        const x = b.x + b.width * fx, y = b.y + b.height * fy;
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-        await page.mouse.move(x + 3, y + 1, { steps: 3 });
-        await page.mouse.up();
-      };
-      await stroke(0.5, 0.5);
-      await stroke(0.15, 0.2);
-      await btn(root, "Undo").click();
-      await btn(root, "Clear").click();
-      await expect(btn(root, "Erase")).toBeDisabled();
-      await size(40);
-      await stroke(0.5, 0.5);
-      await btn(root, "Erase").click();
-      await ready(root);
-      await btn(root, "Show original").click();
-      await btn(root, "Show result").click();
-      const out = await pixels(page, await save(btn(root, "Save PNG"), /retouched\.png$/));
-      const src = await pixels(page, files[0].buffer);
-      expect([out.width, out.height]).toEqual([400, 300]);
-      // The dark object is gone and every pixel away from the stroke is untouched.
-      const center = out.at(200, 150);
-      expect(center[0] + center[1] + center[2], "object erased").toBeGreaterThan(150);
-      let changed = 0, far = 0;
-      for (let y = 0; y < 300; y++) for (let x = 0; x < 400; x++) {
-        if (Math.hypot(x - 201, y - 150) < 45) continue;
-        far++;
-        const i = (y * 400 + x) * 4;
-        if (out.rgba[i] !== src.rgba[i] || out.rgba[i + 1] !== src.rgba[i + 1] || out.rgba[i + 2] !== src.rgba[i + 2]) changed++;
-      }
-      expect(far).toBeGreaterThan(100_000);
-      expect(changed, "pixels outside the marked area").toBe(0);
-      await btn(root, "Edit marks").click();
-      await expect(btn(root, "Erase")).toBeVisible();
-    },
-  },
-  "blur-faces": {
-    mcp: "blur_faces",
-    controls: ["image_tools.mask_add", "image_tools.mask_remove", "image_tools.mask_style", "image_tools.mask_undo",
-      "image_tools.photos_review", "image_tools.photos_save"],
-    models: ["detect"],
-    files: (page) => Promise.all([picture(page, "face", 400, 400)]),
-    async run({ page, root, save, files }) {
-      const count = root.getByText(/^\d+ masks?$/);
-      await expect(count).toHaveText("1 mask");
-      const style = root.getByLabel("Mask style");
-      await style.selectOption("blur");
-      await style.selectOption("solid");
-      const canvas = root.locator("canvas.wf-mask");
-      const drag = async (fx, fy, tx, ty) => {
-        const b = await canvas.boundingBox();
-        await page.mouse.move(b.x + b.width * fx, b.y + b.height * fy);
-        await page.mouse.down();
-        await page.mouse.move(b.x + b.width * tx, b.y + b.height * ty, { steps: 5 });
-        await page.mouse.up();
-      };
-      const tap = async (fx, fy) => {
-        const b = await canvas.boundingBox();
-        await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
-      };
-      await drag(0.02, 0.82, 0.14, 0.96);
-      await expect(count).toHaveText("2 masks");
-      await tap(0.08, 0.9);
-      await expect(count).toHaveText("1 mask");
-      await drag(0.02, 0.82, 0.14, 0.96);
-      await expect(count).toHaveText("2 masks");
-      await btn(root, "Undo last mask").click();
-      await expect(count).toHaveText("1 mask");
-      await expect(btn(root, "Save PNG")).toBeDisabled();
-      await root.getByRole("checkbox", { name: "I checked every photo" }).check();
-      const out = await pixels(page, await save(btn(root, "Save PNG"), /masked\.png$/));
-      const src = await pixels(page, files[0].buffer);
-      expect([out.width, out.height]).toEqual([400, 400]);
-      // Solid mask over the face; the corners are the untouched backdrop.
-      expect(out.at(200, 200).slice(0, 3), "face covered").toEqual([0, 0, 0]);
-      expect(out.at(200, 170).slice(0, 3), "face covered").toEqual([0, 0, 0]);
-      for (const [x, y] of [[3, 3], [396, 3], [3, 396], [396, 396]]) expect(out.at(x, y)).toEqual(src.at(x, y));
-    },
-  },
-  "product-photos": {
-    mcp: "product_photos",
-    controls: ["image_tools.photos_save"],
-    models: ["segment"],
-    files: (page) => Promise.all([picture(page, "subject", 360, 270), picture(page, "subject", 240, 320)]),
-    async run({ page, root, save }) {
-      await expect(root.locator("canvas.wf-preview")).toHaveCount(2);
-      const zip = unzip(await save(btn(root, "Save ZIP"), /product\.zip$/));
-      expect(Object.keys(zip).sort()).toEqual(["product-1.png", "product-2.png"]);
-      for (const bytes of Object.values(zip)) {
-        const square = await pixels(page, Buffer.from(bytes));
-        expect([square.width, square.height]).toEqual([1200, 1200]);
-        expect(square.at(5, 5), "white backdrop").toEqual([255, 255, 255, 255]);
-        expect(square.at(1194, 1194), "white backdrop").toEqual([255, 255, 255, 255]);
-        const [r, g, b] = square.at(600, 600);
-        expect(r - b, "centered product").toBeGreaterThan(60);
-      }
-    },
-  },
-  "find-screenshot": {
-    mcp: "find_screenshot",
-    controls: ["text_tools.search_query_edit", "text_tools.search_related", "text_tools.search_select", "text_tools.search_words"],
-    models: ["ocr"],
-    files: (page) => Promise.all([picture(page, "screen-a", 420, 300), picture(page, "screen-b", 420, 300)]),
-    async run({ page, root, save }) {
-      const query = root.locator(".wf-input");
-      await query.click();
-      await query.fill("renews");
-      await query.blur();
-      await btn(root, "Search").click();
-      await ready(root);
-      const hits = root.getByRole("checkbox");
-      await expect(hits).toHaveCount(1);
-      await expect(root.locator(".wf-card")).toContainText(/renews/i);
-      await hits.first().check();
-      const txt = (await save(btn(root, "Save TXT"), /find-screenshot\.txt$/)).toString();
-      expect(txt).toMatch(/renews/i);
-      expect(txt).not.toMatch(/lemonade/i);
-      await query.click();
-      await query.fill("lemonade");
-      await query.blur();
-      await btn(root, "Related wording").click();
-      await ready(root);
-      await expect(root.locator(".wf-card").first()).toContainText(/lemonade/i);
-    },
-  },
-  grab: {
-    mcp: "grab",
-    controls: ["vision.grab_again", "vision.grab_nudge", "vision.grab_save", "vision.grab_select", "vision.grab_tap"],
-    models: ["segment"],
-    files: (page) => Promise.all([picture(page, "subject", 360, 270)]),
-    async run({ page, root, save }) {
-      const picker = root.locator(".visual-touch");
-      await picker.focus();
-      await picker.press("ArrowLeft");
-      await picker.press("ArrowRight");
-      await picker.blur();
-      const b = await picker.boundingBox();
-      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-      await ready(root);
-      const out = await pixels(page, await save(btn(root, "Save transparent PNG"), /\.png$/));
-      expect([out.width, out.height]).toEqual([360, 270]);
-      expect(out.at(4, 4)[3], "transparent outside the object").toBe(0);
-      expect(out.at(180, 135)[3], "the tapped object").toBeGreaterThan(240);
-      await btn(root, "Choose another").click();
-      await expect(picker).toBeVisible();
-      await picker.focus();
-      await picker.press("Enter");
-      await ready(root);
-      await btn(root, "Choose another").click();
-      await btn(root, "Select here").click();
-      await ready(root);
-      await expect(btn(root, "Save transparent PNG")).toBeVisible();
+      expect(big.at(big.width / 2, big.height / 2)[3]).toBe(255);
     },
   },
 };
@@ -698,7 +459,6 @@ function leaks(raws) {
   const text = raws.join("\n").toLowerCase();
   expect(text).not.toContain(CANARY);
   expect(text).not.toContain(".png");
-  for (const w of SECRET_WORDS) expect(text, w).not.toContain(w);
 }
 function checkBasic(events, surface) {
   expect(events.length).toBeGreaterThan(0);
@@ -876,13 +636,14 @@ for (const id of Object.keys(TOOLS)) {
     const mark = surf.log.mark();
     root = await surf.open();
     await flow(page, surf, id, root, files);
-    await surf.log.settle((ev) => [...tool.controls, ...STUDIO].every((c) => ev.some((e) => e.event === "control" && e.action === c)),
+    const panelControls = [...tool.controls, ...(tool.panelControls ?? []), ...STUDIO];
+    await surf.log.settle((ev) => panelControls.every((c) => ev.some((e) => e.event === "control" && e.action === c)),
       "every control", mark);
     events = surf.log.since(mark);
     expect(events.every((e) => !e.basic && e.surface === "panel")).toBe(true);
     for (const e of events) expect(validEvent(structuredClone(e)), JSON.stringify(e)).toBe(true);
     const sent = new Set(events.filter((e) => e.event === "control").map((e) => e.action));
-    for (const c of [...tool.controls, ...STUDIO]) expect(sent, c).toContain(c);
+    for (const c of panelControls) expect(sent, c).toContain(c);
     runs(events, id);
     ttfv(events, id);
     leaks(surf.log.reports.map((r) => r.raw));
@@ -938,17 +699,6 @@ for (const id of Object.keys(TOOLS)) {
     const files = await tool.files(page);
     const root = await surf.open();
     await root.locator('input[type="file"]').setInputFiles(files);
-    if (id === "erase") {
-      await expect(btn(root, "Erase")).toBeVisible({ timeout: 60_000 });
-      const b = await root.locator("canvas.brush").boundingBox();
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(b.x + b.width / 2 + 3, b.y + b.height / 2, { steps: 2 });
-      await page.mouse.up();
-      await btn(root, "Erase").click();
-    }
-    // Grab loads its model on the first tap.
-    if (id === "grab") await root.locator(".visual-touch").click({ timeout: 60_000 });
     await expect.poll(() => surf.log.events().some((e) => e.event === "run_finished" && e.action !== "step_complete" && e.tool === id),
       { timeout: 150_000 }).toBe(true);
     await expect(root.locator(".readout")).not.toHaveText("");
@@ -975,8 +725,7 @@ for (const id of Object.keys(TOOLS)) {
     expect(events.some((e) => "err_msg" in e)).toBe(false);
     const ended = events.filter((e) => e.event === "run_finished" && e.tool === id && e.action !== "step_complete");
     expect(ended.map((e) => e.action)).toContain("failed");
-    if (tool.models.length || ["cutout", "upscale", "trace", "erase"].includes(id))
-      expect(events.some((e) => e.event === "model_load" && e.action === "failed"), "failed load").toBe(true);
+    expect(events.some((e) => e.event === "model_load" && e.action === "failed"), "failed load").toBe(true);
     leaks(surf.log.reports.map((r) => r.raw));
   });
 }

@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { main as requiredMain } from "../scripts/qa/required.mjs";
 import { GATES, gateFor, stepRunner, writeGateScores, failedScore } from "../scripts/loop/gate-scores.mjs";
 import { fromBench, fromFleetSummary, fromLocalPackage, fromMcpPerf, fromVoiceReceipt, fromQaTests, qaTestsFromReport } from "../scripts/loop/collect.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
@@ -111,6 +112,23 @@ const PROOFS = {
     const listed = tmp();
     node(["node_modules/@playwright/test/cli.js", "test", "--list", "--config=tests/fixtures/gate-scores/playwright.config.mjs"], { TOOLDRAWER_SCORES_DIR: listed });
     assert.equal(readDir(listed).length, 0, "--list runs nothing and writes nothing");
+    return rs;
+  },
+  // The runner itself on a saved report: one tool passes on the website and fails in the panel.
+  async "qa-required"() {
+    const dir = tmp(), results = join(tmp(), "results.json"), log = [];
+    const spec = (file, tags, status) => ({ id: file + tags + status, file, line: 1, title: "t", tags, tests: [{ status, annotations: [], results: [{ duration: 5 }] }] });
+    const run = () => { writeFileSync(results, JSON.stringify({ suites: [{ title: "a.spec.mjs", specs: [
+      spec("a.spec.mjs", ["voice", "required"], "expected"),
+      spec("b.spec.mjs", ["voice", "required", "directory-acceptance"], "unexpected"),
+      spec("c.spec.mjs", ["upscale", "directory-acceptance"], "expected"),
+    ] }] })); return 1; };
+    const code = await requiredMain({ run, results, registry: [{ id: "voice" }], log: m => log.push(m), write: (id, records) => writeGateScores(id, records, { dir }) });
+    assert.equal(code, 1);
+    const rs = readDir(dir);
+    assert.equal(has(rs, "qa-required.voice", "web.passed", "voice").verdict, "pass");
+    assert.equal(has(rs, "qa-required.voice", "panel.passed", "voice").verdict, "fail");
+    assert.equal(has(rs, "qa-required", "passed").verdict, "fail");
     return rs;
   },
   "voice-qa"() {

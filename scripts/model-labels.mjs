@@ -11,7 +11,7 @@
 // `npm run add-model` runs this after it changes the manifest. The model
 // identity test runs --check, so a source pin or version bump that was not
 // regenerated fails CI.
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,10 +76,10 @@ function sourceFiles(dir) {
   return out;
 }
 
-// Every `<package>@<x.y.z>` of a known inference library pinned in src.
+// Every `<package>@<x.y.z>` (or a prerelease, `x.y.z-next.1`) of a known inference library pinned in src.
 export function pinnedRuntimes(root = ROOT) {
   const names = Object.keys(RUNTIME_PACKAGES).map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|");
-  const re = new RegExp(`(?<![\\w.-])(${names})@(\\d+\\.\\d+\\.\\d+)(?![\\w])`, "g");
+  const re = new RegExp(`(?<![\\w.-])(${names})@(\\d+\\.\\d+\\.\\d+(?:-[a-z]+\\.\\d+)?)(?![\\w])`, "g");
   const found = new Set();
   for (const file of sourceFiles(path.join(root, "src")))
     for (const m of readFileSync(file, "utf8").matchAll(re)) found.add(m[1] + "@" + m[2]);
@@ -94,11 +94,14 @@ export function pinnedRuntimes(root = ROOT) {
 // - a MediaPipe file pinned by URL and SHA-256
 //   (`storage.googleapis.com/mediapipe-models/<task>/<model>/...`, then the
 //   digest). Key `mediapipe-models/<model>`, label `<model slug>-<sha prefix>`.
+// - Edit Video's files, pinned in its own two manifests (VIDEO_PINS). Key
+//   `owner/repo`, or the entry's own key when a base URL pins it.
 // - weights compiled into a pinned runtime package (BUNDLED_WEIGHTS). Key the
 //   `package@version` pin, label `<prefix>-<version>`.
 // A key pinned at two revisions is an error: give each its own key.
 const HF_PIN = /(?<![\w.-])([A-Za-z0-9][\w.-]*\/[\w.-]+)\/resolve\/([0-9a-f]{40})\//g;
 const HF_PAIR = /"([A-Za-z0-9][\w.-]*\/[\w.-]+)"\s*[:,]\s*"([0-9a-f]{40})"/g;
+const VIDEO_PINS = ["src/tools/edit-video/origins.json", "src/tools/edit-video/clarity-origin.json"];
 const MP_PIN = /storage\.googleapis\.com\/mediapipe-models\/[\w-]+\/([\w-]+)\/[\w-]+\/\d+\/[\w.-]+"\s*,\s*"([0-9a-f]{64})"/g;
 
 export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
@@ -113,6 +116,15 @@ export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
     for (const re of [HF_PIN, HF_PAIR])
       for (const [, key, rev] of src.matchAll(re)) add(key, pinLabel(key, key.split("/")[1], rev), where);
     for (const [, model, sha] of src.matchAll(MP_PIN)) add("mediapipe-models/" + model, pinLabel(model, model, sha), where);
+  }
+  const webPin = path.join(root, "src/tools/upscale-model.json");
+  const webModels = existsSync(webPin) ? JSON.parse(readFileSync(webPin, "utf8")) : {};
+  for (const [key, { repo, revision }] of Object.entries(webModels))
+    add(repo, pinLabel(repo, key, revision), "src/tools/upscale-model.json");
+  for (const where of VIDEO_PINS) {
+    if (!existsSync(path.join(root, where))) continue;
+    for (const [key, entry] of Object.entries(JSON.parse(readFileSync(path.join(root, where), "utf8"))))
+      add(entry.base ? key : entry.repo ?? "onnx-community/" + key, revLabel(key, entry), where);
   }
   for (const spec of runtimes) {
     const at = spec.lastIndexOf("@"), prefix = BUNDLED_WEIGHTS[spec.slice(0, at)];

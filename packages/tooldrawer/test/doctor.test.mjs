@@ -8,11 +8,11 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
 import { runCli } from "../src/cli.mjs";
-import { EXIT_CODES } from "../src/core/errors.mjs";
+import { EXIT_CODES, unsupportedError } from "../src/core/errors.mjs";
 import {
-  MIN_NODE, compareModels, compareVersions, diskBand, formatDoctor, manifestDigest, modelRows, probePath,
-  resolveSite, runDoctor,
+  compareModels, diskBand, formatDoctor, isGlobalInstall, manifestDigest, modelRows, probePath, resolveSite, runDoctor,
 } from "../src/core/doctor.mjs";
+import { MIN_NODE, compareVersions } from "../src/version.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const GB = 1024 ** 3;
@@ -26,10 +26,14 @@ const statusBody = (over = {}) => ({
   models: Object.entries(modelRows(manifest)).map(([id, row]) => ({ id, ...row, mirror_path: "/v1/x.bin" })),
   ...over,
 });
-// Fake network: HEAD to the model host, GET of the site's status.
-function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [] } = {}) {
+// Fake network: HEAD to the model host, GET of the site's status and of npm's latest version.
+function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [], npm = "0.5.2" } = {}) {
   return async (url, init = {}) => {
     calls.push([String(url), init.method ?? "GET"]);
+    if (String(url).startsWith("https://registry.npmjs.org/")) {
+      if (npm === "down") throw new TypeError("fetch failed");
+      return new Response(JSON.stringify({ version: npm }));
+    }
     if (String(url).startsWith("https://models.tooldrawer.app/")) {
       if (mirror === "down") throw new TypeError("fetch failed");
       return new Response(null, { status: mirror });
@@ -41,7 +45,8 @@ function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [] }
 const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
 const options = (over = {}) => ({
   version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
-  nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com", ...over,
+  nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com",
+  checkVideo: async () => ({ chrome: "ready", error: null }), ...over,
 });
 
 describe("doctor checks", () => {
@@ -52,14 +57,16 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
     assert.deepEqual(report.problems, []);
     const c = report.checks;
-    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "network", "site"]);
+    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "video", "network", "site", "release"]);
     assert.deepEqual(c.node, { status: "ok", version: "22.3.0", required: ">=" + MIN_NODE });
     assert.deepEqual(c.disk, { status: "ok", free_band: "over_20gb" });
     assert.equal(c.cache.writable, true);
     assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
     assert.deepEqual(c.models.tools.map(t => t.tool),
-      ["speak", "transcribe", "cutout", "upscale", "clean-audio"]);
+      ["speak", "transcribe", "cutout", "upscale", "clean-audio", "edit-video"]);
     assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
+    assert.deepEqual(c.video, { status: "ok", chrome: "ready" });
+    assert.match(formatDoctor(report), /\[ok {2}\] edit-video: Google Chrome can save an H\.264\/AAC MP4/);
     assert.equal(c.network.status, "ok");
     assert.equal(c.site.status, "ok");
     assert.equal(c.site.manifest_match, true);
@@ -67,7 +74,9 @@ describe("doctor checks", () => {
     assert.deepEqual(calls, [
       ["https://models.tooldrawer.app" + probePath(manifest), "HEAD"],
       ["https://example.com/api/status", "GET"],
+      ["https://registry.npmjs.org/tooldrawer/latest", "GET"],
     ]);
+    assert.equal(c.release.status, "ok");
     assert.match(formatDoctor(report), /\nOK$/);
   });
 
@@ -122,6 +131,24 @@ describe("doctor checks", () => {
     assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare speak")));
   });
 
+  it("reports Chrome apart from the model cache, and never as a failure", async () => {
+    const error = unsupportedError("Chrome on this computer cannot save an MP4 video.", "Use a Mac or Windows computer.");
+    const checkVideo = async () => ({ chrome: "no_mp4", error });
+    const cached = await runDoctor(options({ offline: true, checkVideo }));
+    assert.equal(cached.exitCode, EXIT_CODES.OK);
+    assert.deepEqual(cached.checks.video, { status: "warn", chrome: "no_mp4" });
+    assert.equal(cached.checks.models.status, "ok", "the files are there all the same");
+    assert.match(formatDoctor(cached), /\[warn\] edit-video: Google Chrome cannot save an H\.264\/AAC MP4/);
+
+    const empty = await runDoctor(options({ offline: true, checkVideo, findAsset: async () => null }));
+    const hint = empty.problems.find(p => p.check === "models" && p.message.startsWith("edit-video")).hint;
+    assert.doesNotMatch(hint, /cache prepare/, "no advice to download 580 MB that this Chrome cannot use");
+
+    const unasked = await runDoctor(options({ offline: true, checkVideo: null }));
+    assert.deepEqual(unasked.checks.video, { status: "skipped", chrome: "unknown" });
+    assert.deepEqual(unasked.problems, []);
+  });
+
   it("asks the asset lookup for compact Kokoro only for speak", async () => {
     const seen = [];
     await runDoctor(options({ offline: true, findAsset: async (key, file, opts) => (seen.push([key, opts.preferCompact]), allCached(key, file)) }));
@@ -165,9 +192,41 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
   });
 
+  it("names an old copy, and a global install as the reason npx keeps running it", async () => {
+    const old = (over) => runDoctor(options({ fetch: fakeFetch({ npm: "0.6.0" }), ...over }));
+    const global = await old({ globalInstall: true });
+    assert.equal(global.exitCode, EXIT_CODES.OK);
+    assert.equal(global.checks.release.status, "warn");
+    const [problem] = global.problems;
+    assert.match(problem.message, /This is ToolDrawer 0\.5\.2\. npm has 0\.6\.0/);
+    assert.match(problem.hint, /npm uninstall -g tooldrawer/);
+    const [other] = (await old({ globalInstall: false })).problems;
+    assert.doesNotMatch(other.hint, /-g/);
+    assert.match(other.hint, /npx -y tooldrawer@latest/);
+    const down = await runDoctor(options({ fetch: fakeFetch({ npm: "down" }) }));
+    assert.equal(down.checks.release.status, "skipped");
+    assert.deepEqual(down.problems, []);
+  });
+
+  it("never recommends the global install that causes it", async () => {
+    const report = await runDoctor(options({ fetch: fakeFetch({ body: statusBody({ manifest_sha: "0" }) }) }));
+    assert.equal(report.checks.site.manifest_match, false);
+    assert.doesNotMatch(JSON.stringify(report.problems), /install -g/);
+  });
+
+  it("tells a global install from npx, a project, pnpm and a checkout", () => {
+    const none = () => false;
+    assert.equal(isGlobalInstall("/usr/local/lib/node_modules/tooldrawer/src/core/doctor.mjs", none), true);
+    assert.equal(isGlobalInstall("C:\\npm\\node_modules\\tooldrawer\\src\\core\\doctor.mjs", none), true);
+    assert.equal(isGlobalInstall("/home/a/.npm/_npx/1f/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
+    assert.equal(isGlobalInstall("/work/app/node_modules/tooldrawer/src/core/doctor.mjs", () => true), false);
+    assert.equal(isGlobalInstall("/work/app/node_modules/.pnpm/tooldrawer@0.6.0/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
+    assert.equal(isGlobalInstall("/work/tooldrawer/packages/tooldrawer/src/core/doctor.mjs", none), false);
+  });
+
   it("helpers", () => {
-    assert.ok(compareVersions("20.10.0", MIN_NODE) === 0);
-    assert.ok(compareVersions("20.9.9", MIN_NODE) < 0);
+    assert.ok(compareVersions("20.12.0", MIN_NODE) === 0);
+    assert.ok(compareVersions("20.11.1", MIN_NODE) < 0, "20.11 cannot decode the compact voice model");
     assert.ok(compareVersions("24.0.0", MIN_NODE) > 0);
     assert.deepEqual(compareModels(modelRows(manifest), statusBody().models), []);
     assert.equal(probePath({}), null);
@@ -179,11 +238,6 @@ describe("doctor checks", () => {
     for (const bad of ["http://example.com", "ftp://example.com", "nonsense", "https://user:pw@example.com"]) {
       assert.throws(() => resolveSite(bad), { code: "invalid_input" });
     }
-  });
-
-  it("MIN_NODE matches the package engines field", async () => {
-    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-    assert.equal(pkg.engines.node, ">=" + MIN_NODE);
   });
 });
 
@@ -248,6 +302,8 @@ describe("tooldrawer doctor command", () => {
       assert.equal(report.checks.cache.writable, true);
       assert.equal(report.checks.network.status, "skipped");
       assert.ok(["ok", "warn"].includes(report.checks.models.status));
+      // Depends on the Chrome here, if any. It is asked either way, and exit 0 holds.
+      assert.ok(["ready", "missing", "no_mp4", "failed"].includes(report.checks.video.chrome));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

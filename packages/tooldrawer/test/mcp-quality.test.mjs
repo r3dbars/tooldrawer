@@ -177,10 +177,12 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(instructions, /no voice cloning/i);
     const description = name => tools.find(tool => tool.name === name).description;
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
-    assert.match(description("transcribe"), /outputPath and format/i);
+    assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);
     assert.match(description("clean_audio"), /always denoises/i);
     assert.match(description("clean_audio"), /leading and trailing silence/i);
     assert.match(description("cutout"), /transparent PNG by default/i);
+    assert.match(description("edit_video"), /Needs Google Chrome installed\. The first call downloads ~580 MB/);
+    assert.doesNotMatch(instructions, /no local command/i);
     assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
   });
 
@@ -199,7 +201,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   it("returns guidance only for empty calls, without processing or reporting", async () => {
     const routes = {
       speak: "voice", transcribe: "transcribe", clean_audio: "clean-audio",
-      cutout: "cutout", upscale: "upscale",
+      cutout: "cutout", upscale: "upscale", edit_video: "edit-video",
     };
     for (const [name, route] of Object.entries(routes)) {
       const entry = LOCAL_TOOLS.find(t => t.mcpName === name);

@@ -92,6 +92,15 @@ function showSave(ok) {
   }
   return ok;
 }
+/** A download name that starts with the source file's own name, such as `mug-cutout.png` for `mug.jpg`. */
+export function outputName(source, ending, fallback = ending) {
+  const base = String(source || "")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return base ? base + "-" + ending : fallback;
+}
 export function save(blob, name) {
   // Time to first value, when a saved file is the first result after an input.
   firstValue(undefined, "export_ready");

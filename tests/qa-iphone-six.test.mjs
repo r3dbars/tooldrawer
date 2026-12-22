@@ -1,9 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import vm from "node:vm";
 import { deflateSync } from "node:zlib";
+import { BufferSource, BufferTarget, EncodedAudioPacketSource, EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output } from "mediabunny";
 import { websiteApps } from "../src/website.js";
-import { MUTATIONS, TOOLS, decodePng, wavStats, wer, words, cutoutStats, upscaleStats } from "../scripts/qa-iphone-six.mjs";
-import { proof } from "../scripts/proof/proofs/iphone-six.mjs";
+import { FLOWS, HOOKS, MUTATIONS, TOOLS, VIDEO_WORDS, decodePng, decodeSound, editStats, videoSample, videoTracks, wavStats, wer, words, cutoutStats, upscaleStats } from "../scripts/qa-iphone-six.mjs";
+import { sampleTrack } from "../src/tools/edit-video/sample.js";
+import { JUDGE, proof, savedCheck } from "../scripts/proof/proofs/iphone-six.mjs";
 
 function png(width, height, pixel, filter = 0) {
   const rows = [];
@@ -55,9 +62,12 @@ function wav(samples, rate = 24000) {
 }
 
 test("every homepage tool has a flow and a mutation that breaks its output", () => {
-  assert.deepEqual(TOOLS, [...Object.keys(websiteApps), "youtube"]);
+  assert.deepEqual(TOOLS, Object.keys(websiteApps));
+  assert.deepEqual(Object.keys(FLOWS).sort(), [...TOOLS].sort());
+  assert.deepEqual(Object.keys(JUDGE).sort(), [...TOOLS].sort());
+  for (const m of Object.values(MUTATIONS)) assert.doesNotThrow(() => new vm.Script(HOOKS[m.kind]), m.kind);
   assert.deepEqual(Object.values(MUTATIONS).map(m => m.tool).sort(), [...TOOLS].sort());
-  assert.deepEqual(new Set(Object.values(MUTATIONS).map(m => m.kind)), new Set(["audio", "image", "text"]));
+  assert.deepEqual(new Set(Object.values(MUTATIONS).map(m => m.kind)), new Set(["audio", "image", "text", "video"]));
   assert.deepEqual(proof.needs, ["iphone", "production", "network"]);
   assert.deepEqual(proof.mutations.map(m => m.env.IPHONE_SIX_MUTATION), Object.keys(MUTATIONS));
 });
@@ -117,4 +127,134 @@ test("upscaleStats checks the 3x size and the shrunk match with the input", () =
   const blank = upscaleStats(decodePng(png(24, 18, () => [0, 0, 0, 0])), input);
   assert(blank.psnr_db < 15);
   assert.equal(upscaleStats(input, input).psnr_db, null);
+});
+
+// ---- Edit Video
+
+const RATE = 24000;
+const joined = (pcm, ranges) => Float32Array.from(ranges.flatMap(([a, b]) => [...pcm.subarray(Math.round(a * RATE), Math.round(b * RATE))]));
+// What Remove fillers and Shorten pauses keep: both ums go, and a short breath stays of the pause.
+const cleaned = ({ pcm, marks: [, , um, days, late, question] }) =>
+  joined(pcm, [[0, um.start], [um.end, days.end + 0.15], [late.start - 0.15, late.start], [late.end, pcm.length / RATE]]);
+// A stand-in for the recording in which no two stretches sound alike.
+function noise(length) {
+  let seed = 7, low = 0;
+  return Float32Array.from({ length }, () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    low += 0.05 * (seed / 2147483648 - low);
+    return 4 * low;
+  });
+}
+
+test("editStats tells an edited video's sound from the original, a leftover um and a damaged line", () => {
+  const truth = sampleTrack(noise(308400)), { pcm, marks: [, , um, days, late] } = truth, end = pcm.length / RATE;
+  const original = editStats(pcm, truth);
+  assert(original.weakest_line > 0.9 && original.strongest_um > 0.9 && original.longest_quiet_s > 1.9, JSON.stringify(original));
+  const edited = editStats(cleaned(truth), truth);
+  assert(edited.weakest_line > 0.9, "lines are whole: " + edited.weakest_line);
+  assert(edited.strongest_um < 0.8, "ums are gone: " + edited.strongest_um);
+  assert(edited.longest_quiet_s < 1.5 && edited.duration_s < edited.original_s - 1.5);
+  const oneUm = editStats(joined(pcm, [[0, days.end + 0.15], [late.end, end]]), truth);
+  assert(oneUm.strongest_um > 0.9, "one um is enough to fail: " + oneUm.strongest_um);
+  const damaged = editStats(joined(pcm, [[0, um.start], [days.start + 0.6, days.end + 0.15], [late.end, end]]), truth);
+  assert(damaged.weakest_line < 0.85, "a clipped line is caught: " + damaged.weakest_line);
+  const silent = editStats(new Float32Array(8 * RATE), truth);
+  assert.equal(silent.weakest_line, 0);
+});
+
+test("the Edit Video mutation saves the opened video in place of the edited one and touches nothing else", () => {
+  const given = [], page = vm.createContext({ Blob, File, URL: { createObjectURL: b => (given.push(b), "blob:" + given.length) } });
+  vm.runInContext(HOOKS.video, page);
+  const make = page.URL.createObjectURL;
+  const worker = new Blob(["import 1"], { type: "text/javascript" }), early = new Blob(["early"], { type: "video/mp4" });
+  const opened = new File(["original"], "Sample video.mp4", { type: "video/mp4" }), edited = new Blob(["edit"], { type: "video/mp4" });
+  assert.equal(make(worker), "blob:1");
+  for (const b of [early, opened, edited, worker]) make(b);
+  assert.deepEqual([given[0], given[1], given[2], given[4]], [worker, early, opened, worker]);
+  assert.notEqual(given[3], edited);
+  assert.equal(given[3].size, opened.size);
+  assert.equal(given[3].type, "video/mp4");
+});
+
+// AAC written by the Mac's own encoder, beside a picture track that only has the right shape.
+async function sampleMp4(pcm) {
+  const dir = mkdtempSync(join(tmpdir(), "six-test-"));
+  try {
+    writeFileSync(join(dir, "a.wav"), wav(Array.from(pcm), RATE));
+    execFileSync("afconvert", ["-f", "m4af", "-d", "aac@48000", "-b", "96000", join(dir, "a.wav"), join(dir, "a.m4a")], { stdio: "pipe" });
+    const input = new Input({ source: new BufferSource(readFileSync(join(dir, "a.m4a"))), formats: [MP4] });
+    const track = await input.getPrimaryAudioTrack(), sound = { decoderConfig: await track.getDecoderConfig() };
+    const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+    const pictures = new EncodedVideoPacketSource("avc"), sounds = new EncodedAudioPacketSource("aac");
+    output.addVideoTrack(pictures);
+    output.addAudioTrack(sounds);
+    await output.start();
+    const picture = { decoderConfig: { codec: "avc1.42c00a", codedWidth: 960, codedHeight: 540,
+      description: Uint8Array.from(Buffer.from("0142c00affe100156742c00ad9096c0440000003004000000c83c4899201000568cb83cb20", "hex")) } };
+    for (let i = 0; i < Math.round(pcm.length / RATE * 24); i++)
+      await pictures.add(new EncodedPacket(Uint8Array.of(0, 0, 0, 4, i % 48 ? 0x41 : 0x65, 0, i, 128), i % 48 ? "delta" : "key", i / 24, 1 / 24), picture);
+    for await (const packet of new EncodedPacketSink(track).packets()) if (packet.timestamp >= 0) await sounds.add(packet, sound);
+    await output.finalize();
+    input.dispose();
+    return Buffer.from(output.target.buffer);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Answers the flow's page scripts from a list, and compiles each one so a typo cannot wait for a phone.
+function fakePhone(bytes, shown, { stopped } = {}) {
+  const taps = [], clock = "0:0" + shown;
+  const answers = [
+    [/reloaded:/, () => ({ reloaded: false, ready: !stopped, says: stopped || "" })],
+    [/cut_fillers:/, () => ({ fillers: 2, cut_fillers: 2, cut_words: 0, cut_pauses: taps.includes("Shorten pauses") ? 1 : 0 })],
+    [/\.join\(" "\)/, () => VIDEO_WORDS],
+    [/timecode/, () => clock + " / " + clock],
+    [/ev-note/, () => "Sample-video-edited.mp4 is " + clock + " long."],
+    [/e\.name, type/, () => ({ name: "Sample-video-edited.mp4", type: "video/mp4", size: bytes.length })],
+    [/dataset\.backend/, () => null],
+  ];
+  const compile = script => new Function("done", script);
+  return { taps,
+    async navigate() {}, async click(selector) { if (/ev-player/.test(selector)) taps.push("Play"); },
+    async until(expression) { compile("return !!(" + expression + ")"); },
+    async js(script) {
+      compile(script);
+      const label = script.match(/textContent\.trim\(\)\.startsWith\("([^"]+)"\)/)?.[1];
+      if (label) return void taps.push(label);
+      return answers.find(([test]) => test.test(script))?.[1]();
+    },
+    async jsAsync(script, args) {
+      compile(script);
+      return /readAsDataURL/.test(script) ? bytes.subarray(args[0], args[0] + args[1]).toString("base64") : { contrast: 40 };
+    } };
+}
+const judged = row => JUDGE["edit-video"](row).filter(c => !c.pass).map(c => c.name.replace("edit-video: ", ""));
+const flow = async (s, row = {}) => { await FLOWS["edit-video"]({ s, row, qaRun: "test", outDir: null, hook: HOOKS.video }); return row; };
+
+test("the Edit Video flow passes a cleaned sample and fails the unedited one", { skip: process.platform !== "darwin" && "needs macOS afconvert" }, async () => {
+  const truth = videoSample(), edit = cleaned(truth), shown = Math.floor(edit.length / RATE);
+  const good = await sampleMp4(edit), phone = fakePhone(good, shown), row = await flow(phone);
+  assert.deepEqual(phone.taps, ["Try a sample", "Remove fillers", "Shorten pauses", "Play", "Save video"]);
+  assert.deepEqual(judged(row), []);
+  assert.equal(row.text.wer_screen, 0);
+
+  // What the mutation saves: the same clicks and the same name, with nothing cut from the file.
+  const unedited = await flow(fakePhone(await sampleMp4(truth.pcm), shown));
+  assert.deepEqual(judged(unedited), ["as long as the panel says", "shorter than the original", "long pause gone from the file", "ums gone from the file"]);
+
+  assert.deepEqual(await videoTracks(good), row.video && (({ name_ok, ...tracks }) => tracks)(row.video));
+  assert.throws(() => decodeSound(Buffer.from("not a video"), "mp4"));
+});
+
+test("the Edit Video flow stops with the panel's own message, and its checks fail without a result", async () => {
+  await assert.rejects(flow(fakePhone(Buffer.alloc(0), 8, { stopped: "This device ran out of memory. Close other tabs or try a shorter video." })), /the panel stopped: This device ran out of memory/);
+  assert.equal(judged({}).length, JUDGE["edit-video"]({}).length);
+  // A phone that never saves fails the proof, but must not pass for a caught mutation.
+  const stopped = { ok: false, step: "transcript", error: "the page reloaded during the analysis" };
+  assert.deepEqual([savedCheck("edit-video", stopped).pass, savedCheck("edit-video", stopped).infra], [false, undefined]);
+  assert.equal(savedCheck("edit-video", stopped, { id: "edit-video-unedited-save" }).infra, true);
+  assert.equal(savedCheck("voice", stopped, { id: "voice-silent-wav" }).infra, undefined);
 });

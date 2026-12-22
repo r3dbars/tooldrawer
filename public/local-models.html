@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local model directory · ONNX models for browsers | ToolDrawer</title>
+<meta name="description" content="Search ONNX models by job, file and license tag. Compare tested speech and image models, open a demo or inspect the pinned files.">
+<link rel="canonical" href="https://tooldrawer.app/local-models.html">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#22221e;font:16px/1.5 system-ui,sans-serif}
+main{max-width:990px;margin:auto;padding:28px 5% 70px}header,nav,form{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+header{justify-content:space-between;border-bottom:1px solid #cdc8bc;padding-bottom:16px;font-size:14px}
+h1{font:normal clamp(36px,6vw,58px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:42px 0 12px}
+a{color:inherit;text-decoration-color:#996922;text-underline-offset:4px}p{max-width:75ch}
+nav a{background:#f3e6c7;padding:8px 13px;border-radius:8px;text-decoration:none;font-size:14px}
+form{margin:32px 0 8px}input,select{font:inherit;background:white;color:inherit;padding:12px;border:1px solid #aaa494;border-radius:8px;width:100%;min-width:0}
+label{font-size:14px;flex:1 1 175px;min-width:0}label:first-child{flex:2 1 260px}
+small,output{display:block;color:#605b50;font-size:14px}output{margin-bottom:18px}
+article{padding:18px 0;display:grid;grid-template-columns:2fr 1fr;gap:8px;border-top:1px solid #d5d1c5;overflow-wrap:anywhere}
+article div:last-child{text-align:right}article strong{font-weight:600}small{margin-top:6px}
+@media(max-width:560px){article{display:block}article div:last-child{text-align:left;margin-top:10px}}
+</style>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"CollectionPage","name":"Local model directory","url":"https://tooldrawer.app/local-models.html","publisher":{"@id":"https://tooldrawer.app/#organization"}}
+</script>
+</head>
+<body><main>
+<header><a href="/">ToolDrawer</a><a href="/local-model-benchmarks.html">Browser benchmarks</a></header>
+<h1>Find a local model</h1>
+<p>Search the <a href="https://huggingface.co/onnx-community">ONNX community</a> collection by task, model name or license tag. Try a working example from our five tools.</p>
+<nav aria-label="Working examples"><a href="/voice#example">Narrate</a><a href="/transcribe#example">Transcribe</a><a href="/clean-audio#example">Clean audio</a><a href="/cutout#example">Cut out</a><a href="/upscale#example">Enlarge</a></nav>
+<form role="search">
+<label>Search<input type="search" placeholder="Try Moonshine or translation" autocomplete="off"></label>
+<label>Task<select id="job"><option value="">All tasks</option></select></label>
+<label>License tag<select id="license"><option value="">Any license</option></select></label>
+</form>
+<output aria-live="polite">Loading models…</output>
+<small>December 2026 snapshot · Each size covers one ONNX graph. Extra weights, tokenizers and runtime files can make the full download much larger. Check the source terms before commercial use. A Transformers.js tag comes from the publisher and does not establish browser compatibility.</small>
+<p><small>Mac measurements use ToolDrawer’s tested variants, which may differ from the linked graphs. Memory figures are changes in renderer RSS. Windows, phone performance and all other models remain unmeasured here. <a href="/local-models.json">Get the data</a></small></p>
+<section aria-label="Models"></section>
+<script type="module" src="/local-models.js"></script>
+</main></body></html>

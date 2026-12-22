@@ -1,0 +1,588 @@
+// Reading and writing the video itself, through WebCodecs. Nothing here needs
+// the whole file in memory, so a long recording works on a small machine.
+import {
+  Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioSampleSink, VideoSampleSink, EncodedPacketSink, AudioSample, AudioSampleSource,
+  VideoSampleSource, Output, Mp4OutputFormat, WebMOutputFormat, StreamTarget, BufferTarget, canEncodeAudio, canEncodeVideo,
+} from "mediabunny";
+import { keptLength, tidyRanges } from "./cuts.js";
+
+// FADE hides the click at each join. JITTER is how far a timestamp may stray
+// from the sample count before it means a real gap. Over a cut shorter than
+// NEARBY it is cheaper to keep decoding than to seek.
+const RATE = 16000, FADE = 0.006, JITTER = 0.005, NEARBY = 2;
+// The formats browsers can also preview. Naming them leaves the other readers out of
+// the download.
+const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
+// `code` is one of the fixed labels in src/telemetry/vocab.js.
+const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
+
+async function open(file) {
+  const input = new Input({ source: new BlobSource(file), formats: FORMATS });
+  const unreadable = cause => { throw plain("This file could not be opened. Try an MP4, MOV or WebM video.", "unsupported_format", cause); };
+  try {
+    const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]).catch(unreadable);
+    if (!video) throw plain("There is no picture in this file. Choose a video.", "unsupported_format");
+    if (!audio) throw plain("This video has no sound, so there are no words to edit.", "empty_input");
+    if (!await audio.canDecode()) throw plain("This browser cannot read the sound in this video. Try an MP4 copy.", "unsupported_format");
+    const length = await input.computeDuration().catch(unreadable);
+    if (!(length > 0 && length < Infinity)) unreadable();
+    return { input, video, audio, length };
+  } catch (error) {
+    input.dispose();
+    throw error;
+  }
+}
+
+// Also checks that this browser can read the picture and save the result, so
+// nobody waits through the analysis for a video that could never be saved.
+export async function openVideo(file) {
+  const opened = await open(file);
+  try {
+    if (!await opened.video.canDecode()) throw plain("This browser cannot read the picture in this video. Try an MP4 copy.", "unsupported_format");
+    const shape = await soundShape(opened.audio);
+    return { ...opened, shape, format: await saveFormat(opened.video, shape) };
+  } catch (error) {
+    opened.input.dispose();
+    throw error;
+  }
+}
+
+function planesOf(sample) {
+  return Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
+    const plane = new Float32Array(sample.numberOfFrames);
+    sample.copyTo(plane, { planeIndex, format: "f32-planar" });
+    return plane;
+  });
+}
+function monoOf(sample) {
+  const planes = planesOf(sample), mono = new Float32Array(sample.numberOfFrames);
+  for (const plane of planes) for (let i = 0; i < mono.length; i++) mono[i] += plane[i] / planes.length;
+  return mono;
+}
+// Surround sound keeps its center channel, which is where the voice usually is.
+// Order: left, right, center, bass, then the surrounds. Four channels have no center.
+function mixTo(channels, planes) {
+  if (planes.length === channels) return planes;
+  if (planes.length < channels) return [planes[0], planes[0]];
+  if (channels === 1) return [planes[0].map((_, i) => planes.reduce((sum, plane) => sum + plane[i], 0) / planes.length)];
+  const share = Math.SQRT1_2, extra = { 4: [[2], [3]], 5: [[2, 3], [2, 4]] }[planes.length] ?? [[2, 4, 6], [2, 5, 7]];
+  return extra.map((list, side) => {
+    const out = planes[side].slice();
+    for (const c of list) if (planes[c]) for (let i = 0; i < out.length; i++) out[i] += planes[c][i] * share;
+    return out;
+  });
+}
+
+// Decoded sound carrying the file's own clock. Browsers may close small gaps in
+// AAC, which adds up to seconds of drift over a long recording. Each packet
+// decodes to one block, so take the time from the packet.
+async function* timedSamples(track, from, to) {
+  const samples = new AudioSampleSink(track).samples(from, to);
+  if (await track.getCodec() !== "aac") {
+    yield* samples;
+    return;
+  }
+  const sink = new EncodedPacketSink(track), options = { metadataOnly: true };
+  let packets, shift = 0;
+  try {
+    for await (const sample of samples) {
+      try {
+        packets ??= sink.packets(await sink.getPacket(sample.timestamp + sample.duration / 2, options) ?? undefined, undefined, options);
+        const { value: packet } = await packets.next();
+        // The last packet of a file can be cut short. Any other mismatch keeps the last known offset.
+        if (packet && Math.abs(packet.duration - sample.duration) < sample.duration / 2) shift = packet.timestamp - sample.timestamp;
+        if (shift) sample.setTimestamp(sample.timestamp + shift);
+      } catch (error) {
+        sample.close();
+        throw error;
+      }
+      yield sample;
+    }
+  } finally {
+    await packets?.return();
+  }
+}
+
+// Lowpass and pick samples at 16 kHz. Each output sample is placed by the clock
+// of the file, so a gap in the recording stays a gap and times never drift.
+function resampler(from) {
+  if (from === RATE) return block => block;
+  const ratio = from / RATE, cutoff = Math.min(1, 1 / ratio) * 0.94, half = Math.ceil(16 * Math.max(1, ratio)), steps = 256;
+  const table = new Float32Array((2 * half + 1) * steps);
+  for (let s = 0; s < steps; s++) {
+    let sum = 0;
+    for (let k = -half; k <= half; k++) {
+      const x = k - s / steps, w = Math.abs(x) >= half + 1 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * x / (half + 1));
+      sum += table[s * (2 * half + 1) + k + half] = w * (x ? Math.sin(Math.PI * cutoff * x) / (Math.PI * x) : cutoff);
+    }
+    for (let k = 0; k <= 2 * half; k++) table[s * (2 * half + 1) + k] /= sum;
+  }
+  let held = new Float32Array(half), base = -half, next = 0;
+  return (block, last) => {
+    const joined = new Float32Array(held.length + block.length + (last ? half : 0));
+    joined.set(held);
+    joined.set(block, held.length);
+    const out = [];
+    for (;; next++) {
+      const at = next * ratio, whole = Math.floor(at);
+      if (whole + half >= base + joined.length) break;
+      const row = Math.min(steps - 1, Math.round((at - whole) * steps)) * (2 * half + 1), start = whole - half - base;
+      let sum = 0;
+      for (let k = 0; k <= 2 * half; k++) sum += table[row + k] * (joined[start + k] ?? 0);
+      out.push(sum);
+    }
+    const drop = Math.max(0, Math.min(joined.length, Math.floor(next * ratio) - half - base));
+    held = joined.slice(drop);
+    base += drop;
+    return Float32Array.from(out);
+  };
+}
+
+// Yields 16 kHz mono blocks whose first sample is the video's zero point.
+export async function* speech(audio, signal) {
+  let convert, rate, written = 0;
+  for await (const sample of timedSamples(audio)) {
+    let mono, start;
+    try {
+      signal?.throwIfAborted();
+      rate ??= sample.sampleRate;
+      convert ??= resampler(rate);
+      if (sample.sampleRate !== rate) throw plain("The sound changes format partway through. Try an MP4 copy.", "unsupported_format");
+      mono = monoOf(sample);
+      start = Math.round(sample.timestamp * rate);
+    } finally {
+      sample.close();
+    }
+    // A gap in the recording is silence. A second at a time, in case it is long.
+    if (start - written > rate * JITTER) while (written < start) {
+      signal?.throwIfAborted();
+      const quiet = new Float32Array(Math.min(rate, start - written));
+      written += quiet.length;
+      yield convert(quiet);
+    }
+    // Encoder run-in sits before zero, and a repeated stretch was already heard.
+    const early = written - start, skip = !written || early > rate * JITTER ? Math.min(mono.length, Math.max(0, early)) : 0;
+    if (skip === mono.length) continue;
+    written += mono.length - skip;
+    yield convert(mono.subarray(skip));
+  }
+  signal?.throwIfAborted();
+  if (!written) throw plain("The sound in this video is empty.", "empty_input");
+  yield convert(new Float32Array(), true);
+}
+
+// What the decoder really hands over. The file's own header can name half the
+// rate for some phone recordings.
+async function soundShape(audio) {
+  const sample = await new AudioSampleSink(audio).getSample(Math.max(0, await audio.getFirstTimestamp()));
+  if (!sample) throw plain("The sound in this video is empty.", "empty_input");
+  try {
+    return { rate: sample.sampleRate, channels: Math.min(2, sample.numberOfChannels) };
+  } finally {
+    sample.close();
+  }
+}
+
+// MP4 where the browser can make one, WebM where it cannot. H.264 needs even
+// sides and browsers only make AAC at 44.1 or 48 kHz, so convert to fit. A
+// picture too large for this device's encoder is made smaller, not refused.
+async function saveFormat(video, { rate, channels }) {
+  const [codedWidth, codedHeight, squareWidth, squareHeight, rotation, flip, codec, hdr, stats] = await Promise.all([
+    video.getCodedWidth(), video.getCodedHeight(), video.getSquarePixelWidth(), video.getSquarePixelHeight(), video.getRotation(),
+    video.getFlip(), video.getCodec(), video.hasHighDynamicRange(), video.computePacketStats(200),
+  ]);
+  // Match the original's quality. Older codecs need more room than newer ones.
+  const room = (stats.averageBitrate || 0) * (codec === "avc" ? 1.1 : 1.5);
+  const bitrateFor = (width, height, scale = 1) => Math.round(Math.min(60e6, Math.max(room * scale * scale, width * height * 2.2, 600e3)));
+  const even = n => Math.max(2, Math.round(n / 2) * 2);
+  const canHear = (codec, sampleRate) => canEncodeAudio(codec, { numberOfChannels: channels, sampleRate, bitrate: soundRate(channels) });
+  const soundAt = sampleRate => sampleRate !== rate && { sound: { sampleRate } };
+
+  let aac;
+  for (const sampleRate of new Set([rate, 48000])) if (!aac && await canHear("aac", sampleRate)) aac = sampleRate;
+  if (aac) {
+    const long = Math.max(squareWidth, squareHeight);
+    for (const side of [long, 1920, 1280]) {
+      if (side > long) continue;
+      const scale = side / long, smaller = scale < 1;
+      // HDR has to be drawn to become the ordinary color that H.264 players expect.
+      const drawn = smaller || hdr || codedWidth % 2 || codedHeight % 2;
+      const width = drawn ? even(squareWidth * scale) : codedWidth, height = drawn ? even(squareHeight * scale) : codedHeight;
+      const bitrate = bitrateFor(width, height, scale);
+      if (await canEncodeVideo("avc", { width, height, bitrate })) return {
+        mp4: true, video: "avc", audio: "aac", bitrate, turn: { rotation, flip },
+        ...drawn && { picture: smaller ? { width, height } : { force: true } },
+        ...soundAt(aac),
+      };
+    }
+  }
+  // Few players follow a rotation note in WebM, so turn the picture itself.
+  const turned = rotation !== 0 || flip, drawn = turned || hdr, sideways = rotation % 180 !== 0;
+  const size = drawn ? [even(squareWidth), even(squareHeight)] : [codedWidth, codedHeight], [width, height] = sideways ? size.reverse() : size;
+  const bitrate = bitrateFor(width, height);
+  for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && await canHear("opus", 48000))
+    return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
+  throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
+}
+const soundRate = channels => channels > 1 ? 192e3 : 128e3;
+
+// ---- Where the new file is written ----
+// A file in the browser's private storage, so a long export never sits in
+// memory. Each has its own name and a lock this page holds while the file is
+// still wanted. Whatever a closed or crashed page left behind has no lock.
+const FOLDER = "edited-videos", DAY = 864e5, holds = new Map();
+const folder = async create => (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, { create });
+const lockName = name => FOLDER + "/" + name;
+const hold = name => new Promise(ready => {
+  if (!navigator.locks) return ready();
+  navigator.locks.request(lockName(name), () => {
+    ready();
+    return new Promise(free => holds.set(name, free));
+  }).catch(ready);
+});
+
+// With the `scratch` name of a finished export, deletes that file: call it once
+// the video is no longer needed. Without one, deletes what other visits left.
+export async function clearSaved(name) {
+  try {
+    const place = await folder(false);
+    if (name) {
+      holds.get(name)?.();
+      holds.delete(name);
+      return await place.removeEntry(name);
+    }
+    for await (const [old, handle] of place.entries()) {
+      // Exports take the lock before creating their unique file. Query after
+      // seeing the entry so a concurrent save in another tab is protected.
+      const wanted = navigator.locks
+        ? (await navigator.locks.query()).held.some(lock => lock.name === lockName(old))
+        : Date.now() - (await handle.getFile()).lastModified < DAY;
+      if (!wanted) await place.removeEntry(old).catch(() => {});
+    }
+  } catch { /* No storage here, or nothing in it. */ }
+}
+
+// A download may still be reading the file on pagehide. Let the browser
+// release locks at unload and the next visit sweep any leftover exports.
+async function scratch() {
+  let name;
+  try {
+    const place = await folder(true);
+    name = crypto.randomUUID();
+    await hold(name);
+    const handle = await place.getFileHandle(name, { create: true }), writer = await handle.createWritable();
+    return {
+      name,
+      target: new StreamTarget(new WritableStream({
+        write: chunk => writer.write({ type: "write", data: chunk.data, position: chunk.position }),
+        close: () => writer.close(),
+        abort: () => writer.abort().catch(() => {}),
+      }), { chunked: true }),
+      result: async type => new Blob([await handle.getFile()], { type }),
+      async discard() {
+        await writer.abort().catch(() => {});
+        await clearSaved(name);
+      },
+    };
+  } catch {
+    if (name) await clearSaved(name);
+    const target = new BufferTarget();
+    return { name: null, target, result: async type => new Blob([target.buffer], { type }), async discard() {} };
+  }
+}
+
+// Reopens the finished file. A save only counts if it holds both tracks at the
+// length the cuts add up to.
+async function checkSaved(blob, total) {
+  const input = new Input({ source: new BlobSource(blob), formats: FORMATS });
+  let cause;
+  try {
+    const tracks = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    const lengths = await Promise.all(tracks.map(track => track?.computeDuration() ?? 0));
+    if (lengths.every(length => Math.abs(length - total) < 0.15)) return;
+    cause = new Error("Expected " + total + " s, saved " + lengths.join(" and "));
+  } catch (error) {
+    cause = error;
+  } finally {
+    input.dispose();
+  }
+  throw plain("The new video did not come out right. Try saving again.", "encode_failed", cause);
+}
+
+// Kept ranges with their place in the new video, grouped so that each group is
+// decoded in one go.
+export function planReads(ranges, nearby = NEARBY) {
+  const runs = [];
+  let before = 0;
+  for (const [from, to] of ranges) {
+    const last = runs.at(-1), piece = { from, to, before };
+    if (last && from - last.to < nearby) {
+      last.pieces.push(piece);
+      last.to = to;
+    } else runs.push({ from, to, pieces: [piece] });
+    before += to - from;
+  }
+  return runs;
+}
+
+// Kept stretches of `file`, joined into one new video. `scratch` names the
+// stored file behind the blob, or is null when the blob is in memory.
+export async function exportVideo(file, kept, { onProgress = () => {}, signal } = {}) {
+  signal?.throwIfAborted();
+  const { input, video, audio, length, shape: { rate, channels }, format } = await openVideo(file);
+  // One track failing, or a cancel, stops the other. Closing the input wakes a
+  // loop that is waiting for its next frame.
+  const stop = new AbortController(), halt = reason => {
+    stop.abort(reason);
+    input.dispose();
+  };
+  const cancel = () => halt(signal.reason);
+  signal?.addEventListener("abort", cancel, { once: true });
+  let output, store, tasks = [];
+  try {
+    signal?.throwIfAborted();
+    const ranges = tidyRanges(kept, length), total = keptLength(ranges), runs = planReads(ranges);
+    if (!ranges.length) throw plain("Nothing is left to save. Put some words back.", "empty_input");
+    await clearSaved();
+    store = await scratch();
+    stop.signal.throwIfAborted();
+    output = new Output({ format: format.mp4 ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat(), target: store.target });
+    const picture = new VideoSampleSource({
+      codec: format.video, bitrate: format.bitrate, keyFrameInterval: 2,
+      // A screen or call recording can change size partway through.
+      sizeChangeBehavior: format.picture ? "fill" : "contain", ...format.picture && { transform: format.picture },
+    });
+    const sound = new AudioSampleSource({ codec: format.audio, bitrate: soundRate(channels), ...format.sound && { transform: format.sound } });
+    output.addVideoTrack(picture, format.turn);
+    output.addAudioTrack(sound);
+    await output.start();
+
+    // Two loops, one clock: both place everything by its time in the new video.
+    let seen = 0, heard = 0, told = -1;
+    const report = () => {
+      const fraction = Math.min(1, Math.min(seen, heard) / total);
+      if (fraction - told < 0.002) return;
+      told = fraction;
+      onProgress(fraction);
+    };
+    async function pictures() {
+      const sink = new VideoSampleSink(video);
+      // A frame lasts until the next one starts, whatever length the file claims.
+      // A sliver left by a cut would only flash, so the next frame covers it.
+      let sliver = null, drawn = false;
+      async function show(sample, start, end, pieces) {
+        for (const { from, to, before } of pieces) {
+          const a = Math.max(from, start), b = Math.min(to, end);
+          if (b <= a) continue;
+          const at = sliver ?? before + a - from, until = before + b - from;
+          if (until - at < 0.002 && until < total - 1e-6) {
+            sliver = at;
+            continue;
+          }
+          sliver = null;
+          const frame = sample.clone();
+          try {
+            frame.setTimestamp(at);
+            frame.setDuration(until - at);
+            if (format.turn) {
+              frame.setRotation(0);
+              frame.setFlip(false);
+            }
+            await picture.add(frame);
+          } finally {
+            frame.close();
+          }
+          drawn = true;
+          seen = until;
+          report();
+        }
+      }
+      for (const { from, to, pieces } of runs) {
+        let last = null, start = from;
+        try {
+          for await (const sample of sink.samples(from, to)) {
+            const shown = last;
+            last = sample;
+            try {
+              stop.signal.throwIfAborted();
+              if (shown) await show(shown, start, sample.timestamp, pieces);
+            } finally {
+              shown?.close();
+            }
+            // The frame already showing at `from` started earlier. It opens the stretch.
+            if (shown) start = sample.timestamp;
+          }
+          stop.signal.throwIfAborted();
+          if (last) await show(last, start, to, pieces);
+        } finally {
+          last?.close();
+        }
+      }
+      if (!drawn) throw plain("The picture in this video could not be read. Try an MP4 copy.", "decode_failed");
+      seen = total;
+      picture.close();
+    }
+    async function sounds() {
+      const block = Math.round(rate / 10), planes = Array.from({ length: channels }, () => new Float32Array(block));
+      let written = 0, filled = 0;
+      const push = async () => {
+        if (!filled) return;
+        stop.signal.throwIfAborted();
+        const data = new Float32Array(filled * channels);
+        planes.forEach((plane, c) => data.set(plane.subarray(0, filled), c * filled));
+        const sample = new AudioSample({ data, format: "f32-planar", numberOfChannels: channels, sampleRate: rate, timestamp: written / rate });
+        written += filled;
+        filled = 0;
+        try {
+          await sound.add(sample);
+        } finally {
+          sample.close();
+        }
+        heard = written / rate;
+        report();
+      };
+      for (const run of runs) {
+        // Whole samples per stretch, counted from the start of the new video, so
+        // rounding never adds up and sound stays with the picture.
+        const pieces = run.pieces.map(({ from, to, before }) => {
+          const count = Math.round((before + to - from) * rate) - Math.round(before * rate);
+          return { first: Math.round(from * rate), count, fade: Math.min(Math.round(FADE * rate), count >> 1), opens: from > 0, closes: to < length - 0.001 };
+        });
+        let n = 0, at = 0, next = null;
+        // `source` null writes silence.
+        const put = async (source, offset, frames) => {
+          const { count, fade, opens, closes } = pieces[n];
+          for (let i = 0; i < frames; i++, at++) {
+            let gain = 1;
+            if (opens && at < fade) gain = at / fade;
+            if (closes && count - 1 - at < fade) gain = Math.min(gain, (count - 1 - at) / fade);
+            for (let c = 0; c < channels; c++) planes[c][filled] = source ? source[c][offset + i] * gain : 0;
+            if (++filled === block) await push();
+          }
+        };
+        for await (const sample of timedSamples(audio, run.from, run.to)) {
+          let source, start;
+          try {
+            stop.signal.throwIfAborted();
+            if (sample.sampleRate !== rate) throw plain("The sound changes format partway through. Try an MP4 copy.", "unsupported_format");
+            source = mixTo(channels, planesOf(sample));
+            start = Math.round(sample.timestamp * rate);
+          } finally {
+            sample.close();
+          }
+          // Rounded timestamps wobble by a few samples. Following them would crackle.
+          if (next !== null && Math.abs(start - next) <= rate * JITTER) start = next;
+          const frames = source[0].length;
+          next = start + frames;
+          while (n < pieces.length) {
+            const { first, count } = pieces[n];
+            if (start > first + at) await put(null, 0, Math.min(count, start - first) - at);
+            const skip = first + at - start;
+            if (at < count && skip < frames) await put(source, skip, Math.min(frames - skip, count - at));
+            if (at < count) break;
+            n++;
+            at = 0;
+          }
+          if (n === pieces.length) break;
+        }
+        // The picture can outlast the sound.
+        for (; n < pieces.length; n++, at = 0) await put(null, 0, pieces[n].count - at);
+      }
+      await push();
+      heard = total;
+      sound.close();
+    }
+    tasks = [pictures(), sounds()];
+    await Promise.all(tasks);
+    stop.signal.throwIfAborted();
+    await output.finalize();
+    const blob = await store.result(format.mp4 ? "video/mp4" : "video/webm");
+    await checkSaved(blob, total);
+    stop.signal.throwIfAborted();
+    onProgress(1);
+    return { blob, mp4: format.mp4, length: total, scratch: store.name };
+  } catch (error) {
+    halt(error);
+    if (output && output.state !== "finalized") await output.cancel().catch(() => {});
+    await Promise.allSettled(tasks);
+    await store?.discard();
+    signal?.throwIfAborted();
+    if (error?.name === "QuotaExceededError") throw plain("There is not enough free space to save this video. Free some space and try again.", "quota_exceeded", error);
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    input.dispose();
+  }
+}
+
+// ---- Pauses that show something ----
+const WIDTH = 48, HEIGHT = 27;
+function difference(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+  return sum / (a.length * 0.75);
+}
+// Small RGBA frames in order, from just before a pause to just after it. A new
+// shot changes most of the picture. A new line on a slide changes little, but
+// slides and screens hold perfectly still in between and people never do.
+export function sceneChanges(frames) {
+  let calmest = Infinity, largest = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const step = difference(frames[i - 1], frames[i]);
+    calmest = Math.min(calmest, step);
+    largest = Math.max(largest, step, difference(frames[0], frames[i]));
+  }
+  return largest > 30 || calmest < 0.25 && largest > 0.8;
+}
+
+// When to look: both sides of the pause and at least every 0.75 s inside it,
+// up to a limit that keeps a very long silence quick to check.
+export function lookTimes({ start, end }) {
+  const count = Math.min(40, Math.max(3, Math.ceil((end - start) / 0.75)));
+  return [start - 0.45, ...Array.from({ length: count }, (_, i) => start + (i + 0.5) / count * (end - start)), end + 0.45];
+}
+
+// A silent interview question or slide is still content. On longer gaps
+// compare small frames with the surrounding shots, leaving uncertain gaps
+// selectable in the transcript but out of the bulk action.
+export async function protectScenes(file, pieces, signal) {
+  const gaps = pieces.filter(p => p.pause && p.end - p.start >= 1);
+  if (!gaps.length) return;
+  signal?.throwIfAborted();
+  // Kept until proven still, so a failure anywhere leaves the pause alone.
+  for (const gap of gaps) gap.manual = true;
+  let input;
+  const wake = () => input?.dispose();
+  signal?.addEventListener("abort", wake, { once: true });
+  try {
+    const opened = await open(file);
+    input = opened.input;
+    signal?.throwIfAborted();
+    const { video, length } = opened;
+    if (!await video.canDecode()) return;
+    const first = Math.max(0, await video.getFirstTimestamp());
+    const sink = new VideoSampleSink(video), ctx = new OffscreenCanvas(WIDTH, HEIGHT).getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingQuality = "high";
+    for (const gap of gaps) {
+      signal?.throwIfAborted();
+      try {
+        const frames = [], times = lookTimes(gap).map(t => Math.max(first, Math.min(length - 0.01, t)));
+        for await (const sample of sink.samplesAtTimestamps(times)) {
+          if (!sample) throw new Error("No picture at pause");
+          try {
+            signal?.throwIfAborted();
+            sample.draw(ctx, 0, 0, WIDTH, HEIGHT);
+            frames.push(ctx.getImageData(0, 0, WIDTH, HEIGHT).data);
+          } finally {
+            sample.close();
+          }
+        }
+        gap.manual = frames.length !== times.length || sceneChanges(frames);
+      } catch { /* Stays manual. */ }
+    }
+  } catch { /* So do the rest. */ } finally {
+    signal?.removeEventListener("abort", wake);
+    input?.dispose();
+  }
+  signal?.throwIfAborted();
+}

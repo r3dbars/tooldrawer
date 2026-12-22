@@ -1,0 +1,66 @@
+{
+  "tool": "edit-video",
+  "about": "Scripts for the Edit Video task. scripts/bench/tasks/edit-video.mjs speaks each line at run time and places it after a gap drawn from the seed, so the true time of every phrase, hesitation and pause is known before the tool runs. db is the level of the speech over white room noise. No audio is stored.",
+  "cases": [
+    {
+      "name": "clean",
+      "seed": 811,
+      "db": 40,
+      "voices": ["af_heart"],
+      "script": [
+        { "say": "Welcome back to the garden show." },
+        { "um": "Um," },
+        { "say": "Today we are planting winter beans." },
+        { "pause": 1.7 },
+        { "say": "Start with a deep box and plenty of light." },
+        { "um": "Uh," },
+        { "say": "Fill it with fresh soil from the shed." },
+        { "say": "My neighbor painted the fence last night.", "drop": true },
+        { "say": "Then press each bean down with your thumb." },
+        { "pause": 2.4 },
+        { "say": "Water them slowly and wait for the first leaves." }
+      ]
+    },
+    {
+      "name": "noisy-pair",
+      "seed": 823,
+      "db": 12,
+      "voices": ["am_michael", "af_heart"],
+      "script": [
+        { "say": "How did the harbor concert go on Saturday?" },
+        { "pause": 1.3 },
+        { "say": "It went better than we expected.", "voice": 1 },
+        { "um": "Um,", "voice": 1 },
+        { "say": "The band arrived late but the crowd stayed.", "voice": 1 },
+        { "um": "Uh,", "voice": 1 },
+        { "say": "Somebody brought hot soup for everyone.", "voice": 1 },
+        { "say": "The parking lot was full by noon.", "voice": 1, "drop": true },
+        { "say": "Would you do it again next summer?" },
+        { "pause": 2.1 },
+        { "say": "Yes, but with a bigger tent.", "voice": 1 }
+      ]
+    },
+    {
+      "name": "leave-alone",
+      "seed": 839,
+      "db": 30,
+      "voices": ["af_heart", "am_michael"],
+      "script": [
+        { "say": "Did you pack the yellow umbrella?" },
+        { "say": "Uh-huh.", "voice": 1 },
+        { "say": "The old fridge has a loud hum." },
+        { "gap": 0.5 },
+        { "say": "Sorry.", "voice": 1, "quiet": -14 },
+        { "gap": 0.5 },
+        { "say": "The number on the door is" },
+        { "gap": 0.45 },
+        { "say": "seventeen." },
+        { "together": [
+          { "say": "I think the ferry leaves from the north pier today.", "voice": 1 },
+          { "um": "Um," }
+        ] },
+        { "say": "Then we should leave before breakfast." }
+      ]
+    }
+  ]
+}

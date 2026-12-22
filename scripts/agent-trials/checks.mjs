@@ -2,8 +2,9 @@
 // wrote or the answer it gave, and compares it with what the synthetic input is known to hold.
 // runCheck() returns { passed, detail } where detail holds labels and numbers only.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 import { CLI, FACTS, loadSharp, spanBox } from "./fixtures.mjs";
@@ -71,6 +72,27 @@ export function subtitleCheck(text, { format, minCues = 1, words: want = [], ref
   return { passed: fmtOk && cues >= minCues && t.passed && recall >= minRecall, detail: { format_ok: fmtOk, cues, recall: +recall.toFixed(3) } };
 }
 
+const clock = (h, m, s, ms) => h * 3600 + m * 60 + +s + ms / 1000;
+// Where the last cue ends, in seconds, or null when there are none.
+export function lastCueEnd(text) {
+  const ends = [...String(text).matchAll(/-->\s*(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/g)];
+  return ends.length ? Math.max(...ends.map(([, h, m, s, ms]) => clock(+(h ?? 0), +m, s, +ms))) : null;
+}
+
+// Pure check on an edited video. Durations are in seconds. cueEnd is the last subtitle's end, for
+// tasks that also ask for subtitles: ones made from the original run past the end of the edit.
+// Recall is strict because a plain trim of the sample to the right length still keeps 77% of its words.
+export function videoCheck({ streams, before, after, recall, cueEnd }, c) {
+  const removed = before - after;
+  const both = streams.includes("video") && streams.includes("audio");
+  const lengthOk = removed >= c.shorterBySec && (c.maxShorterBySec == null || removed <= c.maxShorterBySec);
+  const cuesOk = !c.subtitles || (cueEnd != null && cueEnd > 0 && cueEnd <= after + 0.25);
+  return {
+    passed: both && lengthOk && recall >= (c.minRecall ?? 0.85) && cuesOk,
+    detail: { streams: streams.length, removed_s: +removed.toFixed(2), recall: +recall.toFixed(3), ...(c.subtitles && { cue_end_s: cueEnd }) },
+  };
+}
+
 // ---- files ----
 
 const SKIP_DIRS = new Set(["node_modules", ".cursor", ".claude", ".codex", ".opencode", ".git"]);
@@ -109,6 +131,12 @@ function cliJson(args, env) {
     try { return JSON.parse(err.stdout); } catch { return { ok: false }; }
   }
 }
+
+function probe(path) {
+  const out = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json", path], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  return { streams: out.streams.map(s => s.codec_type), duration: Number(out.format.duration) };
+}
+const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 // Non-WAV audio (AIFF, M4A, MP3) through the CLI's own decoder, which uses ffmpeg.
 async function decodedAudio(path) {
@@ -171,7 +199,7 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
   for (const f of files) {
     const path = join(work, f);
     try {
-      last = await checkFile(c, { path, ref, sharp, env, fixtures });
+      last = await checkFile(c, { path, ref, sharp, env, fixtures, work });
     } catch (err) {
       last = { passed: false, detail: { reason: "unreadable_output", ext: extname(f).slice(1).toLowerCase() || null } };
     }
@@ -180,7 +208,7 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
   return { ...last, detail: { ...last.detail, files: files.length } };
 }
 
-async function checkFile(c, { path, ref, sharp, env, fixtures }) {
+async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
   if (c.type === "transcript") {
     const recall = wordRecall(ref, readFileSync(path, "utf8"));
     return { passed: recall >= c.minRecall, detail: { recall: +recall.toFixed(3) } };
@@ -202,6 +230,21 @@ async function checkFile(c, { path, ref, sharp, env, fixtures }) {
     }
     const wordsOk = !c.words || (roundtrip !== null && roundtrip <= (c.maxWer ?? 0.35));
     return { passed: durOk && wordsOk, detail: { format: isWav ? "wav" : extname(path).slice(1).toLowerCase(), sample_rate: a.sampleRate, duration_s: +a.durationSec.toFixed(2), roundtrip_wer: roundtrip } };
+  }
+  if (c.type === "video") {
+    const source = join(fixtures, c.fixture), kept = join(work, basename(c.fixture));
+    // The person's own recording must still be there, unchanged.
+    if (!existsSync(kept) || digest(kept) !== digest(source)) return { passed: false, detail: { reason: "original_changed" } };
+    const before = probe(source), after = probe(path);
+    const heard = cliJson(["transcribe", path, "--offline"], env);
+    let cueEnd = null;
+    if (c.subtitles) {
+      const text = readFileSync(join(work, c.subtitles), "utf8");
+      const subs = subtitleCheck(text, { format: extname(c.subtitles).slice(1), ref });
+      if (!subs.passed) return { passed: false, detail: { reason: "subtitles", ...subs.detail } };
+      cueEnd = lastCueEnd(text);
+    }
+    return videoCheck({ streams: after.streams, before: before.duration, after: after.duration, recall: heard.ok ? wordRecall(ref, heard.text || "") : 0, cueEnd }, c);
   }
   if (c.type === "clean") {
     const out = readWav(readFileSync(path)), inp = readWav(readFileSync(join(fixtures, c.fixture)));

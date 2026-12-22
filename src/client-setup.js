@@ -1,17 +1,17 @@
 // One source for every MCP client's setup. The /install page, the READMEs, llms-install.md,
 // docs/agent-cli.md and docs/listings/install-links.md are checked against it by
-// tests/install-configs.test.mjs. `verified` says how each entry was proven on CLIENTS_CHECKED:
+// tests/install-configs.test.mjs. `verified` says how each entry was proven:
 // "run" means the client added the server on a test machine and listed its tools
-// (scripts/verify-client-configs.mjs); "docs" means it follows the client's official docs
-// at `docs` and every link was decoded back to the same config; "earlier" means an earlier
-// run tested it and it was not rerun.
+// (scripts/verify-client-configs.mjs, last run on CLIENTS_RUN in src/setup-prompt.js); "docs" means
+// it follows the client's official docs at `docs`, read on CLIENTS_CHECKED, and every link decodes
+// back to the same config.
 // Server-side and tooling only: importing it from browser code grows the page bundle.
 import {
   CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, CLIENT_COMMANDS, HOSTED_MCP_URL, LOCAL_NAME, LOCAL_STDIO,
   REMOTE_NAME, SETUP,
 } from "./connectors.js";
 
-export const CLIENTS_CHECKED = "2026-12-18";
+export const CLIENTS_CHECKED = "2026-12-18"; // official docs read
 
 const base64Json = value => {
   const json = JSON.stringify(value);
@@ -30,13 +30,15 @@ export const INSTALL_LINKS = Object.freeze({
   goose: params => "goose://extension?" + params.map(([key, value]) => key + "=" + encodeURIComponent(value)).join("&"),
 });
 
+// Goose shows this when it asks to add the server.
+const GOOSE_DESCRIPTION = "Voiceovers, transcripts, cleaner audio, background removal and image upscaling";
 const gooseRemote = [
   ["url", HOSTED_MCP_URL], ["type", "streamable_http"], ["id", REMOTE_NAME], ["name", "ToolDrawer"],
-  ["description", "Voiceovers, transcripts, cleaner audio, cutouts and redaction"], ["timeout", "300"],
+  ["description", GOOSE_DESCRIPTION + "."], ["timeout", "300"],
 ];
 const gooseLocal = [
   ["cmd", LOCAL_STDIO.command], ...LOCAL_STDIO.args.map(arg => ["arg", arg]), ["id", LOCAL_NAME], ["name", "ToolDrawer local"],
-  ["description", "Ten media and document tools on local files"], ["timeout", "300"],
+  ["description", GOOSE_DESCRIPTION + ". Works on local files."], ["timeout", "300"],
 ];
 
 // `remote` and `local` are null when the client cannot use that server; `unsupported` says why.
@@ -150,15 +152,15 @@ export const CLIENT_SETUP = Object.freeze([
   {
     id: "gemini", name: "Gemini CLI",
     docs: ["https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"],
-    remote: { verified: "docs", command: CLIENT_COMMANDS.gemini.remote, check: "gemini mcp list" },
-    local: { verified: "docs", command: CLIENT_COMMANDS.gemini.local, check: "gemini mcp list" },
+    remote: { verified: "run", command: CLIENT_COMMANDS.gemini.remote, check: "gemini mcp list" },
+    local: { verified: "run", command: CLIENT_COMMANDS.gemini.local, check: "gemini mcp list" },
   },
   {
     id: "openclaw", name: "OpenClaw",
     docs: [],
     remote: null,
     unsupported: "Use the local server on the machine that holds the files.",
-    local: { verified: "earlier", command: CLIENT_COMMANDS.openclaw.local, check: "openclaw mcp probe" },
+    local: { verified: "run", command: CLIENT_COMMANDS.openclaw.local, check: "openclaw mcp probe" },
   },
 ].map(client => Object.freeze(client)));
 export const clientSetup = id => CLIENT_SETUP.find(client => client.id === id);

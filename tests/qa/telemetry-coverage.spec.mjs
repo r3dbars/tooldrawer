@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { cardHost } from "./coverage-card.mjs";
+import { cleanUp, savedLength, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpers/video.mjs";
 import { readFile } from "node:fs/promises";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 import { cardTools, judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
@@ -10,12 +11,12 @@ import { cardTools, judgeCard, judgeWeb, pickTools, report, settledWeb, writeMat
 // dist/telemetry-coverage/<port>/matrix.json and score records (check "telemetry-coverage").
 //
 // One test walks the tools serially in one browser context, so models downloaded for one tool
-// stay in browser storage for the next (Whisper, Kokoro and Tesseract serve several tools). Each
+// stay in browser storage for the next (Whisper and Kokoro). Each
 // tool gets a fresh page, so its model still loads cold in that page and reports a timeline.
 // Reports are answered locally. Nothing reaches a collector or vendor.
 //
 //   npm run qa:coverage                       every live tool, then the CLI
-//   npm run qa:coverage -- --tools voice,clip a few tools
+//   npm run qa:coverage -- --tools voice,cutout a few tools
 //   npm run qa -- --grep @coverage            this spec alone (TD_COVERAGE_TOOLS=a,b to filter)
 //   npm run qa:coverage -- --alone            each tool in its own empty browser profile
 //
@@ -27,20 +28,17 @@ const PORT = Number(process.env.QA_PORT || 8937);
 const TOOLS = pickTools(process.env.TD_COVERAGE_TOOLS, CARD ? cardTools() : undefined);
 if (!TOOLS.length) throw Error("No tools selected for this surface");
 const ALONE = process.env.TD_COVERAGE_ALONE === "1";
-const SYNTHETIC_VIDEO = "aaaaaaaaaaa";
-// Synthetic captions for the YouTube lookup: fixed words, no real video.
-const CUES = [
-  { start: 1, dur: 2, text: "A synthetic orchard talk begins." },
-  { start: 4, dur: 2, text: "The periwinkle lantern glows." },
-];
-
 test.describe.configure({ mode: "serial" });
 
 const panelOf = (page, id) => page.locator(`main[data-panel="${id}"]`);
 const button = (root, name) => root.getByRole("button", { name, exact: true }).first();
-async function drawerReady(root) {
-  await expect(root.locator("progress")).toBeHidden({ timeout: 240_000 });
+async function drawerReady(root, timeout = 240_000) {
+  await expect(root.locator("progress")).toBeHidden({ timeout });
 }
+
+// Time each tool may take. Edit Video can download about 580 MB and reads the words on the CPU.
+const TOOL_MS = { "edit-video": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000 };
+const budget = TOOLS.reduce((sum, t) => sum + (TOOL_MS[t.id] ?? 360_000), 60_000);
 
 // How to run each tool's own sample. Drawers share one path; the rest have their own page.
 const FLOWS = {
@@ -70,143 +68,24 @@ const FLOWS = {
     await page.locator("#tx-sampleBtn").click();
     await expect(page.locator("#tx-output")).toContainText(/\w{4,}/, { timeout: 240_000 });
   },
-  async youtube(page) {
-    await (CARD ? page.page() : page).route(/\/api\/youtube\/[A-Za-z0-9_-]{11}$/, route =>
-      route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { title: "Synthetic orchard talk", language: "en", cues: CUES } }));
-    await (CARD ? page.page() : page).route("https://i.ytimg.com/**", route => route.abort());
-    if (!CARD) await page.goto("/youtube");
-    await page.locator("#yt-url").fill("https://youtu.be/" + SYNTHETIC_VIDEO);
-    await page.locator("#yt-url").press("Enter");
-    await expect(page.locator(".yt-view")).toContainText("2 captions", { timeout: 30_000 });
+  // Saving encodes the video in a second run, which must report its own start and ending.
+  async "edit-video"(page) {
+    const root = await drawer(page, "edit-video", EDIT_VIDEO_READY);
+    await cleanUp(root);
+    await button(root, "Save video").click();
+    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
+    await savedLength(root);
   },
-  // Narration tools: their first value is narration heard, so play the first chapter.
-  async audiobook(page, id = "audiobook") {
-    const root = await drawer(page, id);
-    if (await button(root, "Set up chapters").isVisible().catch(() => false)) {
-      await button(root, "Set up chapters").click();
-      await drawerReady(root);
-    }
-    await button(root, "Make audiobook").click();
-    const deck = root.getByRole("group", { name: /^Chapter \d$/ }).first();
-    await deck.getByRole("button", { name: "Play" }).click();
-    await expect.poll(() => root.evaluate(r => {
-      const audio = r.querySelector(".chapters audio");
-      return !!audio && !audio.paused && audio.currentTime > 0;
-    }), { timeout: 240_000 }).toBe(true);
-    await drawerReady(root);
-  },
-  "listening-queue": page => FLOWS.audiobook(page, "listening-queue"),
-  // Review tools open the sample for editing; their model runs on the review button.
-  compare: page => review(page, "compare", "Compare versions"),
-  "client-check": page => review(page, "client-check", "Check names"),
-  "fit-thread": page => review(page, "fit-thread", "Find excerpts"),
-  // Tools whose sample shows a result before any model runs: take the next step a person would.
-  async erase(page) {
-    const root = await drawer(page, "erase");
-    const box = await root.locator("canvas.brush").boundingBox();
-    const mouse = (CARD ? page.page() : page).mouse;
-    await mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await mouse.down();
-    await mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2, { steps: 4 });
-    await mouse.up();
-    await button(root, "Erase").click();
-    await drawerReady(root);
-  },
-  cluster: page => step(page, "cluster", "Group notes"),
-  handwriting: page => step(page, "handwriting", "Read line"),
-  async "find-source"(page) {
-    const root = await drawer(page, "find-source");
-    await root.locator(".wf-input").fill("delivery");
-    // Exact search needs no model; related wording runs the embedding model.
-    await button(root, "Related wording").click();
-    await drawerReady(root);
-  },
-  async grab(page) {
-    const root = await drawer(page, "grab");
-    await root.locator(".visual-touch").click({ timeout: 60_000 });
-    await drawerReady(root);
-  },
-  // The sample sticker is a fixed expression; a synthetic cartoon face runs Face Landmarker.
-  async dumpling(page) {
-    const root = await drawer(page, "dumpling");
-    await button(root, "Start over").click();
-    await root.locator('input[type="file"]').setInputFiles(await cartoonFace(page));
-    await drawerReady(root);
-  },
-  // These samples are text files, read as they are: no model runs, and the only load on a fresh
-  // page would be the open-time prepare, which uses weights an earlier page cached. Choose what a
-  // person would bring instead (a screenshot, a receipt photo), or take the model step.
-  "support-ticket": page => choose(page, "support-ticket", async () => [
-    await textImage(page, "Save.png", ["Error 409.", "Could not save."]),
-  ]),
-  "missing-receipts": page => choose(page, "missing-receipts", async () => [
-    { name: "Statement.csv", mimeType: "text/csv",
-      buffer: Buffer.from("Date,Merchant,Amount\n12/11/2026,River Market,32.95\n") },
-    await textImage(page, "Receipt.png", ["River Market", "12/11/2026", "Total $32.95"]),
-  ]),
-  "compare-estimates": page => step(page, "compare-estimates", "Related wording"),
 };
 
-async function step(page, id, name) {
-  const root = await drawer(page, id);
-  await button(root, name).click();
-  await drawerReady(root);
-}
-
-// Open a drawer and choose files, as a person would, without the sample first.
-async function choose(page, id, files) {
-  if (!CARD) await page.goto("/" + id);
-  const root = panelOf(page, id);
-  await expect(root).toBeVisible();
-  await root.locator('input[type="file"]').setInputFiles(await files());
-  await drawerReady(root);
-}
-
-// A synthetic screenshot or receipt photo: fixed words in black on white, no real document.
-async function textImage(page, name, lines) {
-  const base64 = await page.evaluate(async lines => {
-    const c = new OffscreenCanvas(720, 64 + lines.length * 64), g = c.getContext("2d");
-    g.fillStyle = "#ffffff";
-    g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = "#111111";
-    g.font = "40px sans-serif";
-    lines.forEach((l, i) => g.fillText(l, 32, 72 + i * 64));
-    const blob = await c.convertToBlob({ type: "image/png" });
-    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(""));
-  }, lines);
-  return { name, mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
-}
-
-// A drawn cartoon face, no person: an oval head, two eyes, a nose and a mouth.
-async function cartoonFace(page) {
-  const base64 = await page.evaluate(async () => {
-    const c = new OffscreenCanvas(400, 400), g = c.getContext("2d");
-    const o = (x, y, rx, ry, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
-    g.fillStyle = "#a7bdc8";
-    g.fillRect(0, 0, 400, 400);
-    o(200, 173, 123, 149, "#482919");
-    o(200, 202, 108, 136, "#efc5a3");
-    for (const x of [153, 247]) { o(x, 181, 23, 10, "#ffffff"); o(x, 181, 10, 10, "#352618"); }
-    o(200, 222, 12, 17, "#dca683");
-    o(200, 274, 38, 12, "#b65b49");
-    const blob = await c.convertToBlob({ type: "image/png" });
-    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(""));
-  });
-  return { name: "face.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
-}
-
-async function review(page, id, name) {
-  const root = await drawer(page, id);
-  await button(root, name).click();
-  await drawerReady(root);
-}
-
-async function drawer(page, id) {
+async function drawer(page, id, timeout) {
   if (!CARD) await page.goto("/" + id);
   const root = panelOf(page, id);
   await expect(root).toBeVisible();
   await button(root, "Try a sample").click();
-  await drawerReady(root);
+  // Building the MP4 starts before the analysis progress bar appears.
+  if (id === "edit-video") await expect(root.locator(".ev-text")).toBeVisible({ timeout });
+  await drawerReady(root, timeout);
   return root;
 }
 
@@ -218,7 +97,7 @@ async function settled(events, id, timeout) {
 }
 
 test(`@coverage every live tool sends the full basic event set on ${surface}`, async ({ context, browser, request }) => {
-  test.setTimeout(TOOLS.length * 360_000 + 60_000);
+  test.setTimeout(budget);
   let models;
   if (process.env.QA_MODEL_CACHE === "1") {
     models = await serveModels();

@@ -22,6 +22,7 @@ export const GATES = [
   { id: "discovery", entry: "tests/discovery-bench.mjs", checks: ["discovery"], command: "node tests/discovery-bench.mjs --check" },
   // Every Playwright run with the QA config: the e2e families and every other browser flow.
   { id: "qa", entry: "tests/qa/score-reporter.mjs", checks: ["qa.*"], command: "npm run qa -- tests/qa/e2e-audio.spec.mjs" },
+  { id: "qa-required", entry: "scripts/qa/required.mjs", checks: ["qa-required", "qa-required.*"], command: "npm run qa:required" },
   { id: "voice-qa", entry: "scripts/voice/qa.mjs", checks: ["voice-qa"], command: "npm run qa:voice -- --quick" },
   { id: "voice-gate", entry: "scripts/voice/gate.mjs", checks: ["voice-gate"], command: "npm run qa:voice:gate -- <quick> <sweep> <bench>" },
   { id: "voice-loop", entry: "scripts/voice/loop.mjs", checks: ["voice-loop"], command: "npm run qa:voice:loop" },

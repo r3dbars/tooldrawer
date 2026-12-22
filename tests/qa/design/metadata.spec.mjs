@@ -61,11 +61,26 @@ test("@design @desktop Voice metadata and guide follow the drawer and browser Ba
   await checkRoute(page, "voice", voice);
 });
 
-test("@design @desktop related links preserve a draft when returning", async ({ page }) => {
+test("@design @desktop leaving for a guide or another tool preserves a draft", async ({ page }) => {
   await page.goto("/voice#text=" + marker);
   await expect(page.locator("#v-reader")).toHaveText(marker);
-  await page.locator("#tool-guide > details > summary").click();
-  await page.locator('#tool-guide a[href="/transcribe"]').click();
+
+  await page.getByRole("button", { name: "How it works" }).click();
+  // The limits and download size sit below the steps, not only in the page source.
+  await expect(page.locator("#tool-guide dl")).toBeVisible();
+  await expect(page.locator("#tool-guide dl")).toContainText("Quick voices download separately");
+  await page.locator("#tool-guide .guide-links > summary").click();
+  const opened = page.waitForEvent("popup");
+  await page.locator("#tool-guide .guide-links a").first().click();
+  const guide = await opened;
+  await expect(guide.locator("h1").first()).toHaveText(/\S/);
+  expect(guide.url()).not.toContain(marker);
+  await guide.close();
+  await expect(page.locator("#v-reader")).toHaveText(marker);
+  await page.keyboard.press("Escape");
+
+  await page.locator("#toolSwitch").click();
+  await page.getByRole("dialog", { name: "Tool drawer" }).locator('button[data-tool="transcribe"]').click();
   await expect(page).toHaveURL("/transcribe");
   await expect(page.locator("#toolSwitch")).toBeFocused();
   await page.goBack();

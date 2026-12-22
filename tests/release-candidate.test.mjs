@@ -25,6 +25,7 @@ const have = {
   discovery: c => [rec(c, "discovery", "top1_rate", 0.98), rec(c, "discovery", "holdout_top1_rate", 0.97)],
   "local-package": c => [rec(c, "local-package", "checks_passed", 40, { unit: "count" })],
   parity: c => ["pairs_matched", "pairs_mismatched", "pairs_failed"].map((m, i) => rec(c, "parity", m, i ? 0 : 120, { unit: "count" })),
+  "qa-required": c => [rec(c, "qa-required", "passed", 10, { unit: "count" })],
   bench: (c, task, tool) => [rec(c, "bench." + task, "iou", 0.9, { tool })],
 };
 
@@ -45,7 +46,7 @@ function checkout({ records = [], status = "", heads = [HEAD] } = {}) {
 }
 
 test("candidate: a candidate missing bench tasks gets exactly those run, in one slot, then saved", async () => {
-  const c = checkout({ records: [...have.parity(HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
+  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
   const r = await candidate(c.opts({ port: 9401, run: (cmd, args, o) => {
     c.runs.push({ cmd, args, env: o.env });
     c.records.push(...have.bench(HEAD, "ocr", "extract"), ...have.bench(HEAD, "cutout", "cutout"), ...have.bench(HEAD, "cutout-hard", "cutout"));
@@ -64,7 +65,7 @@ test("candidate: a candidate missing bench tasks gets exactly those run, in one 
 });
 
 test("candidate: check first; a step whose checks an earlier step already wrote is skipped", async () => {
-  const c = checkout({ records: [...have.parity(HEAD), ...have.bench(HEAD, "voice", "voice"), ...have.bench(HEAD, "ocr", "extract"),
+  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.bench(HEAD, "voice", "voice"), ...have.bench(HEAD, "ocr", "extract"),
     ...have.bench(HEAD, "cutout", "cutout"), ...have.bench(HEAD, "cutout-hard", "cutout")] });
   const plan = candidatePlan(missingRequired(HEAD, { load: c.load, metrics: METRICS }), { port: 9401 });
   assert.deepEqual(plan.map(s => s.id), ["check", "discovery", "discovery-holdout", "local-package"]);
@@ -81,7 +82,7 @@ test("candidate: check first; a step whose checks an earlier step already wrote 
 });
 
 test("candidate: a failed step leaves the result not ok and names what is still missing", async () => {
-  const c = checkout({ records: [...have.parity(HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
+  const c = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
   const r = await candidate(c.opts({ port: 9401, run: () => 1 }));
   assert.equal(r.ok, false);
   assert.equal(r.refused, null);
@@ -110,7 +111,7 @@ test("candidate: a HEAD that moves stops the run and saves nothing; records from
   assert.match(c.logs.join("\n"), /HEAD moved from ccccccc to ddddddd/);
 
   // A move during the last step is caught after it.
-  const last = checkout({ records: [...have.parity(HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")],
+  const last = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")],
     heads: [HEAD, HEAD, OTHER] });
   const r2 = await candidate(last.opts({ port: 9401 }));
   assert.equal(r2.refused, "head-moved");
@@ -119,7 +120,7 @@ test("candidate: a HEAD that moves stops the run and saves nothing; records from
 
   // The head guard marks such records dirty; dirty records never satisfy the gate.
   assert.deepEqual(missingRequired(HEAD, { load: () => have.check(HEAD).map(x => ({ ...x, dirty: true })), metrics: {} }).map(x => x.id),
-    ["check", "discovery", "discovery-holdout", "local-package", "parity"]);
+    ["check", "discovery", "discovery-holdout", "local-package", "qa-required", "parity"]);
 });
 
 test("candidate: a checkout that cannot run the checks fails in seconds with the fix, before taking a slot", async () => {
@@ -129,12 +130,12 @@ test("candidate: a checkout that cannot run the checks fails in seconds with the
   assert.deepEqual(c.runs, []);
   assert.deepEqual(c.slots, []);
   // A bench-only candidate needs none of them.
-  const b = checkout({ records: [...have.parity(HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
+  const b = checkout({ records: [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.bench(HEAD, "voice", "voice")] });
   assert.equal((await candidate(b.opts({ port: 9401, deps }))).refused, null);
 });
 
 test("candidate: nothing missing runs nothing; --dry-run prints the plan; a bad port is refused", async () => {
-  const all = [...have.parity(HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...["voice", "ocr", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null))];
+  const all = [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...["voice", "ocr", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null))];
   const c = checkout({ records: all });
   assert.equal((await candidate(c.opts())).ok, true);
   assert.deepEqual(c.slots, []);
@@ -150,11 +151,11 @@ test("candidate: nothing missing runs nothing; --dry-run prints the plan; a bad 
 
 test("release: refuses in seconds when bench scores are missing and prints the one command; check and local-package it runs itself", () => {
   const logs = [];
-  const load = () => [...have.parity(HEAD), ...have.bench(HEAD, "voice", "voice")];
+  const load = () => [...have.parity(HEAD), ...have["qa-required"](HEAD), ...have.bench(HEAD, "voice", "voice")];
   assert.throws(() => requireCandidateScores(HEAD, { load, metrics: METRICS, log: (...m) => logs.push(m.join("")) }), /missing candidate scores \(3\)\. Nothing was run/);
   assert.match(logs.join("\n"), /bench\.ocr, bench\.cutout, bench\.cutout-hard\.\n.*\n  npm run score:candidate/);
   const benchDone = () => ["voice", "ocr", "cutout", "cutout-hard"].flatMap(t => have.bench(HEAD, t, null));
-  assert.deepEqual(requireCandidateScores(HEAD, { load: () => [...benchDone(), ...have.parity(HEAD)], metrics: METRICS, log: () => {} }), [], "the release runs check, discovery and local-package itself");
+  assert.deepEqual(requireCandidateScores(HEAD, { load: () => [...benchDone(), ...have.parity(HEAD), ...have["qa-required"](HEAD)], metrics: METRICS, log: () => {} }), [], "the release runs check, discovery and local-package itself");
 });
 
 test("preflight: names the missing wrangler pin, the package's modules and the model cache, each with its fix", () => {
@@ -310,8 +311,19 @@ test("seed: the plan and what the commit's own scripts support", () => {
   assert.deepEqual(plan.steps[0].args, ["run", "check"]);
 });
 
+test("candidate runs the required browser set by itself when only that is missing", async () => {
+  const c = checkout({ records: [...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have.parity(HEAD)] });
+  const result = await candidate(c.opts({ metrics: {}, port: 9401, run(cmd, args, { env }) {
+    assert.deepEqual([cmd, args, env], ["node", ["scripts/qa/required.mjs"], { QA_PORT: "9401" }]);
+    c.records.push(...have["qa-required"](HEAD));
+    return 0;
+  } }));
+  assert.deepEqual(result.steps.map(s => s.id), ["qa-required"]);
+  assert.equal(result.ok, true);
+});
+
 test("candidate collects a full parity run alone when totals are partial or from different runs", async () => {
-  const c = checkout({ records: [...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD),
+  const c = checkout({ records: [...have.check(HEAD), ...have.discovery(HEAD), ...have["local-package"](HEAD), ...have["qa-required"](HEAD),
     ...have.parity(HEAD).map(r => ({ ...r, check: "parity.partial" })),
     ...have.parity(HEAD).map(r => ({ ...r, run_id: r.metric }))] });
   await assert.rejects(candidate(c.opts({ metrics: {}, port: 80 })), /--port/);

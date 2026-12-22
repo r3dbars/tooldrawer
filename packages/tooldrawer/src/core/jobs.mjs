@@ -1,0 +1,74 @@
+// The MCP server runs every tool in one child process. onnxruntime never gives
+// a model's memory back to the system, not even after its session is released,
+// so a session that used each tool once held 2.5 GB until the client closed.
+// Ending the idle child returns all of it, and a crash there leaves the server up.
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { absorb } from "./diagnostics.mjs";
+import { ToolError } from "./errors.mjs";
+
+const WORKER = fileURLToPath(new URL("../job-worker.mjs", import.meta.url));
+// Loading a model again takes about half a second.
+export const IDLE_MS = 2 * 60_000;
+// A call that was cut short is often repeated. Keep its finished pieces longer.
+export const REPEAT_MS = 10 * 60_000;
+
+function rebuilt({ name, message, stack, ...rest }) {
+  const error = name === "ToolError" ? new ToolError(message, rest) : new Error(message);
+  return Object.assign(error, rest, { name });
+}
+
+// Runs one job at a time: callers queue. The child's output goes to stderr,
+// because stdout carries the protocol.
+export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
+  let child, idle, repeatUntil = 0;
+
+  function stop() {
+    clearTimeout(idle);
+    child?.kill();
+    child = undefined;
+  }
+
+  async function run(tool, options, { signal, onProgress } = {}) {
+    signal?.throwIfAborted();
+    clearTimeout(idle);
+    if (!child?.connected) {
+      // Node flags carry over, such as --use-system-ca: the child does the downloads.
+      child = fork(WORKER, [], { serialization: "advanced", stdio: ["ignore", 2, 2, "ipc"], windowsHide: true });
+      child.on("error", () => {});
+    }
+    const worker = child;
+    worker.ref();
+    worker.channel.ref();
+    const send = (message) => worker.connected && worker.send(message, () => {});
+    const cancel = () => send({ cancel: true });
+    let hear, gone;
+    try {
+      const { result, error, notes } = await new Promise((resolve, reject) => {
+        hear = (message) => ("progress" in message ? onProgress?.(message.progress) : resolve(message));
+        gone = () => reject(new ToolError("This tool stopped before it finished.",
+          { hint: "Try again. If it keeps happening, try a smaller input." }));
+        worker.on("message", hear);
+        worker.on("exit", gone);
+        worker.on("error", gone);
+        signal?.addEventListener("abort", cancel);
+        send({ tool, options });
+      });
+      absorb(notes);
+      if (error) throw rebuilt(error);
+      return result;
+    } finally {
+      worker.off("message", hear);
+      worker.off("exit", gone);
+      worker.off("error", gone);
+      signal?.removeEventListener("abort", cancel);
+      // An idle child never keeps the server's own process alive.
+      worker.unref();
+      worker.channel?.unref();
+      if (signal?.aborted) repeatUntil = Date.now() + repeatMs;
+      idle = setTimeout(stop, Math.max(idleMs, repeatUntil - Date.now())).unref();
+    }
+  }
+
+  return { run, stop };
+}

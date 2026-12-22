@@ -339,20 +339,6 @@ code {
   color: var(--dim);
   text-decoration: none;
 }
-.foot svg[viewBox="0 0 3840 576"] {
-  display: block;
-  flex: 1 0 100%;
-  width: 100%;
-  height: auto;
-  margin-top: 35px;
-  margin-bottom: -1.5%;
-  color: var(--fg);
-  opacity: 0.25;
-}
-.foot > svg[viewBox="0 0 3840 576"] {
-  width: min(100% - 2 * var(--pad), var(--page) - 2 * var(--pad));
-  margin-inline: auto;
-}
 
 @media (hover: hover) {
   .content a:hover {

@@ -1,0 +1,77 @@
+// /install.md: the setup on /install for agents, written from the same client data.
+// Order and wording follow public/install.html. tests/install-page.test.mjs compares the two.
+import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, SETUP } from "../connectors.js";
+import { CLIENT_SETUP } from "../client-setup.js";
+import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
+import { TOOLS_CATALOG } from "./catalog.js";
+import { localRecipes } from "./discovery.js";
+
+export const INSTALL_LEDE = "ToolDrawer is a free MCP server for text to speech, transcription, audio cleanup, background removal and image upscaling, with no account or API key.";
+const RESULTS = {
+  voice: "WAV voiceover",
+  transcribe: "English transcript",
+  "clean-audio": "WAV with less noise",
+  cutout: "Transparent PNG",
+  upscale: "Larger PNG",
+  "edit-video": "Video without the ums and long pauses",
+};
+// In the source but not in the npm package these pages install. Empty this once npm has the command,
+// and update the table and note in public/install.html with it.
+export const NOT_ON_NPM = ["edit-video"];
+export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
+  const tool = TOOLS_CATALOG.find(t => t.id === id);
+  return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
+});
+// A tool the npm package has no command for.
+const NO_LOCAL = "No local command";
+export const VIDEO_NOTE = "Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
+
+const block = (language, text) => "```" + language + "\n" + text + "\n```";
+const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");
+
+function localClient({ name, local }) {
+  if (local.command) return `### ${name}\n\n${block("sh", LOCAL_PREFETCH + "\n" + local.command)}`;
+  const file = local.files ? Object.values(local.files).map(f => "`" + f + "`").join(" or ") : local.file;
+  return `### ${name}\n\nAdd to ${file}:\n\n` + (local.config ? block("json", JSON.stringify(local.config, null, 2)) : block("yaml", local.yaml));
+}
+
+export const installMarkdown = site => `# Add ToolDrawer to your AI
+
+${INSTALL_LEDE}
+
+| Tool | Result | Hosted call | Local call |
+| --- | --- | --- | --- |
+${INSTALL_TOOLS.map(t => `| [${t.name}](${site}${t.path}) | ${t.result} | \`${t.hosted}\` | ${t.local ? "`" + t.local + "`" : NO_LOCAL} |`).join("\n")}
+
+${VIDEO_NOTE}
+
+## Coding agents: local server
+
+Works on files on this computer. Paste this into the agent:
+
+${block("text", SETUP_PROMPT)}
+
+Or set it up by hand. Run this once first and wait for it to finish. It downloads ${FIRST_DOWNLOAD}.
+
+${block("sh", LOCAL_PREFETCH)}
+
+The server command is \`${LOCAL_MCP_COMMAND}\`. If a client says disconnected or timed out, wait a minute and check again. If a settings file already has servers, merge the entry in and keep the rest.
+
+${CLIENT_SETUP.filter(client => client.local).map(localClient).join("\n\n")}
+
+## Chat apps: hosted server
+
+Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). The tools open in a panel. Files the person chooses there stay on their device.
+
+### ChatGPT
+
+Open ${SETUP.chatgpt.href}
+
+${steps(SETUP.chatgpt.steps)}
+
+### Claude
+
+Open ${SETUP.claude.href}
+
+${steps(SETUP.claude.steps)}
+`;

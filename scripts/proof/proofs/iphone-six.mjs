@@ -1,6 +1,6 @@
-// The six homepage tools run on the paired physical iPhone in Safari against production, each
+// The six tools run on the paired physical iPhone in Safari against production, each
 // from a real tap through to its saved file, and each saved file is checked: decoded PCM,
-// PNG pixels, transcript words. scripts/qa-iphone-six.mjs drives the phone and measures;
+// PNG pixels, transcript words, video tracks and cuts. scripts/qa-iphone-six.mjs drives the phone and measures;
 // this file judges. The voice WAV is also transcribed on this Mac with the local CLI, so the
 // proof hears the words, not just a level.
 //
@@ -29,7 +29,7 @@ function run(cmd, args, { cwd, env, timeoutMs }) {
 const within = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
 
 // Checks per tool, from the receipt row. Each returns a list of checks.
-const JUDGE = {
+export const JUDGE = {
   voice: (r, extra) => [
     check("voice: WAV header", r.wav && !r.wav.problems.length && r.wav.format === 1 && r.wav.bits === 16 && r.wav.channels === 1 && r.wav.sample_rate === 24000,
       "16-bit PCM mono 24000 Hz", r.wav && [r.wav.problems.join("+") || "ok", r.wav.bits + "-bit", r.wav.channels + " ch", r.wav.sample_rate + " Hz"].join(" ")),
@@ -81,18 +81,44 @@ const JUDGE = {
         "PSNR >= 30 dB on a detailed input", i && `${i.psnr_db} dB, input stddev ${i.input_stddev}`),
     ];
   },
-  youtube: r => [
-    check("youtube: saved TXT", r.text?.name_ok, "*-transcript.txt", r.text ? "saved" : null),
-    check("youtube: expected phrases", r.text?.phrases_found === r.text?.phrases && r.text?.phrases > 0,
-      "all " + (r.text?.phrases ?? 3), r.text?.phrases_found),
-    check("youtube: whole video covered", r.text?.lines >= 30 && r.text?.last_stamp_s >= 180,
-      ">= 30 lines, last line after 3:00", r.text && `${r.text.lines} lines, last at ${r.text.last_stamp_s} s`),
-  ],
+  // The sample has two "ums" and a two-second pause. The bars for lines and ums were set on the
+  // sample itself, cut at its known marks on a Mac: a whole line matches at 0.92 or more and an um
+  // that is still there at 0.98 or more. With both ums gone, the closest other sound reaches 0.66.
+  "edit-video": r => {
+    const v = r.video, a = r.sound, f = r.after_fillers, p = r.after_pauses;
+    return [
+      check("edit-video: transcript WER (on screen, without the ums)", r.text?.wer_screen <= 0.15, "<= 0.15", r.text?.wer_screen),
+      check("edit-video: Remove fillers cuts both ums and no other word", f?.fillers === 2 && f.cut_fillers === 2 && f.cut_words === 0 && f.cut_pauses === 0,
+        "2 of 2 fillers, 0 words, 0 pauses", f && `${f.cut_fillers} of ${f.fillers} fillers, ${f.cut_words} words, ${f.cut_pauses} pauses`),
+      check("edit-video: Shorten pauses adds a pause and no word", p?.cut_pauses >= 1 && p.cut_fillers === 2 && p.cut_words === 0,
+        ">= 1 pause, 2 fillers, 0 words", p && `${p.cut_pauses} pauses, ${p.cut_fillers} fillers, ${p.cut_words} words`),
+      check("edit-video: preview plays the edit to its end", r.preview?.total_s > 0 && r.preview.total_s === r.shown_s && r.preview.at_s >= r.preview.total_s - 1,
+        `ends at ${r.shown_s} s`, r.preview && `${r.preview.at_s} of ${r.preview.total_s} s`),
+      check("edit-video: saved MP4 with picture and sound", !!v?.name_ok && v.mp4 && v.video === "avc" && v.audio === "aac" && Math.min(v.width, v.height) > 100 && v.frames > 24,
+        "*-edited.mp4, avc + aac", v && `${v.mp4 ? "mp4" : "not mp4"}, ${v.video} + ${v.audio}, ${v.width}x${v.height}, ${v.frames} frames`),
+      check("edit-video: picture is not blank", r.picture?.contrast > 5, "gray level spread > 5", r.picture?.contrast),
+      check("edit-video: picture and sound end together", within(v?.video_s, 3, 60) && Math.abs(v.video_s - v.audio_s) <= 0.25,
+        "within 0.25 s", v && `${v.video_s} and ${v.audio_s} s`),
+      // The panel rounds down to a whole second.
+      check("edit-video: as long as the panel says", within(v?.video_s - r.shown_s, -0.25, 1.25), `${r.shown_s} s`, v?.video_s),
+      check("edit-video: shorter than the original", a?.duration_s <= a?.original_s - 1.5, "at least 1.5 s shorter", a && `${a.original_s} -> ${a.duration_s} s`),
+      check("edit-video: long pause gone from the file", within(a?.longest_quiet_s, 0, 1.5), "< 1.5 s of quiet", a?.longest_quiet_s),
+      check("edit-video: ums gone from the file", within(a?.strongest_um, 0, 0.8), "match <= 0.8", a?.strongest_um),
+      check("edit-video: every spoken line is whole", a?.weakest_line >= 0.85, "match >= 0.85", a?.weakest_line),
+    ];
+  },
 };
+
+// The Edit Video mutation leaves the run able to finish, so a run that stops early (no release yet, a
+// phone out of memory) is a failed run and never counts as catching it.
+export function savedCheck(tool, r, mutation = null) {
+  const saved = check(tool + ": result saved on the phone", r?.ok, "saved file", r ? (r.ok ? "saved in " + r.ms + " ms" : "failed at " + r.step + ": " + r.error) : "not run");
+  return mutation && tool === "edit-video" ? { ...saved, infra: true } : saved;
+}
 
 export const proof = {
   id: "iphone-six",
-  title: "Six homepage tools on a physical iPhone against production",
+  title: "The six tools on a physical iPhone against production",
   needs: ["iphone", "production", "network"],
   mutations: Object.entries(MUTATIONS).map(([id, m]) => ({ id, describe: m.describe, env: { IPHONE_SIX_MUTATION: id } })),
   async run(ctx) {
@@ -104,7 +130,7 @@ export const proof = {
     const env = { ...ctx.env, IPHONE_SIX_OUT: outDir };
     if (!ctx.mutation) delete env.IPHONE_SIX_MUTATION;
     ctx.log("driving the iPhone" + (ctx.mutation ? " with mutation " + ctx.mutation.id : ""));
-    const res = await run("node", ["scripts/qa-iphone-six.mjs"], { cwd: ctx.root, env, timeoutMs: 50 * 60000 });
+    const res = await run("node", ["scripts/qa-iphone-six.mjs"], { cwd: ctx.root, env, timeoutMs: 75 * 60000 });
     if (res.code !== 0) throw Error("phone run failed: " + (res.err.trim().split("\n").at(-1) || "exit " + res.code));
     const receipt = JSON.parse(res.out);
     writeFileSync(join(outDir, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
@@ -123,7 +149,7 @@ export const proof = {
     ];
     for (const tool of expected) {
       const r = rows[tool];
-      checks.push(check(tool + ": result saved on the phone", r?.ok, "saved file", r ? (r.ok ? "saved in " + r.ms + " ms" : "failed at " + r.step + ": " + r.error) : "not run"));
+      checks.push(savedCheck(tool, r, ctx.mutation));
       if (!r?.ok) continue;
       let extra = {};
       if (tool === "voice") {

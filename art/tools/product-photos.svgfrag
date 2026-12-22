@@ -1,7 +1,0 @@
-<path d="M43 39l3.6-7.2C47.8 29.5 50 28 52.6 28h14.8c2.6 0 4.8 1.5 6 3.8L77 39Z" fill="url(#soft)"/>
-<rect x="22" y="37" width="76" height="49" rx="13" fill="url(#main)"/>
-<circle cx="60" cy="62.5" r="20" fill="url(#base)"/>
-<circle cx="60" cy="62.5" r="15.5" fill="url(#accent)"/>
-<circle cx="60" cy="62.5" r="7" fill="url(#base)"/>
-<ellipse cx="54" cy="56" rx="4" ry="2.6" transform="rotate(-35 54 56)" fill="#ffffff" opacity=".55"/>
-<rect x="80" y="43" width="10" height="5.5" rx="2.75" fill="url(#base)" opacity=".55"/>

@@ -10,11 +10,16 @@
 //   offlineMiss(ctx) returns CLI args that must fail with exit 3 on an empty cache
 //   cli(ctx)         runs after downloads, network blocked, with --offline
 //   mcp(ctx)         runs over a real stdio MCP connection, network blocked
+// A tool that needs more than Node also has:
+//   blocker()        null when this computer can run it, otherwise { reason, ... }
+//   refusal(ctx, blocker)  replaces the phases above on a computer that cannot:
+//                    checks that the tool says what is missing
 // Set dependsOnModels when the cli/mcp phases need another tool's model even
 // though this tool downloads nothing; --skip-models then skips them.
 //
-// ctx: { dir, speechDir, state, sharp, pdfLib, cli(args, opts), mcp(name, args, opts), measure(key, value) }
+// ctx: { dir, speechDir, state, sharp, cli(args, opts), mcp(name, args, opts), measure(key, value), warn(message) }
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +36,8 @@ import {
   trimActive,
   upsample2x,
 } from "./checks.mjs";
+import { makeEditVideo } from "./make-edit-video.mjs";
+import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, videoBlocker } from "./video.mjs";
 
 // The tools every release must keep. More may be added.
 export const REQUIRED_TOOLS = Object.freeze([
@@ -39,12 +46,10 @@ export const REQUIRED_TOOLS = Object.freeze([
   "cutout",
   "upscale",
   "clean_audio",
+  "edit_video",
 ]);
 
 const KITE = "The red kite sailed over the dunes.";
-const EMAIL = "alex@example.com";
-const PHONE = "555-019-2834";
-const TERM = "SecretProject";
 
 // --------------------------------------------------------------- helpers
 
@@ -101,36 +106,6 @@ function mugPng(ctx) {
   );
 }
 
-function invoicePng(ctx) {
-  return writeOnce(ctx, "invoicePng", path.join(ctx.dir, "invoice.png"), (file) =>
-    ctx.sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="260">
-      <rect width="900" height="260" fill="#ffffff"/>
-      <g font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#000000">
-        <text x="40" y="58">Invoice for Alex</text>
-        <text x="40" y="114">Email: ${EMAIL}</text>
-        <text x="40" y="170">Phone: ${PHONE}</text>
-        <text x="40" y="226">Code: ${TERM}</text>
-      </g>
-    </svg>`))
-      .withMetadata({ exif: { IFD0: { ImageDescription: "SyntheticExifShouldBeStripped" } } })
-      .png()
-      .toFile(file),
-  );
-}
-
-function invoicePdf(ctx) {
-  return writeOnce(ctx, "invoicePdf", path.join(ctx.dir, "invoice.pdf"), async (file) => {
-    const { PDFDocument, StandardFonts } = ctx.pdfLib;
-    const doc = await PDFDocument.create();
-    const font = await doc.embedFont(StandardFonts.Helvetica);
-    const page = doc.addPage([612, 792]);
-    ["Invoice for Alex", `Email: ${EMAIL}`, `Phone: ${PHONE}`].forEach((line, i) =>
-      page.drawText(line, { x: 72, y: 700 - i * 36, size: 24, font }),
-    );
-    await writeFile(file, await doc.save());
-  });
-}
-
 async function rgba(ctx, bytes) {
   const { data, info } = await ctx.sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { info, at: (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)] };
@@ -164,47 +139,25 @@ async function noisySpeechWav(ctx, name) {
   return { file, samples, quiet, speech, speechLength: speech.length, kiteSha256: sha256Hex(await readFile(ctx.state.kite.path)) };
 }
 
-async function assertMasksAreSolid(ctx, bytes, boxes) {
-  const img = await rgba(ctx, bytes);
-  assert.ok(boxes.length >= 2, `Expected at least 2 masks, got ${boxes.length}`);
-  for (const box of boxes) {
-    const cx = Math.min(img.info.width - 1, Math.max(0, Math.floor(box.x + box.width / 2)));
-    const cy = Math.min(img.info.height - 1, Math.max(0, Math.floor(box.y + box.height / 2)));
-    const [r, g, b, a] = img.at(cx, cy);
-    assert.ok(r <= 12 && g <= 12 && b <= 12 && a >= 250, `Mask centre (${cx},${cy}) is rgba(${r},${g},${b},${a}), not black`);
-  }
+// A copy, so a tool that writes over its input cannot touch the repository's file.
+function updateMp4(ctx) {
+  return writeOnce(ctx, "updateMp4", path.join(ctx.dir, "update.mp4"), async file => {
+    makeEditVideo(file);
+    const input = await readFile(file);
+    const { tracks, durationSec } = parseMp4(input);
+    assert.ok(Math.abs(durationSec - VIDEO.durationSec) < 0.05);
+    assert.deepEqual(tracks.map(t => t.codec), ["avc1", "mp4a"]);
+    assert.deepEqual([tracks[0].width, tracks[0].height, tracks[0].samples], [VIDEO.width, VIDEO.height, VIDEO.frames]);
+    ctx.state.originalHash = sha256Hex(input);
+  });
 }
 
-const CAMERA = "ExampleCam";
-
-// A sideways (EXIF orientation 6) JPEG carrying camera and GPS tags.
-function gpsJpeg(ctx) {
-  return writeOnce(ctx, "gpsJpeg", path.join(ctx.dir, "gps-photo.jpg"), (file) =>
-    ctx.sharp({ create: { width: 640, height: 480, channels: 3, background: "#3366cc" } })
-      .withMetadata({
-        orientation: 6,
-        exif: {
-          IFD0: { Make: CAMERA, Model: "X1" },
-          IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1", GPSLongitudeRef: "W", GPSLongitude: "0/1 7/1 0/1" },
-        },
-      })
-      .jpeg({ quality: 95 })
-      .toFile(file),
-  );
+async function assertInputKept(ctx) {
+  assert.equal(sha256Hex(await readFile(await updateMp4(ctx))), ctx.state.originalHash, "The original video was changed");
 }
 
-async function assertConvertedPhoto(ctx, bytes, { format, width, height }) {
-  const meta = await ctx.sharp(bytes).metadata();
-  assert.equal(meta.format, format);
-  assert.equal(meta.width, width, "Rotation and resize should give the expected width");
-  assert.equal(meta.height, height);
-  assert.equal(meta.exif, undefined, "EXIF (with GPS) survived conversion");
-  assert.ok(!meta.orientation || meta.orientation === 1, `Orientation should be baked in, got ${meta.orientation}`);
-  assert.ok(!bytes.includes(Buffer.from(CAMERA)), "Camera make survived conversion");
-  const img = await rgba(ctx, bytes);
-  const [r, g, b] = img.at(Math.floor(width / 2), Math.floor(height / 2));
-  assert.ok(Math.abs(r - 0x33) < 12 && Math.abs(g - 0x66) < 12 && Math.abs(b - 0xcc) < 12, `Colour changed to rgb(${r},${g},${b})`);
-}
+// Each run starts Chrome and loads every model again.
+const VIDEO_TIMEOUT_MS = 900_000;
 
 // --------------------------------------------------------------- fixtures
 
@@ -408,148 +361,68 @@ export const FIXTURES = Object.freeze([
     },
   },
   {
-    cliName: "ocr",
-    mcpName: "ocr",
-    offlineMiss: async (ctx) => ["ocr", await invoicePng(ctx), "--offline", "--json"],
+    cliName: "edit-video",
+    mcpName: "edit_video",
+    dependsOnModels: true,
+    blocker: videoBlocker,
+    async refusal(ctx, { says }) {
+      const out = path.join(ctx.dir, "refused.mp4");
+      const { json } = await ctx.cli(["edit-video", await updateMp4(ctx), "-o", out, "--offline", "--json"], { expectExit: 4 });
+      assert.equal(json.error.code, "unsupported");
+      assert.match(`${json.error.message} ${json.error.hint}`, says, "The error does not say what is missing");
+      assert.ok(!existsSync(out), "A refused edit left an output file");
+    },
+    // Opens Chrome and reads the video before it needs a model.
+    offlineMiss: async (ctx) => ["edit-video", await updateMp4(ctx), "-o", path.join(ctx.dir, "never.mp4"), "--offline", "--json"],
+    // Refused before Chrome opens, so this runs everywhere.
+    async offline(ctx) {
+      const input = await updateMp4(ctx);
+      const refuse = async (args, message) => {
+        const { json } = await ctx.cli(["edit-video", ...args, "--offline", "--json"], { expectExit: 2 });
+        assert.equal(json.error.code, "invalid_input");
+        assert.match(json.error.message, message);
+      };
+      await refuse([input, "--keep-fillers", "--keep-pauses"], /nothing to edit/i);
+      await refuse([input, "-o", input, "--overwrite"], /./);
+      await refuse([path.join(ctx.dir, "no-such-video.mp4")], /./);
+      const taken = path.join(ctx.dir, "taken.mp4");
+      await writeFile(taken, "keep me");
+      await refuse([input, "-o", taken], /exists/i);
+      assert.equal(await readFile(taken, "utf8"), "keep me", "An existing file was replaced without --overwrite");
+      assert.ok(!existsSync(path.join(ctx.dir, "never.mp4")), "A failed edit left an output file");
+      await assertInputKept(ctx);
+    },
     async cli(ctx) {
-      const { json } = await ctx.cli(["ocr", await invoicePng(ctx), "--offline", "--json"], { budget: "ocr.cli" });
-      assert.equal(json.tool, "ocr");
-      assert.match(json.text, /alex@example\.com/i, `OCR missed the email:\n${json.text}`);
-      assert.match(json.text, /SecretProject/i, `OCR missed the term:\n${json.text}`);
-      assert.ok(json.lineCount >= 3 && json.lines.every((line) => line.bbox), "Lines need bounding boxes");
+      const input = await updateMp4(ctx), run = { timeoutMs: VIDEO_TIMEOUT_MS };
+      const out = path.join(ctx.dir, "update-clean.mp4");
+      const { json } = await ctx.cli(["edit-video", input, "-o", out, "--offline", "--json"], { ...run, budget: "edit-video.cli" });
+      const both = checkEditedVideo(json, await readWritten(json, out));
 
-      // Text-layer PDF: OCR when Poppler is installed, text extraction otherwise.
-      const pdf = await ctx.cli(["ocr", await invoicePdf(ctx), "--offline", "--json"]);
-      assert.match(pdf.json.text, /alex@example\.com/i, `PDF OCR missed the email:\n${pdf.json.text}`);
-    },
-    async mcp(ctx) {
-      const { data } = await ctx.mcp("ocr", { inputPath: await invoicePng(ctx), offline: true });
-      assert.match(data.text, /alex@example\.com/i, `OCR missed the email:\n${data.text}`);
-    },
-  },
-  {
-    cliName: "redact",
-    mcpName: "redact",
-    offlineMiss: async (ctx) => ["redact", await invoicePng(ctx), "--offline", "--json"],
-    async offline(ctx) {
-      const { json } = await ctx.cli(["redact", "--text", `Email ${EMAIL} or call ${PHONE} about ${TERM}`, "--terms", TERM, "--json"], {
-        budget: "redact.text.cli",
-      });
-      assert.equal(json.mode, "text");
-      assert.equal(json.maskCount, 3);
-      for (const secret of [EMAIL, PHONE, TERM]) assert.ok(!json.redactedText.includes(secret), `${secret} survived text redaction`);
-      assert.match(json.redactedText, /^Email .+ or call .+ about .+$/);
-    },
-    async cli(ctx) {
-      const input = await invoicePng(ctx);
-      assert.ok((await ctx.sharp(input).metadata()).exif, "Fixture should carry EXIF before redaction");
-      const out = path.join(ctx.dir, "invoice-redacted.png");
-      const { json } = await ctx.cli(["redact", input, "--terms", TERM, "-o", out, "--offline", "--json"], { budget: "redact.image.cli" });
-      assert.equal(json.mode, "image");
-      assert.equal(json.metadataStripped, true);
-      const bytes = await readWritten(json, out);
-      assert.equal((await ctx.sharp(bytes).metadata()).exif, undefined, "EXIF survived redaction");
-      await assertMasksAreSolid(ctx, bytes, json.boxes);
-      const reread = await ctx.cli(["ocr", out, "--offline", "--json"]);
-      for (const secret of [/alex@example\.com/i, /SecretProject/i]) {
-        assert.ok(!secret.test(reread.json.text), `Re-OCR of the redacted PNG still finds ${secret}:\n${reread.json.text}`);
-      }
+      const talk = path.join(ctx.dir, "update-keep-fillers.mp4");
+      const kept = await ctx.cli(["edit-video", input, "--keep-fillers", "-o", talk, "--offline", "--json"], run);
+      const pausesOnly = checkEditedVideo(kept.json, await readWritten(kept.json, talk), { fillers: false });
+      assert.ok(both.durationSec < pausesOnly.durationSec, "Cutting fillers as well should give a shorter video");
+      await assertInputKept(ctx);
 
-      const pdfOut = path.join(ctx.dir, "invoice-redacted.pdf");
-      const pdf = await ctx.cli(["redact", input, "--terms", TERM, "-o", pdfOut, "--offline", "--json"]);
-      const pdfBytes = await readWritten(pdf.json, pdfOut);
-      assert.equal(pdfBytes.subarray(0, 5).toString("latin1"), "%PDF-");
-      assert.ok(!pdfBytes.includes(Buffer.from(EMAIL)), "Flattened PDF still contains the email as text");
-      const doc = await ctx.pdfLib.PDFDocument.load(pdfBytes);
-      assert.equal(doc.getPageCount(), 1);
+      // The next tool reads the saved file, as an agent would chain them.
+      const { json: heard } = await ctx.cli(["transcribe", json.path, "--offline", "--json"]);
+      checkEditedWords(heard.text, json);
+      return { both, pausesOnly, transcribed: true };
     },
     async mcp(ctx) {
-      const out = path.join(ctx.dir, "mcp-redacted.png");
-      const reply = await ctx.mcp("redact", { inputPath: await invoicePng(ctx), outputPath: out, terms: [TERM], offline: true });
-      assert.equal(reply.data.mode, "image");
-      await assertMasksAreSolid(ctx, await readWritten(reply.data, out), reply.data.boxes);
-      assertResourceLink(reply, "image/png");
-      const reread = await ctx.mcp("ocr", { inputPath: out, offline: true });
-      assert.ok(!/alex@example\.com/i.test(reread.data.text), `Re-OCR still finds the email:\n${reread.data.text}`);
+      const input = await updateMp4(ctx);
+      const options = { timeoutMs: VIDEO_TIMEOUT_MS };
+      // No outputPath and no switches: both edits, saved beside the input.
+      const first = await ctx.mcp("edit_video", { inputPath: input, offline: true }, options);
+      const both = checkEditedVideo(first.data, await readWritten(first.data, path.join(ctx.dir, "update-edited.mp4")));
+      assertResourceLink(first, "video/mp4");
 
-      const text = await ctx.mcp("redact", { text: `Call ${PHONE}` });
-      assert.equal(text.data.mode, "text");
-      assert.ok(!text.data.redactedText.includes(PHONE), "Phone survived MCP text redaction");
-    },
-  },
-  {
-    cliName: "youtube",
-    mcpName: "youtube_transcript",
-    // Pasted captions only: fetching from YouTube is a third-party network
-    // call and is covered by mocked tests in packages/tooldrawer/test/e2e.test.mjs.
-    async offline(ctx) {
-      const paste = path.join(ctx.dir, "captions.txt");
-      await writeFile(paste, "0:00 Welcome to the workshop.\n0:04 Today we sail a red kite.\n0:09 Everything stays local.\n");
-      const out = path.join(ctx.dir, "captions.srt");
-      const { json } = await ctx.cli(["youtube", "--paste-file", paste, "--format", "srt", "-o", out, "--json"], { budget: "youtube.paste.cli" });
-      assert.equal(json.tool, "youtube");
-      assert.equal(json.cueCount, 3);
-      assert.deepEqual(json.cues.map((cue) => cue.ms), [0, 4000, 9000]);
-      const saved = await readFile(out, "utf8");
-      assert.equal(saved, json.srt);
-      assert.match(saved, /00:00:04,000\s+-->\s+00:00:09,000\r?\nToday we sail a red kite\./);
-
-      const plain = await ctx.cli(["youtube", "--paste-file", paste, "--no-timestamps", "--json"]);
-      assert.ok(!/\d:\d\d/.test(plain.json.text), `--no-timestamps left time codes:\n${plain.json.text}`);
-      assert.match(plain.json.text, /red kite/);
-    },
-    async mcp(ctx) {
-      const out = path.join(ctx.dir, "mcp-captions.vtt");
-      const { data } = await ctx.mcp("youtube_transcript", {
-        paste: "0:00 Welcome to MCP captions.\n0:05 Nothing leaves this machine.",
-        format: "vtt",
-        outputPath: out,
-      });
-      assert.equal(data.cueCount, 2);
-      const saved = await readFile(out, "utf8");
-      assert.match(saved, /^WEBVTT/);
-      assert.match(saved, /00:00:00\.000\s+-->\s+00:00:05\.000/);
-    },
-  },
-  {
-    cliName: "convert-image",
-    mcpName: "convert_image",
-    // Bundled (sharp): no model download.
-    async offline(ctx) {
-      const input = await gpsJpeg(ctx);
-      const original = sha256Hex(await readFile(input));
-      const out = path.join(ctx.dir, "photo-small.webp");
-      const { json } = await ctx.cli(["convert-image", input, "--format", "webp", "--width", "240", "-o", out, "--json"], { budget: "convert-image.cli" });
-      assert.equal(json.tool, "convert-image");
-      assert.equal(json.removedGps, true);
-      assert.equal(json.metadataStripped, true);
-      await assertConvertedPhoto(ctx, await readWritten(json, out), { format: "webp", width: 240, height: 320 });
-      assert.equal(sha256Hex(await readFile(input)), original, "The original file changed");
-    },
-    async mcp(ctx) {
-      const out = path.join(ctx.dir, "mcp-photo.png");
-      const reply = await ctx.mcp("convert_image", { inputPath: await gpsJpeg(ctx), outputPath: out });
-      assert.equal(reply.data.removedGps, true);
-      await assertConvertedPhoto(ctx, await readWritten(reply.data, out), { format: "png", width: 480, height: 640 });
-      assertResourceLink(reply, "image/png");
-    },
-  },
-  {
-    cliName: "image-info",
-    mcpName: "image_info",
-    // Reports which private metadata exists without printing the values.
-    async offline(ctx) {
-      const { json, stdout } = await ctx.cli(["image-info", await gpsJpeg(ctx), "--json"], { budget: "image-info.cli" });
-      assert.equal(json.format, "jpeg");
-      assert.equal(json.width, 480, "Width should be reported after EXIF rotation");
-      assert.equal(json.height, 640);
-      assert.equal(json.hasGps, true);
-      assert.ok(!stdout.includes(CAMERA) && !stdout.includes("51/1"), "image-info printed private metadata values");
-    },
-    async mcp(ctx) {
-      const { data, result } = await ctx.mcp("image_info", { inputPath: await gpsJpeg(ctx) });
-      assert.equal(data.hasGps, true);
-      assert.ok(!JSON.stringify(result).includes(CAMERA), "image_info returned private metadata values");
+      const out = path.join(ctx.dir, "mcp-keep-pauses.mp4");
+      const second = await ctx.mcp("edit_video", { inputPath: input, outputPath: out, shortenPauses: false, offline: true }, options);
+      const fillersOnly = checkEditedVideo(second.data, await readWritten(second.data, out), { pauses: false });
+      assertResourceLink(second, "video/mp4");
+      await assertInputKept(ctx);
+      return { both, fillersOnly };
     },
   },
 ]);

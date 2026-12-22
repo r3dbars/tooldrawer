@@ -12,9 +12,11 @@ const tabs = {
   clean_audio: "clean-audio",
   cutout: "cutout",
   upscale: "upscale",
+  edit_video: "edit-video",
 };
 const modes = {};
 const prompts = {
+  "edit-video": "Remove the ums and long pauses from my interview video.",
   upscale: "Enlarge this tiny photo",
   voice: "Read my draft aloud",
   transcribe: "Turn this voice memo into a transcript",

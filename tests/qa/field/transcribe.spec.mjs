@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test, expect, download } from "../fixture.mjs";
 import { wavFile } from "../helpers/audio.mjs";
+import { DOWNLOAD_SIZE } from "../../../src/tools/drawers.js";
 
 test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the transcript", async ({ page }) => {
   await page.goto("/voice");
@@ -15,7 +16,7 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
     return transfer;
   }, story);
   await reader.dispatchEvent("dragenter", { dataTransfer });
-  await expect(page.locator("#dropzone h3")).toHaveText("Drop to open in Speech to Text");
+  await expect(page.locator("#dropzone strong")).toHaveText("Drop to open in Speech to Text");
   await reader.dispatchEvent("dragover", { dataTransfer });
   await reader.dispatchEvent("drop", { dataTransfer });
   await dataTransfer.dispose();
@@ -89,7 +90,7 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
   const help = page.getByRole("button", { name: "How it works" });
   await help.click();
   const dialog = page.getByRole("dialog", { name: "How it works" });
-  await expect(dialog.getByText(/downloads .*speech model of about 50 MB/)).toBeVisible();
+  await expect(dialog.getByText(`The download is about ${DOWNLOAD_SIZE.transcribe}`)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Clear cache" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(help).toBeFocused();

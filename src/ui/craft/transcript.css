@@ -1,5 +1,5 @@
-/* Shared frame for the five standalone website tools. */
-body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"]):not([hidden])) {
+/* Shared frame for the standalone website tools. */
+body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data-panel="clean-audio"],[data-panel="cutout"],[data-panel="upscale"],[data-panel="edit-video"]):not([hidden])) {
   --page-width: 648px;
   :is(#allToolsLink, #toolSwitchKbd, .sb-add) {
     display: none;
@@ -32,7 +32,7 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
   #intro p:not(:empty), #tx-formats, #app .clean-line {
     font: 400 15px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
   }
-  #intro p:not(:empty) { display: block; margin-top: 14px; margin-right: -32px }
+  #intro p:not(:empty) { display: block; margin-top: 14px }
   #app .studio .pick:has(strong) {
     display: flex; flex-direction: column; gap: 10px; padding: 5px;
     background: transparent; border: none; min-height: 0; height: auto;
@@ -219,8 +219,8 @@ body.standalone:has(main:is([data-panel="voice"],[data-panel="transcribe"],[data
 }
 #tx-help form button:hover { background: var(--td-soft) }
 #tx-help #tool-guide { margin: 0; padding: 0; border: none; font: inherit; color: var(--soft) }
-#tx-help #tool-guide :is(dl, details, nav) { display: none }
-#tx-help #tool-guide h2 { font-size: 20px }
+#tx-help #tool-guide :is(details:not(.guide-links), nav) { display: none }
+#tx-help #tool-guide h2 { font-size: 20px; margin-bottom: 8px }
 #tx-help #tool-guide h3 { font-size: 15px }
 #tx-help #tool-guide li { margin-block: 8px }
 #tx-help > p { margin: 8px 0; color: var(--td-quiet); font-size: 13px }

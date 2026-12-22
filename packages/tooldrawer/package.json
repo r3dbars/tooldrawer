@@ -1,8 +1,8 @@
 {
   "name": "tooldrawer",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
-  "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: text to speech, speech to text, background removal, audio cleanup, and image upscaling.",
+  "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: text to speech, speech to text, background removal, audio cleanup, talking-head video editing, and image upscaling.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://tooldrawer.app",
@@ -42,10 +42,11 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20.10.0"
+    "node": ">=20.12.0"
   },
   "scripts": {
     "start": "node ./bin/tooldrawer.mjs mcp",
+    "prepack": "npm ls --omit=dev @modelcontextprotocol/sdk zod playwright-core 1>&2 && node ../../scripts/build-video-cli.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
@@ -53,9 +54,12 @@
     "@shiguredo/rnnoise-wasm": "2025.1.5",
     "cmu-pronouncing-dictionary": "3.0.0",
     "onnxruntime-node": "1.24.3",
-    "pdf-lib": "1.17.1",
+    "playwright-core": "1.66.0",
     "sharp": "0.35.6",
-    "tesseract.js": "6.0.1",
     "zod": "4.6.7"
-  }
+  },
+  "bundleDependencies": [
+    "@modelcontextprotocol/sdk",
+    "zod"
+  ]
 }

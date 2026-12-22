@@ -35,6 +35,8 @@ export const MCP_METHODS = Object.freeze([
   "ping",
   "tools/list",
   "tools/call",
+  "skills/list",
+  "skills/get",
   "resources/list",
   "resources/read",
   "resources/templates/list",
@@ -382,7 +384,7 @@ const actions = {
   quality: ["checked"],
   feedback: ["helpful", "unhelpful"],
   artifact: ["restored"],
-  page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro", "compare-apps"],
+  page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro"],
   demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
   voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
   interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
@@ -468,6 +470,7 @@ const actions = {
 const options = {
   intent: intentCategories,
   check: [
+    "edit_video_results",
     "split_song_results",
     "depth_pop_results",
     "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
@@ -1417,7 +1420,7 @@ function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
 // Where a Worker failure happened. MCP calls also report through mcp-analytics.
 export const SERVER_ROUTES = [
   "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
-  "events", "panel_events", "youtube", "live_panel", "compare", "mcp", "other",
+  "events", "panel_events", "youtube", "mcp", "other",
 ];
 const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
 const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
@@ -1431,8 +1434,6 @@ export function serverRoute(pathname) {
   if (pathname === "/api/panel-events") return "panel_events";
   if (pathname.startsWith("/api/youtube/")) return "youtube";
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
-  if (pathname === "/live-api/panel") return "live_panel";
-  if (pathname === "/compare-apps") return "compare";
   if (pathname === "/health" || pathname === "/api/status") return "health";
   if (pathname.startsWith("/examples/")) return "sample";
   if (discoveryRoutes.has(pathname) || pathname.startsWith("/.well-known/") || pathname.endsWith(".md")) return "discovery";

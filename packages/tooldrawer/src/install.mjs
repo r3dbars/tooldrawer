@@ -1,0 +1,279 @@
+// `tooldrawer install [client]`: add the local MCP server to the AI apps on this
+// computer. An app with its own `mcp add` command gets that command. The others
+// get one entry in their JSON settings file, and so does an older entry in any
+// app. Nothing is written before the person has seen the change, and other
+// settings are never touched.
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { copyFile, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, normalize } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { LOCAL_TOOLS } from "./catalog.mjs";
+import { inputError } from "./core/errors.mjs";
+import { atomicWriteFile } from "./core/io.mjs";
+import { LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO } from "./shared/connectors.js";
+import { clientSetup } from "./shared/client-setup.js";
+import { VERSION } from "./version.mjs";
+
+const WINDOWS = process.platform === "win32";
+const START_TIMEOUT_MS = 180_000; // npx may download the package first
+const inHome = (...parts) => join(homedir(), ...parts);
+
+// Clients this command can set up. `saved` is where a client with its own add
+// command keeps its servers. An older entry is updated there, since `claude mcp
+// add` refuses one and `codex mcp add` and `gemini mcp add` drop its environment.
+// `folder` exists once the app has run.
+const CLIENTS = {
+  "claude-code": { saved: () => join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json") },
+  codex: { saved: () => join(process.env.CODEX_HOME || inHome(".codex"), "config.toml") },
+  gemini: { saved: () => inHome(".gemini", "settings.json") },
+  cursor: { folder: () => inHome(".cursor") },
+  vscode: { folder: () => inHome(".vscode") },
+  "claude-desktop": { folder: () => dirname(settingsFile("claude-desktop")) },
+};
+export const INSTALL_CLIENTS = Object.keys(CLIENTS);
+
+function settingsFile(id) {
+  const { files } = clientSetup(id).local;
+  const file = files.global ?? files.user ?? files[{ darwin: "macos", win32: "windows" }[process.platform] ?? "linux"];
+  return normalize(file.replace(/^~/, homedir).replace("%APPDATA%", () => process.env.APPDATA || inHome("AppData", "Roaming")));
+}
+
+function onPath(name) {
+  const endings = WINDOWS ? (process.env.PATHEXT || ".EXE;.CMD").split(";") : [""];
+  return (process.env.PATH ?? "").split(delimiter).some((dir) => dir && endings.some((end) => existsSync(join(dir, name + end))));
+}
+
+const program = (id) => clientSetup(id).local.command?.split(" ")[0];
+const detected = (id) => program(id) ? onPath(program(id)) : existsSync(CLIENTS[id].folder());
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+async function readOrNull(file) {
+  try {
+    return await readFile(file, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+const OURS = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
+// Keep what the person added, such as env. An entry that starts no command is another kind of server.
+const updated = (old, ours) => ({ ...(typeof old?.command === "string" ? old : {}), ...ours });
+const withoutComments = (text) => text.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, "$1");
+
+const TOML_STRING = `"(?:[^"\\\\\n]|\\\\.)*"|'[^'\n]*'`;
+const tomlValue = (string) => string[0] === "'" ? string.slice(1, -1) : JSON.parse(string);
+
+// Codex keeps TOML, often with comments, so change only the two values. Returns
+// null without an entry, or { old, after }, with no `after` when it cannot tell.
+function codexEntry(text) {
+  const header = new RegExp(`^[ \\t]*\\[mcp_servers\\.(?:"${LOCAL_NAME}"|${LOCAL_NAME})\\].*$`, "m").exec(text);
+  if (!header) return null;
+  const from = header.index + header[0].length;
+  const length = text.slice(from).search(/^[ \t]*\[/m);
+  const to = length < 0 ? text.length : from + length;
+  const table = text.slice(from, to);
+  const command = new RegExp(`^([ \\t]*command[ \\t]*=[ \\t]*)(${TOML_STRING})`, "m");
+  const args = new RegExp(`^([ \\t]*args[ \\t]*=[ \\t]*)(\\[(?:[\\s,]|${TOML_STRING})*\\])`, "m");
+  const [, , oldCommand] = command.exec(table) ?? [], [, , oldArgs] = args.exec(table) ?? [];
+  if (!oldCommand || (!oldArgs && /^[ \t]*args\b/m.test(table))) return {};
+  try {
+    const old = { command: tomlValue(oldCommand), args: (oldArgs?.match(new RegExp(TOML_STRING, "g")) ?? []).map(tomlValue) };
+    const list = `[${OURS.args.map((arg) => JSON.stringify(arg)).join(", ")}]`;
+    const edited = (oldArgs ? table.replace(args, (_, name) => name + list) : table)
+      .replace(command, (_, name) => name + JSON.stringify(OURS.command) + (oldArgs ? "" : `\nargs = ${list}`));
+    return { old, after: text.slice(0, from) + edited + text.slice(to) };
+  } catch {
+    return {};
+  }
+}
+
+// What one client needs: status "current" (nothing to do), "planned" or "failed".
+async function planClient(id) {
+  const { name, local } = clientSetup(id);
+  const plan = { id, name };
+  if (local.command && !onPath(program(id))) {
+    return { ...plan, status: "failed", message: `The ${program(id)} command was not found. Install ${name} first.` };
+  }
+  const add = { ...plan, status: "planned", command: local.command };
+  const config = local.config ?? { mcpServers: { [LOCAL_NAME]: OURS } };
+  const [[key, servers]] = Object.entries(config);
+  const ours = servers[LOCAL_NAME];
+  // Follow a link, so a settings file kept in a dotfiles folder stays one.
+  const saved = CLIENTS[id].saved?.() ?? settingsFile(id);
+  const file = await realpath(saved).catch(() => saved);
+  const refuse = (why, entry = JSON.stringify(config)) => ({
+    ...plan, file, status: "failed", message: `${why} Nothing was changed. Add this yourself: ${entry}`,
+  });
+  let before;
+  try {
+    before = await readOrNull(file);
+  } catch {
+    return refuse(`${file} could not be read.`);
+  }
+
+  if (id === "codex") {
+    const { old, after } = codexEntry(before ?? "") ?? { old: null };
+    if (old === null) return add;
+    if (!after) return refuse(`${file} has a ${LOCAL_NAME} entry this command cannot read.`, `command = "${OURS.command}", args = ${JSON.stringify(OURS.args)}`);
+    if (isDeepStrictEqual(old, OURS)) return { ...plan, file, status: "current" };
+    return { ...plan, file, status: "planned", before, after, entry: OURS, old, action: "update" };
+  }
+
+  const text = before?.replace(/^\uFEFF/, "") ?? "";
+  let settings = {}, plain = true;
+  try {
+    if (text.trim()) settings = JSON.parse(text);
+  } catch {
+    plain = false;
+    try {
+      settings = JSON.parse(withoutComments(text));
+    } catch {
+      if (local.command && !text.includes(`"${LOCAL_NAME}"`)) return add;
+      return refuse(`${file} is not plain JSON.`);
+    }
+  }
+  const old = settings?.[key]?.[LOCAL_NAME];
+  if (local.command && old === undefined) return add;
+  const entry = updated(old, ours);
+  if (isDeepStrictEqual(old, entry)) return { ...plan, file, status: "current" };
+  if (!plain) return refuse(`${file} is not plain JSON.`);
+  if (!isObject(settings) || !isObject(settings[key] ?? {})) return refuse(`${file} does not have the expected layout.`);
+  settings[key] = { ...settings[key], [LOCAL_NAME]: entry };
+  const indent = /^[ \t]+(?=")/m.exec(before ?? "")?.[0] ?? "  ";
+  const after = JSON.stringify(settings, null, indent) + "\n";
+  return {
+    ...plan, file, status: "planned", before, entry: ours, old,
+    after: before?.includes("\r\n") ? after.replaceAll("\n", "\r\n") : after,
+    action: before === null ? "create" : old === undefined ? "add" : "update",
+  };
+}
+
+function describe(plan) {
+  if (plan.status === "failed") return `${plan.name}: ${plan.message}`;
+  if (plan.status === "current") return `${plan.name}: ${LOCAL_NAME} is already there. No change.`;
+  if (plan.command) return `${plan.name}: run\n  ${plan.command}`;
+  const what = {
+    create: `create ${plan.file} with`,
+    add: `add to ${plan.file} (a backup is saved beside it)`,
+    update: `update in ${plan.file} (a backup is saved beside it)`,
+  }[plan.action];
+  const now = typeof plan.old?.command === "string" ? `\n  It now runs: ${[plan.old.command].concat(plan.old.args ?? []).join(" ")}` : "";
+  return `${plan.name}: ${what}\n  "${LOCAL_NAME}": ${JSON.stringify(plan.entry)}${now}`;
+}
+
+async function applyPlan(plan) {
+  if (plan.command) {
+    const [command, ...args] = plan.command.split(" ");
+    try {
+      // Windows installs these commands as .cmd files, which need a shell. The arguments are fixed text.
+      await promisify(execFile)(command, args, { cwd: homedir(), shell: WINDOWS, timeout: 60_000 });
+    } catch (err) {
+      throw new Error((err.stderr || err.stdout || err.message).trim().split("\n")[0]);
+    }
+    return {};
+  }
+  if (await readOrNull(plan.file) !== plan.before) throw new Error(`${plan.file} changed in the meantime. Run this command again.`);
+  if (plan.before === null) {
+    await atomicWriteFile(plan.file, plan.after);
+    return {};
+  }
+  const backup = `${plan.file}.${new Date().toISOString().replace(/[:.]/g, "-")}.bak`;
+  await copyFile(plan.file, backup);
+  await atomicWriteFile(plan.file, plan.after, { mode: (await stat(plan.file)).mode & 0o777, preserveMode: true });
+  return { backup };
+}
+
+// Start the server the way the clients will and ask for its tools.
+async function checkServer() {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const client = new Client({ name: "tooldrawer-install", version: VERSION });
+  const transport = new StdioClientTransport({ command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args], cwd: homedir(), stderr: "pipe" });
+  let stderr = "";
+  transport.stderr.on("data", (chunk) => { stderr += chunk; });
+  try {
+    await client.connect(transport, { timeout: START_TIMEOUT_MS });
+    const { tools } = await client.listTools();
+    return { ok: tools.length > 0, version: client.getServerVersion()?.version, tools: tools.map((tool) => tool.name) };
+  } catch (err) {
+    return { ok: false, message: stderr.trim().split("\n")[0] || err.message };
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+async function confirm(question, { stdin, stdout }) {
+  const prompt = createInterface({ input: stdin, output: stdout });
+  try {
+    // Ctrl-C and Ctrl-D close the prompt. Newer Node versions reject the question then, older ones leave it open.
+    const closed = once(prompt, "close").then(() => { stdout.write("\n"); return ""; });
+    const answer = prompt.question(question).catch(() => closed);
+    return /^y(es)?$/i.test((await Promise.race([answer, closed])).trim());
+  } finally {
+    prompt.close();
+  }
+}
+
+const shown = ({ id, name, status, command, file, backup, message }) => ({ id, name, status, command, file, backup, message });
+
+/**
+ * Plan, confirm, apply and check. `say` prints one block of text for a person.
+ * Returns the --json result; `ok` is false when a client or the server failed.
+ */
+export async function install({ client, dryRun = false, yes = false, say = () => {}, terminal = null }) {
+  const query = client?.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (query && !CLIENTS[query]) {
+    throw inputError(`Cannot set up "${client}".`, `Choose ${INSTALL_CLIENTS.join(", ")}. Other apps: https://tooldrawer.app/install`);
+  }
+  const ids = query ? [query] : INSTALL_CLIENTS.filter(detected);
+  if (!ids.length) {
+    throw inputError("No supported AI app was found on this computer.",
+      `Name one to set it up anyway: ${INSTALL_CLIENTS.join(", ")}. Other apps: https://tooldrawer.app/install`);
+  }
+
+  const plans = await Promise.all(ids.map(planClient));
+  const planned = plans.filter((plan) => plan.status === "planned");
+  const result = (extra) => ({ ok: plans.every((plan) => plan.status !== "failed"), dryRun, server: LOCAL_NAME, command: LOCAL_MCP_COMMAND, clients: plans.map(shown), ...extra });
+  say(plans.map(describe).join("\n\n"));
+  if (dryRun) {
+    say("\nDry run. Nothing was changed.");
+    return result();
+  }
+  if (planned.length && !yes) {
+    if (!terminal) throw inputError("Nothing was changed. Pass --yes to make this change, or --dry-run to only see it.", undefined, { clients: plans.map(shown) });
+    if (!await confirm(`\nMake ${planned.length === 1 ? "this change" : "these changes"}? [y/N] `, terminal)) {
+      say("Nothing was changed.");
+      return result();
+    }
+  }
+
+  for (const plan of planned) {
+    try {
+      Object.assign(plan, await applyPlan(plan), { status: "added" });
+      say(`\n${plan.name}: done.${plan.backup ? ` Backup: ${plan.backup}` : ""}`);
+    } catch (err) {
+      Object.assign(plan, { status: "failed", message: err.message });
+      say(`\n${plan.name}: ${err.message}`);
+    }
+  }
+  const ready = plans.filter((plan) => plan.status !== "failed");
+  if (!ready.length) return result();
+
+  say(`\nStarting ${LOCAL_NAME} to check it. npx downloads ToolDrawer first if it is not on this computer.`);
+  const check = await checkServer();
+  if (!check.ok) {
+    say(`It did not start: ${check.message ?? "it listed no tools."}\nThe setup is saved. Run \`tooldrawer doctor\` to find the cause.`);
+    return result({ ok: false, check });
+  }
+  say(`It works: ${check.tools.length} tools (${check.tools.join(", ")}).`);
+  if (check.version !== VERSION) say(`Your apps will run ToolDrawer ${check.version}. This command is ${VERSION}. Run \`tooldrawer doctor\` to see why.`);
+  const next = 'Use ToolDrawer to make a voiceover: "The red kite sailed over the dunes."';
+  const size = LOCAL_TOOLS.find((tool) => tool.id === "speak").approxSize.match(/~\d+ MB/)[0].slice(1);
+  say(`\n${planned.length ? `Restart ${ready.map((plan) => plan.name).join(", ")}, then ask` : "Try asking"}:\n  ${next}\nThe first voiceover downloads a ${size} voice model once.`);
+  return result({ check, next });
+}

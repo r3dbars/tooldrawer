@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
 import { renderDocsPage, renderSupportPage, renderPrivacyPage, renderTermsPage, GLAMA_LISTING_URL } from "../src/worker/pages.js";
+import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
+import { CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { AGENT_COMMANDS, CLI_COMMANDS, HOSTED_MCP_URL, INSTALL_PATH } from "../src/connectors.js";
 
 const ORIGIN = "https://tooldrawer.app";
@@ -36,7 +38,6 @@ test("docs separate the local npm server for coding agents from the hosted chat 
   const docs = pages["/docs"];
   const local = section(docs, "coding-agents");
   for (const { cmd } of AGENT_COMMANDS) assert.ok(local.includes(`<code>${cmd}</code>`), cmd);
-  assert.ok(local.includes("npx -y tooldrawer mcp"));
   assert.ok(local.includes(`href="${INSTALL_PATH}"`));
   assert.ok(!local.includes(HOSTED_MCP_URL), "local setup must not point at the hosted server");
   for (const { cmd } of CLI_COMMANDS) assert.ok(!docs.includes(cmd), `hosted command left on /docs: ${cmd}`);
@@ -64,7 +65,7 @@ test("docs list the featured tools and every listed tool is offered by the hoste
   const body = JSON.parse(text.startsWith("{") ? text : text.slice(text.indexOf("{")));
   const served = new Set(body.result.tools.map((t) => t.name));
   const listed = [...pages["/docs"].matchAll(/<span class="tag">([^<]+)<\/span>/g)].map((m) => m[1]).sort();
-  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"].sort();
+  const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"].sort();
   assert.deepEqual(listed, expected);
   for (const name of listed) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
 });
@@ -92,6 +93,17 @@ test("privacy names every processor and covers the npm package's opt-in reports"
   for (const words of ["TOOLDRAWER_DIAGNOSTICS=1", "DO_NOT_TRACK=1", "--offline", "off by default", "models.tooldrawer.app", "PostHog"])
     assert.ok(cli.includes(words), words);
   assert.ok(section(privacy, "contact").includes('href="mailto:hello@tooldrawer.app"'));
+});
+
+test("privacy names every host Edit Video downloads from, its notices and a way to delete the files", () => {
+  const downloads = section(pages["/support"], "downloads");
+  for (const host of new Set([CLARITY_URL, ...VIDEO_ASSETS.map((a) => a.url)].map((url) => new URL(url).host)))
+    assert.ok(downloads.includes(`<code>${host}</code>`), host);
+  assert.match(downloads, /text, audio or video is sent to them/);
+  for (const file of ["edit-video", "clarity"]) assert.ok(downloads.includes(`href="/licenses/${file}.txt"`), file);
+  // The page says Clear Cache deletes saved models.
+  const owned = readFileSync(new URL("../src/ui/app.js", import.meta.url), "utf8").match(/const ownedCaches = new Set\((\[.*?\])\)/)[1];
+  assert.ok(JSON.parse(owned).includes(VIDEO_CACHE), "Clear Cache must delete the Edit Video models");
 });
 
 test("support gives contact and steps for connectors, downloads, iPhone and coding agents", () => {

@@ -1,0 +1,49 @@
+// The browser runs a release needs (scripts/qa/required.mjs): one real run per tool on the website
+// and one in a chat panel. A tool without one, or one that was skipped, is not a pass.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildListing } from "../scripts/qa/flows.mjs";
+import { main, requiredRows, TAG } from "../scripts/qa/required.mjs";
+import { TOOL_REGISTRY } from "../src/tools/registry.js";
+
+const registry = [{ id: "voice", mcpToolName: "read_aloud" }, { id: "upscale", mcpToolName: "upscale" }];
+const spec = (id, tags, status) => ({ id, file: id + ".spec.mjs", line: 1, title: id, tags, tests: [{ status, annotations: [], results: [] }] });
+const report = (...specs) => ({ suites: [{ title: "x.spec.mjs", specs }] });
+const ok = rows => rows.filter(r => r.ok).map(r => r.tool + " " + r.surface);
+
+test("every live tool has a required run on the website and in a chat panel", async () => {
+  const { flows } = await buildListing(["--grep", TAG]);
+  for (const { id } of TOOL_REGISTRY) for (const surface of ["web", "panel"])
+    assert.ok(flows.some(f => f.tools.includes(id) && f.surfaces.includes(surface)), `${id} needs a ${TAG} test on ${surface}`);
+});
+
+test("a tool with no run, a skipped run or a flaky run does not pass", () => {
+  const rows = requiredRows(report(
+    spec("a", ["required", "voice"], "expected"),
+    spec("b", ["required", "read_aloud", "directory-acceptance"], "skipped"),
+    spec("c", ["required", "upscale"], "flaky"),
+    spec("d", ["upscale", "directory-acceptance"], "expected"),
+  ), registry);
+  assert.deepEqual(ok(rows), ["voice web"]);
+  assert.equal(rows.find(r => r.tool === "upscale" && r.surface === "panel").tests, 0, "an untagged test does not count");
+});
+
+test("one failure among several runs of a tool fails it", () => {
+  const rows = requiredRows(report(spec("a", ["required", "voice"], "expected"), spec("b", ["required", "voice"], "unexpected")), registry);
+  assert.deepEqual(ok(rows), []);
+});
+
+test("a run that stops before it reports fails, scores nothing and ignores the last results", async () => {
+  const results = join(mkdtempSync(join(tmpdir(), "qa-required-")), "results.json");
+  const all = report(...registry.flatMap(({ id }) => [spec(id + "w", ["required", id], "expected"), spec(id + "p", ["required", id, "directory-acceptance"], "expected")]));
+  const written = [];
+  const go = run => main({ run, results, registry, log: () => {}, write: (_, records) => written.push(records) });
+  assert.equal(await go(() => { writeFileSync(results, JSON.stringify(all)); return 0; }), 0);
+  assert.equal(await go(() => 1), 1);
+  // What Playwright writes when the port is taken.
+  assert.equal(await go(() => { writeFileSync(results, JSON.stringify({ suites: [], errors: [{ message: "already used" }] })); return 1; }), 1);
+  assert.deepEqual(written.map(rs => rs.find(r => r.check === "qa-required" && r.metric === "passed").value), [4]);
+});

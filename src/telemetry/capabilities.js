@@ -15,7 +15,7 @@
 //   runs, with `cpu_reason` when it chose the CPU, and again if a GPU
 //   failure moves it.
 import { metric, onDiagnostic, beforeFirstRun } from "../ui/metrics.js";
-import { CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, GPU_VENDORS, MODEL_IDS, BACKENDS, STORAGE_BANDS } from "./vocab.js";
+import { CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, GPU_VENDORS, MODEL_IDS, BACKENDS } from "./vocab.js";
 
 const safe = fn => { try { return fn(); } catch { return undefined; } };
 

@@ -1,6 +1,6 @@
 {
   "surface": "local",
-  "about": "Everyday jobs the local CLI and stdio MCP can do (ten tools). Files are made by scripts/agent-trials/fixtures.mjs. tool lists the MCP names that count as a pick; check says how the result is verified; oracle is the CLI command that does the job, used by --oracle to prove each check.",
+  "about": "Everyday jobs the local CLI and stdio MCP can do (six tools). Files are made by scripts/agent-trials/fixtures.mjs. tool lists the MCP names that count as a pick; check says how the result is verified; oracle is the CLI command that does the job, or a list of them in order, used by --oracle to prove each check. timeoutSec raises the time limit of a slow task.",
   "tasks": [
     {
       "id": "speak-welcome",
@@ -793,6 +793,91 @@
         "icon.png",
         "-o",
         "icon-3x.png"
+      ]
+    },
+    {
+      "id": "video-ums-and-pauses",
+      "tool": [
+        "edit_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "weekly-update.mp4 is me talking to the camera. Take out the ums and the dead air and save it as update-clean.mp4. Leave the original alone.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-clean.mp4",
+        "shorterBySec": 1.5
+      },
+      "oracle": [
+        "edit-video",
+        "weekly-update.mp4",
+        "-o",
+        "update-clean.mp4"
+      ]
+    },
+    {
+      "id": "video-ums-only",
+      "tool": [
+        "edit_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Cut the ums out of weekly-update.mp4 but leave my long pauses in, they are on purpose. Save it as update-no-ums.mp4.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-no-ums.mp4",
+        "shorterBySec": 0.4,
+        "maxShorterBySec": 1.5
+      },
+      "oracle": [
+        "edit-video",
+        "weekly-update.mp4",
+        "--keep-pauses",
+        "-o",
+        "update-no-ums.mp4"
+      ]
+    },
+    {
+      "id": "video-then-subtitles",
+      "tool": [
+        "edit_video"
+      ],
+      "fixtures": [
+        "weekly-update.mp4"
+      ],
+      "timeoutSec": 1200,
+      "prompt": "Clean up the ums and long silences in weekly-update.mp4 and save it as update-final.mp4. Then make an SRT that lines up with the cleaned video and save that as update-final.srt.",
+      "check": {
+        "type": "video",
+        "fixture": "weekly-update.mp4",
+        "ref": "weekly-update.mp4",
+        "file": "update-final.mp4",
+        "shorterBySec": 1.5,
+        "subtitles": "update-final.srt"
+      },
+      "oracle": [
+        [
+          "edit-video",
+          "weekly-update.mp4",
+          "-o",
+          "update-final.mp4"
+        ],
+        [
+          "transcribe",
+          "update-final.mp4",
+          "--format",
+          "srt",
+          "-o",
+          "update-final.srt"
+        ]
       ]
     }
   ]

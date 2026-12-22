@@ -123,7 +123,7 @@ Read the gaps before the rates:
 * MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
 * Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
 * Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
-* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` with variant `bundled` for Clean Audio's weights inside the RNNoise package, and `ort-node-<version>`, `tesseract-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Every row also carries cohort labels ([diagnostics.mjs](../packages/tooldrawer/src/core/diagnostics.mjs)): `arch` (`x64`, `arm64` or `other`), `node_major`, `os_major` (the kernel major from `os.release()`, so 24 on macOS 15, 6 on a current Linux and 10 on Windows) and `process`, a random UUID made once per package process, so one CLI run or one stdio MCP server's rows group together and one looping process reads as one. It is never stored or reused. A failed run also names its `stage` ([stage.mjs](../packages/tooldrawer/src/core/stage.mjs)), the step under way when it failed: `model_fetch` (model lookup and download), `model_session` (onnxruntime session), `model_infer`, `input_read`, `output`, `network` (the YouTube caption lookup) or `run` (anything else). All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`. The collector accepts a row of up to 768 bytes; the largest row a current package can send is under 600. These labels reach people only with the next package release.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. For `speak`, `session_failed` there means the float version of the voice model could not start and the run used the verified Q8 file. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` with variant `bundled` for Clean Audio's weights inside the RNNoise package, `cohere-transcribe-2-0-nano-onnx-772ddbc` with variant `q4` and runtime `transformers-4-4-0-next-1` for Edit Video, and `ort-node-<version>`, `tesseract-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Every row also carries cohort labels ([diagnostics.mjs](../packages/tooldrawer/src/core/diagnostics.mjs)): `arch` (`x64`, `arm64` or `other`), `node_major`, `os_major` (the kernel major from `os.release()`, so 24 on macOS 15, 6 on a current Linux and 10 on Windows) and `process`, a random UUID made once per package process, so one CLI run or one stdio MCP server's rows group together and one looping process reads as one. It is never stored or reused. A failed run also names its `stage` ([stage.mjs](../packages/tooldrawer/src/core/stage.mjs)), the step under way when it failed: `model_fetch` (model lookup and download), `model_session` (onnxruntime session), `model_infer`, `input_read`, `output`, `network` (the YouTube caption lookup) or `run` (anything else). An error keeps the step it came out of, even when steps ran side by side. All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`. The collector accepts a row of up to 768 bytes; the largest row a current package can send is under 600. These labels reach people only with the next package release.
 
 ### Return within seven days
 
@@ -268,7 +268,7 @@ A Worker failure on any route is recorded. An exception is rethrown unchanged. A
 | Column | Value |
 | --- | --- |
 | `blob1` | `server_error` |
-| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `mcp`, `other`. The path itself is never kept. |
+| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `mcp`, `other`. The path itself is never kept. |
 | `blob4`, `blob5` | `err_code`, `err_name` (`none` for a returned 5xx) |
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
@@ -383,7 +383,7 @@ One event per failure, with the original error object, reported before the page 
 | --- | --- |
 | action | An [error stage](#error-vocabulary) |
 | `err_name`, `err_code` | Fixed [names and codes](#error-vocabulary) |
-| `err_site` | Which catch site in our own code reported it, a fixed id from `ERROR_SITES` in [vocab.js](../src/telemetry/vocab.js), such as `recent_tools`, `storage_estimate` or `tour_clip`. When the error itself gives no reason (a bare `TypeError` from a storage API, a media element with no `MediaError` code), the site's own code replaces `unknown`: `storage_blocked`, `cache_unavailable`, `idb_failed`, `module_load_failed`, `fetch_failed` or `media_failed`. Never derived from the error. |
+| `err_site` | Which catch site in our own code reported it, a fixed id from `ERROR_SITES` in [vocab.js](../src/telemetry/vocab.js), such as `recent_tools`, `storage_estimate` or `tour_clip`. When the error itself gives no reason (a bare `TypeError` from a storage API, a media element with no `MediaError` code), the site's own code replaces `unknown`: `storage_blocked`, `cache_unavailable`, `idb_failed`, `module_load_failed`, `fetch_failed`, `media_failed`, `decode_failed` or `encode_failed`. Never derived from the error. |
 | `status` | HTTP status, 0–599, when known |
 | `online` | `navigator.onLine` at the time |
 | `model_id`, `backend`, `attempt` (≤ 10), `fallback`, `ms` | When the caller knows them |
@@ -412,7 +412,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | Field | Values |
 | --- | --- |
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
-| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `other` |
+| `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `cohere`, `filler`, `marblenet_vad`, `firered_vad`, `ced`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other`; `none` only on a run that computed nothing (a cached or recorded take, or a run with no model load whose tool has no backend yet) |
 | `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
 | `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
@@ -444,7 +444,7 @@ Chat panel lifecycle. See [Panel lifecycle](#panel-lifecycle).
 
 ### `td_control`
 
-One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 365 IDs.
+One event per press, committed edit or finished gesture. Detailed reports only. Basic reports reject it. The action is a control ID `<area>.<name>`. The full list is in [src/telemetry/controls/](../src/telemetry/controls/index.js), about 113 IDs.
 
 A control is sent one of two ways, never both for one gesture: a `data-td-control="<id>"` attribute, which [interaction.js](../src/ui/interaction.js) sends on a trusted click, or an explicit `control(id, data)` call. An empty `data-td-control=""` blocks a parent tag from counting the same press.
 
@@ -455,25 +455,18 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `voice` | [voice.js](../src/telemetry/controls/voice.js) | Text to Speech: play, pause, replay, generate, speed, scrub and seek, sentence jump, voice picker, audition, samples, edits, model, save, copy, send, device-voice fallback buttons |
 | `transcribe` | [transcribe.js](../src/telemetry/controls/transcribe.js) | Speech to Text: edit save and cancel, handoffs to Voice, Redact and Sort notes |
 | `clean_audio` | [clean_audio.js](../src/telemetry/controls/clean_audio.js) | Empty on purpose. Clean Audio presses stay in `td_audio_control`. |
+| `edit_video` | [edit_video.js](../src/telemetry/controls/edit_video.js) | Edit Video: clean up video in one step, cut, put back, remove fillers, shorten pauses, undo, redo, seek by word. `count` is how many words and pauses changed |
 | `player` | [player.js](../src/telemetry/controls/player.js) | Shared audio transport: play, pause, scrub drag, seek, key seek, speed |
-| `studio` | [studio.js](../src/telemetry/controls/studio.js) | File drawer shell (pick, sample, paste, cancel, retry, start over, replace), audio workflows (word marks, clips, speaker turns, subtitle cues) and the Audiobook and Listening Queue narrator and text edits |
-| `workflow` | [workflow.js](../src/telemetry/controls/workflow.js) | Shared workflow cards: move up, result edits, review gate |
-| `text_tools` | [text_tools.js](../src/telemetry/controls/text_tools.js) | Private Copy, Compare Estimates, Support Ticket, Listening Queue, Feedback, source search |
-| `table_tools` | [table_tools.js](../src/telemetry/controls/table_tools.js) | Clean Contacts and Missing Receipts |
-| `documents` | [documents.js](../src/telemetry/controls/documents.js) | Extract, Redact, Spreadsheet, review tools, quote check, review player |
-| `image_tools` | [image_tools.js](../src/telemetry/controls/image_tools.js) | Fill Forms, Searchable PDF, Handwriting, Blur Faces, Product Photos |
-| `vision` | [vision.js](../src/telemetry/controls/vision.js) | Cutout, Attention, Grab, Charts, Takes |
-| `photos` | [photos.js](../src/telemetry/controls/photos.js) | Trace, Erase, Upscale, sticker |
-| `board` | [board.js](../src/telemetry/controls/board.js) | Whiteboard corners and finish, note grouping |
-| `video` | [video.js](../src/telemetry/controls/video.js) | YouTube caption search, jump and show more; Caption cue seek, TXT save, video render and video save; Clip play and set start or end from the playhead. Caption and Clip also use the `studio` IDs for SRT, VTT and WAV saves, cue edits, clip search, picks and typed points |
+| `studio` | [studio.js](../src/telemetry/controls/studio.js) | File tool shell: pick, sample, cancel, retry, start over |
+| `documents` | [documents.js](../src/telemetry/controls/documents.js) | Quote check and review player |
+| `vision` | [vision.js](../src/telemetry/controls/vision.js) | Background Remover |
+| `photos` | [photos.js](../src/telemetry/controls/photos.js) | Image Upscaler |
 | `delivery` | [delivery.js](../src/telemetry/controls/delivery.js) | Open in browser from a failed chat save, large-file browser link |
 | `host` | [host.js](../src/telemetry/controls/host.js) | Handoffs, open link, open site, send to chat |
-| `panel` | [panel.js](../src/telemetry/controls/panel.js) | Tab audio link in a card |
-| `app` | [app.js](../src/telemetry/controls/app.js) | App shell: drawer, switcher, voice mode, clear models, page drop and paste |
-| `library` | [library.js](../src/telemetry/controls/library.js) | Tool library, favorites, recent tools, settings, card previews |
-| `home` | [home.js](../src/telemetry/controls/home.js) | Homepage, setup sheet, demos, story moments, edit-by-words demo |
-| `atelier` | [atelier.js](../src/telemetry/controls/atelier.js) | Site header, footer, search dialog, Actions menu, `/tools`, story page, samples |
-| `extras` | [extras.js](../src/telemetry/controls/extras.js) | Tab audio, Add to chat dialog, tour, header switcher and sound toggle |
+| `app` | [app.js](../src/telemetry/controls/app.js) | App shell: drawer, switcher, clear models, page drop and paste |
+| `library` | [library.js](../src/telemetry/controls/library.js) | Tool library, favorites, recent tools, settings |
+| `atelier` | [atelier.js](../src/telemetry/controls/atelier.js) | Actions menu and the `/tools` list |
+| `extras` | [extras.js](../src/telemetry/controls/extras.js) | Setup dialog, header switcher and sound toggle |
 | `diagnostics` | [diagnostics.js](../src/telemetry/controls/diagnostics.js) | Diagnostics log Copy report and Clear |
 
 Some controls deliberately overlap older events, such as `td_action_taken` for library picks and `td_export` for saves. Count tool picks with `td_action_taken` and `td_tool_opened`, and saves with `td_export`. Use `td_control` for the press-by-press timeline.
@@ -744,6 +737,8 @@ The precision of a file whose name does not state it was read from the file once
 | Blur Faces | BlazeFace short range | `fp16` | `mediapipe-vision-0-10-21` |
 | Face Landmarker (Dumpling) | Face Landmarker | `fp16` | `mediapipe-vision-0-10-21` |
 | YAMNet | YAMNet | `fp32` | `mediapipe-audio-0-10-21` |
+| Edit Video, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
+| Edit Video, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
 | Denoiser | `rnnoise-weights-2025-1-5` | `bundled` | `rnnoise-2025-1-5` |
 
 The Erase worker tells the page whether the graph it opened was the decoded compact file. A cache entry saved by this build records which file it holds. An entry saved by an older build is hashed once and compared with the compact file's decoded SHA-256.
@@ -756,10 +751,11 @@ Related errors outside the timeline:
 * Wasm compile blocked: once per page, `model_session` with `wasm_compile`, and the backend becomes `javascript`.
 * Worker errors: `worker_failed` before boot (the page falls back to in-page work), `worker_crashed` after boot. In an opaque card, where Chrome never starts a module worker, the in-page fallback is expected: it is a `model_load` `fallback` with `execution: main`, `err_name` and `err_code`, not an error.
 * Storage estimate refused in an opaque card: a `lifecycle` `storage_blocked` with `err_name` and `err_code`, not an error. Elsewhere it stays a `storage` error.
-* Cached files: a bad cached entry is deleted and reported as `model_verify` with `hash_mismatch` or `size_mismatch`. Cache open and write failures are `model_cache` with `quota_exceeded` (a `QuotaExceededError`) or `cache_unavailable`, sent with `fallback: true` because the model still runs from memory. A device that re-downloads a model every visit shows these instead of plain `cache_miss`. Every model path reports them: the JavaScript Kokoro and Moonshine workers ([cached-model.js](../src/tools/cached-model.js)), Kokoro and Moonshine ONNX in the shared engine (a failed weights write, once per worker; a voice file check that cannot open Cache Storage), the image, embedding and name workers (open, read, damaged copy and write, once per kind per worker) and the Background Remover and Whisper workers (a failed library write, once per worker).
+* Cached files: a bad cached entry is deleted and reported as `model_verify` with `hash_mismatch` or `size_mismatch`. Cache open and write failures are `model_cache` with `quota_exceeded` (a `QuotaExceededError`) or `cache_unavailable`, sent with `fallback: true` because the model still runs from memory. A device that re-downloads a model every visit shows these instead of plain `cache_miss`. Every model path reports them: the JavaScript Kokoro and Moonshine workers ([cached-model.js](../src/tools/cached-model.js)), Kokoro and Moonshine ONNX in the shared engine (a failed weights write, once per worker; a voice file check that cannot open Cache Storage; a damaged saved copy, which fails that load), the image, embedding and name workers (open, read, damaged copy and write, once per kind per worker) and the Background Remover and Whisper workers (a failed library write, once per worker; a damaged saved copy, found after it failed to start).
 * Worker messages that cannot be read (`messageerror`): the job fails at once with `worker_failed` at stage `worker`, instead of waiting out the 90 or 120 second stall timer. Image, embedding, name, Whisper and visual workers, and the shared engine.
 * WebGPU device lost: the shared engine watches each device the model library asks for during a GPU load. A lost device fails the load (`model_session`) or the job in progress (`model_infer`) at once with `webgpu_device_lost`, and the CPU retry follows as for any GPU failure, so the error has `fallback: true` when the retry runs. A device lost while idle fails the next job the same way.
 * Cancels and skipped uncached downloads are never errors.
+* Edit Video: its worker posts fixed notes and the page reports them ([loads.js](../src/tools/edit-video/loads.js)). The transcriber has the full timeline. Each sound check has only `start` and `ready` (with `cache`), when its session is made, and a run keeps the transcriber as its model and load. A sound check that cannot download adds `start` and `failed`. Browser storage failures are sent once per kind per job. Failures to read the video are `input_decode` or `input_read`, and failures to save it are `export`.
 
 Known gaps:
 
@@ -774,6 +770,7 @@ Known gaps:
 * A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
 * The tokenizer library that the embedding and name workers load (`@huggingface/tokenizers`) and the JavaScript Kokoro's dictionary are not named; `runtime` names the library that runs the model.
 * The local CLI (`packages/tooldrawer`) sends `tooldrawer_local_run`, not `td_model_load`, so it has no load stages. Its row names the model with the same `model_rev`, `model_variant` and `runtime` labels.
+* Local Edit Video (`edit-video`, `edit_video`) sends that one row and nothing else. Chrome runs the editor in a page that can reach only the command's own local server, and the page has no reports of its own. Node looks up and downloads the models, so `hits`, `attempts`, `bytes` and `download_ms` count them as for any command. Files download side by side and `download_ms` adds up each one, so it can be longer than `ms`. The page answers a failure with a fixed code, and the row takes its `stage` from that code: `decode_failed` and `too_large` are `input_read`, `session_failed`, `wasm_compile` and `wasm_unsupported` are `model_session`, `inference_failed` is `model_infer`, `encode_failed` is `output`, and any other is `run`. How long the video is and what was cut are never sent.
 
 ## Panel lifecycle
 
@@ -1104,7 +1101,6 @@ Known gaps:
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * Speech to Text engines send no `tool` on their model events unless the caller passes one. On a tool page the event takes the page's tool.
 * `backend` is per tool. An event that does not name its own backend carries the last one reported for its tool (`tool`, or the page's current tool), never another tool's. A tool that never set one sends none. The once-per-page Wasm block sets `javascript` for the current tool only. `gpu_vendor` describes the device and stays page-wide.
-* `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
 * Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
 * Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.
 * A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
@@ -1138,7 +1134,7 @@ Required for each website or simulated card run:
 
 The run outcome is the `run_finished` action, set by `begin()` in [metrics.js](../src/ui/metrics.js): `ready`, `step_complete`, `empty`, `cancelled`, `failed`, `timeout` or `blocked`. `problem` maps the error's name to a fixed label, and drawers add the last `stage` on a failure. A coverage run uses the tool's own sample, so it must succeed.
 
-Tools marked `noModel` in the [catalog](../src/worker/catalog.js) (YouTube Transcript, Clean Contacts, Fill Forms) are exempt from the five model items only. For each CLI command the row must be the only report, pass `validLocalEvent`, get 204 from the Worker and be stored with the run's `qa_run`, name the command, end `ok` with exit code 0, and carry `ms`, `download_ms`, `hits`, `attempts` and `bytes`. Commands that load a model must also carry `model_rev`, `model_variant` and `runtime`. There is no allowlist: a tool or command that cannot name its model fails the run until its telemetry is fixed.
+Tools marked `noModel` in the [catalog](../src/worker/catalog.js) (YouTube Transcript, Clean Contacts, Fill Forms) are exempt from the five model items only. For each CLI command the row must be the only report, pass `validLocalEvent`, get 204 from the Worker and be stored with the run's `qa_run`, name the command, end `ok` with exit code 0, and carry `ms`, `download_ms`, `hits`, `attempts` and `bytes`. Commands that load a model must also carry `model_rev`, `model_variant` and `runtime`. `edit-video` edits the narrated sample `story.mp4`. It needs Google Chrome, and `tooldrawer cache prepare edit-video` first, because a run that has to download about 580 MB can pass the five-minute limit and fail. There is no allowlist: a tool or command that cannot name its model fails the run until its telemetry is fixed.
 
 Use `--tools voice,cutout` and `--cli-tools speak` for a subset, `--web-only` or `--cli-only` for one half, and `QA_MODEL_CACHE=1` to serve pinned weights from `dist/qa-models`. Tools share one browser context, so a model downloaded for one tool stays cached for the next, while each tool gets a fresh page and so still reports its load. The website half drives Chrome on desktop through the local Worker only. It does not cover chat cards, other browsers or phones.
 

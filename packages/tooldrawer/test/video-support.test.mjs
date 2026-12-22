@@ -1,0 +1,94 @@
+// Whether Chrome can save Edit Video's MP4, and the check before its large
+// download. A stand-in replaces the browser, so this needs no Chrome.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { runCli } from "../src/cli.mjs";
+import { EXIT_CODES, unsupportedError } from "../src/core/errors.mjs";
+import { VIDEO_FILES } from "../src/core/video-assets.mjs";
+import { checkVideoSupport } from "../src/core/video-support.mjs";
+import origins from "../src/shared/edit-video-origins.json" with { type: "json" };
+
+function browser({ found, launch } = {}) {
+  const seen = { closed: 0 };
+  const page = { goto: async (url) => { seen.url = url; }, evaluate: async () => found };
+  const context = { route: async (match) => { seen.route = match; }, pages: () => [page], close: async () => { seen.closed++; } };
+  return { seen, chromium: { launchPersistentContext: async (profile, options) => {
+    Object.assign(seen, { profile, options });
+    if (launch) throw new Error(launch);
+    return context;
+  } } };
+}
+
+test("asks installed Chrome, with an empty profile and no network, then closes it", async () => {
+  const { seen, chromium } = browser({ found: { h264: true, aac: true } });
+  assert.deepEqual(await checkVideoSupport({ chromium }), { chrome: "ready", error: null });
+  assert.equal(seen.profile, "");
+  assert.equal(seen.options.channel, "chrome");
+  assert.ok(seen.options.args.includes("--host-resolver-rules=MAP * ~NOTFOUND"));
+  assert.equal(seen.route, "**/*", "every request is answered here");
+  assert.equal(seen.closed, 1);
+});
+
+test("names the missing encoder, whatever the system", async () => {
+  for (const [found, says] of [[{ h264: true, aac: false }, /AAC sound/], [{ h264: false, aac: true }, /H\.264 video/]]) {
+    const { seen, chromium } = browser({ found });
+    const { chrome, error } = await checkVideoSupport({ chromium });
+    assert.equal(chrome, "no_mp4");
+    assert.equal(error.exitCode, EXIT_CODES.UNSUPPORTED);
+    assert.match(error.message, says);
+    assert.match(error.hint, /Mac or Windows/);
+    assert.equal(seen.closed, 1);
+  }
+});
+
+test("tells no Chrome from a Chrome that did not start", async () => {
+  const missing = await checkVideoSupport(browser({ launch: "Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome" }));
+  assert.equal(missing.chrome, "missing");
+  assert.match(missing.error.hint, /google\.com\/chrome/);
+  const failed = await checkVideoSupport(browser({ launch: "Target closed" }));
+  assert.equal(failed.chrome, "failed");
+  assert.match(failed.error.message, /could not start/);
+  await assert.rejects(checkVideoSupport({ ...browser(), signal: AbortSignal.abort() }), { name: "AbortError" });
+});
+
+test("cache prepare edit-video asks Chrome before downloading, unless told not to", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "td-video-check-"));
+  const saved = { TOOLDRAWER_CACHE_DIR: process.env.TOOLDRAWER_CACHE_DIR, QA_MODEL_DIR: process.env.QA_MODEL_DIR };
+  Object.assign(process.env, { TOOLDRAWER_CACHE_DIR: dir, QA_MODEL_DIR: dir });
+  // A checkout may hold the real models. Give the first file a hash no cache can have.
+  const [key, name] = VIDEO_FILES[0], pin = origins[key].files[name];
+  origins[key].files[name] = { ...pin, sha256: "0".repeat(64) };
+  t.after(async () => {
+    origins[key].files[name] = pin;
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const fetched = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+  let asked = 0;
+  const checkVideo = async () => { asked++; return { chrome: "no_mp4", error: unsupportedError("Cannot save an MP4.", "Use a Mac.") }; };
+  const prepare = async (...args) => {
+    let text = "";
+    const code = await runCli(["cache", "prepare", ...args, "--json"],
+      { stdout: { write: (s) => { text += s; } }, stderr: { write() {} }, checkVideo });
+    return { code, ...JSON.parse(text) };
+  };
+
+  const refused = await prepare("edit-video");
+  assert.equal(refused.code, EXIT_CODES.UNSUPPORTED);
+  assert.match(refused.error.message, /Nothing was downloaded/);
+  assert.match(refused.error.hint, /--skip-check/);
+  assert.deepEqual([asked, fetched.mock.callCount()], [1, 0]);
+
+  // Neither of these asks Chrome: one downloads nothing, the other was told not to.
+  assert.equal((await prepare("edit-video", "--offline")).code, EXIT_CODES.NETWORK);
+  assert.equal(fetched.mock.callCount(), 0);
+  assert.equal((await prepare("edit-video", "--skip-check")).code, EXIT_CODES.NETWORK);
+  assert.ok(fetched.mock.callCount() > 0, "the download went ahead");
+
+  // Any tool takes the flag, so a script can use one command for all of them.
+  assert.equal((await prepare("clean-audio", "--skip-check")).code, 0);
+  assert.equal(asked, 1);
+});

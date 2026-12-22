@@ -1,89 +1,123 @@
+import { realUpscale, webUpscaler } from "./real-upscale.js";
+import { cachedModel } from "./cached-model.js";
 import { upscaleTiles } from "./upscale-tiles.js";
 
+// The Upscaler model. The package pins the same file in
+// packages/tooldrawer/src/core/origin-models.json; a test compares the two.
+export const UPSCALE_MODEL = {
+  url: "https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx",
+  bytes: 240078,
+  integrity: "sha256-hfNv+IzFBKJK9eBgIUi8VqiqCaWOyowNonVvPoGGA14=",
+};
+
 // The worker program for upscale.
-export function compactScript(type) {
-  if (type === "upscale") return `(${compactWorker.toString()})(null, undefined, ${upscaleTiles.toString()});`;
-  return "(" + compactWorker.toString() + ")()";
+export function compactScript() {
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, ${realUpscale.toString()});`;
+  }
+  return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
-// A worker serves one model. It keeps the session for later jobs of its tool,
-// and a prepare message loads only weights already in Cache Storage.
-// enlargeTiles is upscaleTiles, passed in for the upscale worker only.
-export function compactWorker(delivered, pins, enlargeTiles) {
+// The worker keeps its session for later jobs of its tool, and a prepare
+// message loads only weights already in Cache Storage.
+// loadCached is cachedModel and enlargeTiles is upscaleTiles, passed in because
+// a serialized function cannot import them.
+export function compactWorker(model, loadCached, enlargeTiles) {
   let loaded;
   self.onmessage = async ({ data }) => {
     if (!data) return;
     const { type, input, prepare } = data;
-    const tell = (status, fraction) => self.postMessage({ status, fraction });
+    const tell = (status, fraction, singlePassUnits) => self.postMessage({ status, fraction, singlePassUnits });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
     try {
-      const cdn = "https://cdn.jsdelivr.net/npm/";
-      const spec = type === "upscale"
-        ? [
-            "onnxmodelzoo/super-resolution-10",
-            "395472c4b6b92f788357237983d83fd913cfe7e3",
-            "super-resolution-10.onnx",
-          ]
-        : null;
-      if (!spec) throw Error("Unsupported model request.");
-      const [repo, revision, path] = spec;
-      // Whether every model file came from Cache Storage, for load telemetry.
+      if (type !== "upscale") throw Error("Unsupported model request.");
+      // Whether the model came from Cache Storage, for load telemetry.
       let fetched = false;
-      const recovered = (st, e, fallback) => {
-        const code = e?.name === "QuotaExceededError" ? "quota_exceeded" : fallback;
-        self.postMessage({ recovered: { stage: st, name: e?.name || "Error", code } });
-      };
-      async function asset(file) {
-        const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
-        let cache;
-        try {
-          cache = await caches.open("tooldrawer-compact-v1");
-          const hit = await cache.match(url);
-          if (hit) return hit;
-        } catch (e) {
-          recovered("model_cache", e, "cache_unavailable");
+      async function read(response, total, runtime = false) {
+        if (!response.ok) throw Error("Download failed. Try again.");
+        if (!response.body) return new Uint8Array(await response.arrayBuffer());
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(total);
+        let received = 0, last = -Infinity;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes.set(value, received);
+          received += value.byteLength;
+          const now = performance.now();
+          if (now - last >= 90 || received === total) {
+            last = now;
+            self.postMessage({ status: "Loading model…", transfer: { received, total, runtime } });
+          }
         }
+        if (received !== total) throw Error("Incomplete download. Try again.");
+        return bytes;
+      }
+      async function download() {
         if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
-        const response = await fetch(url, { credentials: "omit" });
-        if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
-        const bytes = await response.arrayBuffer();
-        if (cache)
-          try {
-            await cache.put(url, new Response(bytes));
-          } catch (e) {
-            recovered("model_cache", e, "cache_unavailable");
+        for (let again = false; ; again = true) {
+          // Website progress needs a streaming response. Verify it before caching.
+          const options = model.runtimeBytes ? { cache: "no-store" } : { integrity: model.integrity };
+          const response = await fetch(model.url, { credentials: "omit", ...options }).catch(e => e);
+          if (response.ok && model.runtimeBytes) {
+            const bytes = await read(response, model.bytes);
+            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+            if ("sha256-" + btoa(String.fromCharCode(...hash)) !== model.integrity)
+              throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+            return bytes;
           }
-        return new Response(bytes);
+          if (response.ok) return new Uint8Array(await response.arrayBuffer());
+          // This file has one host. Try it once more after a brief failure.
+          if (again || response.status < 500)
+            throw response.status ? Object.assign(Error("Model download failed with HTTP " + response.status), { status: response.status }) : response;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
       }
       async function load() {
-        const base = cdn + "onnxruntime-web@1.23.2/dist/";
-        const ort = await import(base + "ort.wasm.min.mjs");
+        const file = "onnxruntime-web@1.23.2/dist/";
+        let base = "https://cdn.jsdelivr.net/npm/" + file, ort;
+        try {
+          ort = await import(base + "ort.wasm.min.mjs");
+        } catch {
+          // Take the module and its WASM from the same backup host.
+          base = "https://fastly.jsdelivr.net/npm/" + file;
+          ort = await import(base + "ort.wasm.min.mjs");
+        }
         ort.env.wasm.wasmPaths = base;
         ort.env.wasm.numThreads = 1;
-        const graph = new Uint8Array(await (await asset(path)).arrayBuffer());
+        // A saved copy that fails its size or SHA-256 check is deleted and downloaded again.
+        const graph = await loadCached(model.url, model.integrity, model.bytes, undefined, download, "tooldrawer-compact-v1",
+          ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
+        if (model.runtimeBytes && !prepare) {
+          const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
+          ort.env.wasm.wasmBinary = await read(wasm, model.runtimeBytes, true);
+          tell("Preparing model…");
+        }
         stage = "model_session";
         const session = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"] });
         stage = "model_fetch";
         return { ort, session };
       }
-      let model = loaded && (await loaded.catch(() => null));
-      if (!model) {
+      let ready = loaded && (await loaded.catch(() => null));
+      if (!ready) {
         if (!prepare) tell("Loading the local model…");
-        model = await (loaded = load()).catch((e) => {
+        ready = await (loaded = load()).catch((e) => {
           loaded = null;
           throw e;
         });
         if (!prepare) self.postMessage({ loaded: true, cache: !fetched });
         else self.postMessage({ prepare: true, loaded: true });
       }
-      if (prepare) return;
+      if (prepare || data.preload) return;
       stage = "model_infer";
-      const { ort, session } = model;
+      const { ort, session } = ready;
       const result = await enlargeTiles(input, ort, session, (tile, total) =>
-        tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
+        !model.runtimeBytes ? tell("Enlarging · " + tile + " of " + total, (tile - 1) / total)
+          : total > 1 ? tell("Enlarging photo", (tile - 1) / total)
+          : tell("Enlarging photo", undefined, input.width * input.height / (256 * 256)));
       self.postMessage({ result }, [result.buffer]);
     } catch (e) {
       const error = e?.message || "Could not finish this job. Try again.";

@@ -1,18 +1,21 @@
+import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
+import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
-// here must stay true of the tool it opens: sizes come from the catalog and the
-// entry screens (src/tools/studio.js), formats from src/guides.js, privacy from
-// /privacy. Describe other products by behavior only, never by name.
+// here must stay true of the tool it opens: sizes come from DOWNLOAD_SIZE
+// (src/tools/drawers.js), formats from src/guides.js, privacy from /privacy. Describe other products by behavior only, never by name.
 // Text may hold internal links as [label](/path). Nothing else is markup.
-// Sections hold paragraphs (p), an ordered how-to (steps) or a bullet list (list).
+// Sections hold paragraphs (p), an ordered how-to (steps), a bullet list (list) and a
+// command or its output (code), in that order, then a closing paragraph (after).
 export const SEARCH_PAGES = [
   {
     path: "/free-text-to-speech",
     tool: "voice",
     title: "Free Text to Speech, No Sign-Up | Download WAV | ToolDrawer",
     description:
-      "Paste text, pick one of 12 natural English voices and download the speech as a WAV file. Free, no account, and your text stays in your browser.",
+      `Paste text, pick one of ${VOICE_COUNT} natural English voices and download the speech as a WAV file. Free, no account, and your text stays in your browser.`,
     h1: "Free text to speech with WAV download",
     lede: "Paste your text, pick a voice and press Play. Save the audio as a WAV. Your text stays on this device.",
     sections: [
@@ -34,7 +37,8 @@ export const SEARCH_PAGES = [
       {
         h: "How it runs on your device",
         p: [
-          "The first time you press Play, your browser downloads Kokoro 82M, an open speech model of about 35 MB. Your browser keeps it, so later visits start faster.",
+          `The first time you press Play, your browser downloads Kokoro 82M, an open speech model of ${DOWNLOAD_SIZE.voice}. Your browser keeps it, so later visits start faster.`,
+          `Luna, Jasper, Rosie and Bruno use a smaller model, Kitten TTS Nano. Picking one starts its own download of ${QUICK_DOWNLOAD_SIZE}.`,
           "Speech is generated in your browser. Your text is never sent to a server, and there is no account to create.",
         ],
       },
@@ -45,7 +49,7 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
-          "All 12 voices speak English, with US and UK accents.",
+          `All ${VOICE_COUNT} voices speak English, with US and UK accents.`,
           "Long texts take longer to prepare on older phones. You can start listening before the whole file is ready.",
           "If a name or number sounds wrong, spell it the way it should sound and play that sentence again.",
         ],
@@ -70,7 +74,7 @@ export const SEARCH_PAGES = [
     tool: "voice",
     title: "Free AI Voiceover Generator for Videos | WAV | ToolDrawer",
     description:
-      "Turn a video script into a natural AI voiceover and download a WAV for your editor. 12 English voices, no sign-up, and the script stays in your browser.",
+      `Turn a video script into a natural AI voiceover and download a WAV for your editor. ${VOICE_COUNT} English voices, no sign-up, and the script stays in your browser.`,
     h1: "Free AI voiceover for your videos",
     lede: "Paste your script and try a few voices. Save the take you like as a WAV for your video editor.",
     sections: [
@@ -94,7 +98,7 @@ export const SEARCH_PAGES = [
       {
         h: "How it runs on your device",
         p: [
-          "The first time you press Play, your browser downloads Kokoro 82M, an open speech model of about 35 MB. The voiceover is generated in your browser, so your script is never sent to a server.",
+          `The first time you press Play, your browser downloads Kokoro 82M, an open speech model of ${DOWNLOAD_SIZE.voice}. The voiceover is generated in your browser, so your script is never sent to a server.`,
         ],
       },
       {
@@ -144,7 +148,7 @@ export const SEARCH_PAGES = [
       {
         h: "Why nothing is uploaded",
         p: [
-          "On first use, your browser downloads Moonshine Tiny, an open speech recognition model of about 50 MB. Your browser keeps it for later visits. The model runs in this tab, so your recording is decoded and transcribed on your device.",
+          `On first use, your browser downloads Moonshine Tiny, an open speech recognition model. The download is about ${DOWNLOAD_SIZE.transcribe}. Your browser keeps it for later visits. The model runs in this tab, so your recording is decoded and transcribed on your device.`,
           "Microphone recordings are transcribed in browser memory and discarded when you clear the take or close the tab. See the [privacy policy](/privacy).",
         ],
       },
@@ -156,7 +160,8 @@ export const SEARCH_PAGES = [
         h: "Limits",
         list: [
           "English speech only.",
-          "Background noise lowers accuracy. Clean the recording first with [Clean Up Audio](/remove-background-noise).",
+          `Files up to ${MAX_FILE_MB} MB. Microphone recordings stop after ${MAX_RECORDING_MINUTES} minutes.`,
+          "Background noise lowers accuracy. Cleaning the recording first [does not reliably help](/clean-before-transcribing).",
           "Check names and numbers against the recording before you quote them.",
         ],
       },
@@ -195,7 +200,7 @@ export const SEARCH_PAGES = [
       {
         h: "Why nothing is uploaded",
         p: [
-          "On first use, your browser downloads OR-MBG, an open background removal model of about 44 MB. It runs in this tab, so your photo never leaves your device. There is no account and no watermark.",
+          `On first use, your browser downloads OR-MBG, an open background removal model. The download is about ${DOWNLOAD_SIZE.cutout}. It runs in this tab, so your photo never leaves your device. There is no account and no watermark.`,
         ],
       },
       {
@@ -266,18 +271,18 @@ export const SEARCH_PAGES = [
   {
     path: "/upscale-small-image",
     tool: "upscale",
-    title: "Free Small Image Upscaler | Enlarge up to 3× | ToolDrawer",
+    title: "Free Small Image Upscaler | Enlarge up to 4× | ToolDrawer",
     description:
-      "Enlarge a small logo, icon or thumbnail up to 3× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
-    h1: "Enlarge a small image up to 3×",
+      "Enlarge a small logo, icon or thumbnail up to 4× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
+    h1: "Enlarge a small image up to 4×",
     lede: "Try a small JPG, PNG or WebP. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
         h: "Enlarge a 240 × 160 photo for a slide",
         steps: [
           "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
-          "At 100%, compare the wing edges in Original and Enhanced. Lower Detail if a second outline appears along the wing.",
-          "Choose Save PNG at the full 3× size. Check the saved image properties for 720 × 480 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
+          "Zoom in and drag the divider across the wing edges. Lower Detail if a second outline appears along the wing.",
+          "Choose Save PNG at the full 4× size. Check the saved image properties for 960 × 640 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
         ],
       },
       {
@@ -290,9 +295,9 @@ export const SEARCH_PAGES = [
         h: "Check the edges before saving",
         steps: [
           "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
-          "Choose View at 100%. Switch between Original and Enhanced to compare curves, thin lines and lettering.",
-          "Return to Enhanced. Lower Detail if you see a bright outline around an edge.",
-          "Keep the full 3× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
+          "Zoom in and drag the divider to compare curves, thin lines and lettering.",
+          "Lower Detail if you see a bright outline around an edge.",
+          "Keep the full 4× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
         ],
       },
       {
@@ -308,6 +313,56 @@ export const SEARCH_PAGES = [
       { q: "Can I double the size instead?", a: "Yes. For a 320 × 180 image, enter 640 in Export width. The height adjusts to 360 pixels." },
     ],
     related: ["/remove-background"],
+  },
+  {
+    path: "/remove-filler-words",
+    tool: "edit-video",
+    title: "Remove Filler Words From a Video Free, No Upload | ToolDrawer",
+    description:
+      "Cut ums, repeated words and long pauses from an English video by deleting them in the transcript. Preview every cut and save a new video. No upload.",
+    h1: "Remove ums and pauses from a video",
+    lede: `Choose an English video up to ${MAX_VIDEO_MINUTES} minutes long. Delete words in its transcript, preview the result and save a new video. Your original stays as it was.`,
+    sections: [
+      {
+        h: "Try it on a clip with two ums",
+        steps: [
+          "Open [Edit Video with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
+          "Choose Clean up video to remove fillers and shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
+          "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
+        ],
+      },
+      {
+        h: "Take out a sentence you said twice",
+        steps: [
+          "Find the first attempt in the transcript. Click its first word and the preview jumps there.",
+          "Select the whole attempt, including any half-finished word at the end, and press Delete.",
+          "Play from a few words earlier. If the join sounds abrupt, choose Undo and move the cut to a breath.",
+        ],
+      },
+      {
+        h: "Which ums it leaves in",
+        p: [
+          "Remove fillers skips a hesitation when cutting it could clip the word beside it or someone else’s voice. You can still select and delete it yourself. Pauses marked “review” also stay, because the picture changes during them.",
+          "Speech recognition sometimes leaves an um out of the transcript. Listen through once before you publish.",
+        ],
+      },
+      {
+        h: "What to expect from the first run",
+        list: [
+          `The models download once, about ${DOWNLOAD_SIZE["edit-video"]}. Use Wi-Fi. Your browser keeps them for next time.`,
+          "The words are read on your processor. A long video takes a while, so keep the tab open and the computer plugged in.",
+          "Use Chrome on a computer. We have not tested it on phones yet, so don’t start the download on one. A browser without video encoding cannot save the result.",
+          "It only removes parts. Captions, music, zooms and transitions need a video editor.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my video uploaded?", a: "No. The transcript, the preview and the new file are all made in your browser." },
+      { q: "Will viewers see the cuts?", a: "Often, yes. When a speaker moves, a cut looks like a small jump. Covering it with a slide or a second shot is a job for a video editor." },
+      { q: "What file do I get?", a: "An MP4 where the browser can make one, otherwise a WebM. The picture is encoded again so that cuts can land between key frames." },
+      { q: "Can I only clean up the sound?", a: "Yes. [Clean Up Audio](/clean-audio) reduces steady noise and saves a WAV without changing the picture." },
+    ],
+    related: ["/remove-background-noise", "/video-dialogue"],
   },
   ...workflowPages(),
 ];
@@ -327,309 +382,582 @@ export function linkedHtml(text, escape) {
   return escape(text).replace(LINK, (_, label, path) => `<a href="${path}">${label}</a>`);
 }
 
-// Keep the task-specific instructions on the Worker. Only the route and label
-// are shared with the browser. Commands run separately from the web panel.
+// Practical guides. Each one answers a single job with the tool's own limits,
+// commands we ran and results we measured on synthetic input (December 2026,
+// Apple M5 Max, terminal version). Do not reuse a paragraph between guides:
+// tests/search-pages.test.mjs fails when a guide is mostly shared text.
 function workflowPages() {
-  const commands = {
-    voice: 'speak "The new map works offline." -o demo.wav',
-    transcribe: "transcribe input.wav --format text -o transcript.txt",
-    "clean-audio": "clean-audio input.wav -o clean.wav",
-    cutout: "cutout input.png --bg transparent -o subject.png",
-    upscale: "upscale input.png -o large.png",
-  };
-  const samples = {
-    voice: "Listen to [the radio story](/examples/speech/v1/af_heart-radio.mp3). Check that the radio plays at seven. This preview is an MP3. Save your own take as a WAV.",
-    transcribe: "Play [the podcast clip](/examples/podcast.mp3) and compare it with [the transcript](/examples/podcast.txt). Listen for the change from a closet to a studio.",
-    "clean-audio": "Switch between [the noisy recording](/examples/original.mp3) and [the cleaned version](/examples/clean.mp3). Compare the voice at the same volume. These previews are MP3s. Your export is a WAV.",
-    cutout: "Compare [the flower photo](/examples/daisy.png) with [the cutout preview](/examples/daisy-cutout.webp). Look at the gaps between petals. Your export is a transparent PNG.",
-    upscale: "Compare [the 224 px macaw](/examples/macaw.webp) with [the 672 px preview](/examples/macaw-3x.webp). Look at the curve of the beak. Your export is a PNG.",
-  };
-  const guides = {
+  const main = {
     voice: "/free-text-to-speech",
     transcribe: "/free-transcription",
     "clean-audio": "/remove-background-noise",
     cutout: "/remove-background",
     upscale: "/upscale-small-image",
+    "edit-video": "/remove-filler-words",
   };
-  const tasks = [
-    {
-      path: "/podcast-intro",
-      lede: "Compare a quiet phrase in the interview before recording a separate introduction.",
-      steps: [
-        "Choose a noisy interview and switch between Original and Cleaned during a pause.",
-        "Save clean WAV. In [Text to Speech](/voice), try “Today we visit the lighthouse.” Save the intro separately.",
-      ],
-      question: "How do I join the clips?",
-      answer: "Put the intro before the cleaned interview in your editor. Match their volume by ear and check that the first answer starts cleanly.",
-    },
-    {
-      path: "/video-dialogue",
-      lede: "Replace a noisy camera track with a clean mono WAV and check the timing at both ends.",
-      steps: [
-        "Choose a video your browser can decode. Listen for a door closing or a sharp consonant near the start.",
-        "Leave Shorten pauses off. Save the WAV, align it at zero in your editor and mute the camera track.",
-      ],
-      question: "Why do I hear an echo?",
-      answer: "Solo the replacement track. Watch a lip movement near the end as well as the start before exporting the video.",
-    },
-    {
-      path: "/fan-noise",
-      lede: "Use a breath between words to hear how much fan noise remains.",
-      steps: [
-        "Choose a clip where the fan runs through both a pause and a sentence. Compare the pause at the same volume.",
-        "Replay a soft word such as “six” on both tracks. Save the WAV if the final sound survives.",
-      ],
-      question: "Do I need a recording of the fan alone?",
-      answer: "No. The cleaner estimates the speech throughout the clip. A quieter gap is only helpful if the voice stays clear.",
-    },
-    {
-      path: "/shorten-podcast-pauses",
-      lede: "Tighten a short spoken edit while keeping natural breaths and replies intact.",
-      steps: [
-        "Use a clip under 10 minutes and 200 MB. Open More options and enable Shorten pauses.",
-        "Listen across the longest gap. Save the WAV and check the duration in your player.",
-      ],
-      question: "When should I keep the silence?",
-      answer: "Keep it when matching a video, existing captions or a musical cue. Shortening a pause shifts everything after it.",
-    },
-    {
-      path: "/clean-before-transcribing",
-      lede: "Compare two transcriptions of the same noisy sentence before processing the full interview.",
-      steps: [
-        "Transcribe a short excerpt in [Speech to Text](/transcribe). Keep the TXT and mark a difficult phrase.",
-        "Clean the same excerpt here. Save the WAV and transcribe it separately. Compare names and numbers against the source.",
-      ],
-      question: "Which transcript should I keep?",
-      answer: "Use the reading you can confirm by ear. Cleanup can remove a soft consonant along with the noise.",
-    },
-    {
-      path: "/long-interview-audio",
-      lede: "Prepare space for an interview up to two hours long and check the saved recording for gaps.",
-      steps: [
-        "Try a short section first. For the full recording keep several GB free and leave this tab open.",
-        "Save the clean WAV. Check the first question, a reply near the middle and the final sign-off in your player.",
-      ],
-      question: "Why did a short clip work but the interview failed?",
-      answer: "Above 10 minutes or 200 MB the browser needs streaming audio decoding. Try splitting at a natural break in your editor.",
-    },
-    {
-      path: "/clean-voice-memo",
-      lede: "Recover a quiet detail without changing the timing of the original memo.",
-      steps: [
-        "Choose a memo with a spoken time such as “quarter past four”. Compare the words before and after the number.",
-        "Keep pauses intact. Save the clean WAV beside the original and replay the time in both.",
-      ],
-      question: "Can this separate two speakers talking at once?",
-      answer: "Both voices count as speech. If they overlap, keep the original and flag any uncertain words.",
-    },
-    {
-      path: "/meeting-action-items",
-      lede: "Turn a short English meeting clip into a checked list of promises and due dates.",
-      steps: [
-        "Choose the clip. Look for phrases such as “I will” and “by Friday” in the transcript.",
-        "Replay the exchange before each promise. Copy the confirmed wording and add the owner only if the recording identifies them.",
-      ],
-      question: "Does the transcript assign tasks?",
-      answer: "No. Write the action list yourself and keep the TXT so you can check the context later.",
-    },
-    {
-      path: "/verify-voice-memo",
-      lede: "Recover a house number and street name from an English memo without uploading it.",
-      steps: [
-        "Choose the memo and find the street name. Listen from the previous sentence through the next one.",
-        "Check “fifteen” against “fifty” and listen for a correction such as “actually, the next house”. Copy the full address.",
-      ],
-      question: "What if a number is unclear?",
-      answer: "Keep a question mark beside it and ask the speaker to confirm before using the address.",
-    },
-    {
-      path: "/interview-quote",
-      lede: "Find the original wording of an English interview answer before quoting it.",
-      steps: [
-        "Choose the excerpt and locate a distinctive phrase. Play the question as well as the answer.",
-        "Copy the quote, then check contractions, negatives and the end of the sentence against the recording.",
-      ],
-      question: "Can I use generated punctuation verbatim?",
-      answer: "Listen for where the speaker paused. Supply punctuation that preserves the meaning and keep the original audio for review.",
-    },
-    {
-      path: "/local-subtitles",
-      lede: "Check the words here, then use the local command below to create a subtitle file.",
-      steps: [
-        "Choose a short recording and check the first and last lines. Save a TXT reference.",
-        "For timed captions run the SRT command below with your file named input.wav. Import captions.srt into your editor.",
-      ],
-      question: "Why are the captions out of sync?",
-      answer: "Use the final audio edit. Trimming the opening or shortening pauses after transcription shifts the cues. Check several cues by ear.",
-    },
-    {
-      path: "/lecture-notes",
-      lede: "Keep a plain text copy of an English explanation with the technical terms checked.",
-      steps: [
-        "Choose a short section on one topic. Locate the first definition and replay the example that follows.",
-        "Download TXT. Correct spellings against the slides and save it with a topic name such as tides.txt.",
-      ],
-      question: "Will equations survive transcription?",
-      answer: "Write symbols from the slide and use the transcript for the explanation. A spoken “two” can mean a number or an exponent.",
-    },
-    {
-      path: "/record-draft",
-      lede: "Speak a short paragraph in English and copy the words into your editor.",
-      steps: [
-        "Choose Record and allow microphone access. Say “The ferry left early. We took the bridge.” Stop recording.",
-        "Listen back and compare the two sentences. Copy the text and revise it in your editor.",
-      ],
-      question: "What if I restart a sentence?",
-      answer: "The recording can contain both attempts. Delete the false start after checking which version you meant.",
-    },
-    {
-      path: "/proofread-aloud",
-      lede: "Catch missing words and awkward transitions in an English paragraph.",
-      steps: [
-        "Choose Edit text. Try “I left the book on table.” Play the line at 0.8× and listen for the missing article.",
-        "Add “the” before “table” and replay the sentence. Make the same correction in your source document.",
-      ],
-      question: "Does playback edit my original draft?",
-      answer: "No. Paste corrections back into the document yourself. Save a WAV if you want a listening copy.",
-    },
-    {
-      path: "/pronounce-names",
-      lede: "Compare two spellings of a name in the same English sentence.",
-      steps: [
-        "Enter “Welcome to Lake Mira.” Play it once, then try “Welcome to Lake Mee-rah.” Keep the same voice.",
-        "Replay both at normal speed. Save the WAV with the pronunciation you want and keep the correct spelling in captions.",
-      ],
-      question: "Will every voice read it the same way?",
-      answer: "Try the line again after switching voices. A spelling that works in one accent may change in another.",
-    },
-    {
-      path: "/presentation-narration",
-      lede: "Make one English WAV per slide so a timing change only affects one clip.",
-      steps: [
-        "Paste the words for one slide, such as “Follow the blue line from April to June.” Play it with the slide visible.",
-        "Save the WAV and rename it slide-03.wav. Set the slide duration from the saved file and leave time to read the chart.",
-      ],
-      question: "How do I update a single figure?",
-      answer: "Replace the number in that slide’s script and reuse the same voice. Check the new clip length before replacing the old one.",
-    },
-    {
-      path: "/voiceover-timing",
-      lede: "Time an English line against a fixed video cut using the actual WAV duration.",
-      steps: [
-        "Try “Open the map and choose the nearest station.” Save it and compare its duration to the shot.",
-        "If it runs long, try “Choose the nearest station.” Save again and check where the last word lands.",
-      ],
-      question: "Does 1.5× playback shorten the saved audio?",
-      answer: "The saved WAV plays at normal speed. Shorten the script or adjust the clip in your editor.",
-    },
-    {
-      path: "/agent-narration",
-      lede: "Let a coding agent turn an English release note into a local WAV without a speech API key.",
-      steps: [
-        "Try “The new map works offline.” here. Listen to the pause before the final word.",
-        "Use the terminal command below in an empty project folder. Ask the agent to report the output path and play the file yourself.",
-      ],
-      question: "Can I keep a private script out of chat?",
-      answer: "Use the browser directly or run the local command yourself with a text file. Pasting a script into chat shares it with that provider.",
-    },
-    {
-      path: "/audio-flashcards",
-      lede: "Save short question and answer clips for a listening exercise.",
-      steps: [
-        "Type “Which planet has rings?” Choose a voice and save the question as rings-question.wav.",
-        "Replace the text with “Saturn.” Save rings-answer.wav. Put the two clips on opposite sides of your card.",
-      ],
-      question: "How do I leave thinking time?",
-      answer: "Keep the answer separate until you flip the card. This lets you decide how long to wait on each attempt.",
-    },
-    {
-      path: "/product-photo",
-      lede: "Check handles, holes and shadows before saving a transparent product photo.",
-      steps: [
-        "Choose a mug against a plain wall. Inspect the space inside the handle against a contrasting background.",
-        "Save the transparent PNG. Place it over the intended shop background and check for a pale rim.",
-      ],
-      question: "What if the handle fills in?",
-      answer: "Try a photograph with stronger contrast through the opening. A similar color behind the mug can hide its inner edge.",
-    },
-    {
-      path: "/portrait-cutout",
-      lede: "Check hair and shoulder edges on the actual slide color.",
-      steps: [
-        "Choose a portrait with space around the head. Inspect loose hair against light and dark backgrounds.",
-        "Save the transparent PNG and place it on the slide at presentation size. Check the outline again.",
-      ],
-      question: "Why do the edges look different on a dark slide?",
-      answer: "A small amount of the original background can remain around fine hair. Try a more evenly lit source photo.",
-    },
-    {
-      path: "/transparent-sticker",
-      lede: "Isolate a simple shape and test it on two different backgrounds.",
-      steps: [
-        "Choose a photo with one clear subject, such as a red boot. Check the sole and laces.",
-        "Save the transparent PNG and place two copies on different colors. Both should show the color through the empty corners.",
-      ],
-      question: "Why is there a white rectangle?",
-      answer: "Check whether the receiving app converted the PNG to JPEG. Open the original PNG in an editor with a transparency grid.",
-    },
-    {
-      path: "/double-image-size",
-      lede: "Turn a 320 × 180 image into a 640 × 360 PNG and check fine details.",
-      steps: [
-        "Choose the thumbnail and compare Original and Enhanced at 100%. Look for halos around diagonal edges.",
-        "Enter 640 in Export width. Confirm the height is 360, then Save PNG and inspect the saved dimensions.",
-      ],
-      question: "What input fits?",
-      answer: "Use an image up to 12 MB, 600,000 pixels and 1,024 pixels per side. The largest export is 3× the source dimensions.",
-    },
-    {
-      path: "/enlarge-transparent-png",
-      lede: "Scale a small cutout and check that its edges still blend into the slide.",
-      steps: [
-        "Start with a 256 × 256 transparent PNG. View at 100% and lower Detail if the outline looks harsh.",
-        "Save the full 768 × 768 PNG. Place it over a colored slide and inspect the corners and any gaps in the subject.",
-      ],
-      question: "What if I have a photo instead?",
-      answer: "Use [Background Remover](/remove-background) first. Keep the input within 12 MB, 600,000 pixels and 1,024 pixels per side.",
-    },
-    {
-      path: "/upscale-lettering",
-      lede: "Compare a small label with its enlarged copy before using it in a layout.",
-      steps: [
-        "Choose a label up to 12 MB, 600,000 pixels and 1,024 pixels per side. Compare the smallest digits at 100%.",
-        "Lower Detail if adjacent strokes merge. Save PNG and check every letter against the original at the intended size.",
-      ],
-      question: "Can I recover an unreadable serial number?",
-      answer: "No. Enlarging estimates detail. Use a sharper source to confirm a number you cannot already read.",
-    },
-  ];
-  const byTool = Map.groupBy(tasks, task => SEARCH_PATHS[task.path][0]);
-  return tasks.map(({ path, lede, steps, question, answer }) => {
-    const [tool, h1] = SEARCH_PATHS[path];
-    const siblings = byTool.get(tool);
-    const next = (siblings.findIndex(task => task.path === path) + 1) % siblings.length;
-    const command = path === "/local-subtitles"
-      ? "transcribe input.wav --format srt -o captions.srt"
-      : commands[tool];
-    return {
-      path, tool, h1, title: h1 + " | ToolDrawer", description: lede, lede,
+  const guides = {
+    "/podcast-intro": {
+      description: "Clean an interview, make a spoken intro and join them. The cleaned WAV is 48 kHz and the intro is 24 kHz, so here is the command that matches them.",
+      lede: "Clean the interview here and save it. Make the intro in Text to Speech. The two files have different sample rates, so join them in an editor or with the command below.",
       sections: [
-        { h: "Try it with your own file or text", steps },
-        { h: "Practice with a sample", p: [
-          samples[tool],
-          "Open [the built-in example](/" + tool + "#example) and try the sample before using your own material.",
+        { h: "Prepare the two clips", steps: [
+          "Choose the interview. Switch between Original and Cleaned during a pause, then during the quietest answer. Save clean WAV.",
+          "Open [Text to Speech](/voice) and paste one or two sentences. The voices read about 150 to 180 words a minute, so 30 words take 10 to 12 seconds.",
+          "Save the intro as its own WAV. You can change it later without touching the interview.",
         ] },
-        { h: "Run the model from a terminal", p: [
-          "With Node.js installed, use a fresh folder. Replace the example input with your own. The first run downloads the package and model.",
-          "npx -y tooldrawer " + command,
+        { h: "Join them with ffmpeg", p: [
+          "The interview is 48 kHz mono and the intro is 24 kHz mono. An audio editor converts for you. In a terminal, this command resamples the intro, adds 0.6 seconds of silence and joins the two.",
+        ], code: 'ffmpeg -i intro.wav -i interview-clean.wav -filter_complex "[0]aresample=48000,apad=pad_dur=0.6[a];[a][1]concat=n=2:v=0:a=1[m]" -map "[m]" episode.wav',
+          after: "With a 2.25 second intro and a 12 second interview it wrote one 48 kHz file, 14.85 seconds long." },
+      ],
+      faq: [
+        { q: "How loud should the intro be?", a: "Set it against the first answer by ear. The preset voices are not equally loud. In our test Adam was the loudest at about -18 LUFS and Nova the quietest at about -26." },
+        { q: "When do I add music?", a: "After cleaning. The cleaner is built for speech, not music." },
+      ],
+    },
+    "/video-dialogue": {
+      description: "Clean the voice in a video and keep it in sync. The WAV is as long as the video, and one ffmpeg command swaps the sound without touching the picture.",
+      lede: "Choose the video and save the cleaned voice as a WAV. A 12.000 second test video gave a 12.000 second WAV with no offset, so it lines up at the start.",
+      sections: [
+        { h: "Replace the camera sound in an editor", steps: [
+          "Leave Shorten pauses off and save the clean WAV.",
+          "Put the WAV on a new audio track that starts at zero. Mute the camera track.",
+          "Watch the lips on a hard consonant near the start and again near the end. Both should match.",
+        ] },
+        { h: "Swap the sound without an editor", p: ["This ffmpeg command copies the picture as it is and encodes only the new sound."],
+          code: "ffmpeg -i clip.mp4 -i clip-clean.wav -map 0:v -map 1:a -c:v copy -c:a aac final.mp4",
+          after: "The first map takes the picture from the video. The second takes the sound from the WAV. In our test both came out 12.0 seconds long." },
+        { h: "What changes in the sound", p: ["The WAV is mono. If a car passes from left to right, that movement is gone. Keep the camera track for shots where the direction of a sound matters."] },
+      ],
+      faq: [
+        { q: "Why do I hear the voice twice?", a: "The camera track is still playing under the new one. Mute it. If the voice still echoes, the echo is in the room, and cleaning does not remove it." },
+        { q: "What if my video will not open here?", a: "The browser has to decode its sound. Export the audio from your editor as WAV, MP3 or M4A and choose that file." },
+      ],
+    },
+    "/fan-noise": {
+      description: "Reduce fan noise behind a voice in your browser. See how much noise was left between words at four loudness levels, and which sounds stay.",
+      lede: "Choose a recording with a steady fan. In our test the fan disappeared between words, even when it was only 10 dB quieter than the voice. The voice itself changed by about 1 dB.",
+      sections: [
+        { h: "What was left in the pauses", p: ["We mixed fan noise into 23 seconds of synthetic speech and measured the sound between words. 0 dBFS is as loud as a file can go. Lower numbers are quieter."], list: [
+          "Fan 20 dB quieter than the voice: -41 dBFS before, -109 after.",
+          "Fan 10 dB quieter: -31 before, -91 after.",
+          "Fan 5 dB quieter: -26 before, -82 after.",
+          "Fan as loud as the voice: -21 before, -58 after.",
+        ] },
+        { h: "Other sounds in the same test", list: [
+          "Mains hum went to silence.",
+          "Hiss fell from -31 to -81 dBFS, traffic from -33 to -76 and keyboard clicks from -32 to -102.",
+          "A second person talking did not change. The cleaner keeps speech, whoever is speaking.",
+        ] },
+        { h: "Check a soft word", steps: [
+          "Find a word that ends in s, f or x, such as “six”, right before a pause.",
+          "Play it on Original and on Cleaned. The fan can hide that last sound, and cleaning can take it away.",
+          "If the end of the word is missing on Cleaned, keep the original for that sentence.",
+        ], after: "To hear the difference first, play [a noisy clip](/examples/original.mp3) and [the same clip cleaned](/examples/clean.mp3)." },
+      ],
+      faq: [
+        { q: "Do I need a recording of the fan alone?", a: "No. The cleaner looks for speech and does not need a sample of the noise." },
+        { q: "Can I record again instead?", a: "If you can, move the microphone closer. Half the distance makes your voice about 6 dB louder against the fan, which also gives the cleaner less to do." },
+      ],
+    },
+    "/shorten-podcast-pauses": {
+      description: "Cut long gaps in a recording. Pauses of 0.9 seconds or more become 0.45 seconds and shorter ones stay. Set your own lengths with one command.",
+      lede: "Under More options, choose Shorten pauses. A gap of 0.9 seconds or more becomes 0.45 seconds. Shorter gaps are left alone.",
+      sections: [
+        { h: "What gets cut", p: ["We put one gap between two sentences and shortened the clip."], list: [
+          "0.5 and 0.8 second gaps did not change.",
+          "With a 2 second gap the clip went from 5.9 to 4.5 seconds.",
+          "With a 4 second gap it went from 7.9 to 4.5 seconds. Every long gap ends up the same length.",
+        ] },
+        { h: "Shorten and check", steps: [
+          "Use a recording of up to 10 minutes and 200 MB. Wait for the cleaned version, then open More options.",
+          "Choose Shorten pauses. The page shows how many seconds it saved.",
+          "Play across the longest join. Choose Undo if the silence meant something. Otherwise save the shortened WAV.",
+        ] },
+        { h: "Choose your own lengths", p: ["The terminal version takes both numbers in milliseconds. This one cuts gaps of 0.6 seconds or more down to 0.25."],
+          code: "npx -y tooldrawer clean-audio episode.wav --shorten-pauses --min-ms 600 --keep-ms 250 -o episode-tight.wav" },
+      ],
+      faq: [
+        { q: "Why was nothing cut?", a: "A gap counts only if it is quiet after cleaning. Music, laughter or a second voice keeps it. So does a gap under 0.9 seconds." },
+        { q: "When should I leave pauses in?", a: "When the sound has to match something else, such as a video, finished captions or music. Everything after a shortened gap moves earlier." },
+      ],
+    },
+    "/clean-before-transcribing": {
+      description: "Does noise removal improve transcription? In our 12-clip test it barely changed the total and sometimes added errors. See the counts, then try your clip.",
+      lede: "Not reliably. In our 12-clip test, cleaning first took the total from 157 word errors to 151. It helped with a loud fan and added errors with a quieter one. Transcribe the original first.",
+      sections: [
+        { h: "Word errors before and after cleaning", p: ["We added noise to 12 synthetic clips, 196 words in total, and counted wrong, missing and extra words."], list: [
+          "Fan 10 dB quieter than the voice: 9 errors, then 12 after cleaning.",
+          "Fan 5 dB quieter: 20, then 25.",
+          "Fan as loud as the voice: 66, then 55.",
+          "Hiss 10 dB quieter: 12, then 11.",
+          "Hiss 5 dB quieter: 16, then 14.",
+          "Hiss as loud as the voice: 34 both times.",
+        ], after: "Differences of a few words can come from the clips themselves. The one clear gain came when the fan was as loud as the voice." },
+        { h: "Compare both on your own clip", steps: [
+          "Transcribe a short excerpt in [Speech to Text](/transcribe) and save the TXT file.",
+          "Clean the same excerpt here. Under More options, choose Transcribe and save that text too.",
+          "Mark every place the two disagree and listen to the original at those points.",
         ] },
       ],
       faq: [
-        { q: question, a: answer },
-        { q: "Do I need an account?", a: "No. The browser tool runs on your device for free." },
-        { q: "Can I use this with an assistant?", a: "See [setup instructions](/install). For private material, use this page directly. Your chat provider can receive anything you paste into chat." },
+        { q: "When is cleaning worth trying?", a: "When the first transcript is empty or missing whole sentences, or when the noise is as loud as the person." },
+        { q: "Why can clearer audio read worse?", a: "Soft sounds such as s, f and t look a lot like hiss. Cleaning can remove some of them along with the noise. A listener fills the gap from context, and the transcript shows a different word." },
       ],
-      related: [guides[tool], siblings[next].path],
-    };
+    },
+    "/long-interview-audio": {
+      description: "Clean a recording of up to 2 hours in your browser. Plan for about 346 MB of WAV per hour and see what to check when the file is done.",
+      lede: "One recording can be up to 2 hours long. The saved WAV takes about 346 MB an hour, so leave several GB free before you start.",
+      sections: [
+        { h: "How big the files get", p: ["The export is 48 kHz mono at 16 bits, which is 5.76 MB a minute however large the source was."], list: [
+          "10 minutes: 58 MB",
+          "30 minutes: 173 MB",
+          "1 hour: 346 MB",
+          "2 hours: 691 MB",
+        ], after: "While you compare, the browser also keeps an original and a cleaned copy. For 2 hours those two take about 1.4 GB." },
+        { h: "Check the result without hearing all of it", steps: [
+          "Clean a 5 minute section first. If a soft voice disappears there, the full file will have the same problem.",
+          "Run the whole interview and leave the tab open until Save appears.",
+          "In the saved file, play the first question, an answer near the middle and the last ten seconds. The length should match the source.",
+        ] },
+      ],
+      faq: [
+        { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB the browser has to decode the sound in pieces, and some browsers cannot. Update the browser, or split the file at a natural break and clean each part." },
+        { q: "What is missing for long recordings?", a: "Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its 500 MB limit fits about 90 minutes of this WAV." },
+      ],
+    },
+    "/clean-voice-memo": {
+      description: "Clean a noisy voice memo and listen again to the word you missed. What cleanup can bring out, what it cannot, and how big the saved WAV will be.",
+      lede: "Choose the memo and switch between Original and Cleaned at the word you could not hear. The saved WAV has the same length, so times you wrote down still match.",
+      sections: [
+        { h: "What cleaning can bring out", list: [
+          "A voice over steady sound. With traffic behind it, the noise between words fell from -33 to -76 dBFS in our test.",
+          "A quiet voice, once the noise is gone. Cleaning does not turn the voice up, but you can turn up the volume without also raising the hiss.",
+        ] },
+        { h: "What it cannot", list: [
+          "A word covered by a bump, a cough or a slammed door.",
+          "One of two people talking at the same time.",
+          "Room echo, or the dull sound of a phone in a pocket.",
+        ] },
+        { h: "Find the hard word", steps: [
+          "Start two seconds before it. Knowing the words around it makes it easier to hear.",
+          "Play the same moment on both versions, then again with headphones.",
+          "Still unsure? Write down what you think it is, mark it as a guess and ask the person who left the memo.",
+        ] },
+      ],
+      faq: [
+        { q: "Can I send the cleaned memo back?", a: "Yes, but it is much larger. The WAV is about 5.8 MB a minute. Convert it to M4A or MP3 in another app before you send it." },
+        { q: "Which files do phones make?", a: "Most record M4A, which opens here directly." },
+      ],
+    },
+    "/meeting-action-items": {
+      description: "Transcribe a meeting and pull out the promises. Phrases to search for, a worked example with its mistakes, and a command that lists them.",
+      lede: "Transcribe the meeting, then search the text for the words people use to promise something, such as “I will” and “I'll”. The transcript does not name speakers, so replay each one.",
+      sections: [
+        { h: "Phrases to search for", list: [
+          "Promises: “I will”, “I'll”, “I can take”, “leave it with me”",
+          "Dates: “tomorrow”, “next week”, “by the”, “before”",
+          "Decisions: “let's go with”, “we agreed”, “so the plan is”",
+          "Loose ends: “who is”, “can someone”, “let me check”",
+        ] },
+        { h: "A worked example", p: [
+          "We made a 25 second meeting with three preset voices and transcribed it. Searching for “I will” and “I'll” found every promise.",
+        ], list: [
+          "“I will send the final file by Freddy.”",
+          "“I'll call the caterer tomorrow morning.”",
+          "“Then I'll update the budget by the 12th.”",
+        ], after: "The first speaker said Friday. A search for “Friday” would have missed it, so search for the promise and check the date by ear." },
+        { h: "List the promises from a saved transcript", p: ["On a Mac or Linux, this prints each sentence that holds one."],
+          code: "grep -oiE '[^.?!]*(I will|I.ll|we will|we.ll)[^.?!]*[.?!]' meeting.txt" },
+      ],
+      faq: [
+        { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself. If two voices sound alike, ask before you assign the task." },
+        { q: "Can I record the meeting here?", a: "Yes, up to 60 minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to 500 MB." },
+      ],
+    },
+    "/verify-voice-memo": {
+      description: "Transcribe a voice memo and check the house number. In our test 108 of 112 spoken numbers were right, and every mistake was 18 or 80.",
+      lede: "Transcribe the memo, then replay the number before you use it. In our test 108 of 112 house numbers came out right. All four mistakes were eighteen or eighty.",
+      sections: [
+        { h: "Which numbers went wrong", p: [
+          "Eight preset voices read “The address is 18 Harbor Lane” with fourteen numbers, from thirteen to ninety.",
+          "“Fifteen” and “fifty” were never confused. “Eighteen” became “a teen” twice and “eighty” became “A. T.” twice. So a transcript with no number where you expect one is a hint to listen for 18 or 80.",
+        ] },
+        { h: "Hear the difference", list: [
+          "Fifteen, sixteen, eighteen: the weight falls on the end, and the word finishes with an n.",
+          "Fifty, sixty, eighty: the weight falls on the start, and the word is shorter.",
+        ] },
+        { h: "Check the whole address", steps: [
+          "Find the street name in the transcript and play from the sentence before it.",
+          "Keep listening for a correction, such as “sorry, the next one along”.",
+          "Look the address up on a map. If that number does not exist on that street, ask.",
+        ] },
+      ],
+      faq: [
+        { q: "What if I still cannot tell?", a: "Send the two readings back and let the person pick, for example “18 or 80 Harbor Lane?”" },
+        { q: "Will it spell the street name right?", a: "Common words, yes. An unusual name is written the way it sounds, so take the spelling from the map." },
+      ],
+    },
+    "/interview-quote": {
+      description: "Find a quote in an interview transcript and check it against the audio. In our test the transcript twice turned “can” into “can't”.",
+      lede: "Find the line in the transcript, then replay it before you quote it. In our test of 48 short sentences, “I can approve the budget” became “I can't approve the budget” twice.",
+      sections: [
+        { h: "Listen for these", list: [
+          "“Can” and “can't”. “Should” and “shouldn't”, “did” and “didn't” came through right in our test, so this pair deserves the most care.",
+          "Ums and restarts. The transcript kept “um” and a repeated “I, I”. Decide whether your quote should.",
+          "Tone. “That was a great show!” came back with a full stop. Punctuation is a guess, so choose your own from what you hear.",
+        ] },
+        { h: "Check one quote", steps: [
+          "Search the transcript for the least common word in the line you remember.",
+          "Play from the interviewer's question. The answer can mean something else without it.",
+          "Read along word by word, correct the text, then play it once more without reading.",
+        ], after: "To practice, play [a podcast clip](/examples/podcast.mp3) and check it against [the text we published](/examples/podcast.txt)." },
+      ],
+      faq: [
+        { q: "How do I note where the quote is?", a: "Paragraphs in longer recordings start with a timestamp. Copy it beside the quote so an editor can find the moment again." },
+        { q: "Does it show who is speaking?", a: "No. In a group interview, write the name down while you listen." },
+      ],
+    },
+    "/local-subtitles": {
+      description: "Turn English speech into an SRT or VTT file with one command on your own computer. See the output and how to attach it to a video.",
+      lede: "This page gives you plain text. For timed captions, run one command on the same recording. It writes an SRT or VTT file on your computer.",
+      sections: [
+        { h: "Make the file", code: "npx -y tooldrawer transcribe clip.wav --format srt -o clip.srt",
+          after: "It needs Node.js 20.12 or later. Use vtt in both places for WebVTT, the format web pages use. WAV works on its own. MP4 and MP3 need ffmpeg installed." },
+        { h: "What you get", p: ["Each caption has a number, a start and end time and its text. This is the real output for a 4.8 second test recording."],
+          code: "1\n00:00:00,270 --> 00:00:02,350\nThe harbour gate opens at noon.\n\n2\n00:00:03,030 --> 00:00:04,490\nBring the blue ticket." },
+        { h: "Attach it to a video", p: ["Most video editors import SRT. This ffmpeg command adds the captions as a track the viewer can turn on, without encoding the video again."],
+          code: "ffmpeg -i clip.mp4 -i clip.srt -c copy -c:s mov_text captioned.mp4" },
+      ],
+      faq: [
+        { q: "Why are the captions late or early?", a: "The recording was edited after the captions were made. Trim 2 seconds from the start and every caption shows 2 seconds late. Make the SRT file from the final cut." },
+        { q: "Can it translate?", a: "No. It writes the English words it hears." },
+      ],
+    },
+    "/lecture-notes": {
+      description: "Turn part of a lecture into a text file you can search. How to fix technical terms once, and how to find a topic across a term of notes.",
+      lede: "Transcribe one topic at a time, fix the technical terms against the slides and save the text. Words that sound alike are the ones to check.",
+      sections: [
+        { h: "Look for sound-alikes", p: [
+          "We transcribed a short lecture on tides. “Tidal range” came out as “title range” and “when their pulls partly cancel” as “when they are pulls partly cancel”. Both read as normal English, so a spell checker passes them.",
+        ] },
+        { h: "Fix terms once", steps: [
+          "List the terms on the slides for that topic.",
+          "Search the transcript for each one. If a term you heard is missing, find the sentence and see what was written instead.",
+          "Use Find and Replace on the wrong version, then save with the date and topic in the name, such as 2026-10-12-tides.txt.",
+        ] },
+        { h: "Search every lecture at once", p: ["Keep the text files in one folder. This command lists each file that mentions a term."],
+          code: 'grep -il "spring tide" lectures/*.txt' },
+      ],
+      faq: [
+        { q: "Can I record the lecture here?", a: "Yes, for up to 60 minutes. The recording stops at the limit and is transcribed. Ask the lecturer first." },
+        { q: "What about equations?", a: "Copy them from the slide. Spoken math loses its layout, and “x squared over two” can be read more than one way." },
+      ],
+    },
+    "/record-draft": {
+      description: "Record a draft in your browser and copy the English text. Why saying “comma” does not work, and what happens when you restart a sentence.",
+      lede: "Press Record, talk, then press Stop. Your words appear as text you can copy. Speak in whole sentences and let the punctuation come from your pauses.",
+      sections: [
+        { h: "Do not dictate the punctuation", p: [
+          "Spoken commands are treated as words. “Dear team comma new line the ferry left early period” came back as “Dear team Carmen, who lined the fairy left early period,”.",
+          "Said normally, a list came back with its commas and full stop. A question and an exclamation both came back with a plain full stop, so check the end of each sentence.",
+        ] },
+        { h: "From talking to a draft", steps: [
+          "Say the point of the piece in one sentence before you start, so it lands at the top.",
+          "Give each idea its own sentence. Stop for a breath between them.",
+          "Copy the text into your editor, delete the false starts and add headings there.",
+        ] },
+        { h: "Read it once before you send it", p: ["In all three test sentences that mentioned a ferry, the text said “fairy”. A wrong word is usually a real word, so spell check will not flag it."] },
+      ],
+      faq: [
+        { q: "What if I restart a sentence?", a: "Both attempts stay in the text. Say the full sentence again from the beginning, so you can delete the first one cleanly." },
+        { q: "How long can I talk?", a: "Up to 60 minutes in one recording. It stays in browser memory until you clear it or close the tab, so copy the text first." },
+      ],
+    },
+    "/proofread-aloud": {
+      description: "Hear your draft read aloud to catch missing and swapped words. Which mistakes you can hear, which you cannot, and how long a page takes.",
+      lede: "Listening catches a missing word or “from” where you meant “form”. It cannot catch “their” for “they're”, because they sound the same.",
+      sections: [
+        { h: "Mistakes you can hear", list: [
+          "A missing word: “I left the book on table.”",
+          "A real word in the wrong place: “Fill in the from.”",
+          "A misspelling. “Recieve” comes out garbled or spelled letter by letter, so it stands out.",
+          "A sentence that runs too long. You notice when the voice never seems to stop.",
+        ] },
+        { h: "Mistakes you cannot", list: [
+          "“Their”, “there” and “they're”. A listener can tell them apart only from the sentence.",
+          "“Its” and “it's”, “to” and “too”.",
+          "Wrong capital letters and most punctuation. Use a spell checker for these.",
+        ] },
+        { h: "Get through a page", steps: [
+          "Choose Edit text and paste a section. Set the speed to 0.8×.",
+          "Keep your own document open. When something sounds off, select the sentence to hear it again and fix it in your document.",
+          "Paste the corrected section and listen once at 1×.",
+        ] },
+      ],
+      faq: [
+        { q: "How long does a page take?", a: "Heart reads about 178 words a minute, so 500 words take just under 3 minutes at 1×." },
+        { q: "Does this change my document?", a: "No. The page only has the copy you pasted." },
+      ],
+    },
+    "/pronounce-names": {
+      description: "Get a text to speech voice to say a name right. Respellings that worked and failed in our tests, plus prices, dates and units to write out.",
+      lede: "Type the name in a short sentence and listen. If it is wrong, respell it with short real words. “Mira” sounded like MEER-uh, and “Mee-rah” fixed it.",
+      sections: [
+        { h: "Respellings we tried", p: ["The terminal version, and the page when it runs on the processor, read a word they do not know letter by letter. Pieces that are real words avoid that."], list: [
+          "Tamsin was read as letters. “Tam-sin” worked.",
+          "Niamh sounded like NYE-um. “Neve” worked. “Neeve” was read as letters.",
+          "Siobhan sounded like SHAOW-bahn, and “Shivawn” was read as letters.",
+          "Leicester, Worcester and Xavier were right as written.",
+        ] },
+        { h: "Numbers and symbols to write out", list: [
+          "$4.50 and 1998 are read correctly.",
+          "3/4 is read “three four”. Write three quarters.",
+          "12/04 is read “twelve zero four”. Write the month as a word.",
+          "5 kg is read “five K G”. Write five kilograms.",
+          "Email addresses are garbled. Write “help at example dot com”.",
+        ] },
+        { h: "Test it in place", steps: [
+          "Put the name in the sentence where it will be used, such as “Welcome to Lake Mira.”",
+          "Change one thing, select the sentence and play it again.",
+          "Save the WAV with the spelling that sounds right. Keep the real spelling in captions and on screen.",
+        ] },
+      ],
+      faq: [
+        { q: "Will every voice say it the same way?", a: "Not always. Changing between a US and a UK voice changes vowels, and the page can use a different pronunciation method on a graphics chip. Test with the voice and device you will save from." },
+        { q: "Can I type phonetic symbols?", a: "No. Use ordinary letters." },
+      ],
+    },
+    "/presentation-narration": {
+      description: "Record one narration WAV per slide so a changed number means one new clip. Word counts for a slide, file sizes and a command for a whole deck.",
+      lede: "Save one WAV per slide. When a number changes, you replace one clip. Plan on two and a half to three words a second.",
+      sections: [
+        { h: "How many words fit on a slide", p: ["The same 52-word script took these times."], list: [
+          "Heart: 17.6 seconds",
+          "Emma, Nova and Sky: 18.0",
+          "Adam: 18.1",
+          "Bella: 19.3",
+          "Michael: 20.2",
+          "George: 20.6",
+        ], after: "For a 20 second slide, write about 45 words. That leaves a moment to look at the chart." },
+        { h: "Make one clip", steps: [
+          "Paste the words for one slide and play them with the slide in front of you.",
+          "Save the WAV and name it after the slide, such as slide-03.wav.",
+          "Insert it on the slide and set the slide to advance after the sound ends.",
+        ] },
+        { h: "Make the whole deck", p: ["Put each slide's words in slide-01.txt, slide-02.txt and so on. In a Mac or Linux terminal, this writes a WAV beside each one."],
+          code: 'for f in slide-*.txt; do npx -y tooldrawer speak --text-file "$f" --voice George -o "${f%.txt}.wav"; done' },
+      ],
+      faq: [
+        { q: "How do I update one figure?", a: "Edit that slide's text, use the same voice and save again. Check the new length, since “two hundred and twelve” takes longer to say than “two hundred”." },
+        { q: "How much does this add to the file?", a: "About 48 KB a second. Thirty slides of 20 seconds come to about 29 MB." },
+      ],
+    },
+    "/voiceover-timing": {
+      description: "Fit a voiceover to a shot. The same line timed in eight voices, how much each speed setting shortens it, and the command that saves at that speed.",
+      lede: "Cut words first. “Open the map and choose the nearest station.” ran 3.0 seconds. “Choose the nearest station.” ran 2.0 in the same voice.",
+      sections: [
+        { h: "The same line in eight voices", p: ["Seconds for the long line, then the short one."], list: [
+          "Adam 2.98 and 2.15",
+          "Heart 3.00 and 2.03",
+          "Emma 3.13 and 2.28",
+          "Sky 3.15 and 2.28",
+          "Nova 3.20 and 2.48",
+          "Michael 3.23 and 2.30",
+          "Bella 3.33 and 2.20",
+          "George 3.63 and 2.40",
+        ], after: "Changing the voice can save more than half a second on one line." },
+        { h: "Save at a different speed", p: ["The speed button on this page only changes how you listen. The terminal command writes the speed into the file."],
+          code: 'npx -y tooldrawer speak "Open the map and choose the nearest station." --speed 1.25 -o line.wav',
+          after: "A 17.6 second script came out at 21.6 seconds at 0.8, 16.6 at 1.1, 14.8 at 1.25 and 11.4 at 1.5." },
+        { h: "Fit it to the shot", steps: [
+          "Note the length of the shot and take off half a second, so the voice does not run into the cut.",
+          "Save the line and read its length in your editor.",
+          "Too long? Cut words, then try a quicker voice, then a speed up to about 1.1.",
+        ] },
+      ],
+      faq: [
+        { q: "How many words fit in 15 seconds?", a: "About 35 to 40. The voices read two and a half to three words a second, and you want a little air at each end." },
+        { q: "Can I leave a pause for a visual?", a: "Save the line as two files and place the gap in your editor. You control its length to the frame." },
+      ],
+    },
+    "/agent-narration": {
+      description: "Turn text into a WAV from a terminal or coding agent with one command and no speech API key. Real output, the eight voice names and a prompt to copy.",
+      lede: "One command writes a WAV on your computer, with no speech API key. A coding agent can run it and read back the file path and length.",
+      sections: [
+        { h: "Run it", code: 'npx -y tooldrawer speak "The new map works offline." --voice Heart -o demo.wav --json',
+          after: "You need Node.js 20.12 or later. The first run downloads the package and a voice model of about 35 MB." },
+        { h: "What comes back", p: ["With --json the command prints one object. For the line above it included these fields."],
+          code: '{"ok": true, "path": "/your/folder/demo.wav", "voiceName": "Heart", "durationSec": 2.15, "sampleRate": 24000, "bytes": 103244}',
+          after: "An agent can check ok and durationSec without playing the file. You still need to listen to it." },
+        { h: "Ask your agent", list: [
+          "“Read CHANGELOG.md, write a two sentence summary of the latest release and save it as demo.wav with npx -y tooldrawer speak. Tell me the path and the length.”",
+          "“Make the same line in Heart, Adam, Emma and George as four files so I can pick one.”",
+        ] },
+        { h: "Voices it can choose", p: ["Heart, Bella, Nova, Sky, Michael and Adam have US accents. Emma and George have UK accents. Luna, Jasper, Rosie and Bruno are only on this page. [Hear Heart](/examples/speech/v1/af_heart-radio.mp3)."] },
+      ],
+      faq: [
+        { q: "How do I keep a script out of the chat?", a: "Save it as a text file and run the command yourself with --text-file script.txt. An agent that reads the file sends its words to the model provider." },
+        { q: "Is there a server version of this?", a: "Agents that use MCP can run the local server and call speak. [Setup](/install) has the command for each client." },
+      ],
+    },
+    "/audio-flashcards": {
+      description: "Make listening flashcards for English. Save the question and answer as two short WAV files, or turn a list of cards into audio with one command.",
+      lede: "Save the question and the answer as separate WAV files and put one on each side of the card. “Which planet has rings?” is 2 seconds long and 98 KB.",
+      sections: [
+        { h: "Make one card", steps: [
+          "Type “Which planet has rings?”, choose a voice and save it as rings-question.wav.",
+          "Replace the text with “Saturn.” and save rings-answer.wav.",
+          "Attach the first file to the front of the card and the second to the back.",
+        ] },
+        { h: "Make a set from a list", p: ["Put a file name and a sentence on each line of cards.csv."],
+          code: "rings-question,Which planet has rings?\nrings-answer,Saturn." },
+        { h: "Turn the list into audio", p: ["On a Mac or Linux, this writes one WAV per line. Commas inside a sentence are fine."],
+          code: 'while IFS=, read -r name text || [ -n "$name" ]; do npx -y tooldrawer speak "$text" -o "$name.wav" </dev/null; done < cards.csv' },
+        { h: "Cards worth making", list: [
+          "Numbers that sound alike: “fifteen” on one card, “fifty” on the next.",
+          "One sentence in a US voice such as Heart and a UK voice such as Emma.",
+          "A question that needs a full answer, so you practice speaking and not only listening.",
+        ] },
+      ],
+      faq: [
+        { q: "How do I leave time to think?", a: "Keep the answer in its own file and flip when you are ready. A fixed silence is too long on easy cards and too short on hard ones." },
+        { q: "Can I use it for another language?", a: "No. Every voice reads with English sounds, so a French or Spanish word would teach the wrong pronunciation." },
+      ],
+    },
+    "/product-photo": {
+      description: "Cut out a product for a shop listing. How a mug scored on a contrasting wall and a white one, what to check, and a square white image in one command.",
+      lede: "Photograph the product against a wall of a different color. In our test that gave a clean edge. A white mug on a near-white wall kept part of its shadow and came out partly see-through.",
+      sections: [
+        { h: "Contrast decides the edge", p: ["We compared each cutout with the known outline of a drawn mug. A score of 1 is a perfect match."], list: [
+          "Contrasting wall: 0.99. The hole in the handle was fully clear and the shadow was gone.",
+          "Near-white wall: 0.82. A fifth of the image was left partly see-through, and part of the shadow stayed.",
+        ] },
+        { h: "Check before you upload", steps: [
+          "Choose Dark under Preview background and look inside the handle, then around the rim.",
+          "Choose White and look for a gray smudge under the product. That is leftover shadow.",
+          "Save the transparent PNG, or the white version if the listing needs a plain white photo.",
+        ] },
+        { h: "Make a square listing image", p: ["This command centers the product on a white 1,000 pixel square with a margin of about 8% on each side."],
+          code: "npx -y tooldrawer cutout mug.jpg --square 1000 --bg white -o mug-square.png" },
+      ],
+      faq: [
+        { q: "What if the handle fills in?", a: "The wall seen through the hole is too close to the mug's color. Hang a darker or lighter sheet behind it and take the photo again." },
+        { q: "Does it work on glass?", a: "Glass shows the room behind it, so expect to redo it by hand. A plain backdrop close to your shop's background color hides most of the problem." },
+      ],
+    },
+    "/portrait-cutout": {
+      description: "Cut out a portrait for a slide and keep the hair. How thin a strand can be before it fades, why cropping first helps, and how to match several speakers.",
+      lede: "Crop to head and shoulders, cut out the portrait and check the hair on the slide's own color. Thick strands stay. Single hairs come out faint.",
+      sections: [
+        { h: "What happened to hair in our test", p: ["We drew a portrait with loose strands of known widths and measured how solid each one was afterward."], list: [
+          "4 and 8 pixels wide: fully kept.",
+          "2 pixels wide: 45% to 93% solid.",
+          "1 pixel wide: 39% to 63% solid.",
+        ] },
+        { h: "Why cropping first helps", p: ["The model looks at every photo at 1,024 × 1,024 pixels, then the result is scaled back to full size. In a full-length photo the head gets a small share of those pixels. Crop to head and shoulders and each strand gets more."] },
+        { h: "Put it on the slide", steps: [
+          "Crop the photo, choose it here and compare the edge on White and on Dark.",
+          "Save the transparent PNG and place it on the slide at its final size.",
+          "Look at it from across the room. Faint strands that bother you at full zoom usually vanish.",
+        ] },
+        { h: "Match several speakers", p: ["Run this on each photo. Every portrait is centered in the same 800 pixel square, so they line up on the slide."],
+          code: "npx -y tooldrawer cutout speaker.jpg --square 800 -o speaker-square.png" },
+      ],
+      faq: [
+        { q: "Why is there a pale edge on a dark slide?", a: "The edge pixels still hold some of the old background. A photo taken against a color close to the slide hides it." },
+        { q: "What about glasses?", a: "Look through the lenses for wall color left behind. That part needs an image editor." },
+      ],
+    },
+    "/transparent-sticker": {
+      description: "Turn a photo into a transparent PNG sticker. Trim the empty edge, fit it into 512 pixels, and avoid the black box a JPEG adds.",
+      lede: "Cut out one clear subject and save the transparent PNG. The page keeps the photo's full frame, and one command can trim it to a 512 pixel sticker.",
+      sections: [
+        { h: "Cut out the shape", steps: [
+          "Choose a photo with one subject and nothing overlapping it. A boot, a toy or a leaf works well.",
+          "Check thin parts such as laces on White and on Dark.",
+          "Save the transparent PNG.",
+        ], after: "In [this flower photo](/examples/daisy.png) and [its cutout](/examples/daisy-cutout.webp), look at the gaps between the petals." },
+        { h: "Trim it to sticker size", p: ["This removes the empty space, then centers the subject in a 512 pixel square."],
+          code: "npx -y tooldrawer cutout boot.jpg --trim --square 512 -o boot-sticker.png",
+          after: "Our 1,600 × 1,200 test picture became a 15 KB PNG. With --trim alone it became 1,153 × 898 pixels and 33 KB." },
+        { h: "Keep it a PNG", p: ["We saved the same sticker as a JPEG and its clear corners turned black. JPEG has no transparency, so an app that converts the file fills them in."] },
+      ],
+      faq: [
+        { q: "Why is there a box around my sticker?", a: "The app changed the file to JPEG or put its own background behind it. Send the PNG as a file, not as a photo." },
+        { q: "How do I add a white border?", a: "Open the transparent PNG in an image editor and add an outline or stroke to the layer. This page does not draw one." },
+      ],
+    },
+    "/double-image-size": {
+      description: "Double a thumbnail from 320 × 180 to 640 × 360. Set an exact export width, see how it compares with ordinary resizing, and which sizes fit.",
+      lede: "Type the new width in Export width before you save. For a 320 × 180 thumbnail, enter 640 and the height becomes 360.",
+      sections: [
+        { h: "Set the size", steps: [
+          "Choose the thumbnail and wait for the comparison to appear.",
+          "Enter the width in Export width. The height beside it follows the shape of the image.",
+          "Look at diagonal edges at 100%. If you see a bright line beside them, lower Detail. Then choose Save PNG.",
+        ] },
+        { h: "Compared with ordinary resizing", p: [
+          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The 3× CLI model scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
+          "The PNG is larger too. It went from 5 KB to 57 KB. To judge by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
+        ] },
+        { h: "Do it in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
+          after: "The CLI supports up to 3× and the website supports up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 960.”" },
+      ],
+      faq: [
+        { q: "Will my image fit?", a: "It can have up to 600,000 pixels. 1,024 × 576 fits. 1,280 × 720 does not, because one side is over 1,024." },
+        { q: "Can I run it twice to go past 4×?", a: "Only while the first result still fits those limits. The second pass works from estimated detail, so look for a larger original first." },
+      ],
+    },
+    "/enlarge-transparent-png": {
+      description: "Enlarge a small transparent PNG up to 4× and keep it transparent. What happened to a 256 pixel badge, and how large it will look on a slide.",
+      lede: "Transparency is kept. A 256 × 256 test badge became 768 × 768 with fully clear corners and a solid middle.",
+      sections: [
+        { h: "What we measured on the badge", list: [
+          "Corners stayed 100% clear and the middle 100% solid.",
+          "Across the whole image, opacity was off by a quarter of one percent on average.",
+          "The soft edge was 1 to 2 pixels wide, so the outline does not look cut with scissors.",
+          "The file grew from 6 KB to 132 KB.",
+        ] },
+        { h: "How big it will look", p: ["On a 1,920 pixel wide slide, a 256 pixel badge covers 13% of the width before it starts to blur. At 768 pixels it covers 40%."] },
+        { h: "Check it on the slide", steps: [
+          "Save the PNG and place it over the slide's real background, not a white page.",
+          "Look at the corners first, then at any holes in the shape.",
+          "If the outline looks hard or doubled, go back, lower Detail and save again.",
+        ] },
+      ],
+      faq: [
+        { q: "What if my logo has a white box around it?", a: "Then it is not transparent yet. Use [Background Remover](/remove-background) first. It offers to enlarge the result." },
+        { q: "Is there a better source to ask for?", a: "Yes. If the designer has an SVG, use it. It stays sharp at any size and needs no enlarging." },
+      ],
+    },
+    "/upscale-lettering": {
+      description: "Can you enlarge an image and trust the text? In our test 10 pixel type stayed right and 8 pixel type was misread after enlarging.",
+      lede: "Enlarging makes readable text smoother. It cannot recover text you cannot read. In our test 10 pixel type stayed right, and 8 pixel type changed.",
+      sections: [
+        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it 3× and read the result with text recognition."], list: [
+          "10 to 20 pixel type: every version read correctly.",
+          "8 pixel type: the original read correctly. After enlarging, “B6” read as “B8”.",
+          "6 pixel type: the enlarged label read “LOY 4D78 B5 EXP 02127”.",
+        ], after: "Sizes are font sizes. A capital letter is about 0.7 of that, so 10 pixel type has capitals about 7 pixels tall." },
+        { h: "Check a label", steps: [
+          "Read the original at 100% and write the text down before you look at the enlarged copy.",
+          "Compare the pairs that swap most easily: B and 8, 5 and 6, 0 and D, 1 and slash.",
+          "If the two disagree, trust the original.",
+        ] },
+        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 2.1 dB closer to a true 3× drawing than ordinary resizing. At 6 pixels the gain was only 0.5 dB."] },
+      ],
+      faq: [
+        { q: "Can I recover an unreadable serial number?", a: "No. The model fills in likely shapes, and a likely digit is not evidence. Take a sharper photo or find another record." },
+        { q: "Is there a better way to enlarge a sign or poster?", a: "Set the words again in the same typeface at the size you need. Enlarge only the picture behind them." },
+      ],
+    },
+  };
+  const paths = Object.keys(guides);
+  return paths.map(path => {
+    const [tool, h1] = SEARCH_PATHS[path];
+    const siblings = paths.filter(other => SEARCH_PATHS[other][0] === tool);
+    const next = siblings[(siblings.indexOf(path) + 1) % siblings.length];
+    return { path, tool, h1, title: h1 + " | ToolDrawer", ...guides[path], related: [main[tool], next] };
   });
 }

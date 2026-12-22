@@ -31,6 +31,7 @@ Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_
 | `npm run check:fast` · `scripts/check-fast.mjs` | `check-fast` | null | `passed`, `failed` (count); `duration_ms` (ms, lower) | `failed <= 0` |
 | `tests/discovery-bench.mjs --set <set>` (writes by default; `--no-scores` skips) | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, prefixed by set (`holdout_`, `holdout_v2_`, `adversarial_`, `adversarial_dev_`, `dev2_`, …; none for `queries`); `<prefix>unsupported_rate` for requests no tool can do (ratio, higher) | per set: `DISCOVERY_SETS` in the bench ([search measurement](search-measurement.md)) |
 | Every Playwright run with the QA config (`npm run qa`, the e2e families, `qa:voice`, fleet hosts) · `tests/qa/score-reporter.mjs` | `qa.<flow>`, such as `qa.e2e-audio` or `qa.perf:voice-loop` | null for the spec file; a registry tool id for each tool the spec covers (from its tags and file name) | `passed`, `failed`, `flaky` (count); `skipped` (count, none); `duration_ms` (ms, none) | `passed >= ran`, `failed <= 0`; a flow with no test run is `skip` |
+| `npm run qa:required` · `scripts/qa/required.mjs` | `qa-required.<tool>`, and `qa-required` for the run | tool id; null for the run | `web.passed`, `panel.passed` (bool); run: `passed`, `failed` (count, one per tool and surface) and `duration_ms` (ms, none) | `web.passed == 1`, `panel.passed == 1`, `passed >= n`, `failed <= 0`; a run that starts no test, such as on a busy port, writes nothing |
 | `npm run bench:models` · `scripts/bench/run.mjs` | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
 | `scripts/bench/mcp-perf.mjs` (also `dist/mcp-perf/<sha>.json`) | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `server.<endpoint>.call_query.{median_ms,median_cold_ms}` per tool, the median over its search queries (the query text stays in the report); `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
 | `node scripts/loop/page-bytes.mjs` (after `npm run build:ui`) | `page-bytes` | the page's tool id, null for home | `first_load_gzip_bytes`, `html_gzip_bytes`, `js_gzip_bytes`, `css_gzip_bytes` (bytes, lower), `requests` (count, lower): the page plus its stylesheets, scripts, module preloads and their static imports, each gzipped at level 9, as the Worker serves them in-process with an `ASSETS` binding that reads `public/` (the homepage's `/in-chat/` files come from it). Dynamic imports are not counted | none |
@@ -156,22 +157,32 @@ The page is one HTML file with inline CSS, no scripts and a content security pol
 
 `npm run release` runs `npm run check`, then compares the candidate's stored scores with the last release's before it can publish (`scripts/loop/release-scores.mjs`). The baseline is the newest `live-*` tag reachable from HEAD, as `score:history -- baseline` picks it. Only records from a clean tree count. It refuses when:
 
-- the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, `parity` (the run totals of `npm run parity`, [surface parity](parity.md)) and bench quality for every tool in `TOOL_METRICS` with its own metric.
+- the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, `qa-required` (one real run of every tool on the website and in a simulated chat panel, [browser QA](browser-qa.md#the-required-set)), `parity` (the run totals of `npm run parity`, [surface parity](parity.md)) and bench quality for every tool in `TOOL_METRICS` with its own metric.
 - the baseline has no stored scores. A missing baseline is never a pass;
 - a key of those checks regressed or went missing (`score compare` statuses). Candidate adapters (`bench.<task>.<adapter>`) and other gates stay in history but do not hold a release.
 
 The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
 
+### Release a previously approved commit after dev moves
+
+Keep the normal release command for the tip of dev. If the owner explicitly approved an earlier commit, keep its clean, prepared clone on local `dev` at that exact SHA. Run the command below from another clean clone on current, pushed `dev`. Both clones must use the same origin. The earlier commit must contain the current main and still be in the history of origin/dev.
+
+```sh
+npm run release -- --from-dev <full-commit> <path-to-approved-clone>
+```
+
+Put any approved exception flags after the path. The command runs the approved clone’s own score gate, package verification, checks and deployment code. Run `npm run score:candidate` in that clone if required scores are missing. Review the checks, then use the exact publish command printed by the script from the same current-dev clone. Newer dev commits stay on dev. This procedure never moves either local branch.
+
 ### Candidate scores: one command
 
-The release runs `check` (including discovery) and `local-package` itself. Parity and the bench need a heavy-job slot. Fill in missing scores on a clean checkout of the exact commit before releasing.
+The release runs `check` (including discovery) and `local-package` itself. The required browser set, parity and the bench need a heavy-job slot. Fill in missing scores on a clean checkout of the exact commit before releasing.
 
 ```sh
 npm run score:candidate                 # QA_PORT from the environment, else a free port
 npm run score:candidate -- --dry-run    # what is missing and the commands it would run
 ```
 
-The command runs missing checks in order. It starts with `check`, skips any discovery sets that check already recorded, then runs any remaining discovery sets, `verify:local-package`, full parity and a single bench invocation for all missing tasks. Parity and the bench use the same port in sequence. It takes one heavy-job slot itself and looks again every 25 seconds while all three are taken (`--in-slot` when you already hold one, `--owner <name>` for the slot's owner line, `--wait <minutes>`, default 45). When it ends it saves the commit's records to the durable store and prints the steps, their durations, the records saved and anything still missing. It exits 0 only when nothing required is missing.
+The command runs missing checks in order. It starts with `check`, skips any discovery sets that check already recorded, then runs any remaining discovery sets, `verify:local-package`, the required browser set (`npm run qa:required`), full parity and a single bench invocation for all missing tasks. The last three use the same port in sequence. It takes one heavy-job slot itself and looks again every 25 seconds while all three are taken (`--in-slot` when you already hold one, `--owner <name>` for the slot's owner line, `--wait <minutes>`, default 45). When it ends it saves the commit's records to the durable store and prints the steps, their durations, the records saved and anything still missing. It exits 0 only when nothing required is missing.
 
 It refuses a tree with uncommitted changes, whose every record would be marked dirty. It checks HEAD and the tree before each step and after the last one; when HEAD moved it stops, saves nothing and exits 2. Records a step wrote across the move are already marked dirty by the head guard in `contracts.mjs`, so they never count. Before taking a slot it checks that the checkout has the pinned `wrangler`, `packages/tooldrawer/node_modules` and the model cache (`dist/qa-models`), and fails in seconds with the fix (`scripts/loop/preflight.mjs`).
 
@@ -193,6 +204,7 @@ npm run score:history -- baseline              # now exits 0
 - `check`: the commit's own step records and the discovery records its check wrote. A release older than step scores (before PR #37) writes none, so the seed records the whole run as `check` records: `passed` (1 or 0, `n` 1), `failed` and `duration_ms`. These are keys the current check also writes, so a candidate never shows them missing.
 - `local-package` and the bench: the commit's own records when its scripts write them, else its report converted with the current adapters. A task its bench does not have is listed as left out and never run; the comparison then shows it as new.
 - The seed runs the commit’s own `npm run parity` when available. For releases that predate parity, it skips this step and the gate treats parity totals as new.
+- The seed does not run the required browser set. When a release has no `qa-required` records the gate treats them as new; a failure still refuses the candidate.
 - A record the current contract rejects is counted and left out. Older scripts call a tree dirty for any untracked file, such as the links the seed makes; when no tracked file changed, the seed records the tree as clean.
 
 The worktree links `node_modules`, `packages/tooldrawer/node_modules` and `dist/qa-models` from this checkout (or the repository's main worktree when this one has none). Before anything runs it checks the pinned `wrangler` (an exact pin must match), the package's modules and the model cache, and fails in seconds with the fix. `--install` runs `npm ci` for the commit's own dependencies in the worktree instead of linking, for a release that pins a different `wrangler`. `--only check,local-package,bench,parity`, `--tasks a,b`, `--keep` and `--dry-run` narrow or show the plan.

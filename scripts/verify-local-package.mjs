@@ -3,6 +3,7 @@
 //
 // Packs packages/tooldrawer (or takes --tarball), installs the tarball into an
 // empty project outside the repository, then checks:
+//   Requires ffmpeg to generate a short spoken sample in the scratch directory.
 //   1. the tarball contents, versions and shared-file sync
 //   2. the CLI contract (version, help, list, schema, errors, exit codes, bin shim, imports)
 //   3. offline behaviour on an empty cache, with the network blocked
@@ -11,7 +12,9 @@
 //   3b. `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm cache,
 //      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
-//      with the network blocked, checking the output files themselves
+//      with the network blocked, checking the output files themselves. Edit Video
+//      needs Google Chrome on a Mac or Windows computer. Anywhere else this
+//      checks that the tool says so.
 //   6. timings against budgets
 //
 // Usage:
@@ -27,6 +30,9 @@
 //                             or $TD_VERIFY_PERF_SCALE)
 //   --allow-host <host>       Extra host model downloads may contact (repeatable)
 //   --allow-missing-fixtures  Warn instead of failing when a tool has no fixture
+//   --allow-unsupported-video Warn instead of failing when this computer cannot run
+//                             Edit Video: no Google Chrome, or Linux, where Chrome
+//                             cannot save an MP4. Its scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
@@ -49,9 +55,11 @@ import {
   classifyPrepareProbe,
   coverageProblems,
   evaluateBudget,
+  hostOf,
   readTarGz,
   sha256Hex,
   tarballProblems,
+  unexpectedHosts,
   versionProblems,
 } from "../tests/local-package/checks.mjs";
 import { FIXTURES, REQUIRED_TOOLS } from "../tests/local-package/fixtures.mjs";
@@ -60,7 +68,10 @@ import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("../tests/local-package/no-network.mjs", import.meta.url));
 const MODEL_HOSTS = ["models.tooldrawer.app"];
-const MAX_TARBALL_BYTES = 1024 * 1024;
+// 3.6 MB with the bundled MCP SDK and zod, plus 4.2 MB for the Edit Video runtime.
+const MAX_TARBALL_BYTES = 8.5 * 1024 * 1024;
+// Publishers of the Edit Video models, and where each may redirect a download.
+const VIDEO_HOSTS = new Map([["huggingface.co", ".hf.co"], ["files.pythonhosted.org", null]]);
 const IS_WINDOWS = process.platform === "win32";
 
 // ------------------------------------------------------------------ options
@@ -83,6 +94,7 @@ try {
       "perf-scale": { type: "string" },
       "allow-host": { type: "string", multiple: true, default: [] },
       "allow-missing-fixtures": { type: "boolean", default: false },
+      "allow-unsupported-video": { type: "boolean", default: false },
       "npm-cache": { type: "string" },
       "work-dir": { type: "string" },
       keep: { type: "boolean", default: false },
@@ -370,8 +382,18 @@ async function main() {
     if (result.code !== 0) throw new Error(`npm ls exited ${result.code}.\n${result.stdout.slice(0, 3000)}`);
   });
 
+  await check("install", "bundled dependencies come from the tarball, not npm", async () => {
+    const { packages } = JSON.parse(await readFile(path.join(dirs.project, "package-lock.json"), "utf8"));
+    const installed = Object.entries(packages).filter(([dir]) => dir);
+    const fetched = installed.filter(([, entry]) => /^https?:/.test(entry.resolved ?? "")).length;
+    const loose = (packedPkg.bundleDependencies ?? []).filter((name) => !packages[`node_modules/${packedPkg.name}/node_modules/${name}`]?.inBundle);
+    if (loose.length) throw new Error(`Resolved outside the bundle: ${loose.join(", ")}.`);
+    return { packages: installed.length, fetched };
+  });
+
   await check("install", "installed files match the tarball", async () => {
-    const expected = entries.filter((entry) => entry.type === "file").map((entry) => entry.path.slice("package/".length)).sort();
+    const expected = entries.filter((entry) => entry.type === "file").map((entry) => entry.path.slice("package/".length))
+      .filter((file) => !file.startsWith("node_modules/")).sort();
     const actual = (await listFiles(installedDir)).filter((file) => !file.startsWith("node_modules/")).sort();
     const missing = expected.filter((file) => !actual.includes(file));
     const extra = actual.filter((file) => !expected.includes(file));
@@ -385,7 +407,6 @@ async function main() {
     await mod({ create: { width: 2, height: 2, channels: 4, background: "#000" } }).png().toBuffer();
     return mod;
   }, { critical: true });
-  const pdfLib = await check("install", "PDF library loads (pdf-lib)", () => requireFromProject("pdf-lib"), { critical: true });
 
   // ---------------------------------------------------------------- shared env
   const baseEnv = { ...process.env };
@@ -495,7 +516,7 @@ async function main() {
       `const main = await import(${JSON.stringify(packedPkg.name)});`,
       `const mcp = await import(${JSON.stringify(packedPkg.name + "/mcp")});`,
       `const cli = await import(${JSON.stringify(packedPkg.name + "/cli")});`,
-      "const fns = ['upscale','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
+      "const fns = ['upscale','editVideo','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
       "if (fns.length) throw new Error('missing exports: ' + fns.join(', '));",
       "if (typeof mcp.startMcpServer !== 'function' || typeof cli.runCli !== 'function') throw new Error('subpath exports are incomplete');",
       "console.log(JSON.stringify({ tools: main.LOCAL_TOOLS.length }));",
@@ -562,12 +583,23 @@ async function main() {
     speechDir: dirs.speech,
     state: {},
     sharp,
-    pdfLib,
     measure,
+    warn,
     cli: (args, opts) => cli(args, opts),
     mcp: null,
   };
   const fixtures = FIXTURES.filter((fixture) => catalog.some((tool) => tool.cliName === fixture.cliName));
+  const withModels = !options["skip-models"];
+  // Tools this computer cannot run, and why. Never a silent pass: the refusal is
+  // checked, the scenarios are reported as skipped, and a full run fails unless
+  // --allow-unsupported-video says the gap is expected.
+  const blockers = new Map();
+  for (const fixture of fixtures) {
+    if (!fixture.blocker) continue;
+    const { json } = await cli(["doctor", "--offline", "--json"]);
+    const blocker = fixture.blocker(json.checks.video.chrome);
+    if (blocker) blockers.set(fixture.cliName, blocker);
+  }
 
   await check("offline", "fresh cache is empty and ignores repository caches", async () => {
     const { json } = await cli(["cache", "status", "--json"]);
@@ -595,7 +627,16 @@ async function main() {
     return kinds;
   });
 
-  for (const fixture of fixtures.filter((f) => f.offlineMiss)) {
+  for (const [name, blocker] of blockers) {
+    const fixture = fixtures.find((f) => f.cliName === name);
+    await check("offline", `${name} says what is missing (${blocker.reason})`, () => fixture.refusal(ctx, blocker));
+    if (withModels && !options["allow-unsupported-video"]) {
+      await check("offline", `${name} can run on this computer`, () => {
+        throw new Error(`${blocker.reason}, so ${name} was not tested. Run this on a Mac or Windows computer with Google Chrome, or accept the gap with --allow-unsupported-video.`);
+      });
+    } else warn(`${name} was not tested here: ${blocker.reason}.`);
+  }
+  for (const fixture of fixtures.filter((f) => f.offlineMiss && !blockers.has(f.cliName))) {
     await check("offline", `${fixture.cliName} --offline fails with exit 3 before download`, async () => {
       const args = await fixture.offlineMiss(ctx);
       const { json } = await cli(args, { expectExit: 3 });
@@ -604,24 +645,28 @@ async function main() {
     });
   }
   for (const fixture of fixtures.filter((f) => f.offline)) {
-    await check("offline", `${fixture.cliName} works with no models and no network`, () => fixture.offline(ctx));
+    await check("offline", `${fixture.cliName} checks that need no models and no network`, () => fixture.offline(ctx));
   }
 
   // ---------------------------------------------------------------- 5. downloads
-  const withModels = !options["skip-models"];
   if (withModels) {
     log("\n5. Model downloads into a fresh cache");
+    // A machine without an encoder can still verify downloads for offline use.
+    const prepare = tool => ["cache", "prepare", tool, ...(blockers.has(tool) ? ["--skip-check"] : []), "--json"];
     const extraVoices = ["bm_george"]; // used by the speak fixture's described voice
     for (const tool of needsDownload) {
       await check("models", `cache prepare ${tool} (two processes at once)`, async () => {
         const before = await dirBytes(dirs.cache);
         const start = performance.now();
         const runs = await Promise.all([1, 2].map(() =>
-          cli(["cache", "prepare", tool, "--json"], { network: "observe", timeoutMs: 900_000 })));
+          cli(prepare(tool), { network: "observe", timeoutMs: 900_000 })));
         const ms = Math.round(performance.now() - start);
         const bytes = (await dirBytes(dirs.cache)) - before;
         const [a, b] = runs.map((r) => r.json);
         if (JSON.stringify(a.hashes) !== JSON.stringify(b.hashes)) throw new Error("The two processes report different files.");
+        // A fallback is a second, larger download. An old Node that cannot decode the compact voice shows up here.
+        const fallbacks = [...(a.fallbacks ?? []), ...(b.fallbacks ?? [])];
+        if (fallbacks.length) throw new Error(`The first download path failed: ${JSON.stringify(fallbacks)}.`);
         const entry = { tool, ms, bytes, files: a.hashes.length, mbPerSec: Math.round((bytes / 2 ** 20 / Math.max(ms / 1000, 0.001)) * 10) / 10 };
         report.downloads.push(entry);
         return entry;
@@ -651,24 +696,38 @@ async function main() {
     const cacheStatus = await check("models", "every cached file matches its SHA-256", verifyCache, { critical: true });
     report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
+    // Read in a process of its own, with the network blocked, so installed code never runs in this one.
+    const videoModels = await check("models", "edit-video prepares every file it pins, about 580 MB", async () => {
+      const source = pathToFileURL(path.join(installedDir, "src/core/video-assets.mjs")).href;
+      const script = `console.log(JSON.stringify((await import(${JSON.stringify(source)})).VIDEO_MODELS))`;
+      const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block") });
+      if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
+      const models = JSON.parse(result.stdout);
+      const cached = new Map(cacheStatus.files.map((file) => [file.name, file.bytes]));
+      const missing = models.filter((model) => cached.get(model.sha256 + ".bin") !== model.bytes);
+      if (missing.length) throw new Error(`Not in the cache after prepare:\n${missing.map((model) => model.url).join("\n")}`);
+      const bytes = models.reduce((sum, model) => sum + model.bytes, 0);
+      if (Math.abs(bytes - 580e6) > 10e6) throw new Error(`The files add up to ${bytes} bytes, but the tool tells people about 580 MB.`);
+      return models;
+    });
+
     await check("models", "downloads contact only pinned model hosts", async () => {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
-      // Only the upscaler has no mirror. Allow its pinned fetch and CDN redirect
-      // for that process alone. All other downloads still require the mirror.
-      // The CLI follows redirects itself (redirect: "manual"), so the CDN hop
-      // shows up as a fetch of its own.
-      const origins = JSON.parse(await readFile(path.join(dirs.project, "node_modules/tooldrawer/src/core/origin-models.json"), "utf8"));
+      // The upscaler and Edit Video have no mirror. Allow their exact pinned files
+      // and the hosts those redirect to, for the processes that ask for them. All
+      // other downloads still require the mirror. The CLI follows redirects itself
+      // (redirect: "manual"), so the CDN hop shows up as a fetch of its own.
+      const origins = JSON.parse(await readFile(path.join(installedDir, "src/core/origin-models.json"), "utf8"));
       const model = origins["super-resolution-10"];
-      const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`;
-      const upstream = new Set(log.filter(e => e.kind === "fetch" && e.target === url).map(e => e.pid));
+      const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`, redirects: ".cdn.hf.co" }];
+      for (const { url } of videoModels ?? []) {
+        const host = new URL(url).hostname;
+        if (!VIDEO_HOSTS.has(host)) throw new Error(`Edit Video pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);
+        pinned.push({ url, redirects: VIDEO_HOSTS.get(host) });
+      }
       const hosts = new Set(log.map(e => hostOf(e.target)).filter(Boolean));
       report.network.observed = [...hosts];
-      const unexpected = log.filter(e => {
-        const host = hostOf(e.target);
-        if (allowedHosts.has(host)) return false;
-        if (!upstream.has(e.pid)) return true;
-        return host !== "huggingface.co" && !host.endsWith(".cdn.hf.co");
-      }).map(e => hostOf(e.target));
+      const unexpected = unexpectedHosts(log, { allowedHosts, pinned });
       if (unexpected.length) throw new Error(`Unexpected hosts: ${unexpected.join(", ")}. Allowed: ${[...allowedHosts].join(", ")}.`);
       return [...hosts];
     });
@@ -698,7 +757,7 @@ async function main() {
       if (stillBroken && !offlineExits.includes(3)) {
         throw new Error(`${victim.name} stayed corrupt, yet every offline prepare reported success.`);
       }
-      for (const tool of needsDownload) await cli(["cache", "prepare", tool, "--json"], { network: "observe", timeoutMs: 900_000 });
+      for (const tool of needsDownload) await cli(prepare(tool), { network: "observe", timeoutMs: 900_000 });
       await verifyCache();
       return { file: victim.name, offlineExits };
     });
@@ -710,6 +769,10 @@ async function main() {
   log(`\n6. Tools through the CLI (network blocked${withModels ? ", --offline" : ""})`);
   const needsModels = (fixture) => needsDownload.includes(fixture.cliName) || fixture.dependsOnModels === true;
   for (const fixture of fixtures.filter((f) => f.cli)) {
+    if (blockers.has(fixture.cliName)) {
+      skip("tools", `${fixture.cliName} CLI scenario`, blockers.get(fixture.cliName).reason);
+      continue;
+    }
     if (!withModels && needsModels(fixture)) {
       skip("tools", `${fixture.cliName} CLI scenario`, "--skip-models");
       continue;
@@ -784,6 +847,10 @@ async function main() {
       return { result, data: result.structuredContent, ms };
     };
     for (const fixture of fixtures) {
+      if (blockers.has(fixture.cliName)) {
+        skip("mcp", `${fixture.mcpName} MCP scenario`, blockers.get(fixture.cliName).reason);
+        continue;
+      }
       if (!withModels && needsModels(fixture)) {
         skip("mcp", `${fixture.mcpName} MCP scenario`, "--skip-models");
         continue;
@@ -851,17 +918,6 @@ async function dirBytes(dir) {
 async function readNetLog(file) {
   const text = await readFile(file, "utf8").catch(() => "");
   return text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
-}
-
-function hostOf(target) {
-  if (target.includes("://")) {
-    try {
-      return new URL(target).hostname;
-    } catch {
-      return target;
-    }
-  }
-  return target.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
 }
 
 function markdownSummary() {

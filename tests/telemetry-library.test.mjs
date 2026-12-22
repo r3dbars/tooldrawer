@@ -1,5 +1,5 @@
-// Library telemetry: drawer browsing, recent and favorite tools, the browse
-// handoff and homepage card previews. Synthetic input only; nothing leaves the
+// Library telemetry: drawer browsing, recent and favorite tools and the browse
+// handoff. Synthetic input only; nothing leaves the
 // process because reporting is never turned on here (entries stay in the local
 // diagnostics log, which records every call).
 import test from "node:test";
@@ -9,7 +9,7 @@ import library from "../src/telemetry/controls/library.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
-const OWNED = ["library.js", "browse-tools.js", "recent-tools.js", "catalog.js", "card-previews.js"]
+const OWNED = ["library.js", "browse-tools.js", "recent-tools.js"]
   .map(name => [name, readFileSync(new URL("../src/ui/" + name, import.meta.url), "utf8")]);
 const since = n => diagnosticLog().slice(n);
 const mark = () => diagnosticLog().length;
@@ -79,66 +79,3 @@ test("recent tools report storage failures, except the sandbox's expected denial
   assert.equal(errors[0].action, "storage");
 });
 
-test("card previews: one play/stop control per press, one compare event per drag, playback errors reported", async t => {
-  const saved = {};
-  const keys = ["document", "window", "Audio", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame"];
-  for (const key of keys) saved[key] = globalThis[key];
-  t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } });
-  const docListeners = {}, groupListeners = {};
-  globalThis.document = { addEventListener: (n, fn) => { docListeners[n] = fn; }, hidden: false };
-  globalThis.window = { addEventListener() {} };
-  globalThis.matchMedia = () => ({ matches: true });
-  globalThis.requestAnimationFrame = () => 0;
-  globalThis.cancelAnimationFrame = () => {};
-  let playResult = Promise.resolve();
-  globalThis.Audio = class { constructor(src) { this.src = src; } play() { return playResult; } pause() {} };
-
-  const card = { dataset: { app: "voice" } };
-  const attrs = new Map([["aria-label", "Play Heart sample"]]);
-  const clip = {
-    dataset: { clip: "/examples/heart.mp3" }, style: { setProperty() {}, removeProperty() {} },
-    parentElement: { removeAttribute() {}, toggleAttribute() {} },
-    getAttribute: k => attrs.get(k), setAttribute: (k, v) => attrs.set(k, v), removeAttribute: k => attrs.delete(k),
-    closest: sel => sel === "[data-clip]" ? clip : sel === ".app-card" ? card : null,
-  };
-  const range = { type: "range", value: "40", dataset: {}, parentElement: { style: { setProperty() {} } }, setAttribute() {},
-    closest: sel => sel === ".app-card" ? card : null };
-  const group = {
-    dataset: {}, contains: () => true, querySelector: () => null, querySelectorAll: () => [],
-    addEventListener: (n, fn) => { groupListeners[n] = fn; },
-  };
-  const { initPreviews } = await import("../src/ui/card-previews.js");
-  const toasts = [];
-  initPreviews(group, () => {}, m => toasts.push(m));
-  const click = target => docListeners.click({ target: { closest: sel => sel === "[data-clip]" ? target : null } });
-
-  let start = mark();
-  click(clip);
-  click(clip);
-  assert.deepEqual(since(start).map(e => [e.action, e.fields]), [
-    ["library.preview_play", { tool: "voice", on: true }],
-    ["library.preview_play", { tool: "voice", on: false }],
-  ]);
-
-  start = mark();
-  for (const value of ["35", "30", "25"]) { range.value = value; groupListeners.input({ target: range }); }
-  groupListeners.change({ target: range });
-  const compare = since(start);
-  assert.equal(compare.length, 1);
-  assert.equal(compare[0].action, "library.preview_compare");
-  assert.equal(compare[0].fields.drag, true);
-  assert.equal(compare[0].fields.tool, "voice");
-  assert.ok(Number.isInteger(compare[0].fields.drag_ms));
-
-  start = mark();
-  playResult = Promise.reject(Object.assign(new Error("play() failed because the user didn't interact"), { name: "NotAllowedError" }));
-  playResult.catch(() => {});
-  click(clip);
-  await new Promise(r => setTimeout(r, 0));
-  const errors = since(start).filter(e => e.event === "error");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].action, "playback");
-  assert.equal(errors[0].fields.err_name, "NotAllowedError");
-  assert.equal(errors[0].fields.tool, "voice");
-  assert.deepEqual(toasts, ["Couldn’t play this example. Try again."], "the visible message is unchanged");
-});

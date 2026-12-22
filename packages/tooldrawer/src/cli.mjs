@@ -1,19 +1,22 @@
 import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
-import { formatBytes, stderrLog } from "./core/io.mjs";
+import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
-import { suggestCommand } from "./suggest.mjs";
+import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
+  ["edit_video", "edit-video"],
 ]);
 
 function unknownCommandError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name);
   return inputError(
     `Unknown command "${name}".`,
@@ -25,6 +28,8 @@ function unknownCommandError(name) {
 }
 
 function unknownToolError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name, { toolsOnly: true });
   const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
   return inputError(
@@ -109,16 +114,6 @@ function normalizeFormat(raw, flagName = "--format") {
   return mapped;
 }
 
-function inferFormatFromPath(filePath) {
-  if (typeof filePath !== "string") return undefined;
-  const lower = filePath.trim().toLowerCase();
-  if (lower.endsWith(".srt")) return "srt";
-  if (lower.endsWith(".vtt")) return "vtt";
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".txt")) return "text";
-  return undefined;
-}
-
 async function readStreamText(stream) {
   const chunks = [];
   for await (const chunk of stream) {
@@ -177,6 +172,25 @@ function createProgressLogger(logErr, quiet) {
   };
 }
 
+// Stopping a video edit also has to close its browser, so the first Ctrl-C or
+// SIGTERM cancels the job and lets it clean up. A later one ends the process.
+async function cancelOnSignal(run) {
+  const controller = new AbortController();
+  let first = 0;
+  const stop = (_name, number) => {
+    // bin/tooldrawer.mjs sends the first signal a second time, at once.
+    if (first && performance.now() - first > 500) process.exit(128 + number);
+    first ||= performance.now();
+    controller.abort();
+  };
+  for (const name of ["SIGINT", "SIGTERM"]) process.on(name, stop);
+  try {
+    return await run(controller.signal);
+  } finally {
+    for (const name of ["SIGINT", "SIGTERM"]) process.off(name, stop);
+  }
+}
+
 function mainHelpText() {
   const rows = LOCAL_TOOLS.map(
     (t) => `  ${t.cliName.padEnd(13)} ${t.summary}`,
@@ -192,6 +206,7 @@ function mainHelpText() {
     rows,
     "",
     "Utility & Agent Commands:",
+    "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
@@ -211,6 +226,7 @@ function mainHelpText() {
     "  tooldrawer upscale photo.jpg -o enlarged.png --json",
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -239,12 +255,14 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio locally with Moonshine-Tiny ONNX.",
+    "Transcribe English audio locally with Moonshine-Tiny ONNX. Recordings up to 12 hours.",
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
+    "                       --out file name, otherwise text). text is one paragraph",
+    "                       without times; the others have them",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
@@ -286,7 +304,7 @@ const COMMAND_HELP = {
   "clean-audio": [
     "Usage: tooldrawer clean-audio <file> [options]",
     "",
-    "Denoise voice recordings locally with bundled RNNoise WASM and export a 48 kHz WAV.",
+    "Denoise voice recordings up to 12 hours long with bundled RNNoise WASM and export a 48 kHz WAV.",
     "--shorten-pauses runs after noise reduction, which lowers the room tone so quiet gaps",
     "can be found. It cuts only gaps between words, keeps the sound around each word and",
     "crossfades the room tone, where a fixed-level silence filter can clip quiet word endings.",
@@ -301,6 +319,53 @@ const COMMAND_HELP = {
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+  ].join("\n"),
+
+  "edit-video": [
+    "Usage: tooldrawer edit-video <file> [options]",
+    "",
+    "Cut filler words and shorten long pauses in an English talking-head video up to",
+    "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "",
+    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
+    "command stops before downloading. Chrome runs in the background and opens no window.",
+    "Check yours with `tooldrawer doctor`.",
+    "The first run downloads about 580 MB of model files. The video is never uploaded.",
+    "",
+    "The whole video is re-encoded, even with nothing to cut. A picture too large for",
+    "Chrome's encoder is made smaller, and HDR becomes standard color (SDR).",
+    "Doubtful cuts, such as a pause where the picture changes, stay in the video and are",
+    "counted in `held`.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output MP4 path (default: <name>-edited.mp4)",
+    "  --overwrite          Replace the output file if it already exists",
+    "  --keep-fillers       Only shorten pauses",
+    "  --keep-pauses        Only cut filler words",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+    "",
+    "The saved MP4 works as input for the next command (transcribe needs ffmpeg for MP4):",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    "  tooldrawer transcribe update-edited.mp4 -o update.srt --json",
+  ].join("\n"),
+
+  install: [
+    "Usage: tooldrawer install [client] [options]",
+    "",
+    "Add the local MCP server to your AI apps, then start it once to check it.",
+    "Without a client it sets up every supported app it finds. It shows each change",
+    "and asks first, saves a backup of a file it edits, and keeps your other servers.",
+    "",
+    "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
+    "",
+    "Options:",
+    "  --dry-run     Show the changes and make none",
+    "  -y, --yes     Make the changes without asking (needed outside a terminal)",
+    "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
   ].join("\n"),
 
   mcp: [
@@ -325,8 +390,11 @@ const COMMAND_HELP = {
 
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
-    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale or clean-audio.",
+    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio or edit-video.",
+    "edit-video downloads about 580 MB, so it first checks that Chrome here can save an",
+    "MP4 and stops if not. --skip-check saves the files anyway, for example to copy the",
+    "cache to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -338,6 +406,7 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
+    "For edit-video it opens Chrome in the background and asks if it can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -362,15 +431,22 @@ function formatHumanList() {
   return lines.join("\n").trimEnd();
 }
 
+// Global options work before the command too: tooldrawer --json speak "Hi".
+function commandFirst(argv) {
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet"].includes(arg));
+  return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
+}
+
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  const first = String(argv?.[0] ?? "").toLowerCase();
+  argv = commandFirst(argv.map(String));
+  const first = argv[0]?.toLowerCase();
   const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
   const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
   const run = () => trackDelivery(() => executeCli(argv, io));
   return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
 }
 
-async function executeCli(argv, io) {
+async function executeCli(args, io) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -391,7 +467,6 @@ async function executeCli(argv, io) {
     }
   };
 
-  const args = Array.isArray(argv) ? argv.map(String) : [];
   const first = args[0];
 
   if (!first || first === "-h" || first === "--help") {
@@ -411,7 +486,7 @@ async function executeCli(argv, io) {
   const rawCommand = first.toLowerCase();
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
-  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(rest, "--json");
+  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(args, "--json");
 
   try {
     if (command === "help") {
@@ -434,6 +509,7 @@ async function executeCli(argv, io) {
           allowPositionals: false,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -465,6 +541,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -540,6 +617,7 @@ async function executeCli(argv, io) {
           options: {
             voice: { type: "string" },
             "no-compact": { type: "boolean" },
+            "skip-check": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -557,14 +635,17 @@ async function executeCli(argv, io) {
           const target = findTool(positionals[1]);
           if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
+          const { checkVideoSupport } = await import("./core/video-support.mjs");
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+            checkVideo: values["skip-check"] ? undefined : io.checkVideo ?? checkVideoSupport,
+            onProgress: createProgressLogger(writeErr, Boolean(values.quiet)),
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
           return EXIT_CODES.OK;
         }
-        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values.offline) {
+        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
           throw inputError(COMMAND_HELP.cache);
         }
         if (action === "status" || action === "list") {
@@ -641,8 +722,9 @@ async function executeCli(argv, io) {
         }
         jsonMode = Boolean(values.json);
         const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
+        const { checkVideoSupport } = await import("./core/video-support.mjs");
         const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
-        const report = await runDoctor({ ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        const report = await runDoctor({ checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
         if (jsonMode) {
           const failed = report.problems.find((p) => p.status === "fail");
           const error = failed
@@ -654,6 +736,36 @@ async function executeCli(argv, io) {
           writeOut(formatDoctor(report));
         }
         return report.exitCode;
+      }
+
+      case "install": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            "dry-run": { type: "boolean" },
+            yes: { type: "boolean", short: "y" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.install);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const { install } = await import("./install.mjs");
+        const result = await install({
+          client: positionals.join(" "),
+          dryRun: Boolean(values["dry-run"]),
+          yes: Boolean(values.yes),
+          say: jsonMode ? undefined : writeOut,
+          terminal: !jsonMode && stdin.isTTY && stdout.isTTY ? { stdin, stdout } : null,
+        });
+        if (jsonMode) writeOut(JSON.stringify(result));
+        return result.ok ? EXIT_CODES.OK : EXIT_CODES.ERROR;
       }
 
       case "mcp": {
@@ -708,7 +820,7 @@ async function executeCli(argv, io) {
         let text;
         if (values["text-file"]) {
           try {
-            text = await readFile(values["text-file"], "utf8");
+            text = await readFile(localPath(values["text-file"]), "utf8");
           } catch (err) {
             throw inputError(
               `Could not read --text-file "${values["text-file"]}": ${err?.message || err}`,
@@ -749,6 +861,7 @@ async function executeCli(argv, io) {
           signal,
           onProgress,
         });
+        if (result.warning && !jsonMode) writeErr(result.warning, quiet);
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
@@ -803,7 +916,7 @@ async function executeCli(argv, io) {
           );
         }
 
-        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
+        const format = normalizeFormat(values.format);
         const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 5, max: 30 });
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
@@ -821,9 +934,9 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeOut(JSON.stringify({ ok: true, path: cleaned.outputPath, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
-          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+          writeOut(cleaned.outputPath);
         } else if (format === "json") {
           writeOut(JSON.stringify(cleaned, null, 2));
         } else if (format === "srt" || format === "vtt") {
@@ -1016,6 +1129,75 @@ async function executeCli(argv, io) {
             const meta = [dur, cuts, size].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "edit-video": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
+            "keep-fillers": { type: "boolean" },
+            "keep-pauses": { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["edit-video"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer edit-video <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values["keep-fillers"] && values["keep-pauses"]) {
+          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, or neither.");
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const edit = async (cancelled) => {
+          const { editVideo } = await import("./tools/edit-video.mjs");
+          return editVideo({
+            inputPath: positionals[0],
+            outputPath: values.out,
+            overwrite: Boolean(values.overwrite),
+            removeFillers: !values["keep-fillers"],
+            shortenPauses: !values["keep-pauses"],
+            offline: Boolean(values.offline),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const cleaned = sanitizeJson(await (signal ? edit(signal) : cancelOnSignal(edit)));
+
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const { fillerCuts, pauseCuts, held } = cleaned;
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+          const meta = [
+            `${cleaned.durationSec.toFixed(2)}s`,
+            fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
+            pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
+            fillerCuts + pauseCuts > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
+            held > 0 && `${count(held, "possible cut")} left in`,
+            formatBytes(cleaned.bytes),
+          ];
+          writeOut(`${cleaned.path}\n${meta.filter(Boolean).join(" · ")}`);
         }
         return EXIT_CODES.OK;
       }

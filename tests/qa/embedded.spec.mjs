@@ -1,24 +1,22 @@
+import { createHash } from "node:crypto";
 import models from "../../src/tools/model-files.json" with { type: "json" };
 import { hostedMcpOmits } from "../../src/edition.js";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
-import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
+import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
-
-const workflowCalls = [];
-const withoutMode = ({ mode, ...args } = {}) => args;
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["edit_video", "edit-video", "Edit Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
-
 
 async function openVoiceLibrary(frame) {
   await frame.locator("#toolSwitch").click();
@@ -123,34 +121,6 @@ test("@mobile @mcp auto-sized chat panels settle in one resize per edit", async 
   expect(await settle()).toBe(editing);
   await editor.press("Escape");
   expect(await settle()).toBeLessThanOrEqual(initial);
-
-  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "edit-audio" } });
-  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
-    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
-  }, "*"), result);
-  const output = app.locator('main[data-panel="edit-audio"] .output');
-  await output.waitFor({ state: "attached" });
-  const idle = await settle();
-  // Isolate the panel layout from model downloads and audio decoding.
-  await output.evaluate(el => {
-    const transcript = document.createElement("div");
-    transcript.className = "wf-words";
-    for (let i = 0; i < 160; i++) {
-      const word = document.createElement("button");
-      word.textContent = "lemon";
-      transcript.append(word);
-    }
-    el.append(transcript);
-  });
-  expect(await settle()).toBeGreaterThan(idle);
-  await output.evaluate(el => {
-    const photo = document.createElement("canvas");
-    photo.className = "wf-preview";
-    photo.width = 800;
-    photo.height = 1700;
-    el.replaceChildren(photo);
-  });
-  expect(await settle()).toBeGreaterThan(idle);
 });
 
 for (const [profile, { defaultBrowserType, ...options }] of [
@@ -170,9 +140,9 @@ for (const [profile, { defaultBrowserType, ...options }] of [
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
-      for (const [name, id, label, action, args = {}] of [...calls, ...workflowCalls]) {
+      for (const [name, id, label, action, args = {}] of calls) {
         await test.step(name + " " + id, async () => {
-          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...withoutMode(args) } } : { name, arguments: args };
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
           if (routed) {
             await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
               jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
@@ -275,8 +245,9 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflowCalls]) {
-  test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
+// Edit Video downloads far more than the others and has its own tests below.
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video"].includes(id))) {
+  test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
     const frame = page.frameLocator("iframe");
@@ -293,40 +264,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     const panel = app.getByRole("main");
     const click = name => panel.getByRole("button", { name, exact: true }).click();
     await expect(panel).toHaveAttribute("data-panel", id);
-    if(false){
-      const ready=async()=>{
-        await expect(panel.locator("progress")).toBeHidden({timeout:150000});
-        await expect(panel.locator(".readout")).toHaveText("");
-      };
-      await click("Try a sample");
-      await ready();
-      if(id==="find-source"||id==="find-screenshot"){
-        await panel.locator(".wf-input").fill(id==="find-source"?"delivery":"lemon");
-        await click("Search");
-        await panel.getByRole("checkbox").first().check();
-      }
-      if(id==="fill-forms")await panel.locator(".wf-input").fill("Cedar");
-      if(id==="support-ticket")await click("Build report");
-      if(["private-copy","support-ticket","blur-faces","fill-forms"].includes(id))
-        await panel.getByRole("checkbox").last().check();
-      if(id==="handwriting")await click("Read line");
-      if(id==="listening-queue"){
-        await click("Set up chapters");await click("Make audiobook");
-      }
-      if(id==="bleep"||id==="edit-audio"){
-        await panel.locator(".wf-words button").first().click();
-        await click("Preview edit");
-      }
-      if(id==="find-sound"||id==="clip-proof")await panel.locator(".wf-list button").first().click();
-      await ready();
-      const label={
-        "searchable-pdf":"Save PDF","fill-forms":"Save filled forms",
-        "blur-faces":"Save PNG","product-photos":"Save PNG","missing-receipts":"Save exceptions",
-        "clean-contacts":"Save CSV","translate-subtitles":"Save SRT",
-        "clip-proof":"Save WAV","listening-queue":"Save WAV","find-sound":"Save WAV",bleep:"Save WAV","edit-audio":"Save WAV",
-      }[id]||"Save TXT";
-      await panel.getByRole("button",{name:label,exact:true}).first().click();
-    } else if (id === "transcribe") {
+    if (id === "transcribe") {
       const picker = page.waitForEvent("filechooser");
       await panel.locator("#tx-pickBtn").click();
       await (await picker).setFiles("public/examples/story.mp4");
@@ -354,7 +292,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await expect(panel.locator("progress")).toBeHidden({ timeout: 120_000 });
         await expect(panel.locator(".readout")).toHaveText("");
       };
-      await click(id === "cluster" ? "Continue" : id === "redact" ? "Review text" : id === "audiobook" ? "Set up chapters" : "Try a sample");
+      await click("Try a sample");
       await ready();
       if (id === "cutout") {
         const preview = panel.getByRole("img", { name: "Transparent cutout" });
@@ -365,42 +303,11 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
             pixels.some((v, i) => i % 4 === 3 && v < 20);
         })).toBe(true);
       }
-      if (id === "audiobook") {
-        await click("Make audiobook");
-        await ready();
-      }
-      if (id === "caption") await panel.locator(".cue").first().fill("An edited line.");
-      if (id === "spreadsheet") {
-        await expect(panel.getByText(/Source includes filenames/)).toBeVisible();
-        const cells = panel.locator("tr").last().locator("input");
-        await cells.first().clear();
-        await cells.last().fill("43.21");
-      }
-      if (id === "erase") await panel.locator(".brush").click();
-      if (id === "grab") { await panel.locator(".visual-touch").click(); await ready(); }
-      const analyze = { whiteboard: "Straighten", cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
-      if (analyze[id]) {
-        await click(analyze[id]);
-        await ready();
-      }
       const save = {
-        "split-song": "Save WAV",
-        "depth-pop": "Save PNG",
-        grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
-        cluster: "Save TXT", upscale: "Save PNG",
-        trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
-        compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
-        "clean-audio": "Save clean WAV", clip: "Save clip WAV", caption: "Save SRT",
-        cutout: "Save transparent PNG", spreadsheet: "Save CSV", extract: "Save TXT",
-        redact: "Save TXT", audiobook: "Save WAV",
+        "clean-audio": "Save clean WAV",
+        cutout: "Save transparent PNG",
+        upscale: "Save PNG",
       };
-      if (id === "clip") {
-        await click(save[id]);
-        await app.getByRole("dialog").getByText("Close").click();
-        await panel.getByLabel("Start in seconds").fill("0.5");
-        await panel.getByLabel("End in seconds").fill("1.75");
-        await expect(panel.locator('.quotes [aria-pressed="true"]')).toHaveCount(0);
-      }
       await click(save[id]);
     }
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
@@ -422,24 +329,14 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     const file = await page.evaluate(() => window.saves[0]);
     expect(await page.evaluate(() => window.downloads[0].map(item => item.type))).toEqual(["resource"]);
     if (file.text) expect(file).not.toHaveProperty("blob");
-    if (id === "clip") {
-      const expected = await panel.locator("audio").evaluate(async audio => {
-        const source = await (await fetch(audio.src)).arrayBuffer();
-        const rate = new DataView(source).getUint32(28, true);
-        const pcm = source.slice(44 + rate * 0.5, 44 + rate * 1.75);
-        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pcm)));
-      });
-      const pcm = Buffer.from(file.blob, "base64").subarray(44);
-      expect(createHash("sha256").update(pcm).digest()).toEqual(Buffer.from(expected));
-    }
-    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
+    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
-    else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling","depth-pop"].includes(id)) {
+    else if (id === "upscale") {
       const bytes = Buffer.from(file.blob, "base64");
-      expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
+      expect(bytes.toString("ascii", 1, 4)).toBe("PNG");
+      expect(bytes.readUInt32BE(16)).toBe(768);
       expect(bytes.length).toBeGreaterThan(1000);
-    } else if (id === "cutout" || id === "grab") {
+    } else if (id === "cutout") {
       const { clear, solid } = await page.evaluate(async () => {
         const img = new Image();
         img.src = "data:image/png;base64," + window.saves[0].blob;
@@ -457,59 +354,124 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       expect(clear).toBeGreaterThan(1000);
       expect(solid).toBeGreaterThan(1000);
     } else expect(file.text.trim().length).toBeGreaterThan(5);
-    if (id === "cluster") expect(file.text).toContain("Book a flight to Rome\nReserve a hotel in Rome");
-    if (id === "upscale") expect(Buffer.from(file.blob, "base64").readUInt32BE(16)).toBe(768);
-    if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
-    if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
-    if (id === "handwriting") expect(file.text.trim()).toBe("Bread and butter");
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b.*Reviewed\./is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
-    if(false&&file.uri.endsWith(".txt")){
-      const area=panel.locator(".wf-report .paper");
-      const approved=await area.inputValue();
-      if(id==="private-copy"||id==="support-ticket"){
-        await area.fill(approved+" (reviewed)");
-        await expect(panel.getByRole("button",{name:"Send to chat"})).toBeDisabled();
-        await panel.getByRole("checkbox").last().check();
-      }
-      await click("Send to chat");
-      await expect.poll(()=>page.evaluate(()=>window.sent.length)).toBe(1);
-      const shared=await page.evaluate(()=>window.sent[0].structuredContent);
-      expect(shared).toEqual({text:await area.inputValue()});
-      if(id==="private-copy"||id==="support-ticket")expect(shared.text).not.toMatch(/@example\.com/);
-    }
-    if (["transcribe", "redact", "caption", "spreadsheet", "extract", "fit-thread", "client-check", "compare", "cluster"].includes(id)) {
-      if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
+    if (id === "transcribe") {
+      await page.evaluate(() => window.delaySend = true);
       await click("Send to chat");
       await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
       const [sent] = await page.evaluate(() => window.sent);
       expect(sent).not.toHaveProperty("content");
-      const text = JSON.stringify(sent.structuredContent);
-      if (id === "transcribe") {
-        expect(sent.structuredContent.transcript).toBe(file.text.trim());
-        for (const tool of ["voice", "transcribe"]) {
-          await app.locator("#toolSwitch").click();
-          await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
-        }
-        await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
-        await page.evaluate(() => window.confirmSend());
-        await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
-        expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      expect(sent.structuredContent.transcript).toBe(file.text.trim());
+      for (const tool of ["voice", "transcribe"]) {
+        await app.locator("#toolSwitch").click();
+        await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
       }
-      if (["fit-thread", "client-check", "compare", "cluster"].includes(id))
-        expect(sent.structuredContent.text).toBe(file.text);
-      if (id === "redact") {
-        expect(text).not.toContain("alex@example.org");
-        expect(file.text).not.toContain("alex@example.org");
-      }
-      if (id === "caption") {
-        expect(text).toContain("An edited line.");
-        expect(sent.structuredContent).toEqual({ text: file.text });
-      }
-      if (id === "spreadsheet") expect(sent.structuredContent).toEqual({ csv: file.text.slice(1) });
+      await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
+      await page.evaluate(() => window.confirmSend());
+      await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+      expect(await page.evaluate(() => window.sent.length)).toBe(1);
     }
   });
 }
+
+async function openEditVideo(page, request, host = "Claude", policy = "") {
+  // The panel asks the website for its worker. Answer from this build and check
+  // that a page on another origin may load every file it asks for.
+  const runtime = [];
+  await page.context().route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    const response = await request.get(pathname + search);
+    runtime.push({ pathname, status: response.status(), cors: response.headers()["access-control-allow-origin"] });
+    await route.fulfill({ response });
+  });
+  await connect(page, request, true, host, null, policy);
+  const result = await rpc(request, "tools/call", { name: "edit_video", arguments: {} });
+  expect(result.structuredContent).toMatchObject({ tab: "edit-video" });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").getByRole("main");
+  await expect(panel).toHaveAttribute("data-panel", "edit-video");
+  return { panel, runtime };
+}
+
+for (const missing of ["VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder"]) {
+  test(`@mcp @edit-video @connectors a chat without ${missing} offers the website before the file picker`, async ({ page, request }) => {
+    await page.addInitScript(name => { delete globalThis[name]; }, missing);
+    const requests = [];
+    page.on("request", req => {
+      if (/edit-video-runtime|models\.tooldrawer|huggingface|\.onnx/i.test(req.url())) requests.push(req.url());
+    });
+    const { panel } = await openEditVideo(page, request, "Restricted");
+    await panel.evaluate(() => {
+      window.intake = 0;
+      document.addEventListener("click", e => { if (e.target.type === "file") { e.preventDefault(); window.intake++; } }, true);
+    });
+    for (const name of ["Choose a video", "Try a sample"]) {
+      await panel.getByRole("button", { name }).click();
+      const notice = panel.locator(".readout div.note");
+      await expect(notice).toContainText("This chat can't edit video");
+      await expect(notice.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
+    }
+    expect(await panel.evaluate(() => window.intake)).toBe(0);
+    expect(requests).toEqual([]);
+    expect(await page.evaluate(() => [window.sent.length, window.saves.length])).toEqual([0, 0]);
+  });
+}
+
+// The whole job in a panel: a real transcript, both cleanups, and an MP4 that is
+// shorter than the sample. It needs about 580 MB of models, so it runs only
+// against the verified local cache (npm run models -- --cache).
+// No models: a stand-in worker answers, so this checks only how the editor arrives.
+test("@mcp @edit-video a chat fetches the editor once, after a video is chosen", async ({ page, request }) => {
+  const { panel, runtime } = await openEditVideo(page, request);
+  await standInSpeech(page.context());
+  const editors = () => runtime.filter(file => file.pathname.startsWith("/edit-video-local-"));
+  expect(editors()).toEqual([]);
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
+  await expect(panel.locator(".ev-text")).toHaveCSS("overflow-y", "auto");
+  expect(editors()).toEqual([{ pathname: editors()[0].pathname, status: 200, cors: "*" }]);
+});
+
+test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Edit Video models");
+  test.setTimeout(900_000);
+  const uploads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET" && !/\/(?:mcp|api\/panel-events)$/.test(new URL(req.url()).pathname)) uploads.push(req.method() + " " + req.url());
+  });
+  const { panel, runtime } = await openEditVideo(page, request);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await button("Try a sample").click();
+  await expect(panel.getByRole("textbox", { name: "Transcript" })).toContainText(/two more days/i, { timeout: 600_000 });
+  const video = panel.locator("video").first();
+  const before = await video.evaluate(v => v.duration);
+  await button("Remove fillers").click();
+  await button("Shorten pauses").click();
+  await expect(button("Undo")).toBeEnabled();
+  await button("Save video").click();
+  await page.frameLocator("iframe").getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 });
+  await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
+  const saved = await page.evaluate(async () => {
+    const { uri, mimeType, blob } = window.saves[0];
+    const v = document.createElement("video");
+    v.src = "data:" + mimeType + ";base64," + blob;
+    await new Promise((resolve, reject) => { v.onloadedmetadata = resolve; v.onerror = () => reject(Error("saved video does not open")); });
+    return { uri, mimeType, seconds: v.duration, width: v.videoWidth };
+  });
+  expect(saved.uri).toMatch(/-edited\.mp4$/);
+  expect(saved.mimeType).toBe("video/mp4");
+  expect(saved.width).toBeGreaterThan(0);
+  expect(saved.seconds).toBeGreaterThan(1);
+  expect(saved.seconds).toBeLessThan(before - 1);
+  expect(runtime.length).toBeGreaterThan(0);
+  for (const file of runtime) expect(file, file.pathname).toMatchObject({ status: 200, cors: "*" });
+  // No video, words or file name leaves the panel on its own.
+  expect(uploads).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
 
 for (const host of ["Claude", "ChatGPT"]) {
   test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: ["@lab", "@transcribe"] }, async ({ page, request }) => {
@@ -892,7 +854,7 @@ test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser t
       if (e.target.type === "file") { e.preventDefault(); window.picks++; }
     }, true);
   });
-  for (const name of ["attention", "charts", "grab", "takes", "whiteboard"]) {
+  for (const name of ["cutout", "upscale"]) {
     const result = await rpc(request, "tools/call", { name, arguments: {} });
     await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
       jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
@@ -1369,24 +1331,6 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
   expect(await page.evaluate(() => window.unexpectedInput)).toBe(false);
 });
 
-for (const host of ["Claude", "ChatGPT"]) {
-  test(`@youtube @mcp @connectors simulated ${host} starts the hosted library without video lookup`, async ({ page, request }) => {
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await connect(page, request, false, host);
-    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
-    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
-      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
-    }, "*"), result);
-    const frame = page.frameLocator("iframe");
-    await expect(frame.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
-    await expect(frame.locator("#tx-sampleBtn")).toBeVisible();
-    await expect(frame.locator('[data-tool="youtube"], #yt-url')).toHaveCount(0);
-    expect(errors).toEqual([]);
-    expect(await page.evaluate(() => window.sent)).toEqual([]);
-  });
-}
-
 test("@voice @mcp edited narration replaces the original speech in the host WAV", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, true, true);
   await frame.locator("#v-playBtn").click();
@@ -1733,14 +1677,16 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     await expect(frame.locator("#v-actions")).toBeHidden();
     await expect(frame.locator("#voiceModes")).toBeHidden();
     await expect(frame.locator("#sound")).toBeVisible();
-    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(16, 16, 17)" : "rgb(255, 255, 255)");
+    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(11, 11, 12)" : "rgb(255, 255, 255)");
     await reader.tap();
     await expect(editor).toBeFocused();
-    const selection = () => editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
-    expect(await selection()).toBe(text);
+    // A tap never selects the draft, so the next key adds to it instead of wiping it.
+    const caret = () => editor.evaluate(el=>[el.selectionStart,el.selectionEnd,el.value.length]);
+    expect(await caret()).toEqual([text.length,text.length,text.length]);
+    await page.keyboard.insertText(" It ends here.");
+    await expect(editor).toHaveValue(text + " It ends here.");
     const script = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
-    await page.keyboard.insertText(script);
-    await expect(editor).toHaveValue(script);
+    await editor.fill(script);
     await play.tap();
     await expect(play).toHaveAccessibleName("Pause");
     const head = frame.locator("#v-head");
@@ -1756,7 +1702,8 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     expect(bounds.width).toBeLessThanOrEqual(width);
     await reader.tap();
     await expect(play).toHaveAccessibleName("Play");
-    expect(await selection()).toBe(script);
+    // This script is the built-in sample. It is the one text a tap selects, so typing replaces it.
+    expect(await caret()).toEqual([0,script.length,script.length]);
     await editor.press("Escape");
     const rect = await wave.boundingBox();
     for(const x of [2, rect.width - 2]){
@@ -1771,7 +1718,6 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     }
     await reader.tap();
     await expect(frame.getByRole("button",{name:"Send text to chat"})).toBeVisible();
-    await expect(frame.getByRole("button",{name:"Document", exact:true})).toBeVisible();
     await editor.press("Escape");
     await expect(frame.locator("#v-actions")).toBeHidden();
     expect(await page.evaluate(()=>window.sent)).toEqual([]);
@@ -1979,11 +1925,12 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
       return original.call(this);
     };
   });
-  // The chat provides the article. The local editor replaces it before Play.
+  // The chat provides the article. The person selects it all and types over it before Play.
   const typed = "The yellow school bus stopped at the park.";
   await frame.locator("#v-reader").tap();
   const editor = frame.locator("#v-editor");
   await expect(editor).toBeFocused();
+  await editor.press("ControlOrMeta+a");
   await editor.pressSequentially(typed);
   await expect(editor).toHaveValue(typed);
   await expect.poll(()=>scripts.length).toBe(1);

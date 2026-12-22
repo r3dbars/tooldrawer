@@ -4,7 +4,6 @@ import { Script } from "node:vm";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { websiteApps } from "../src/website.js";
 import { pageData } from "../src/guides.js";
-import { injectAppRouteMeta } from "../src/worker/pages.js";
 import * as generated from "../src/worker/html.generated.js";
 import { withBuildFiles } from "./build-output.mjs";
 import worker from "../src/worker/index.js";
@@ -142,7 +141,7 @@ function makeFakeDoc() {
 }
 
 test("SSR standalone routes render each tool's real title, heading, and switcher label (never default Text to Speech on non-voice routes)", async () => {
-  assert.equal(LIVE_TOOLS.length, 5);
+  assert.equal(LIVE_TOOLS.length, 6);
   for (const tool of LIVE_TOOLS) {
     const expectedName = websiteApps[tool.id] || tool.name;
     const expectedTitle = pageData(tool.id, ORIGIN).title;
@@ -154,7 +153,10 @@ test("SSR standalone routes render each tool's real title, heading, and switcher
     const escName = expectedName.replaceAll("\u2014", " - ").replaceAll("&", "&amp;");
 
     assert.ok(html.includes(`<title>${escTitle}</title>`), `${tool.path} title`);
-    assert.ok(html.includes(`<h1>${escName}</h1>`), `${tool.path} h1`);
+    // The heading holds the switcher, as it does once the app starts.
+    const heading = html.match(/<h1 aria-label="([^"]*)">([\s\S]*?)<\/h1>/);
+    assert.equal(heading[1], escName, `${tool.path} h1 name`);
+    assert.equal(heading[2].replace(/<[^>]*>/g, "").trim(), escName, `${tool.path} h1 text`);
     assert.ok(
       html.includes(`<span class="sw-name" id="toolSwitchName">${escName}</span>`),
       `${tool.path} toolSwitchName`
@@ -176,19 +178,6 @@ test("SSR standalone routes render each tool's real title, heading, and switcher
       );
     }
   }
-});
-
-test("injectAppRouteMeta slow path also replaces switcher labels accurately", () => {
-  const conflictTpl =
-    `<body><title>X</title><meta name="description" content="Y">` +
-    `<div class="intro" id="intro" hidden><h1></h1><p></p></div>` +
-    `<button id="toolSwitch" aria-label="Switch tool. Text to Speech is open."><span class="sw-name" id="toolSwitchName">Text to Speech</span></button>` +
-    `<!--TOOL_GUIDE--></body>`;
-  const out = injectAppRouteMeta(conflictTpl, "/transcribe", ORIGIN);
-  assert.ok(out.includes("<h1>Speech to Text</h1>"));
-  assert.ok(out.includes('aria-label="Switch tool. Speech to Text is open."'));
-  assert.ok(out.includes('<span class="sw-name" id="toolSwitchName">Speech to Text</span>'));
-  assert.doesNotMatch(out, /Text to Speech/);
 });
 
 test("embedded chat HTML and homepage stay clean and standalone HTML has a valid inline boot-fail guard", async () => {

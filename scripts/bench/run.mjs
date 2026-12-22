@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pipelineScript } from "../../src/tools/inference.js";
@@ -26,7 +27,37 @@ const groups = {
   "transcribe-hard": ["moonshine", "whisper"],
   "cutout-hard": ["ormbg", "modnet"],
   upscale: ["espcn"],
+  "edit-video": ["cohere-nano"],
 };
+// Tasks that download far more than the rest. `all` leaves them out: name one to run it.
+const BY_NAME = { "edit-video": "downloads about 600 MB of speech models for each repeat" };
+const BUDGET_BYTES = { "edit-video": 640e6 };
+// The panel's own modules, each bundled with whatever it imports, by the address the page uses.
+const PANEL_MODULES = {
+  "edit-video/analyze.js": "src/tools/edit-video/analyze.js",
+  "edit-video/cuts.js": "src/tools/edit-video/cuts.js",
+  "edit-video/edits.js": "src/tools/edit-video/edits.js",
+};
+async function bundlePanel() {
+  const { build } = await import("esbuild");
+  return Object.fromEntries(await Promise.all(Object.entries(PANEL_MODULES).map(async ([path, entry]) => {
+    const { outputFiles } = await build({ entryPoints: [entry], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022", logLevel: "error" });
+    return [path, outputFiles[0].text];
+  })));
+}
+// The website serves tool pages cross-origin isolated (src/worker/index.js), which lets this tool
+// use several threads. The other tasks keep the plain page their stored timings were measured on.
+const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
+const RUNTIME = "public/edit-video-runtime/";
+const LAUNCH = { channel: "chrome", args: ["--mute-audio"] };
+const CONTEXT = { serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+// A private context cannot save this tool's 423 MB encoder, so every warm run would download it
+// again. These tasks get a new, empty profile on disk for each repeat. Playwright makes it in the
+// system's temporary folder and deletes it on close. The other tasks keep a private context.
+const OWN_PROFILE = new Set(["edit-video"]);
+// Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
+// its models again for each recording, as the panel does for each video.
+const DEADLINES = { ...AUDIO_DEADLINES, voice: 480000, "edit-video": 1800000 };
 const OFFLINE = new Set();
 const NODE = {};
 // --repeat N runs the selected tasks N times in a row at one commit, each candidate in a fresh
@@ -45,10 +76,16 @@ const [flag, ...tasks] = argv;
 if ((guard && (candidatesOnly || tasks.some(t => t !== "all" && !GUARD_TASKS.includes(t)))) || flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all") || !(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) {
   console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | ") + " [--repeat N] [--shipped | --candidates | --guard]");
   console.log("Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.");
+  for (const [task, why] of Object.entries(BY_NAME)) console.log(`${task} ${why}, so --run all skips it. Use --run ${task}.`);
   console.log("--shipped skips candidate adapters and runs only what each tool ships.");
   console.log("--guard scores the guard set of a hill-climb target's task instead: " + (GUARD_TASKS ?? []).join(" | "));
   process.exit(flag && flag !== "--help" ? 1 : 0);
 }
+if (tasks.includes("edit-video") && !existsSync(RUNTIME + "worker.js")) {
+  console.error("Edit Video's analysis worker is not built. Run npm run build:ui first.");
+  process.exit(1);
+}
+const panelModules = tasks.includes("edit-video") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
@@ -74,19 +111,25 @@ async function sample(cdp) {
   } catch { return null; }
 }
 
-async function measure(browser, row, voice) {
+async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
-  const context = await browser.newContext({
-    serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
-  });
+  const context = profile ?? await browser.newContext(CONTEXT);
   await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
-  const page = await context.newPage();
+  // The panel's modules carry its reporting. A benchmark never reports to the website.
+  await context.route(/\/api\/(?:panel-)?events/, route => route.abort());
+  // A profile opens with one blank tab. Using it keeps a second renderer out of the memory samples.
+  const page = context.pages()[0] ?? await context.newPage();
   // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
-    if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
+    const headers = row.task === "edit-video" ? ISOLATED : {};
+    if (!path) return route.fulfill({ headers, contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
     // /verified-import.js imports this shared, side-effect-free reason mapper.
     if (path === "telemetry/fallback.js") return route.fulfill({ path: "src/telemetry/fallback.js" });
+    if (Object.hasOwn(panelModules, path)) return route.fulfill({ body: panelModules[path], contentType: "text/javascript" });
+    // The analysis worker and its libraries, as the build wrote them. Its models come from their public hosts.
+    if (/^edit-video-runtime\/[a-z0-9.-]+\.(?:m?js|wasm)$/.test(path)) return route.fulfill({ headers, path: RUNTIME + path.split("/")[1],
+      contentType: path.endsWith(".wasm") ? "application/wasm" : "text/javascript" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
     if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
@@ -113,7 +156,7 @@ async function measure(browser, row, voice) {
   }, { speechCuts: speechCuts.toString() });
   // The app's own worker programs, built as infer() builds them.
   await page.evaluate(src => { window.appWorkers = src; }, {
-    upscale: compactScript("upscale", null),
+    upscale: compactScript(),
     cutout: pipelineScript("cutout", modelFiles),
     engine: engineScript(null),
   });
@@ -142,7 +185,7 @@ async function measure(browser, row, voice) {
   try {
     Object.assign(row, await page.evaluate(() => window.bench.first()));
     Object.assign(row, await transfers.read(OFFLINE.has(row.task)));
-    checkTransferBudget(row);
+    checkTransferBudget(row, BUDGET_BYTES[row.task]);
     Object.assign(row, await page.evaluate(() => window.bench.repeat()));
   } finally {
     transfers.detach();
@@ -164,7 +207,7 @@ async function measure(browser, row, voice) {
 }
 
 const voice = [];
-const selected = task => (tasks.includes("all") && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
+const selected = task => (tasks.includes("all") && !Object.hasOwn(BY_NAME, task) && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
 const wanted = (task, id) => (guard || shippedOnly) ? SHIPPED[task] === id : candidatesOnly ? SHIPPED[task] !== id : true;
 let total = 0, file = null;
 for (let rep = 1; rep <= repeats; rep++) {
@@ -184,13 +227,13 @@ for (let rep = 1; rep <= repeats; rep++) {
         scored.push(row);
         continue;
       }
-      const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio"] });
+      const profile = OWN_PROFILE.has(task) ? await chromium.launchPersistentContext("", { ...LAUNCH, ...CONTEXT }) : null;
+      const browser = profile ? profile.browser() : await chromium.launch(LAUNCH);
       let timer;
       try {
         await Promise.race([
-          measure(browser, row, voice),
-          // Text to Speech reads about three minutes of seeded passages on one CPU thread.
-          new Promise((_, reject) => { const ms = AUDIO_DEADLINES[task] ?? (task === "voice" ? 480000 : 180000); timer = setTimeout(() => reject(Error(ms / 1000 + "s deadline")), ms); }),
+          measure(browser, row, voice, profile),
+          new Promise((_, reject) => { const ms = DEADLINES[task] ?? 180000; timer = setTimeout(() => reject(Error(ms / 1000 + "s deadline")), ms); }),
         ]);
         if (row.coldBytes === null) throw Error("Incomplete transfer accounting");
       } catch (err) {
@@ -198,7 +241,7 @@ for (let rep = 1; rep <= repeats; rep++) {
         process.exitCode = 1;
       } finally {
         clearTimeout(timer);
-        await browser.close();
+        await (profile ?? browser).close();
       }
       console.log(JSON.stringify(row));
       await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");

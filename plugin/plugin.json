@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tooldrawer",
-  "version": "0.6.0",
-  "description": "Turn scripts into voiceovers, clean up audio and remove photo backgrounds inside chat.",
+  "version": "0.8.0",
+  "description": "Turn scripts into voiceovers, clean up audio, cut words and pauses from English videos and remove photo backgrounds inside chat.",
   "homepage": "https://tooldrawer.app",
   "license": "MIT",
   "extensions": {
@@ -10,7 +10,7 @@
       "interface": {
         "displayName": "ToolDrawer",
         "shortDescription": "Voiceovers and photo edits",
-        "longDescription": "Turn a script into a downloadable voiceover, transcribe a recording, reduce background noise, remove a photo background or enlarge a small photo 3x right inside chat. Files you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
+        "longDescription": "Turn a script into a downloadable voiceover, transcribe a recording, reduce background noise, remove a photo background or enlarge a small photo 3x right inside chat. Edit an English video by its transcript: cut words, fillers and long pauses, play the preview, then save a copy to your device. Edit Video takes videos up to 30 minutes and works best in Chrome on a computer. Its first use downloads about 580 MB. Files you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
         "developerName": "ToolDrawer",
         "category": "Productivity",
         "websiteURL": "https://tooldrawer.app",
@@ -77,7 +77,7 @@
         }
       },
       "publication": {
-        "release_notes": "First directory release. Open ToolDrawer's five on-device tools inline in chat: Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler. Files chosen in the panel stay on the device. No account or API key."
+        "release_notes": "First directory release. Open ToolDrawer's six on-device tools inline in chat: Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Image Upscaler and Edit Video. Files chosen in the panel stay on the device. No account or API key."
       }
     }
   },

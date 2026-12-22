@@ -58,7 +58,7 @@ function builder({ git, at, host, env, source = "local", run_id }) {
 export const DISCOVERY_THRESHOLDS = { top1: 0.9, top3: 0.95 };
 // Metric prefix per fixture set in tests/. The training set keeps bare names so older records still compare.
 export const DISCOVERY_PREFIX = { queries: "", holdout: "holdout_", "holdout-v2": "holdout_v2_", "adversarial-dev": "adversarial_dev_", "dev-2": "dev2_", "dev-3": "dev3_", "holdout-v3": "holdout_v3_", "adversarial-v2": "adversarial_v2_", adversarial: "adversarial_",
-  "dev-4": "dev4_", "dev-5": "dev5_", "dev-6": "dev6_", "dev-7": "dev7_", "dev-8": "dev8_", "dev-9": "dev9_" };
+  "dev-4": "dev4_", "dev-5": "dev5_", "dev-6": "dev6_", "dev-7": "dev7_", "dev-8": "dev8_", "dev-9": "dev9_", "dev-10": "dev10_" };
 
 /** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures.
  *  `thresholds` overrides the gate for the combined rates; `unsupported` (requests no tool can do) is info. */

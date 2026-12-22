@@ -1,136 +1,157 @@
 name: Publish ToolDrawer CLI to npm
+run-name: ToolDrawer ${{ inputs.version }} (${{ inputs.tag }}) ${{ inputs.publish && 'publish' || 'rehearsal' }}
 
 on:
-  push:
-    tags:
-      - "cli-v*"
   workflow_dispatch:
     inputs:
+      commit:
+        description: Full SHA of the reviewed public main commit
+        required: true
+        type: string
+      version:
+        description: Exact package version
+        required: true
+        type: string
       tag:
-        description: "npm dist-tag (latest, beta, next)"
+        description: npm dist-tag
         type: choice
         default: latest
-        options:
-          - latest
-          - beta
-          - next
+        options: [latest, beta, next]
+      integrity:
+        description: Reviewed npm pack SHA-512 integrity (required for publish)
+        type: string
+      publish:
+        description: Publish the checked archive to npm
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: publish-cli
   cancel-in-progress: false
 
+env:
+  VERSION: ${{ inputs.version }}
+  DIST_TAG: ${{ inputs.tag }}
+  EXPECTED: ${{ inputs.integrity }}
+  npm_config_registry: https://registry.npmjs.org/
+
 jobs:
-  publish:
-    # Publish only from main or a cli-v* tag. A manual run from dev or any
-    # other branch is skipped; tags must point at a commit already on main.
-    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/cli-v')) && github.repository == 'r3dbars/tooldrawer'
+  verify:
+    if: github.repository == 'r3dbars/tooldrawer' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Protected environment: reviewers approve each publish before it runs.
-    environment: npm-publish
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check the requested release
+        env:
+          COMMIT: ${{ inputs.commit }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -eu
+          test "$COMMIT" = "$GITHUB_SHA"
+          [[ "$DIST_TAG" =~ ^(latest|beta|next)$ ]] || exit 1
+          if [[ "$PUBLISH" == true || -n "$EXPECTED" ]]; then
+            [[ "$EXPECTED" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # Full history so the tag can be checked against origin/main.
-          fetch-depth: 0
           persist-credentials: false
-
-      - name: Require the release commit to be on main
-        run: |
-          set -eu
-          case "$GITHUB_REF" in
-            refs/heads/main) ;;
-            refs/tags/cli-v*)
-              if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-                echo "$GITHUB_REF ($GITHUB_SHA) is not on origin/main. Merge to main before tagging a release." >&2
-                exit 1
-              fi
-              ;;
-            *)
-              echo "Publishing is allowed only from main or a cli-v* tag, not $GITHUB_REF." >&2
-              exit 1
-              ;;
-          esac
-
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "24"
+          node-version: "24.21.0"
+          package-manager-cache: false
 
-      - name: Ensure npm supports OIDC Trusted Publishing (>= 11.5.1)
+      - name: Verify package metadata and run the full package suite
         run: |
           set -eu
-          node -e '
-            const { execFileSync } = require("node:child_process");
-            const ver = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
-            console.log("Bundled npm:", ver);
-            const [maj, min, pat] = ver.split(".").map(Number);
-            if (maj < 11 || (maj === 11 && (min < 5 || (min === 5 && pat < 1)))) {
-              execFileSync("npm", ["install", "-g", "npm@latest"], { stdio: "inherit" });
-            }
-          '
-          npm --version
-
-      - name: Verify package metadata and shared file sync
-        env:
-          DIST_TAG: ${{ inputs.tag || 'latest' }}
-        run: |
-          set -eu
+          jq -e --arg version "$VERSION" '
+            .name == "tooldrawer" and .version == $version and
+            .repository.url == "git+https://github.com/r3dbars/tooldrawer.git" and
+            .mcpName == "io.github.r3dbars/tooldrawer" and
+            .bin.tooldrawer == "bin/tooldrawer.mjs"' packages/tooldrawer/package.json
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/tooldrawer --ignore-scripts --no-audit --no-fund
           node scripts/sync-cli-shared.mjs --check
-          pkg_name=$(jq -r .name packages/tooldrawer/package.json)
-          pkg_ver=$(jq -r .version packages/tooldrawer/package.json)
-          mcp_name=$(jq -r .mcpName packages/tooldrawer/package.json)
-          bin_path=$(jq -r .bin.tooldrawer packages/tooldrawer/package.json)
-          test "$pkg_name" = "tooldrawer"
-          test "$mcp_name" = "io.github.r3dbars/tooldrawer"
-          test "$bin_path" = "bin/tooldrawer.mjs"
-          if [ "$DIST_TAG" = "latest" ]; then
-            test "$(jq -r .version server.json)" = "$pkg_ver"
-            test "$(jq -r '.packages[0].version' server.json)" = "$pkg_ver"
-          fi
-          case "$GITHUB_REF" in
-            refs/tags/cli-v*)
-              tag_ver="${GITHUB_REF#refs/tags/cli-v}"
-              test "$tag_ver" = "$pkg_ver"
-              ;;
-          esac
-          if npm view "tooldrawer@$pkg_ver" version >/dev/null 2>&1; then
-            echo "tooldrawer@$pkg_ver is already published on npm. Bump version before publishing." >&2
-            exit 1
-          fi
-          echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
-        id: meta
-
-      - name: Run the full package suite
-        run: |
-          set -eu
-          npm ci --prefix packages/tooldrawer --no-audit --no-fund
+          npm run build:video-cli
           npm test --prefix packages/tooldrawer
-          node --test tests/server-manifest.test.mjs
+          node --test tests/server-manifest.test.mjs tests/github-workflows.test.mjs
 
-      - name: Publish to npm via OIDC Trusted Publishing
-        env:
-          DIST_TAG: ${{ inputs.tag || 'latest' }}
+      - name: Pack once and check the reviewed bytes
+        working-directory: packages/tooldrawer
         run: |
           set -eu
-          cd packages/tooldrawer
-          # Private GitHub repos cannot publish Sigstore provenance bundles.
-          npm publish --provenance=false --access public --tag "$DIST_TAG"
+          npm pack --json > "$RUNNER_TEMP/pack.json"
+          archive=$(jq -er '.[0].filename' "$RUNNER_TEMP/pack.json")
+          test "$archive" = "tooldrawer-$VERSION.tgz"
+          mv "$archive" "$RUNNER_TEMP/tooldrawer.tgz"
+          actual="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/tooldrawer.tgz" | openssl base64 -A)"
+          echo "Packed tooldrawer@$VERSION $actual"
+          test -z "$EXPECTED" || test "$actual" = "$EXPECTED"
+          npm publish "$RUNNER_TEMP/tooldrawer.tgz" --dry-run --ignore-scripts --access public --tag "$DIST_TAG" --loglevel=error
 
-      - name: Verify published version on npm
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: verified-cli
+          path: ${{ runner.temp }}/tooldrawer.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Only this job may exchange a GitHub identity for npm publish permission.
+  # No checkout, dependency installs or package scripts in this job.
+  publish:
+    needs: verify
+    if: inputs.publish && github.repository == 'r3dbars/tooldrawer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.21.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: verified-cli
+
+      - name: Recheck the archive, public main and registry
         env:
-          PKG_VER: ${{ steps.meta.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          for i in $(seq 1 12); do
-            if [ "$(npm view "tooldrawer@$PKG_VER" version 2>/dev/null || true)" = "$PKG_VER" ]; then
-              test "$(npm view "tooldrawer@$PKG_VER" mcpName)" = "io.github.r3dbars/tooldrawer"
-              echo "Verified tooldrawer@$PKG_VER on npm."
+          test "sha512-$(openssl dgst -sha512 -binary tooldrawer.tgz | openssl base64 -A)" = "$EXPECTED"
+          tar -xOf tooldrawer.tgz package/package.json | jq -e --arg v "$VERSION" '.name == "tooldrawer" and .version == $v'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          curl -fsS --retry 2 https://registry.npmjs.org/tooldrawer > current.json
+          jq -e --arg v "$VERSION" '(.versions | type == "object") and (.versions | has($v) | not)' current.json
+          if [[ "$DIST_TAG" == latest ]]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            jq -e --arg v "$VERSION" 'def parts: split(".") | map(tonumber); ($v | parts) > (."dist-tags".latest | parts)' current.json
+          fi
+
+      - name: Publish the exact archive with npm trusted publishing
+        run: npm publish ./tooldrawer.tgz --ignore-scripts --provenance --access public --tag "$DIST_TAG"
+
+      - name: Verify the public tag and integrity
+        run: |
+          set -eu
+          for i in {1..24}; do
+            if curl -fsS "https://registry.npmjs.org/tooldrawer?check=$GITHUB_RUN_ID-$i" |
+              jq -e --arg v "$VERSION" --arg tag "$DIST_TAG" --arg hash "$EXPECTED" '
+                ."dist-tags"[$tag] == $v and .versions[$v].dist.integrity == $hash and
+                .versions[$v].mcpName == "io.github.r3dbars/tooldrawer"'; then
+              echo "Verified tooldrawer@$VERSION ($DIST_TAG) on npm."
               exit 0
             fi
             sleep 5
           done
-          echo "Published, but npm metadata did not propagate within 60s. Check npmjs.com/package/tooldrawer."
+          echo "::error::Publication unconfirmed. Inspect the registry before retrying."
+          exit 1

@@ -105,6 +105,7 @@ describe("tooldrawer CLI contract", () => {
       "cutout",
       "upscale",
       "clean-audio",
+      "edit-video",
       "mcp",
       "list",
       "schema",
@@ -112,6 +113,15 @@ describe("tooldrawer CLI contract", () => {
     ]) {
       assert.ok(res.stdout.includes(cmd), `--help should list "${cmd}"`);
     }
+  });
+
+  it("takes --json and --quiet before the command", async () => {
+    const list = await runCli(["--json", "list"]);
+    assert.equal(parseCleanJsonStdout(list.stdout, "--json list").count, 6);
+    const wrong = await runCli(["--quiet", "--json", "spek"]);
+    assert.equal(wrong.code, 2);
+    assert.match(parseCleanJsonStdout(wrong.stdout, "--json spek").error.hint, /tooldrawer speak/);
+    assert.equal(parseCleanJsonStdout((await runCli(["--json"])).stdout, "--json alone").ok, false);
   });
 
   it("prints the package version with --version", async () => {
@@ -123,13 +133,21 @@ describe("tooldrawer CLI contract", () => {
     );
   });
 
+  it("bundles the packages the MCP server imports, so an install never resolves them", async () => {
+    const pkg = JSON.parse(await readFile(PKG_PATH, "utf8"));
+    const source = await readFile(new URL("../src/mcp-server.mjs", import.meta.url), "utf8");
+    const imported = [...source.matchAll(/from "((?:@[^/"]+\/)?[^/".]+)/g)].map((m) => m[1]).filter((name) => !name.startsWith("node:"));
+    assert.ok(imported.length >= 2);
+    for (const name of imported) assert.ok(pkg.bundleDependencies.includes(name), `${name} is not bundled`);
+  });
+
   it("returns all local tools as clean JSON with list --json", async () => {
     const res = await runCli(["list", "--json"]);
     assert.equal(res.code, 0, res.stderr);
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.equal(data.tools.length, 5, `expected 5 tools, got ${data.tools.length}`);
+    assert.equal(data.tools.length, 6, `expected 6 tools, got ${data.tools.length}`);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -138,7 +156,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -148,7 +166,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const tool of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 
@@ -223,6 +241,13 @@ describe("tooldrawer CLI contract", () => {
       ["image-upscaler", "upscale"],
       ["audio-enhancer", "clean-audio"],
       ["server", "mcp"],
+      ["Clean Up Audio", "clean-audio"],
+      ["clean_up_audio", "clean-audio"],
+      ["photo-upscaler", "upscale"],
+      ["setup", "install"],
+      ["video-editor", "edit-video"],
+      ["remove filler words", "edit-video"],
+      ["edit-vido", "edit-video"],
     ];
     for (const [typed, expected] of cases) {
       const res = await runCli([typed, "--json"]);
@@ -256,15 +281,53 @@ describe("tooldrawer CLI contract", () => {
     assert.match(assertValidJsonError(cacheTool, "cache tool").error.hint, /tooldrawer cache prepare speak/);
   });
 
+  it("says where a removed command went", async () => {
+    for (const [typed, name] of [["redact", "redact"], ["ocr", "ocr"], ["convert_image", "convert-image"], ["image-info", "image-info"], ["youtube_transcript", "youtube"]]) {
+      for (const args of [[typed], ["help", typed], ["schema", typed]]) {
+        const res = await runCli([...args, "--json"]);
+        assert.equal(res.code, 2);
+        const text = res.stdout + res.stderr;
+        assert.match(text, /was removed after ToolDrawer 0\.6\.0/, args.join(" "));
+        assert.ok(text.includes(`npx -y tooldrawer@0.6.0 ${name}`), args.join(" "));
+        assert.doesNotMatch(text, /Did you mean/);
+      }
+    }
+  });
+
+  it("names the required version on an unsupported Node instead of a syntax error", async () => {
+    const old = "data:text/javascript," + encodeURIComponent('Object.defineProperty(process, "versions", { value: { ...process.versions, node: "20.11.1" } });');
+    const env = { NODE_OPTIONS: `--import=${old}` };
+    for (const command of ["--version", "doctor", "mcp"]) {
+      const res = await runCli([command], { env });
+      assert.equal(res.code, 4, command);
+      assert.equal(res.stdout, "", `${command}: stdout stays clean for MCP`);
+      assert.match(res.stderr, /needs Node\.js 20\.12\.0 or newer\. This is Node\.js 20\.11\.1/);
+    }
+    assert.equal(assertValidJsonError(await runCli(["list", "--json"], { env }), "old Node").error.code, "unsupported");
+    // Nothing the entry point loads first may use syntax an old Node cannot parse.
+    const statics = [...(await readFile(BIN_PATH, "utf8")).matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]);
+    assert.deepEqual(statics, ["../src/core/errors.mjs", "../src/version.mjs"]);
+  });
+
   it("accepts MCP names in cache prepare", async () => {
     const res = await runCli(["cache", "prepare", "clean_audio", "--offline", "--json"]);
     assert.equal(res.code, 0, res.stdout + res.stderr);
     assert.equal(JSON.parse(res.stdout).tool, "clean-audio");
   });
 
+  it("accepts the global --quiet on every command", async () => {
+    for (const args of [["list"], ["schema"], ["doctor", "--help"], ["install", "--help"], ["cache", "prepare", "--help"], ["mcp", "--help"], ["speak", "--help"]]) {
+      for (const line of [["--quiet", ...args], [...args, "-q"]]) {
+        const res = await runCli(line);
+        assert.equal(res.code, 0, `${line.join(" ")}: ${res.stderr}`);
+        assert.notEqual(res.stdout, "", line.join(" "));
+      }
+    }
+  });
+
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "upscale", "cutout", "clean-audio"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);

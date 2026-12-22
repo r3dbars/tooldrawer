@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Clip the Proof">
-  <rect x="4" y="7" width="48" height="37" rx="10" fill="#5915BD"/>
-  <path d="M13 42v12l16-12Z" fill="#5915BD"/>
-  <path d="M14 22v7M22 16v19M30 21v9M38 17v12" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="46" cy="46" r="16" fill="#FF591F"/>
-  <path d="M38 46l5 5 10-11" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

@@ -133,7 +133,7 @@ test("@voice @telemetry opting out in another tab withdraws the open prompt and 
   const takeA = finished(events)[0];
 
   const privacy = await context.newPage();
-  await privacy.goto("/privacy");
+  await privacy.goto("/privacy#usage");
   const choice = privacy.locator("#usage-choice");
   await expect(choice).toBeChecked();
   await choice.uncheck();
@@ -177,7 +177,7 @@ test("@voice @telemetry opting out in another tab withdraws the open prompt and 
 test("@voice @telemetry a take that finishes after opting in mid-generation does not ask for an unlinked vote", async ({ page, context }) => {
   const events = await capture(context);
   const privacy = await context.newPage();
-  await privacy.goto("/privacy");
+  await privacy.goto("/privacy#usage");
   const choice = privacy.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   await open(page, { optIn: false });

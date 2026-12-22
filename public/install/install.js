@@ -7,7 +7,6 @@ const tabs = [...document.querySelectorAll('[role="tab"]')];
 const ids = tabs.map(tab => tab.getAttribute("aria-controls"));
 const agent = document.getElementById("agent");
 const agents = [...agent.options].map(option => option.value);
-const manual = document.getElementById("manual");
 const privacy = document.getElementById("privacy");
 
 function select(id, focus = false) {
@@ -18,7 +17,7 @@ function select(id, focus = false) {
     document.getElementById(ids[i]).hidden = !on;
     if (on && focus) tab.focus();
   });
-  for (const extra of manual.querySelectorAll(".agent-only")) extra.hidden = agent.value === "terminal";
+  document.querySelector(".agent-only").hidden = agent.value === "terminal";
   privacy.hidden = id !== "chatgpt" && id !== "claude";
   for (const name of agents) document.getElementById(name).hidden = name !== agent.value;
 }
@@ -26,13 +25,15 @@ function select(id, focus = false) {
 function openHash() {
   const client = location.hash === "#cli" ? "terminal" : idFromHash(location.hash, agents);
   if (client) agent.value = client;
-  manual.open = Boolean(client);
+  else agent.value = "any";
   select(client ? "agents" : idFromHash(location.hash, ids) || "chatgpt");
 }
 
+const agentHash = () => agent.value === "any" ? "agents" : agent.value;
+
 function activate(index, focus) {
   select(ids[index], focus);
-  history.replaceState(null, "", "#" + (ids[index] === "agents" && manual.open ? agent.value : ids[index]));
+  history.replaceState(null, "", "#" + (ids[index] === "agents" ? agentHash() : ids[index]));
 }
 
 tabs.forEach((tab, i) => {
@@ -48,14 +49,9 @@ tabs.forEach((tab, i) => {
   });
 });
 
-manual.addEventListener("toggle", () => {
-  if (!document.getElementById("agents").hidden)
-    history.replaceState(null, "", "#" + (manual.open ? agent.value : "agents"));
-});
-
 agent.addEventListener("change", () => {
   select("agents");
-  history.replaceState(null, "", "#" + agent.value);
+  history.replaceState(null, "", "#" + agentHash());
 });
 openHash();
 addEventListener("hashchange", openHash);

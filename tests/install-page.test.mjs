@@ -4,7 +4,12 @@ import { existsSync } from "node:fs";
 import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
-import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
+import { CLIENT_SETUP, clientSetup } from "../src/client-setup.js";
+import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../src/setup-prompt.js";
+import { shareImageAlt } from "../src/brand.js";
+import { INSTALL_LEDE, INSTALL_TOOLS, NOT_ON_NPM, installMarkdown } from "../src/worker/install-md.js";
+import worker from "../src/worker/index.js";
+import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO, SETUP } from "../src/connectors.js";
 import { read } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
@@ -32,15 +37,20 @@ const GLAMA_LISTING_URL = "https://glama.ai/mcp/connectors/io.github.r3dbars/too
 const MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest";
 
 const ROUTES = ["chatgpt", "claude", "agents"];
-const CLIENTS = ["terminal", "claude-code", "claude-desktop", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "stdio"];
-const STDIO = { command: "npx", args: ["-y", "tooldrawer", "mcp"] };
+const CLIENTS = ["any", "claude-code", "codex", "cursor", "vscode", "gemini", "claude-desktop", "windsurf", "openclaw", "stdio", "terminal"];
+const STDIO = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
+// One copy runs both lines: the download, then the client's own add command.
+const cli = (id) => LOCAL_PREFETCH + "\n" + clientSetup(id).local.command;
 const COMMANDS = {
-  "cmd-claude-code": "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp",
-  "cmd-codex": "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp",
-  "cmd-gemini": "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp",
-  "cmd-openclaw": `openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60`,
+  "cmd-claude-code": cli("claude-code"),
+  "cmd-codex": cli("codex"),
+  "cmd-gemini": cli("gemini"),
+  "cmd-openclaw": cli("openclaw"),
   "cmd-cli": 'npx -y tooldrawer speak "Hello from ToolDrawer." -o hello.wav',
-  "cmd-stdio": "npx -y tooldrawer mcp",
+  "cmd-stdio": LOCAL_MCP_COMMAND,
+  "prefetch-claude-desktop": LOCAL_PREFETCH,
+  "prefetch-windsurf": LOCAL_PREFETCH,
+  "setup-prompt": SETUP_PROMPT,
 };
 
 test("install page is a complete, standalone document", () => {
@@ -81,6 +91,7 @@ test("every asset is local and exists", () => {
   const refs = [...html.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
   for (const ref of refs) {
     if (ref.startsWith("https://tooldrawer.app/")) continue; // canonical
+    if (ref === "/install.md") continue; // written by the Worker
     assert.match(ref, /^\/[\w./-]+$/, `${ref} is a same-origin path`);
     assert.ok(existsSync(new URL(ref.slice(1), PUBLIC)), `${ref} exists in public/`);
   }
@@ -95,8 +106,9 @@ test("every asset is local and exists", () => {
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
   // Outbound links only, never resources: the listings (Glama, the MCP Registry, npm)
-  // and the two chat apps' connector settings.
-  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
+  // the two chat apps' connector settings and the one-click editor buttons.
+  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL,
+    clientSetup("cursor").local.links.web, clientSetup("vscode").local.links.web];
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
@@ -190,7 +202,7 @@ test("Claude and ChatGPT visitors find their own next steps and the privacy rule
 test("the site's coding-agent commands are the ones verified here", () => {
   assert.deepEqual(
     AGENT_COMMANDS.map((c) => [c.id, c.cmd]),
-    [["claude-code", COMMANDS["cmd-claude-code"]], ["codex", COMMANDS["cmd-codex"]], ["gemini", COMMANDS["cmd-gemini"]], ["stdio", COMMANDS["cmd-stdio"]]]
+    [...["claude-code", "codex", "gemini"].map((id) => [id, clientSetup(id).local.command]), ["stdio", COMMANDS["cmd-stdio"]]]
   );
   for (const host of ["claude", "chatgpt"]) {
     assert.equal(SETUP[host].steps.length, 3, host);
@@ -204,4 +216,61 @@ test("the footer says where ToolDrawer is listed, after setup", () => {
   assert.match(decode(foot), /Listed on Glama, the MCP Registry and npm/);
   for (const url of [GLAMA_LISTING_URL, MCP_REGISTRY_URL]) assert.ok(foot.includes(`href="${url}"`), url);
   assert.ok(html.indexOf("Listed on") > html.indexOf('id="terminal"'), "below every setup step");
+});
+
+test("the page says what ToolDrawer is to search engines and link previews", () => {
+  assert.match(html, /<title>Free MCP server for text to speech and transcription \| ToolDrawer<\/title>/);
+  assert.ok(html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`) < html.indexOf('role="tablist"'), "the answer comes before the setup");
+  const meta = (key) => decode(html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]+)">`))?.[1] ?? "");
+  assert.equal(meta("og:url"), "https://tooldrawer.app/install");
+  assert.equal(meta("og:type"), "website");
+  assert.ok(html.includes(`<title>${meta("og:title")} | ToolDrawer</title>`));
+  assert.equal(meta("og:description"), meta("description"));
+  assert.equal(meta("og:image:alt"), shareImageAlt);
+});
+
+test("the tool table matches both servers' catalogs", () => {
+  const rows = [...html.matchAll(/<tr><th scope="row"><a href="([^"]+)">([^<]+)<\/a> <span>([^<]+)<\/span><\/th><td><code>(\w+)<\/code><\/td><td>(?:<code>(\w+)<\/code>|No local command)<\/td>/g)]
+    .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
+  assert.deepEqual(rows, INSTALL_TOOLS);
+  assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
+  // The install page only lists commands available in the published package.
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video"]);
+  assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
+});
+
+test("Cursor and VS Code get one button, and every local setup warns about the first download", () => {
+  for (const id of ["cursor", "vscode"]) {
+    const section = html.split(`<section class="panel" id="${id}"`)[1].split("</section>")[0];
+    assert.equal(decode(section.match(/<a class="primary" href="([^"]+)"/)[1]), clientSetup(id).local.links.web);
+  }
+  for (const id of CLIENTS) {
+    const section = html.split(`<section class="panel" id="${id}"`)[1].split("</section>")[0];
+    assert.ok(section.includes(FIRST_DOWNLOAD), id);
+  }
+  assert.ok(SETUP_PROMPT.includes(FIRST_DOWNLOAD));
+});
+
+test("/install.md gives agents the same setup, and /install serves it when Markdown is asked for", async () => {
+  const text = installMarkdown("https://tooldrawer.app");
+  for (const part of [INSTALL_LEDE, SETUP_PROMPT, LOCAL_MCP_COMMAND, HOSTED_MCP_URL, ...SETUP.chatgpt.steps, ...SETUP.claude.steps]) assert.ok(text.includes(part), part.slice(0, 60));
+  for (const { name, local } of CLIENT_SETUP) if (local) {
+    assert.ok(text.includes(`### ${name}\n`), name);
+    assert.ok(text.includes(local.command ?? (local.config ? JSON.stringify(local.config, null, 2) : local.yaml)), name);
+  }
+  assert.doesNotMatch(text, /undefined|\[object/);
+  assert.match(text, /merge the entry in and keep the rest/, "an agent must not overwrite other servers");
+  const env = { ASSETS: { fetch: async () => new Response(html) } };
+  const get = (path, accept) => worker.fetch(new Request("https://tooldrawer.app" + path, { headers: accept ? { accept } : {} }), env);
+  for (const [path, accept] of [["/install.md"], ["/install", "text/markdown"]]) {
+    const response = await get(path, accept);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("content-type"), /^text\/markdown/);
+    assert.equal(await response.text(), text);
+  }
+  const page = await get("/install", "text/html");
+  assert.match(page.headers.get("content-type"), /^text\/html/);
+  assert.equal(page.headers.get("vary"), "Accept");
+  assert.match(page.headers.get("link"), /<\/install\.md>; rel="alternate"/);
+  assert.equal(page.headers.get("x-robots-tag"), null);
 });

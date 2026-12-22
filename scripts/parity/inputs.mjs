@@ -1,31 +1,33 @@
-// Builds the binary inputs for the parity cases at run time, from the same seeded builders the
-// model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They draw on a canvas
-// and decode audio, so they run in Chrome on a virtual loopback origin with no listener, as
-// scripts/bench/run.mjs does. The package-only image cases are made with sharp. Nothing is stored
-// in Git; every file is written under the run's own folder.
+// Builds the binary inputs for the parity cases at run time. The short ones come from the same
+// seeded builders the model benchmark uses (scripts/bench/fixtures.mjs and tool-fixtures.mjs). They
+// draw on a canvas and decode audio, so they run in Chrome on a virtual loopback origin with no
+// listener, as scripts/bench/run.mjs does. The recording and the video are made with ffmpeg from the
+// site's own voice samples. Nothing is stored in Git; every file is written under the run's own folder.
 import { chromium } from "playwright";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { sharp, wavBytes } from "./media.mjs";
-import { SEEDED_CASES, SEED } from "./seeded.mjs";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { CLOCK, wavBytes } from "./media.mjs";
+import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ORIGIN = "http://127.0.0.1:1";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-// In-browser recipes: task and case name in the bench fixtures, and how to save the input.
-//   png  a canvas or data URL, saved as PNG
-//   wav  Float32 PCM at the fixture's rate, saved as 16-bit mono WAV
+// In-browser recipes by file name: task and case name in the bench fixtures. A PNG is saved from a
+// canvas or data URL, a WAV from Float32 PCM at the fixture's rate as 16-bit mono.
 const BROWSER = {
-  transcribe: { task: "transcribe", name: "clean", kind: "wav", rate: 16000 },
-  "clean-audio": { task: "clean-audio", name: "10dB", kind: "wav", rate: 48000 },
-  cutout: { task: "cutout", name: "striped", kind: "png" },
-  upscale: { task: "upscale", name: "text", kind: "png" },
-  extract: { task: "ocr", name: "invoice-1", kind: "png" },
+  "transcribe.wav": { task: "transcribe", name: "clean", rate: 16000 },
+  "clean-audio.wav": { task: "clean-audio", name: "10dB", rate: 48000 },
+  "cutout.png": { task: "cutout", name: "striped" },
+  "upscale.png": { task: "upscale", name: "text" },
 };
 
-// A Chrome page on the virtual origin that serves the bench's fixture modules, the examples
-// they decode and the parity page builders, and nothing else on that origin.
+// A Chrome page on the virtual origin that serves the bench's fixture modules and the examples
+// they decode, and nothing else on that origin.
 async function inputPage(browser) {
   const page = await browser.newPage();
   await page.route(ORIGIN + "/**", route => {
@@ -39,36 +41,31 @@ async function inputPage(browser) {
     // Fixture builders share the panels’ pure modules and import task-specific generators.
     if (/^[a-z0-9-]+\.js$/.test(path) || path === "model-files.json")
       return route.fulfill({ path: "src/tools/" + path });
-    if (path !== "seeded-page.mjs" && /^(tasks\/)?[a-z0-9-]+\.mjs$/.test(path))
+    if (/^(tasks\/)?[a-z0-9-]+\.mjs$/.test(path))
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
-    if (path === "seeded-page.mjs") return route.fulfill({ path: "scripts/parity/seeded-page.mjs", contentType: "text/javascript" });
     return route.abort();
   });
   await page.goto(ORIGIN);
   return page;
 }
-const launch = () => chromium.launch({ channel: "chrome", args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"] });
 
-async function browserInputs(tools) {
-  const wanted = tools.filter(t => BROWSER[t]);
-  if (!wanted.length) return {};
-  const browser = await launch();
+async function browserInputs(files) {
+  if (!files.length) return {};
+  const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"] });
   try {
     const page = await inputPage(browser);
     const out = {};
-    for (const tool of wanted) {
-      const { task, name, kind } = BROWSER[tool];
-      const got = await page.evaluate(async ({ task, name, kind }) => {
+    for (const file of files) {
+      const { task, name, rate } = BROWSER[file];
+      const got = await page.evaluate(async ({ task, name, rate }) => {
         const { fixtures } = await import("/fixtures.mjs");
         const c = (await fixtures(task)).find(x => x.name === name);
         if (!c) throw Error("No fixture " + task + "/" + name);
-        if (kind === "wav") return { pcm: Array.from(c.input) };
+        if (rate) return Array.from(c.input);
         const url = c.input instanceof HTMLCanvasElement ? c.input.toDataURL("image/png") : c.input;
-        return { png: url.split(",")[1] };
-      }, { task, name, kind });
-      out[tool] = kind === "wav"
-        ? wavBytes(Float32Array.from(got.pcm), BROWSER[tool].rate)
-        : Buffer.from(got.png, "base64");
+        return url.split(",")[1];
+      }, { task, name, rate });
+      out[file] = rate ? wavBytes(Float32Array.from(got), rate) : Buffer.from(got, "base64");
     }
     return out;
   } finally {
@@ -76,90 +73,46 @@ async function browserInputs(tools) {
   }
 }
 
-// A seeded photo-like JPEG that carries camera EXIF and a GPS position, so Convert Image has
-// metadata to strip and Image Info has fields to report. Fictional values only.
-async function exifPhoto(seed = 17) {
-  const w = 160, h = 120, px = Buffer.alloc(w * h * 3);
-  let s = seed;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    const i = 3 * (y * w + x), n = (s >>> 24) % 16;
-    px[i] = 40 + x + n; px[i + 1] = 80 + (y >> 1) + n; px[i + 2] = 160 - (x >> 1) + n;
-  }
-  return sharp(px, { raw: { width: w, height: h, channels: 3 } })
-    .withExif({ IFD0: { Make: "Example Camera Co", Model: "Parity One", Software: "parity-fixture" },
-      IFD3: { GPSLatitudeRef: "N", GPSLatitude: "45/1 30/1 0/1", GPSLongitudeRef: "W", GPSLongitude: "122/1 40/1 0/1" } })
-    .jpeg({ quality: 90 }).toBuffer();
+// Five of the site's voice samples back to back over faint seeded hiss: 63 seconds, stereo, 44.1 kHz.
+const RECORDING = ["am_michael-story", "bf_emma-story", "af_heart-draft", "am_adam-draft", "af_bella-story"];
+async function recording(path) {
+  const speech = RECORDING.map(name => join(ROOT, "public/examples/speech/v1", name + ".mp3"));
+  const joined = speech.map((_, i) => `[${i}:a]aresample=44100,aformat=channel_layouts=mono[s${i}]`).join(";");
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", ...speech.flatMap(file => ["-i", file]),
+    "-filter_complex", `${joined};${speech.map((_, i) => `[s${i}]`).join("")}concat=n=${speech.length}:v=0:a=1[speech];` +
+      "anoisesrc=color=pink:amplitude=0.02:sample_rate=44100:seed=101[hiss];" +
+      "[speech][hiss]amix=inputs=2:duration=first:normalize=0,pan=stereo|c0=c0|c1=0.8*c0",
+    "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", "-map_metadata", "-1", "-bitexact", path]);
 }
 
-// Writes each binary input to <dir>/<tool>.<ext> and returns { tool: { path, sha256, bytes } }.
-export async function buildInputs(tools, dir) {
-  const made = await browserInputs(tools);
-  if (tools.includes("convert-image")) made["convert-image"] = await exifPhoto();
-  if (tools.includes("image-info")) made["image-info"] = await exifPhoto();
+// The spoken track of Edit Video's own sample (two "ums", a two-second pause) over a picture that
+// shows the time: see CLOCK in media.mjs. The colors are close together, so the change across the
+// pause is not taken for a new scene. Where each part was placed goes in edit-video.json.
+async function talkingVideo(path) {
+  const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i", join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3"),
+    "-ac", "1", "-ar", "24000", "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 1 << 26 });
+  const { pcm, sampleRate, marks } = sampleTrack(trimPadding(new Float32Array(new Uint8Array(stdout).buffer)));
+  const sound = path.replace(/mp4$/, "wav"), length = pcm.length / sampleRate, size = "s=640x360:r=30:d=" + length;
+  await writeFile(sound, wavBytes(pcm, sampleRate));
+  await writeFile(path.replace(/mp4$/, "json"), JSON.stringify(marks));
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x305070:" + size, "-f", "lavfi", "-i", "color=c=0xa0b0a0:" + size,
+    "-i", sound, "-filter_complex", `[0][1]overlay=x='W*(${CLOCK[0]}+${CLOCK[1]}*t/${length})-w':eval=frame:format=yuv420[v]`,
+    "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+    "-map_metadata", "-1", "-bitexact", path]);
+}
+const FFMPEG = { "recording.mp3": recording, "edit-video.mp4": talkingVideo };
+
+// Writes each input file the cases name to <dir> and returns { file: { path, sha256, bytes } }.
+export async function buildInputs(files, dir) {
+  const wanted = [...new Set(files)];
+  const made = await browserInputs(wanted.filter(file => BROWSER[file]));
   const out = {};
-  for (const [tool, bytes] of Object.entries(made)) {
-    const ext = BROWSER[tool]?.kind ?? "jpg";
-    const path = join(dir, tool + "." + ext);
-    await writeFile(path, bytes);
-    out[tool] = { path, sha256: sha(bytes), bytes: bytes.length };
+  for (const file of wanted) {
+    const path = join(dir, file);
+    if (made[file]) await writeFile(path, made[file]);
+    else await FFMPEG[file](path);
+    const bytes = await readFile(path);
+    out[file] = { path, sha256: sha(bytes), bytes: bytes.length };
   }
   return out;
 }
-
-// Chrome MediaRecorder emits a live WebM with an unknown segment size and no
-// duration. Takes needs a finite duration before it can seek. Only accept the
-// fixture recorder's Info layout (one-byte size, millisecond timecode scale).
-export function timedRecording(bytes, milliseconds) {
-  const info = bytes.indexOf(Buffer.from("1549a966", "hex"));
-  const size = bytes[info + 4], end = info + 5 + (size & 127);
-  if (info < 0 || size < 128 || size + 11 >= 255 ||
-      bytes.subarray(info + 5, info + 12).toString("hex") !== "2ad7b1830f4240" ||
-      bytes.subarray(end, end + 4).toString("hex") !== "1654ae6b" ||
-      !(milliseconds > 0 && Number.isFinite(milliseconds))) throw Error("Unexpected WebM fixture header");
-  const duration = Buffer.alloc(11);
-  duration.writeUInt16BE(0x4489);
-  duration[2] = 0x88;
-  duration.writeDoubleBE(milliseconds, 3);
-  return Buffer.concat([bytes.subarray(0, info + 4), Buffer.from([size + 11]),
-    bytes.subarray(info + 5, end), duration, bytes.subarray(end)]);
-}
-
-// The seeded second case of each website-and-panel tool (scripts/parity/seeded.mjs). Writes
-// <dir>/<tool>/<file name> for each file and returns { tool: [{ path, sha256, bytes }] }, in the
-// order the files are chosen.
-export async function buildSeeded(tools, dir) {
-  const cases = tools.filter(t => SEEDED_CASES[t]);
-  const made = {};
-  for (const tool of cases.filter(t => !SEEDED_CASES[t].browser))
-    made[tool] = SEEDED_CASES[tool].text(SEED).map(f => ({ name: f.name, bytes: Buffer.from(f.text, "utf8") }));
-  const inBrowser = cases.filter(t => SEEDED_CASES[t].browser);
-  if (inBrowser.length) {
-    const browser = await launch();
-    try {
-      const page = await inputPage(browser);
-      for (const tool of inBrowser) {
-        const files = await page.evaluate(async tool => (await import("/seeded-page.mjs")).seededFiles(tool), tool);
-        made[tool] = files.map(f => {
-          const bytes = Buffer.from(f.b64, "base64");
-          return { name: f.name, bytes: tool === "takes" ? timedRecording(bytes, f.durationMs) : bytes };
-        });
-      }
-    } finally {
-      await browser.close();
-    }
-  }
-  const out = {};
-  for (const [tool, files] of Object.entries(made)) {
-    await mkdir(join(dir, tool), { recursive: true });
-    out[tool] = [];
-    for (const f of files) {
-      const path = join(dir, tool, f.name);
-      await writeFile(path, f.bytes);
-      out[tool].push({ path, sha256: sha(f.bytes), bytes: f.bytes.length });
-    }
-  }
-  return out;
-}
-
-export const BINARY_INPUTS = Object.freeze([...Object.keys(BROWSER), "convert-image", "image-info"]);

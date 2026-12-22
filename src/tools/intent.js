@@ -1,4 +1,4 @@
-import { searchCatalog } from "../worker/catalog.js";
+import { NO_TOOL, cutsVideoSpeech, searchCatalog } from "../worker/catalog.js";
 
 export function intentFor(query) {
   const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
@@ -22,11 +22,23 @@ export function intentFor(query) {
   return ids.length === 1 ? ids[0] : null;
 }
 
-// Reuse the agent catalog entirely on-device. Never treat filler words
-// (which return the whole catalog) as recommendations.
-export function fallbackTools(query, scope) {
-  const q = query.trim();
-  if (!/\S\s+\S/.test(q) || q.length > 512) return [];
-  const { liveMatches, totalLive } = searchCatalog(q, scope);
-  return liveMatches.length === totalLive ? [] : liveMatches.slice(0, 3).map(t => t.id);
+/**
+ * Order `tools` for a request, likeliest first. Every tool stays in the list,
+ * so a wrong guess costs a glance, not the tool. `matched` counts the likely
+ * ones. `message` says when no tool does the job or none is a clear match.
+ */
+export function rankTools(query, tools) {
+  const q = String(query ?? "").trim().slice(0, 512);
+  if (!q) return { tools, matched: tools.length, message: "" };
+  const byId = Object.fromEntries(tools.map(t => [t.id, t]));
+  const { liveMatches, boundary, clear } = searchCatalog(q, byId);
+  // Only filler words, like "what do you have": browse, in the usual order.
+  if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
+  // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
+  // Checked here, not in intentFor, which must stay free of imports.
+  const intent = boundary ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" : intentFor(q);
+  const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
+  // One or two letters are a word being typed, not a miss.
+  const message = boundary?.message ?? (likely.length && (intent || clear) || q.length < 3 ? "" : NO_TOOL.message);
+  return { tools: [...likely, ...tools.filter(t => !likely.includes(t))], matched: likely.length, message };
 }

@@ -10,9 +10,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "../src/telemetry/model-labels.js";
-import { MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
+import { MODEL_IDS, MODEL_VARIANTS, RUNTIMES, modelLabels } from "../src/telemetry/vocab.js";
 import { validEvent } from "../src/worker/observability.js";
 import { LABELS_OF as INFER_LABELS, TIMED } from "../src/tools/inference.js";
+import { LABELS_OF as VIDEO_LABELS, MODEL_OF as VIDEO_MODELS } from "../src/tools/edit-video/loads.js";
+import { CHECKS as VIDEO_CHECKS } from "../src/tools/edit-video/precise.js";
 import { LABELS as FORWARD_LABELS, KITTEN_LABELS } from "../src/tools/kokoro-js/forward.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -46,10 +48,12 @@ const LOAD_SITES = {
   "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
   "src/tools/sound.js": { loaders: 1, labels: "DENOISE_LABELS: RNNoise weights bundled in the package" },
+  "src/tools/edit-video/precise.js": { loaders: 2, labels: "loads.js LABELS_OF: the transcriber q4 transformers, each detector onnxruntime" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
 const TIMERS = {
+  "src/tools/edit-video/loads.js": 1,
   "src/tools/engine.js": 1,
   "src/tools/inference.js": 3,
   "src/tools/sound.js": 2,
@@ -166,6 +170,20 @@ test("every infer() job type has labels and a load timer", () => {
   }
 });
 
+test("every model the Edit Video worker starts has a model ID and labels", () => {
+  const started = ["speech", ...VIDEO_CHECKS].sort();
+  assert.deepEqual(Object.keys(VIDEO_LABELS).sort(), started);
+  assert.deepEqual(Object.keys(VIDEO_MODELS).sort(), started);
+  for (const name of started) {
+    assert.deepEqual(Object.keys(VIDEO_LABELS[name]).sort(), [...KEYS].sort(), name);
+    assert.ok(MODEL_IDS.includes(VIDEO_MODELS[name]) && VIDEO_MODELS[name] !== "other", name);
+  }
+  // The labels name the versions the worker is really built with.
+  const runtime = read("src/tools/edit-video/loads.js");
+  const ort = JSON.parse(read("node_modules/onnxruntime-web/package.json")).version;
+  assert.ok(runtime.includes(`"onnxruntime-web@${ort}"`), `onnxruntime-web is ${ort}`);
+});
+
 test("every forwarded worker record's model has labels", () => {
   const ids = new Set();
   for (const rel of ["src/tools/kitten.js", "src/tools/kokoro-js/runtime.js", "src/tools/kokoro-js/telemetry.js",
@@ -193,6 +211,7 @@ test("every label set passes the collector, and the coverage table prints", () =
   const INFER_IDS = { cutout: "segment", upscale: "upscale" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
   for (const [t, l] of Object.entries(FORWARD_LABELS)) add(`worker:${t}`, t, l);
+  for (const [t, l] of Object.entries(VIDEO_LABELS)) add(`edit-video:${t}`, VIDEO_MODELS[t], l);
   add("worker:kitten:0.8", "kitten", KITTEN_LABELS["0.8"]);
   for (const { rel, src, args, at } of labelCalls) {
     const [repos, variants, libs] = splitArgs(args).map(p => options(p, src));

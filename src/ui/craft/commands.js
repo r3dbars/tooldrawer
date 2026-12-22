@@ -114,7 +114,7 @@ export function install() {
           },
         });
     }
-    const field = source.querySelector(".intake textarea, #v-editor, #tx-editor, #yt-form input");
+    const field = source.querySelector(".intake textarea, #v-editor, #tx-editor");
     if (field?.getClientRects().length && !field.matches(":disabled") && !field.closest("[inert]"))
       items.unshift({ name: "Focus text field", run: () => field.focus() });
     items.push({ name: "Switch tool", keys: mod + " K", run: () => switcher.click() });

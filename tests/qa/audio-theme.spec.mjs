@@ -11,7 +11,7 @@ const neutral = color => { const c = channels(color); return Math.max(...c) - Ma
 const gold = color => { const [r, g, b] = channels(color); return r > g && g > b && r - b >= 120 && g - b >= 80; };
 const light = color => channels(color).reduce((a, b) => a + b) / 3 > 128;
 
-test("@transcribe @design Speech to Text progress stays neutral with a gold fill in light and dark", async ({ page }) => {
+test("@transcribe @design Speech to Text progress stays neutral with a gold fill on the dark website", async ({ page }) => {
   let held;
   await page.route("**/examples/jfk.wav", route => { held = route; });
   await page.goto("/transcribe");
@@ -26,17 +26,18 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   expect(progress.y).toBeGreaterThanOrEqual(row.y);
   expect(progress.y + progress.height).toBeLessThanOrEqual(row.y + row.height);
 
-  const expected = {
-    light: { bg: "rgb(245, 245, 245)", ink: "rgb(23, 23, 23)", track: "rgb(212, 212, 212)", fill: "rgb(167, 122, 8)" },
-    dark: { bg: "rgb(23, 23, 23)", ink: "rgb(250, 250, 250)", track: "rgb(64, 64, 64)", fill: "rgb(245, 204, 88)" },
-  };
-  for (const [scheme, want] of Object.entries(expected)) {
+  // The website is dark whatever the device prefers. Only chat panels follow a theme.
+  const want = { bg: "rgb(23, 23, 23)", ink: "rgb(250, 250, 250)", track: "rgb(64, 64, 68)", fill: "rgb(245, 204, 88)" };
+  for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await expect(deck).toHaveCSS("background-color", want.bg);
     expect(await rgb(deck), scheme).toMatchObject({ ink: want.ink, image: "none" });
     await expect(page.locator("#tx-cancel")).toHaveCSS("color", want.ink);
-    await expect(deck.locator(".deck-prog")).toHaveCSS("background-color", want.track);
-    expect(await rgb(page.locator("#tx-progFill")), scheme).toMatchObject({ fill: want.fill, shadow: "none" });
+    const track = deck.getByRole("progressbar");
+    await expect(track).toBeVisible();
+    await expect(track).not.toHaveAttribute("aria-valuenow", /.+/);
+    await expect(track).toHaveCSS("background-color", want.track);
+    expect((await rgb(track.locator("i"))).image, scheme).toContain(want.fill);
   }
 
   await page.locator("#tx-cancel").click();
@@ -44,7 +45,7 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   await held?.abort().catch(() => {});
 });
 
-test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key and a gold needle in light and dark", async ({ page }) => {
+test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key and a gold needle on the dark website", async ({ page }) => {
   // Pass-through noise model: the colors under test do not depend on the real one.
   await standInRnnoise(page, "export const Rnnoise = { load: async () => ({ frameSize: 480, createDenoiseState: () => ({ processFrame() {}, destroy() {} }) }) };");
   await page.setViewportSize({ width: 900, height: 720 });
@@ -63,10 +64,10 @@ test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key
 
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
-    await expect.poll(async () => light((await rgb(play)).fill), scheme).toBe(scheme === "dark");
+    await expect.poll(async () => light((await rgb(play)).fill), scheme).toBe(true);
     const key = await rgb(play);
     expect(neutral(key.fill) && neutral(key.ink), `${scheme} Play ${key.ink} on ${key.fill}`).toBe(true);
-    expect(light(key.ink), `${scheme} Play ink`).toBe(scheme === "light");
+    expect(light(key.ink), `${scheme} Play ink`).toBe(false);
     const mark = (await rgb(needle)).fill;
     expect(gold(mark), `${scheme} needle ${mark}`).toBe(true);
   }

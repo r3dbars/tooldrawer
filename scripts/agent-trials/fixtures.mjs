@@ -4,11 +4,12 @@
 //
 // buildFixtures(dir) writes every file once and returns FACTS, the known content each check
 // compares against. A second call with the same dir reuses the files.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { readWav, writeWav } from "./wav.mjs";
+import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 export const CLI = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
@@ -27,6 +28,9 @@ const RECEIPT = ["Harbor Street Cafe", "Latte 4.50", "Bagel 3.25", "Total 7.75",
 const BOARD = ["Sprint goals", "Ship the login page", "Fix the export bug", "Demo on Friday"];
 const FLYER = ["Spring Plant Swap", "Saturday May 9", "Oak Park Community Hall", "Free entry"];
 const CARD = ["Jordan Lee", "Email: jordan.lee@example.com", "Phone: 555-014-2398", "Project notes"];
+// The Edit Video sample's sound: two ums and one two-second pause between these lines.
+export const VIDEO = "weekly-update.mp4";
+const VIDEO_TEXT = "Quick update before Friday. The launch is still on track, but I need two more days for testing. Can we move the review to Tuesday?";
 const INVOICE = ["Invoice 2041", "Billing: accounts@example.net", "Project Falcon", "Amount due 1,200.00"];
 
 export const FACTS = {
@@ -34,6 +38,7 @@ export const FACTS = {
   "noisy-call.wav": { text: SPEECH["voice-memo.wav"].text, leadSec: 1.0 },
   "kitchen-recording.wav": { text: SPEECH["kitchen-take.wav"].text, leadSec: 1.0 },
   "podcast-pauses.wav": { pauseSec: 3.0, pauses: 2 },
+  [VIDEO]: { text: VIDEO_TEXT },
   "receipt.png": { lines: RECEIPT, total: "7.75" },
   "whiteboard-notes.png": { lines: BOARD },
   "flyer.png": { lines: FLYER },
@@ -250,6 +255,31 @@ export async function buildFixtures(dir, { cacheDir, log = () => {} } = {}) {
   writeFileSync(at("draft.txt"), "Remote work has changed how small teams plan their week.\n");
   writeFileSync(stamp, String(VERSION));
   return { dir, facts: FACTS };
+}
+
+// A person at a microphone, spoken over by the site's own sample recording. Only the video
+// tasks need it, and it needs ffmpeg, so it is made apart from the other inputs. No model runs.
+export function buildVideoFixture(dir) {
+  const file = join(dir, VIDEO);
+  if (existsSync(file)) return file;
+  mkdirSync(dir, { recursive: true });
+  const wav = join(dir, ".video-track.wav"), part = join(dir, ".video-part.mp4");
+  const ffmpeg = (args, options) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20, ...options });
+  try {
+    const raw = ffmpeg(["-i", join(ROOT, "public/examples/speech/v1/af_heart-draft.mp3"), "-ac", "1", "-ar", "24000", "-f", "f32le", "-"]);
+    const recording = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    const { pcm, sampleRate } = sampleTrack(trimPadding(recording));
+    writeFileSync(wav, writeWav(pcm, sampleRate));
+    ffmpeg(["-loop", "1", "-framerate", "24", "-i", join(ROOT, "public/examples/podcast.webp"), "-i", wav,
+      "-vf", "scale=960:540:force_original_aspect_ratio=increase,crop=960:540", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-ar", "48000", "-t", String(pcm.length / sampleRate), part]);
+    renameSync(part, file);
+  } catch (error) {
+    throw error?.code === "ENOENT" ? Error("The video tasks need ffmpeg on PATH.") : error;
+  } finally {
+    for (const f of [wav, part]) rmSync(f, { force: true });
+  }
+  return file;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

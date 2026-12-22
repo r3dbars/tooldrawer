@@ -1,11 +1,12 @@
 # ToolDrawer sample panels
 
-These PNGs show the focused /mcp/claude build in a simulated host with sample data. They do not document signed-in Claude acceptance.
+These PNGs show the /mcp/claude build in a simulated host with sample data. They do not document signed-in Claude acceptance.
 
+- voice.png — Make a voiceover in ToolDrawer saying “The red kite sailed over the dunes.”
 - transcribe.png — Transcribe this short recording and let me review the text.
-- extract.png — Pull the recipe text out of this scan.
-- spreadsheet.png — Turn these receipts into a spreadsheet I can edit.
-- redact.png — Hide the name, email and phone number in this screenshot before I share it.
-- compare.png — Compare these two estimates and highlight what changed.
+- clean-audio.png — Reduce the noise in this recording.
+- cutout.png — Remove the background from this photo.
+- upscale.png — Enlarge this small picture so I can see the detail.
+- edit-video.png — Cut the ums and long pauses from this video.
 
 The separate tooldrawer.png file is the listing icon.

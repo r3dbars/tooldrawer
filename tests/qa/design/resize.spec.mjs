@@ -25,14 +25,12 @@ for (const { id, path } of TOOL_REGISTRY) {
     await page.goto(path);
     const panel = page.locator(`main[data-panel="${id}"]`);
     const action = panel.locator(id === "voice" ? "#v-playBtn" :
-      id === "youtube" ? "#yt-submit" : id === "transcribe" ? "#tx-browse" : ".intake button.pick");
-    const draft = id === "redact" || id === "audiobook" ? panel.locator(".intake textarea") : null;
+      id === "transcribe" ? "#tx-browse" : ".intake button.pick");
     if (id === "voice") {
       await panel.locator("#v-examples").click();
       await panel.locator('[data-sample="pitch"]').click();
       await panel.locator(".voices summary").click();
     }
-    if (draft) await draft.fill("Keep this draft through resize.");
     await page.evaluate(() => document.fonts.ready);
 
     // Resize the same document in both directions so a reset cannot hide behind a reload.
@@ -63,7 +61,6 @@ for (const { id, path } of TOOL_REGISTRY) {
         await expect(panel.locator('[data-sample="pitch"]')).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator("#v-keys")).toBeVisible();
       }
-      if (draft) await expect(draft).toHaveValue("Keep this draft through resize.");
     }
     expect(blocked.filter(url => !RUNTIME.test(url))).toEqual([]);
   });

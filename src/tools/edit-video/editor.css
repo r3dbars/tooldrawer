@@ -1,0 +1,128 @@
+/* Edit Video. Only what the shared drawer styles do not already cover. */
+.studio .ev {
+  --mark: light-dark(#f6d77b, #6e5712);
+  --stage: min(calc(var(--panel-height) * .36), 340px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.studio .ev p { margin: 0 }
+.ev-stage {
+  position: relative;
+  height: var(--stage);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  cursor: pointer;
+}
+/* Both copies stay loaded. The one playing is on top. */
+.studio .ev-stage video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  object-fit: contain;
+  visibility: hidden;
+}
+.studio .ev-stage video.on { visibility: visible }
+.studio .ev-player .rail { flex-wrap: nowrap }
+.studio .ev-player input[type="range"] { accent-color: var(--gold, light-dark(#a77a08, #f5cc58)) }
+.studio .ev-player .rail > .ev-speed {
+  flex: none;
+  min-width: 52px;
+  margin: 0;
+  padding-inline: 4px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+/* The drawer stretches every button beside a primary one. These keep their own width. */
+.studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
+.studio .ev-helpers .ev-size {
+  margin-left: auto;
+  font: 500 13px var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.ev-note { font: 500 14px/1.4 var(--sans); min-height: 1.4em; color: var(--soft); overflow-wrap: anywhere }
+/* The words scroll on their own, so the video and the keys stay in reach. */
+.studio .ev-text {
+  position: relative;
+  max-height: max(200px, calc(var(--panel-height) * .64 - 240px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 400 18px/1.75 var(--sans);
+  color: var(--text);
+  caret-color: light-dark(#8a6400, #f3c443);
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.studio .ev-text:focus-visible { outline: 2px solid var(--line-strong); outline-offset: -2px }
+.studio .ev-text p + p { margin-top: .7em }
+.ev-text ::selection { background: var(--mark); color: inherit }
+.ev-text [data-i] { border-radius: 5px; padding: 2px 0 }
+.ev-text .now { background: light-dark(#fbe7ab, #4a3b10) }
+.ev-text .filler { text-decoration: underline dotted 1.5px light-dark(#a77a08, #f5cc58); text-underline-offset: 5px }
+.ev-text .pause {
+  margin: 0 1px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  background: light-dark(#ececec, #2a2a2a);
+}
+.ev-text .cut { text-decoration: line-through 1.5px; color: var(--dim); cursor: pointer }
+.ev-text .cut.now { background: none }
+.ev-text .cut.pause { background: none; box-shadow: inset 0 0 0 1px var(--line) }
+.ev-tools { display: flex; align-items: center; gap: 6px }
+.studio .ev-tools > .studio-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 48px;
+  min-height: 48px;
+}
+.ev-tools svg { width: 19px; height: 19px }
+/* Wide enough for both names, so the key never moves under a thumb. */
+.studio .ev-tools > .ev-delete { min-width: 104px }
+.studio .ev-tools > .ev-delete:enabled { border-color: light-dark(#a77a08, #f5cc58) }
+.studio .ev-tools .td-keys { --height: 52px; --travel: 5px; flex: 0 1 210px; min-width: 0; margin: 0 0 0 auto; padding: 0; background: none }
+.ev-hint { text-wrap: pretty }
+@media (hover: hover) {
+  .ev-text [data-i]:hover { background: var(--hover) }
+}
+@media (max-width: 480px) {
+  .studio .ev { --stage: min(calc(var(--panel-height) * .27), 230px) }
+  .studio .ev-text { max-height: max(200px, calc(var(--panel-height) * .73 - 302px)); font-size: 17px }
+  /* Clean up video gets a row to itself, with its two halves side by side below. */
+  .studio .ev .rail.ev-helpers { gap: 8px }
+  .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
+  .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
+  /* The line below says the new length. */
+  .studio .ev-helpers .ev-size { display: none }
+  .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }
+  .studio .ev-tools > .studio-btn { min-width: 44px }
+  .studio .ev-tools > .ev-delete { min-width: 84px }
+  .studio .ev-tools .td-keys { flex: 1 1 128px }
+}
+@media (max-width: 360px) {
+  /* Two lines, so a longer message does not push the words down. */
+  .studio .ev-note { min-height: 2.8em }
+}
+@media (forced-colors: active) {
+  .ev-text .now { outline: 2px solid Highlight }
+}

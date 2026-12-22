@@ -69,6 +69,64 @@ function posixJoin(dir, rel) {
   return parts.join("/");
 }
 
+const LICENSE_FILE = /^(licen[cs]e|copying)/i;
+
+// Dependencies shipped inside the tarball (bundleDependencies), so an install
+// never resolves them from npm. npm packs without them, and without an error,
+// when node_modules is missing; and each one's license must travel with it.
+function bundleProblems(files, pkg) {
+  const problems = [];
+  for (const name of pkg.bundleDependencies ?? []) {
+    if (!files.has(`node_modules/${name}/package.json`)) {
+      problems.push(`${name} is not bundled. Run npm ci in the package before packing.`);
+    }
+  }
+  const dirs = new Set([...files.keys()].flatMap((path) =>
+    path.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/)?.[0] ?? []));
+  for (const dir of dirs) {
+    const licensed = [...files.keys()].some((path) =>
+      path.startsWith(dir + "/") && LICENSE_FILE.test(path.slice(dir.length + 1)));
+    if (!licensed) problems.push(`${dir} ships without its license file.`);
+  }
+  return problems;
+}
+
+// Edit Video's browser code, built by the package's prepack step. Git ignores it,
+// so a pack that skipped the build would ship a tool that cannot start.
+const VIDEO_RUNTIME = "src/video-runtime/";
+const VIDEO_WASM = "ort-wasm-simd-threaded.wasm";
+export const VIDEO_RUNTIME_FILES = Object.freeze([
+  "agent.js", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
+]);
+const NOTICE_FILE = /^[^/]+\.txt$/;
+// Whose code is inside, and the words that show its notice and its license text came along.
+const VIDEO_NOTICES = [
+  ["Transformers.js", /transformers\.js/i, /Apache License\s+Version 2\.0/],
+  ["ONNX Runtime", /onnx ?runtime/i, /Permission is hereby granted, free of charge/],
+  ["Mediabunny", /mediabunny/i, /Mozilla Public License Version 2\.0/],
+];
+// The only file allowed past the usual size limit. 14.8 MB with onnxruntime-web in December 2026.
+const LARGE_FILES = new Map([[VIDEO_RUNTIME + VIDEO_WASM, 16 * 1024 * 1024]]);
+
+function videoRuntimeProblems(files) {
+  const names = [...files.keys()].filter((path) => path.startsWith(VIDEO_RUNTIME)).map((path) => path.slice(VIDEO_RUNTIME.length));
+  if (!names.length && !files.has("src/tools/edit-video.mjs")) return [];
+  const problems = VIDEO_RUNTIME_FILES.filter((name) => !names.includes(name))
+    .map((name) => `${VIDEO_RUNTIME}${name} is missing. Build the Edit Video runtime before packing.`);
+  for (const name of names) {
+    if (!VIDEO_RUNTIME_FILES.includes(name) && !NOTICE_FILE.test(name)) problems.push(`${VIDEO_RUNTIME}${name} is not part of the Edit Video runtime.`);
+    else if (!files.get(VIDEO_RUNTIME + name).size) problems.push(`${VIDEO_RUNTIME}${name} is empty.`);
+  }
+  const wasm = files.get(VIDEO_RUNTIME + VIDEO_WASM);
+  if (wasm?.size && wasm.data.toString("latin1", 0, 4) !== "\0asm") problems.push(`${VIDEO_RUNTIME}${VIDEO_WASM} is not WebAssembly.`);
+  const notices = names.filter((name) => NOTICE_FILE.test(name)).map((name) => files.get(VIDEO_RUNTIME + name).data.toString("utf8")).join("\n");
+  for (const [project, mention, text] of VIDEO_NOTICES) {
+    if (!mention.test(notices)) problems.push(`${VIDEO_RUNTIME} has no license notice for ${project}.`);
+    else if (!text.test(notices)) problems.push(`${VIDEO_RUNTIME} ships without the license text for ${project}.`);
+  }
+  return problems;
+}
+
 // Returns a list of problems with a packed package. Each problem is a short
 // sentence a release reviewer can act on.
 export function tarballProblems(entries, { maxFileBytes = 1024 * 1024 } = {}) {
@@ -108,12 +166,16 @@ export function tarballProblems(entries, { maxFileBytes = 1024 * 1024 } = {}) {
     if (!files.has(posixJoin("", target))) problems.push(`exports target ${target} is missing.`);
   }
 
+  problems.push(...bundleProblems(files, pkg), ...videoRuntimeProblems(files));
+  const bundled = (path) => path.startsWith("node_modules/") && pkg.bundleDependencies?.length;
   for (const [path, entry] of files) {
+    if (bundled(path)) continue;
     for (const [pattern, label] of FORBIDDEN_PATHS) {
       if (pattern.test(path)) problems.push(`${path} looks like ${label} and should not ship.`);
     }
-    if (entry.size > maxFileBytes) {
-      problems.push(`${path} is ${entry.size} bytes, over the ${maxFileBytes}-byte limit per file.`);
+    const limit = LARGE_FILES.get(path) ?? maxFileBytes;
+    if (entry.size > limit) {
+      problems.push(`${path} is ${entry.size} bytes, over the ${limit}-byte limit per file.`);
     }
     if (/\.(mjs|cjs|js)$/.test(path)) {
       const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -187,6 +249,37 @@ export function classifyPrepareProbe(exitCode, json) {
   return { kind: "unexpected", detail: `exit ${exitCode}, ${JSON.stringify(json)}` };
 }
 
+// ---------------------------------------------------------------- downloads
+
+export function hostOf(target) {
+  if (target.includes("://")) {
+    try {
+      return new URL(target).hostname;
+    } catch {
+      return target;
+    }
+  }
+  return target.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+}
+
+// Hosts a download contacted without being allowed to. `log` is the observed network
+// log. `pinned` lists the exact files that have no mirror, as { url, redirects }.
+// Only a process that asked for one of those addresses may use its host, or a host
+// its publisher redirects to. Everything else still has to use `allowedHosts`.
+export function unexpectedHosts(log, { allowedHosts, pinned }) {
+  const byUrl = new Map(pinned.map((file) => [file.url, file]));
+  const byPid = new Map();
+  for (const entry of log) {
+    const file = entry.kind === "fetch" && byUrl.get(entry.target);
+    if (file) byPid.set(entry.pid, [...(byPid.get(entry.pid) ?? []), file]);
+  }
+  return [...new Set(log.filter((entry) => {
+    const host = hostOf(entry.target);
+    if (allowedHosts.has(host)) return false;
+    return !(byPid.get(entry.pid) ?? []).some(({ url, redirects }) => host === new URL(url).hostname || (redirects && host.endsWith(redirects)));
+  }).map((entry) => hostOf(entry.target)))];
+}
+
 // ---------------------------------------------------------------- performance
 
 // Budgets are milliseconds at scale 1, about 5-10x what a 2024 laptop
@@ -204,6 +297,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
   "mcp.tools-list": 1000,
   "mcp.shutdown": 3000,
   "cache.prepare.warm": 3000,
+  "cache.prepare.warm:edit-video": 20000, // reads and hashes 579 MB
   "speak.cli": 15000,
   "speak.rtf": 4,
   "speak.mcp.warm": 6000,
@@ -212,6 +306,7 @@ export const DEFAULT_BUDGETS = Object.freeze({
   "cutout.cli": 15000,
   "clean-audio.cli": 6000,
   "clean-audio.rtf": 1,
+  "edit-video.cli": 180000, // an 11-second video; starts Chrome and loads 579 MB of models
   "ocr.cli": 10000,
   "redact.text.cli": 1500,
   "redact.image.cli": 15000,

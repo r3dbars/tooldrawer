@@ -7,15 +7,10 @@ import { CALL_LINKS } from "../../src/telemetry/vocab.js";
 // Real Chrome, real page and card builds: every run's visit has a device
 // capability snapshot queued before its first run_started, and a card run
 // opened by a chat result says whether it joins that call (call_id and
-// call_link). The card boots on Text to Speech and the result names Redact, whose code loads on first use, so this also proves the card
+// call_link). The card boots on Text to Speech and the result names Background Remover, whose code loads on first use, so this also proves the card
 // opens a tool that was not loaded yet. Synthetic inputs only. the real
 // Worker runs in memory for the tool call. Nothing leaves this machine.
 
-const VIDEO = "aaaaaaaaaaa";
-const CUES = [
-  { start: 1, dur: 2, text: "A synthetic orchard talk begins." },
-  { start: 4, dur: 2, text: "The periwinkle lantern glows." },
-];
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const name = e => e.event + "/" + e.action;
 
@@ -33,10 +28,6 @@ async function captureReports(page) {
     }
     return route.fulfill({ status: 202, headers: { ...cors, "x-accepted-events": "8" } });
   });
-  await page.context().route(/\/api\/youtube\/[A-Za-z0-9_-]{11}$/, route =>
-    route.fulfill({ json: { title: "Synthetic orchard talk", language: "en", cues: CUES },
-      headers: { "access-control-allow-origin": "*" } }));
-  await page.context().route("https://i.ytimg.com/**", route => route.abort());
   return events;
 }
 
@@ -54,13 +45,12 @@ function snapshotLeads(events, tool) {
 
 test("@telemetry @web the first run of a website visit is preceded by its capability snapshot", async ({ page }, info) => {
   const events = await captureReports(page);
-  await page.goto("/youtube");
-  await page.locator("#yt-url").fill("https://youtu.be/" + VIDEO);
-  await page.locator("#yt-url").press("Enter");
-  await expect(page.locator(".yt-view")).toContainText("2 captions", { timeout: 30_000 });
+  await page.goto("/cutout");
+  await page.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save transparent PNG", exact: true })).toBeEnabled({ timeout: 120_000 });
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  await expect.poll(() => events.some(e => e.event === "run_finished" && e.tool === "youtube")).toBe(true);
-  const { start, snapshot, order } = snapshotLeads(events, "youtube");
+  await expect.poll(() => events.some(e => e.event === "run_finished" && e.tool === "cutout")).toBe(true);
+  const { start, snapshot, order } = snapshotLeads(events, "cutout");
   expect(start.surface).toBe("web");
   expect(start.basic).toBe(true);
   expect("call_link" in start, "call_link is for cards only").toBe(false);
@@ -79,7 +69,7 @@ test("@telemetry @mcp a card result for a tool that has not loaded opens it, and
     const res = await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST",
       headers: { "content-type": "application/json", "user-agent": "Claude-User", accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method: "tools/call",
-        params: { name: "redact", arguments: { text: "Write to periwinkle@example.org." } } }) }),
+        params: { name: "cutout", arguments: {} } }) }),
     env, { waitUntil() {} });
     ({ result } = await res.json());
   } finally { globalThis.fetch = previous; }
@@ -117,15 +107,14 @@ test("@telemetry @mcp a card result for a tool that has not loaded opens it, and
   await expect(card.locator('main[data-panel="voice"]')).toBeVisible();
   await page.evaluate(r => window.deliver("tool-result", r), result);
   // The requested tool opens once its code has loaded, with the link applied.
-  await expect(card.locator('main[data-panel="redact"]')).toBeVisible({ timeout: 20_000 });
+  await expect(card.locator('main[data-panel="cutout"]')).toBeVisible({ timeout: 20_000 });
   await expect(card.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
-  await expect(card.getByRole("textbox", { name: "Or paste text to redact…" })).toHaveValue(/periwinkle/);
-  await card.getByRole("button", { name: "Review text", exact: true }).click();
-  await expect(card.getByRole("textbox", { name: "Review redacted text" })).toHaveValue(/\[redacted\]/);
+  await card.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Save transparent PNG", exact: true })).toBeEnabled({ timeout: 120_000 });
   await page.frames()[1].evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  await expect.poll(() => events.some(e => e.event === "run_finished" && e.tool === "redact")).toBe(true);
+  await expect.poll(() => events.some(e => e.event === "run_finished" && e.tool === "cutout")).toBe(true);
 
-  const { start, order } = snapshotLeads(events, "redact");
+  const { start, order } = snapshotLeads(events, "cutout");
   expect(start.surface).toBe("panel");
   expect(start.basic).toBe(true);
   expect(start.call_id, "the first run carries the server's call ID").toBe(call);
@@ -134,6 +123,5 @@ test("@telemetry @mcp a card result for a tool that has not loaded opens it, and
     expect(e.event).toBe("run_started");
     expect(CALL_LINKS).toContain(e.call_link);
   }
-  expect(JSON.stringify(events)).not.toMatch(/orchard|periwinkle|youtu\.be/);
   await info.attach("card-order.json", { body: JSON.stringify(order, null, 1), contentType: "application/json" });
 });

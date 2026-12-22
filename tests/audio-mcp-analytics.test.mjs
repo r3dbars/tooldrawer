@@ -91,7 +91,7 @@ test("other calls gain no audio properties", async () => {
     ["open_tool", { tool_id: "home" }],
     ["open_tool", { tool_id: "audiobook", text: "Chapter one." }],
     ["open_tool", { tool_id: "cutout" }],
-    ["open_tool", { tool_id: "voiceover" }],
+    ["open_tool", { tool_id: "made-up" }],
     ["open_tool", { tool_id: 7 }],
     ["open_tool", {}],
     ["audiobook", { text: "Chapter one." }],

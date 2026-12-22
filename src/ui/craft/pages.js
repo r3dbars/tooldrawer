@@ -8,7 +8,7 @@ if (location.pathname !== "/") {
 
 import { control, metric, startMetrics } from "../metrics.js";
 const page = location.pathname.slice(1).replace(/\/$/, "");
-if (["tools","docs","support","terms","privacy","pro","compare-apps"].includes(page)) {
+if (["tools","docs","support","terms","privacy","pro"].includes(page)) {
   startMetrics(page);
   if (page === "tools") {
     const links = [...document.querySelectorAll("#tools a.tool")];

@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { LOCAL_MCP_COMMAND } from "../../src/connectors.js";
 
 // Directory reviewers open these pages first. Check each at desktop and phone
 // widths: no console errors, no sideways scroll, a footer that clears the
@@ -37,7 +38,7 @@ for (const path of PAGES) {
       const last = page.locator(".foot-links a").last();
       await expect(last).toBeInViewport();
       const box = await last.boundingBox();
-      expect(box.y + box.height, `${path} ${viewport.name} footer clearance`).toBeLessThanOrEqual(viewport.height);
+      expect(box.y + box.height, `${path} ${viewport.name} footer clearance`).toBeLessThanOrEqual(viewport.height + 1); // sub-pixel rounding
       // WCAG 2.2 AA target size. The atelier page style sets 32 px footer links.
       expect(box.height).toBeGreaterThanOrEqual(24);
     }
@@ -64,13 +65,15 @@ for (const path of PAGES) {
 
 test("@site @desktop docs copy the local agent commands and link the Glama listing", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  // The link names a closed topic, and the page opens it.
   await page.goto("/docs#coding-agents");
   const local = page.locator("#coding-agents ~ .codebox code");
-  await expect(local.first()).toContainText("npx -y tooldrawer mcp");
+  await expect(local.first()).toContainText(LOCAL_MCP_COMMAND);
   const button = page.locator("#coding-agents ~ .codebox .copy").first();
   await button.click();
   await expect(button).toHaveText("Copied");
-  expect(await page.evaluate(() => window.copied)).toContain("npx -y tooldrawer mcp");
+  expect(await page.evaluate(() => window.copied)).toContain(LOCAL_MCP_COMMAND);
+  await page.goto("/docs#listings");
   await expect(page.locator('#listings ~ p a[href^="https://glama.ai/mcp/connectors/"]')).toBeVisible();
 
   const card = await (await page.request.get("/mcp/server-card")).json();

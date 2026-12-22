@@ -1,5 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
+import { cleanUp, EDIT_VIDEO_READY } from "../helpers/video.mjs";
 
 // Only use the built-in examples here. Reports can include the full editor contents.
 if (process.env.QA_DESIGN === "1") {
@@ -11,23 +12,23 @@ if (process.env.QA_DESIGN === "1") {
       if (tool.id === "transcribe") {
         await main.locator("#tx-sampleBtn").click();
         await expect(main.locator("#tx-output")).toContainText(/fellow Americans/i, { timeout: 120_000 });
-      } else if (tool.id === "youtube") {
-        await main.locator("#yt-url").fill("https://youtu.be/abcDE123_-4");
-        await main.locator("#yt-import summary").click();
-        await main.locator("#yt-paste").fill("0:12 Start with a sheet of paper.\n0:16 Fold it in half.");
-        await main.locator("#yt-use").click();
-        await expect(main.locator(".yt-list")).toContainText("Fold it in half.");
       } else if (tool.id === "voice") {
         await main.locator("#v-examples").click();
         await main.locator('[data-sample="draft"]').click();
         await main.locator("#v-playBtn").click();
         await page.waitForFunction(() => window.player?.currentTime > 0.25, null, { timeout: 120_000 });
         await main.getByRole("button", { name: "Pause", exact: true }).click();
+      } else if (tool.id === "edit-video") {
+        test.setTimeout(EDIT_VIDEO_READY + 120_000);
+        await main.locator(".example").click();
+        await expect(main.locator(".ev-text")).toContainText(/\w{4,}/, { timeout: EDIT_VIDEO_READY });
+        await expect(main.locator("progress")).toBeHidden();
+        await expect(main.locator(".readout")).toHaveText("");
+        // Show crossed-out words, the new length and live Undo in the screenshots.
+        await cleanUp(main);
       } else {
         await main.locator(".example").click();
         await expect(main.locator(".output")).toBeVisible({ timeout: 120_000 });
-        if (tool.id === "cluster") await main.getByRole("button", { name: "Group notes" }).click();
-        if (tool.id === "audiobook") await main.getByRole("button", { name: "Make audiobook" }).click();
         await expect(main.locator("progress")).toBeHidden({ timeout: 120_000 });
         await expect(main.locator(".readout")).toHaveText("");
       }

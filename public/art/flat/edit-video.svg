@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Edit Video">
+  <rect fill="#309DE3" x="8" y="22" width="148" height="104" rx="20"/>
+  <path fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round" d="M56 47V83L87 65Z"/>
+  <rect fill="#FF591F" stroke="#FFFFFF" stroke-width="7" x="64" y="93" width="110" height="64" rx="20"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" d="M82 113V126a10 10 0 0 0 20 0V113M102 126V137M117 137V113M117 123a9.5 9.5 0 0 1 19 0V137M136 123a9.5 9.5 0 0 1 19 0V137"/>
+</svg>

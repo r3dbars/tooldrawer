@@ -7,9 +7,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
+import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
+import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
+import { INSTALL_TOOLS, NOT_ON_NPM, VIDEO_NOTE, installMarkdown } from "../src/worker/install-md.js";
 
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const VERSION = JSON.parse(read("packages/tooldrawer/package.json")).version;
@@ -20,7 +24,7 @@ const sides = (client) => ["remote", "local"].filter((side) => client[side]).map
 const decodeHtml = (text) => text.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const fromBase64 = (value) => JSON.parse(Buffer.from(value, "base64").toString("utf8"));
 
-// A server entry is right when it reaches the right place: the hosted URL, or `npx -y tooldrawer mcp`.
+// A server entry is right when it reaches the right place: the hosted URL, or the published package over stdio.
 function assertServer(name, entry, where) {
   if (name === REMOTE_NAME) {
     assert.equal(entry.url ?? entry.uri ?? entry.serverUrl, HOSTED_MCP_URL, `${where}: ${name} points at the hosted URL`);
@@ -48,19 +52,19 @@ test("the catalog covers every client, cites official docs and says how each ent
   const ids = CLIENT_SETUP.map((client) => client.id);
   assert.deepEqual([...new Set(ids)], ids, "client ids are unique");
   for (const id of REQUIRED) assert.ok(ids.includes(id), `CLIENT_SETUP has ${id}`);
-  assert.match(CLIENTS_CHECKED, /^\d{4}-\d{2}-\d{2}$/);
+  for (const date of [CLIENTS_CHECKED, CLIENTS_RUN]) assert.match(date, /^\d{4}-\d{2}-\d{2}$/);
   for (const client of CLIENT_SETUP) {
     if (REQUIRED.includes(client.id)) assert.ok(client.docs.length > 0, `${client.id} cites official docs`);
     for (const url of client.docs) assert.match(url, /^https:\/\//, `${client.id} docs URL`);
     assert.ok(client.remote || client.local, `${client.id} offers a server`);
     if (!client.remote || !client.local) assert.ok(client.unsupported, `${client.id} says why a server is not offered`);
     for (const [side, entry] of sides(client)) {
-      assert.ok(["run", "docs", "earlier"].includes(entry.verified), `${client.id}.${side}.verified`);
+      assert.ok(["run", "docs"].includes(entry.verified), `${client.id}.${side}.verified`);
       assert.ok(entry.command || entry.config || entry.steps || entry.links || entry.yaml, `${client.id}.${side} gives something to copy`);
     }
   }
-  // The three clients whose CLIs ran here stay marked as run.
-  for (const id of ["claude-code", "cursor", "codex"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
+  // The clients whose CLIs ran here stay marked as run.
+  for (const id of ["claude-code", "cursor", "codex", "gemini", "openclaw"]) for (const [side, entry] of sides(clientSetup(id))) assert.equal(entry.verified, "run", `${id}.${side}`);
   assert.equal(clientSetup("chatgpt").local, null, "ChatGPT has no local servers");
 });
 
@@ -84,17 +88,44 @@ test("every config, command and file snippet reaches the right server", () => {
       }
       if (entry.toml) {
         assert.ok(entry.toml.startsWith(`[mcp_servers.${name}]\n`), `${where}: toml table`);
-        assert.ok(side === "remote" ? entry.toml.includes(`url = "${HOSTED_MCP_URL}"`) : entry.toml.includes(`args = ["-y", "tooldrawer", "mcp"]`), `${where}: toml body`);
+        assert.ok(side === "remote" ? entry.toml.includes(`url = "${HOSTED_MCP_URL}"`) : entry.toml.includes(`args = [${STDIO.args.map((arg) => JSON.stringify(arg)).join(", ")}]`), `${where}: toml body`);
       }
       if (entry.yaml) {
         assert.ok(entry.yaml.startsWith(`extensions:\n  ${name}:\n`), `${where}: yaml key`);
-        assert.ok(side === "remote" ? entry.yaml.includes(`uri: ${HOSTED_MCP_URL}`) : entry.yaml.includes("cmd: npx\n    args: [-y, tooldrawer, mcp]"), `${where}: yaml body`);
+        assert.ok(side === "remote" ? entry.yaml.includes(`uri: ${HOSTED_MCP_URL}`) : entry.yaml.includes(`cmd: npx\n    args: [${STDIO.args.join(", ")}]`), `${where}: yaml body`);
       }
       if (entry.steps) assert.ok(entry.steps.length > 20, `${where}: steps`);
     }
   }
   // OpenClaw passes each argument with --arg.
-  assert.ok(clientSetup("openclaw").local.command.includes("--command npx --arg -y --arg tooldrawer --arg mcp"));
+  assert.ok(clientSetup("openclaw").local.command.includes("--command npx" + STDIO.args.map((arg) => " --arg " + arg).join("")));
+});
+
+test("the local server starts the current release, offline too, and never runs install scripts", () => {
+  // The bare name lets an old global copy answer, npm's retries outlast every client's wait, and
+  // onnxruntime-node's install script downloads unused GPU files on Linux x64.
+  assert.deepEqual(STDIO.args, ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]);
+  // npx caches by the text of the package name, so the first download must use the same text. It keeps npm's retries.
+  assert.equal(LOCAL_PREFETCH, "npx -y --ignore-scripts tooldrawer@latest --version");
+  for (const file of ["packages/tooldrawer/README.md", "llms-install.md", "docs/agent-cli.md", "docs/listings/install-links.md", "public/install.html"]) {
+    const text = read(file);
+    assert.ok(text.includes(LOCAL_PREFETCH), `${file} gives the first download`);
+    assert.ok(text.indexOf(LOCAL_PREFETCH) < text.search(/<pre id="cmd-|claude mcp add --scope/), `${file}: the download comes before the first client`);
+  }
+});
+
+// docs/listings/release-order.md edits the setup text between the npm publish and the site release.
+test("setup text can change after an npm publish without changing the package", () => {
+  assert.ok(!SHARED_FILES.some(([source]) => source === "src/setup-prompt.js"));
+  const catalog = read("src/client-setup.js");
+  for (const name of ["SETUP_PROMPT", "FIRST_DOWNLOAD", "CLIENTS_RUN"]) assert.doesNotMatch(catalog, new RegExp(`const ${name}\\b`), name);
+});
+
+test("setup copy names only tools that exist", () => {
+  const goose = sides(clientSetup("goose")).map(([, entry]) => new URL(entry.links.app).searchParams.get("description"));
+  for (const text of [...goose, SETUP_PROMPT, read("public/install.html"), read("Dockerfile"), read("src/brand.js"), read("docs/listings/README.md")]) {
+    assert.doesNotMatch(text, /redact|\bocr\b|spreadsheet|ten (?:media|tools)|audio enhancer/i);
+  }
 });
 
 test("every one-click link decodes to the same server config", () => {
@@ -186,11 +217,49 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 10: "ten" };
+    const words = { 5: "five", 6: "six", 10: "ten" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
   }
+});
+
+test("setup never says the npm release has a command it lacks", () => {
+  assert.deepEqual(NOT_ON_NPM, ["edit-video"]);
+  for (const id of NOT_ON_NPM) {
+    assert.ok(LOCAL_TOOLS.some((tool) => tool.id === id), `${id} is in this checkout`);
+    assert.equal(INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local, null, id);
+    for (const file of [...DOCS, "docs/edit-video.md", "docs/mcp-tools.md"]) {
+      assert.doesNotMatch(read(file), new RegExp(`npx [^\\n\`]*tooldrawer(?:@latest)? (?:cache prepare )?${id}`), `${file}: npx can't run ${id}`);
+    }
+  }
+  const page = installMarkdown("https://tooldrawer.app");
+  assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
+  // It ships inside the package, so it can't name a release. It says how to check instead.
+  const shipped = read("packages/tooldrawer/README.md").split("## Clean up a video\n")[1].split("\n## ")[0];
+  assert.ok(shipped.indexOf("npx -y tooldrawer list") < shipped.indexOf("```sh"), "check the release before the command");
+  assert.match(shipped, /your release doesn't include it/);
+});
+
+test("the Edit Video guide sets up a checkout, then hands the MP4 to transcribe", async () => {
+  const guide = read("docs/agent-cli.md").split("### 6. Edit Video")[1].split("\n## ")[0];
+  const setup = ["npm ci\n", "npm ci --prefix packages/tooldrawer\n", "npm run build:video-cli\n"].map((line) => guide.indexOf(line));
+  assert.ok(setup.every((at, i) => at > (setup[i - 1] ?? 0)), "the setup lines come in order");
+
+  // Every command parses. --help stops it before any work.
+  const commands = [...guide.matchAll(/^node packages\/tooldrawer\/bin\/tooldrawer\.mjs (.+)$/gm)].map((m) => m[1].split(" "));
+  const sink = { write: () => true };
+  for (const argv of commands) assert.equal(await runCli([...argv, "--help"], { stdout: sink, stderr: sink }), 0, argv.join(" "));
+  const [edit, transcribe] = ["edit-video", "transcribe"].map((name) => commands.find(([command]) => command === name));
+  assert.equal(transcribe[1], edit[edit.indexOf("-o") + 1], "transcribe reads the edited file");
+  assert.match(transcribe[transcribe.indexOf("-o") + 1], /\.srt$/);
+
+  const [result, calls] = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  const schema = Object.fromEntries(LOCAL_TOOLS.map((tool) => [tool.mcpName, tool.jsonSchema]));
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(schema.edit_video.output.properties).sort());
+  for (const { name, arguments: args } of calls) for (const key of Object.keys(args)) assert.ok(key in schema[name].input.properties, `${name}.${key}`);
+  assert.equal(calls[1].arguments.inputPath, calls[0].arguments.outputPath);
+  for (const key of Object.keys(schema.edit_video.input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);
 });
 
 test("the generated client section of install-links.md is up to date", () => {
@@ -215,4 +284,24 @@ test("the README pairs each featured web tool with its listed call and guide", a
       assert.ok(readme.includes(`](${origin}${path})`), `missing guide link for ${path}`);
     }
   }
+});
+
+test("/docs asks for the first download before any local client command", async () => {
+  const { renderDocsPage } = await import("../src/worker/pages.js");
+  const page = decodeHtml(renderDocsPage(new URL(HOSTED_MCP_URL).origin));
+  const prefetch = page.indexOf(LOCAL_PREFETCH);
+  assert.ok(prefetch > 0, "prefetch line");
+  for (const { name, cmd } of AGENT_COMMANDS) assert.ok(page.indexOf(cmd) > prefetch, `${name} comes after it`);
+});
+
+test("/privacy names every host the npm package contacts", () => {
+  const pages = read("src/worker/pages.js");
+  const paragraph = pages.split("\n").find((line) => line.includes("<code>tooldrawer</code> npm package runs tools on your computer"));
+  assert.ok(paragraph, "npm package paragraph");
+  assert.ok(paragraph.includes("<code>files.pythonhosted.org</code>"));
+  const hosts = new Set(["assets", "doctor", "diagnostics"].flatMap((file) =>
+    [...read(`packages/tooldrawer/src/core/${file}.mjs`).matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]+)/g)].map((m) => m[1])));
+  hosts.delete("tooldrawer.app"); // "this site"
+  assert.ok(hosts.size >= 3, [...hosts].join(", "));
+  for (const host of hosts) assert.ok(paragraph.includes(`<code>${host}</code>`), host);
 });

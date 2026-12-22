@@ -15,35 +15,33 @@
 // - Run node tests/discovery-bench.mjs on every set. See docs/search-measurement.md
 //   for which sets are for tuning and which are sealed.
 //
-// Plain module apart from the extra unsupported-job rules it hands to find_tool.
+import { withinOneEdit } from "./one-edit.js";
+// The extra unsupported-job rules find_tool checks.
 export { moreBoundaryRules as boundaryRules } from "./search-boundary-more.js";
 
 // Distinctive words people misspell. A query word one edit away from one of
 // these, and not itself a known word, is read as the term. Short words are
 // left alone because a one-letter change there is usually a different word.
 const typoTargets = [
-  "transcribe", "transcript", "transcription", "background", "subtitles", "subtitle", "captions", "receipts",
-  "receipt", "spreadsheet", "recording", "coloring", "colouring", "attention", "heatmap", "handwriting",
-  "handwritten", "duplicate", "duplicates", "contacts", "screenshot", "screenshots", "applause", "laughter",
-  "audiobook", "youtube", "whiteboard", "upscale", "estimates", "contractor", "summarize", "fillable",
-  "multiple", "different", "several", "searchable", "scanned", "extract", "picture", "pictures", "graphs",
-  "figures", "conversation", "relevant", "proposal", "compare", "versions", "diarization", "speakers",
-  "separate", "evidence", "product", "dumpling", "animation", "sticker", "feedback", "address", "gesture",
-  "statement", "pseudonymize", "pseudonymise", "anonymize", "narration", "generate", "voiceover", "podcast",
-  "spanish", "english", "translate", "straighten", "profanity", "chapters", "transparent", "categorize",
-  "brainstorm", "document", "documents", "silences", "redact", "quote", "object", "photos", "images", "video",
-  "audio", "tables", "faces", "client", "survey", "remove", "speech",
+  "transcribe", "transcript", "transcription", "subtitles", "subtitle", "captions", "caption", "recording",
+  "microphone", "interview", "podcast", "narration", "narrate", "voiceover", "audiobook", "speech", "voice",
+  "article", "background", "remove", "transparent", "sticker", "picture", "photos", "images", "portrait",
+  "noise", "noisy", "silences", "pauses", "upscale", "enlarge", "sharpen", "enhance", "resolution", "bigger",
+  "blurry", "generate", "convert", "english", "translate", "summarize", "document", "documents", "spreadsheet",
+  "youtube", "video", "audio", "extract", "separate", "isolate", "reduce",
 ];
 
 // Real words one edit from a target, checked against a word list. Never
 // "correct" these. Inflections of one stem ("changed", "changes") are left
 // alone by sameStem below.
 const realWords = new Set([
-  "abject", "audit", "summaries", "conversion", "difference", "differences", "recurring", "reporting", "translator", "translators", "cables", "captious", "chanters", "charters", "chatters", "clint", "compart", "contact",
-  "contactor", "contract", "contracts", "daughter", "dumping", "extrait", "fables", "faced", "facet", "facts",
-  "fades", "fakes", "fames", "fares", "fates", "fazes", "gables", "grapes", "laces", "laugher", "maces",
-  "multiplex", "multiply", "paces", "photon", "produce", "quite", "quota", "races", "react", "sables",
-  "scanner", "sneakers", "spanned", "straighter", "tablet", "tablets", "tales", "remote", "remover", "removed",
+  "audit", "causes", "cautions", "caution", "cations", "concert", "convent", "covert", "abject", "extrait",
+  "nose", "noose", "moose", "poise", "phonon", "photon", "proto", "remote", "venerate", "revolution",
+  "recurring", "regarding", "reporting", "rewarding", "remodeling", "rewording", "narrative", "narratives",
+  "sicker", "slicker", "snicker", "stocker", "stinker", "passes", "parses", "phases", "burry", "flurry",
+  "slurry", "digger", "rigger", "summaries", "subtlety", "deduce", "seduce", "unscale", "voided", "conversion",
+  "submarine", "variation", "variations", "monuments", "grandparent", "grandparents", "revolutions", "photons",
+  "carnation", "devolution",
 ]);
 
 const suffixes = ["", "s", "es", "d", "ed", "ing", "er", "ers", "e"];
@@ -54,20 +52,6 @@ function sameStem(a, b) {
     for (const y of suffixes) if (b.endsWith(y) && stemA === b.slice(0, b.length - y.length) && stemA.length >= 3) return true;
   }
   return false;
-}
-
-function editDistanceAtMost1(a, b) {
-  if (a === b) return true;
-  const la = a.length, lb = b.length;
-  if (Math.abs(la - lb) > 1) return false;
-  let i = 0;
-  while (i < la && i < lb && a[i] === b[i]) i++;
-  if (la === lb) {
-    // Substitution, or two neighbours swapped.
-    if (a.slice(i + 1) === b.slice(i + 1)) return true;
-    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
-  }
-  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
 }
 
 function editDistanceAtMost2(a, b) {
@@ -101,7 +85,7 @@ export function correctWord(word) {
     // A dropped final "e" ("youtub") is a typo, not an inflection.
     if (target === word + "e") { found = target; break; }
     if (sameStem(word, target)) break;
-    if (editDistanceAtMost1(word, target) || (word.length >= 9 && target.length >= 9 && editDistanceAtMost2(word, target))) {
+    if (withinOneEdit(word, target) || (word.length >= 9 && target.length >= 9 && editDistanceAtMost2(word, target))) {
       found = target;
       break;
     }
@@ -137,47 +121,23 @@ const facts = {
   textIn: re(String.raw`text|script|draft|paragraphs?|sentences?|lines?|copy|words|message|greeting|toast|intro|essay|article|blog post|story|announcement`),
   // Results
   wantText: re(String.raw`text|txt|transcripts?|written|writing|typed|type (?:up|out)|words|plain text|notes|minutes|readable|editable text|paragraphs|document`),
-  wantTimed: re(String.raw`srt|vtt|webvtt|subtitles?|subs|captions?|closed captions|cc|cues?|timed text|on screen text|words on (?:the )?screen|burn(?:ed)? in|hardcoded?|open captions`),
-  wantTable: re(String.raw`csv|spreadsheet|excel|xlsx|rows|into (?:\w+ )?row|columns?|cells|ledger|grid|tabular|(?:printed|price|data|schedule|scanned|photographed) table|table (?:of|in|from) (?:a |the |this |my )?(?:photo|picture|scan|pdf|screenshot|image|textbook|report)|tables? (?:in)?to (?:a )?(?:csv|rows|excel|spreadsheet)`),
+  wantTimed: re(String.raw`(?<!\b(?:no|not|without) (?:\w+ (?:or|and|nor) )?)(?:srt|vtt|webvtt|subtitles?|subtitled|subs|(?:closed )?captions?|captioned|captioning|timed text)(?! (?:files? )?(?:in)?to (?:audio|speech|voice))`),
 };
 
-// Signals that name a more specific job. A general tool loses points when a
-// more specific sibling's signal is present, so "Spanish SRT to English" goes
-// to Translate Subtitles before Caption, and "with context as proof" to Clip
-// the Proof before Clip.
-const signal = {
-  spanish: String.raw`spanish|espanol|es to en|es en|es (?:srt|vtt|subtitles?|subs|captions?|cues)|(?:srt|vtt|subtitles?|subs|captions?|cues) (?:\w+ ){0,3}(?:in)?to english|translat\w*|locali[sz]\w*`,
-  proof: String.raw`proof|prove|evidence|context|surrounding|before and after|(?:audio|seconds?|context|bit) around (?:it|the quote)|either side|lead in|pre ?roll|post ?roll|out of context|leading (?:up )?(?:in)?to it|time ?code|time noted|admission|(?:audio|sound) around (?:his|her|their|the|that) \w+|(?:with|note|noting|log) the (?:time|timestamp)|admits?|admitted|complaint|verification|promis\w*|timecode|for the record|on record`,
-  faces: String.raw`faces?|heads|bystanders|strangers|crowd|kids faces|unrecogni[sz]able`,
-  aliases: String.raw`pseudonym\w*|alias\w*|fake (?:names?|ones)|made up (?:names?|ones)|stand ins?|placeholders?|participant codes|real names|de ?identif\w*|consistent\w*|reversible|restore (?:key|them|the names|names)|undo it|key to (?:undo|restore)|(?:separate |a )key (?:so|to)|keep a key|anonymous (?:text )?cop(?:y|ies)|who s who`,
-  bug: String.raw`bug|bugs|defect|glitch|crash\w*|repro\w*|steps to reproduce|help ?desk|tech support|customer service|support (?:request|ticket|case)|issue (?:report|writeup|write up)|problem report|went wrong|expected vs actual`,
-  searchablePdf: String.raw`searchable|ctrl f|full text|text layer|ocr layer|one pdf|single pdf|(?:combine|merge|bundle)\w* (?:\w+ ){0,4}(?:pdf|file|document)|(?:in)?to (?:a |one )pdf|pdf (?:\w+ ){0,2}(?:i|we) can (?:copy|search|select|highlight)|highlight and copy|(?:scans?|images?|photos?|pictures?|pages?) (?:in)?to (?:a |one )?pdf|(?:one|single) file (?:\w+ ){0,3}(?:search|find (?:\w+ )?words)|find words in|(?:select|highlight) and copy|(?:keeping|keep|leave|leaving) it (?:as )?a pdf|sandwich|invisible (?:ocr|text)|hidden text|text under (?:the )?image|without changing how (?:the )?pages? look|ctrl f`,
-  handwritten: String.raw`handwrit\w*|hand writ\w*|written by hand|pen (?:notes|line|writing)|written in (?:pen|ink)|jotted (?:\w+ ){0,5}(?:on|in) (?:a |an |the |my )?(?:\w+ )?(?:pad|notepad|notebook|note|card|napkin|paper|sticky)|cursive|scribbl\w*|scrawl\w*|pen written|htr|icr`,
-  findShot: String.raw`which of (?:my|these|the) (?:\w+ ){0,3}(?:screenshots|screen ?grabs|screen ?caps|captures)|(?:across|among|through|in) (?:\w+ ){0,3}(?:screenshots|screen ?grabs|screen captures)|(?:i|we) screenshotted|(?:only |just )?remember (?:\w+ ){0,3}(?:said|says|had|mentioned|showed)|which (?:of (?:my|these) )?(?:screenshot|screen ?grab|screen ?cap|capture|image|picture|photo)s?|find (?:\w+ ){0,3}screenshots?|search (?:\w+ ){0,3}(?:screenshots|screen captures|screen grabs)|camera roll|somewhere in my|dig (?:it )?(?:out|up)`,
-  speakers: String.raw`diari[sz]\w*|speakers|(?<!the |a |no |without )speaker|without my questions|drop my questions|(?:all|just|only) (?:his|her|their) (?:parts|lines|answers|side)|everything (?:the |my )?(?:caller|customer|guest|interviewee|host|agent|interviewer|receptionist|patient|other person|candidate) (?:says|said)|who (?:said|spoke|talks|is talking|s talking|is speaking)|two (?:people|voices|person)|tell apart|my side|their side|one side|other person|interviewer|versus themselves|who s talking|who is talking|talking when|host and guest|guest turns|not my questions|which parts are (?:mine|me)|(?:caller|customer|guest|interviewee|host) s side|(?:my|her|his|their) side of|(?:keep|only want|want only|keep only) (?:\w+ ){0,3}(?:her|his|their|my) (?:answers|side|parts|lines)|only (?:want |keep )?(?:the |my |their )?(?:customer|guest|interviewee|host|agent|caller|interviewer) s?(?:transcript|side|lines|parts|answers)?`,
-  // Looking for where a sound happens, not removing it.
-  soundEvent: String.raw`(?:find|search|locate|detect|list|mark|spot|where|which|when|parts with|moments? (?:with|of)) (?:\w+ ){0,8}(?:applause|laugh\w*|cheer\w*|crowd|clapp\w*|bark\w*|doorbell|siren|music|horn|alarm)`,
-  fillers: String.raw`filler|fillers|ums?|uhs?|you knows?|false starts?|restarts?|stumbl\w*|stutter\w*|flub\w*|fumbl\w*|tangent|ripple delete|paper edit|text based edit\w*|edit (?:\w+ ){0,3}like a (?:text )?document`,
-  // One object picked out of a photo that holds several things.
-  oneObject: (() => {
-    const pick = String.raw`(?:just|only|one|single|isolate|select) (?:the |my |a |that )?(?:\w+ )?\w+|\w+ (?:by itself|on its own|alone)`;
-    const clutter = String.raw`busy|cluttered|crowded|lots of|full of|several|many|multiple|shelf|desk|table|tray|closet|counter|(?:group|family|party|team|class) (?:photo|shot|picture|pic)|place setting|bouquet|arrangement|lineup|display|(?:two|three|four|five|six|a few|a dozen|dozens of|bunch of) (?:other )?(?:\w+ )?(?:bags|items|things|objects|toys|papers|people|cups|mugs|shoes|sneakers|bottles|plants|pets|animals|tools|products)|other (?:items|things|objects|people|stuff)|everything else|whole|pile`;
-    return String.raw`(?:${pick}).*\b(?:${clutter})|(?:${clutter}).*\b(?:${pick})|the \w+ (?:from|out of) (?:a |the |this |my )?(?:busy|cluttered|crowded|messy) |(?:from|out of|in) (?:this |the |a )?(?:pile|lineup|row|stack|bunch|collection|group|set) of|(?:i|we) point (?:at|to)|leftmost|rightmost|\w+ on the (?:left|right)|(?:middle|second|third|fourth) (?:\w+ )?(?:one|item|bag|shoe|cup|mug|bottle|guitar|boat|bike|toy|cupcake|suitcase|piece|figure|vase|chair|plant|book|candle|jar)|tap\w*|click to|segment\w*|single object|one object|one item|lift\w* (?:\w+ ){0,2}out|onto nothing`;
-  })(),
-  shop: String.raw`products?|listings?|shop|store|storefront|marketplace|catalog|e ?commerce|packshots?|merchandise|resale|selling`,
-  missingReceipts: String.raw`(?:missing|no|without|lack\w*|unmatched|backup) (?:\w+ ){0,2}receipts?|receipts? (?:\w+ ){0,3}(?:missing|statement|card|charges|transactions)|(?:statement|charges|transactions|purchases|card|swipes) (?:\w+ ){0,6}receipts?|unreceipted|unsubstantiated|undocumented|reconcil\w*|proof of (?:payment|purchase)|can t (?:i )?(?:prove|back up)|prove (?:\w+ ){0,2}with a receipt|(?:don t|doesn t|do not) have (?:a |any )?(?:\w+ )?(?:slip|receipt)s?|bank bill|pair\w* (?:\w+ ){0,3}receipts?|have receipts`,
-  dupes: String.raw`(?:everyone|contacts?|people|entries|details|names|records|rows) (?:\w+ ){0,3}twice|dedup\w*|de dup\w*|duplicates?|dupes|double entries|(?:only )?(?:appears|shows up|listed) once|(?:appear|listed) (?:twice|more than once)|repeats|repeated (?:people|entries|contacts|names)|listed (?:\w+ ){0,3}times|same (?:people|person|email)|consolidat\w*`,
-  survey: String.raw`surveys?|feedback|customers?|reviews|(?:course )?evaluations?|questionnaires?|complain\w*|nps|verbatims|respondents|voice of (?:the )?customer|form answers|feedback form|poll|support chat`,
-  multiDoc: String.raw`multiple|several|various|(?:different|three|four|five|two) (?:files|documents|docs|pdfs|articles|sources|reports|papers|handouts|manuals|sections|parts)|across (?:\w+ ){0,2}(?:files|documents|docs|pdfs|sources)|back to back|in order|in sequence|in a row|one after (?:the )?other|from one (?:file|pdf|document|doc|book|report)|(?:from|of) each (?:of (?:these|the|my) )?(?:\w+ )?(?:books|files|documents|docs|pdfs|papers|reports|articles|handouts)|parts of each|followed by|(?:that|the) other one|queue|playlist|run sheet|rundown|sections from|then (?:the )?(?:conclusion|section|chapter|pages?)`,
-  long: String.raw`audiobooks?|chapters?|ebook|novel|manuscript|thesis|whitepaper|textbook|handbook|\d+ pages?|\d+ page`,
-  longish: String.raw`book|long|lengthy|whole|entire|report|article|essay|blog post|paper`,
-  estimates: String.raw`estimates?|quotes from|bids?|bidding|tenders?|contractors?|builders|plumbers?|mechanics?|roofers?|caterers?|landscapers|movers|moving company|subcontractors?|submittals`,
-  clientNames: String.raw`(?:wrong|old|previous|leftover|stale|other|another|last|intended|different) (?:\w+ ){0,2}(?:client|customer|company|business|brand|account|employer|firm|recipient|organi[sz]ation|agency|vendor|partner)s?|(?:client|company|organi[sz]ation|business) names?`,
-};
+// Writing a person may want read to them. "Voice notes" are already audio.
+const written = String.raw`(?<!voice )(?:notes|articles?|blog ?posts?|blog|essays?|stor(?:y|ies)|chapters?|books?|poems?|letters?|emails?|newsletters?|handouts?|documents?|scripts?|drafts?|speech|flash ?cards?|study guide|homework|paragraphs?|recipe)`;
+
+// Cutting what someone says out of a picture. The same cut to sound alone is
+// Clean Up Audio's job, so a video has to be named on one side or the other.
+const footage = String.raw`(?:videos?|mp4|mov|webm|mkv|m4v|footage|films?|vlogs?|reels?|talking head|screen recordings?)`;
+const cutVerb = String.raw`(?:cut|cuts|cutting|delete|deleting|remove|removing|removed|trim|trimming|edit|editing|strip|drop|lose|shorten|shrink|tighten|take|taking|get rid of|chop|snip|disappear|vanish)`;
+const spokenPart = String.raw`(?:words?|sentences?|phrases?|lines?|ums?|umms?|uhs?|ers?|fillers?|hesitations?|stumbles?|flubs?|mistakes?|retakes?|pauses?|silences?|silent (?:parts?|bits?)|gaps?|dead air|awkward (?:bits?|parts?))`;
+const cutSpeech = String.raw`(?:${cutVerb} (?:\w+ ){0,6}${spokenPart}|${spokenPart} (?:\w+ ){0,8}${cutVerb})`;
+const cutFootage = String.raw`${cutSpeech} (?:\w+ ){0,8}${footage}|${footage} (?:\w+ ){0,8}${cutSpeech}`;
 
 // Scores: how strongly each fact or phrase points at one tool.
-// [pattern, weight]. A pattern is a regular expression source, a fact name or
-// a signal name. Negative weights only reorder tools that already match.
+// [pattern, weight]. A pattern is a regular expression source or a
+// fact name. Negative weights only reorder tools that already match.
 const terms = {
   // A source and a destination identify the conversion even when the
   // request also mentions unrelated tools. Keep the direction explicit.
@@ -186,37 +146,53 @@ const terms = {
     [String.raw`spoken narration|read (?:\w+ ){1,4}to me|audio version of (?:\w+ ){0,3}(?:instructions|script|message|announcement)`, 10],
     [String.raw`tts|text to (?:speech|audio|voice)|voice ?over|voice ?overs|scratch vo|temp (?:vo|narration)|vo|speech synthesis|synthes\w+|computer voice|robot\w* voice|ai voice|ivr|phone greeting|greeting|voicemail greeting`, 10],
     [String.raw`read (?:\w+ ){0,6}(?:aloud|out loud|out|back to me|slowly)|say (?:this|it|these|that|the words|hello|welcome)|(?:wav|mp3|recording|audio|file|clip) of (?:someone |a voice )?saying|spoken (?:recording|version|audio|greeting)|into (?:a )?(?:spoken|audio) (?:recording|file|version)|phone line|voicemail greeting|hear how (?:it|this|my \w+) (?:\w+ )?sounds?|sounds? spoken|make (?:\w+ ){0,3}(?:say|talk|speak)|speak (?:this|it|these|my|the)|spoken version|out loud|aloud|talk out loud|hear (?:how|what) (?:it|this|my)|in a (?:warm|deep|calm|different|friendly|british|american) voice|different voices?|pick a voice|choose a voice|into a wav|wav of|someone (?:saying|reading)|(?:have|let) a voice|read (?:them|it|this|these) to me|(?:in)?to speech|as speech|generate (?:\w+ ){0,2}(?:speech|voice|narration)|(?:hear|listen to) (?:this|my|the|a) (?:\w+ )?(?:message|line|sentence|paragraph|intro|greeting|text|toast|reminder|draft|email|reply|script)`, 8],
+    // Written work to listen to, however the person names it.
+    [String.raw`audio ?books?|narrat(?:e|es|ed|ing|or|ors|ion)|(?:text|txt|words|writing) (?:(?:in)?to|2) (?:an? )?(?:speech|audio|voice|mp3|wav|sound)|voice ?ovr|voice actor|(?:proofread|proof|check|edit|catch|find) (?:\w+ ){0,5}by ear`, 10],
+    [String.raw`${written} (?:\w+ ){0,3}(?:(?:in)?to|as|2) (?:an? |some )?(?:\w+ )?(?:mp3|wav|audio|podcast|speech|voice|recording|something (?:i|we|they) can (?:listen to|hear|play))|(?:audio|mp3|wav|listenable|podcast) (?:version |copy |file |recording )?(?:of|from) (?:\w+ ){0,2}${written}|(?:listen to|hear|play(?: me)?) (?:my |this |the |a |an |our |these |some )?(?:\w+ )?${written}`, 10],
+    [String.raw`dyslexi\w*|instead of reading|(?:hard|harder|trouble|struggle|struggling|difficult|difficulty|tired of|can t|cannot) (?:\w+ ){0,4}read(?:ing)?|(?:tired|sore|strained) eyes|eyes (?:are |get |hurt)`, 6],
     [String.raw`paste|pasted|couple of lines|few lines|this (?:message|reminder|line|sentence|paragraph|text)|welcome message|listen|hear`, 4],
     [String.raw`(?:record|save|turn|make|read) (?:this|these|the|my) (?:\w+ )?(?:announcement|text|script|line|sentence|paragraph|message|greeting|toast|intro|words|quote|haiku|poem|rhyme) (?:as|into|to) (?:an? )?(?:wav|mp3|audio|voice ?over)|\d+ ?(?:second|sec|word)s? (?:\w+ )?(?:ad|promo|script|intro|greeting|message|announcement|spot|jingle|voiceover|vo)|radio ad|ad copy|(?:short|quick|brief) narration|narrat\w* (?:of )?(?:this|my|the|a) (?:\w+ )?(?:line|sentence|intro|greeting|message|announcement|paragraph|toast)|(?:wav|mp3|audio(?: file| clip)?|recording) (?:of|from|saying) (?:this|my|the) (?:\w+ )?(?:announcement|text|script|line|sentence|paragraph|message|greeting|toast|intro|words|quote)|(?:paragraph|sentences?|text|lines|words|script|message) (?:i|we) (?:just )?(?:typed|wrote|pasted)|(?<!voice )(?:notes?|text|script|draft|list|message) (?:\w+ ){0,2}(?:in)?to (?:an? )?(?:mp3|wav|audio|speech|voice ?over)`, 8],
-    ["long", -4], ["longish", -2], ["multiDoc", -4], ["wantTimed", -6], [String.raw`voicemail(?! greeting)|instead of (?:playing|listening)|accidentally (?:read|said|say|mention)\w*|(?:make|keep) (?:that|this|the) (?:bit|part) silent`, -8],
+    [String.raw`voicemail(?! greeting)|accidentally (?:read|said|say|mention)\w*|(?:make|keep) (?:that|this|the) (?:bit|part) silent`, -8],
   ],
   transcribe: [
     [String.raw`(?:words|wording|text) (?:from|of) (?:\w+ ){0,3}(?:recording|mp3|wav|m4a|audio|speech|dialogue)|(?:speech|dialogue|recording|audio|mp3|wav|m4a) (?:\w+ ){0,6}(?:as|into|to) (?:\w+ ){0,2}(?:document|txt|text|writing)|(?:speak|talk|dictat\w*) (?:\w+ ){0,9}(?:save|copy|export) (?:\w+ ){0,2}(?:words|text)`, 14],
+    ["wantTimed", 10],
+    [String.raw`(?:audio|voice|speech|video|recordings?|memos?|mp3|mp4|m4a|wav) (?:\w+ ){0,2}(?:to|2) (?:text|txt|words|written)|(?:deaf|hard of hearing|hearing impaired|can t hear)`, 9],
     [String.raw`(?:audio|dialogue|voicemail|speech) (?:\w+ ){0,5}in writing|spoken (?:\w+ ){0,2}list|(?:what|everything) (?:he|she|they) said`, 9],
+    [String.raw`read (?:\w+ ){0,4}instead of (?:playing|listening|hearing)`, 20],
     [String.raw`transcribe|transcript|transcription|transcribed|speech to text|stt|(?:audio|recording|speech|voice|memo) (?:\w+ ){0,2}(?:in)?to words|(?:speak|say|talk|dictate) (?:\w+ ){0,4}(?:get (?:it|them) )?(?:as|into|to) text|speech recognition|asr|dictat\w*|talk to type|voice typing|record (?:myself|me) (?:talking|speaking)|(?:talk|speak|talking|speaking) into the mic`, 10],
     [String.raw`(?:write|type|jot) (?:\w+ ){0,3}(?:down|up|out)|written (?:down|out|up)|typed (?:up|out)|written (?:notes|record|version|copy)|(?:whole|entire|full) (?:conversation|call|meeting|discussion|thing) (?:as|in|into) (?:text|writing)|(?:text|written|typed) version|timestamped (?:text|notes|version)|meeting notes|minutes|verbatim|word for word|every word|into (?:\w+ )?(?:text|words|writing|paragraphs|document)|to text|as text|what (?:was|is|they|he|she|we|i) (?:said|say|says)|what (?:exactly )?(?:does|did|do) (?:he|she|they|i|we|you|it) say|everything (?:that was )?said|read (?:\w+ ){0,3}(?:voicemail|recording|memo|audio)|instead of (?:playing|listening)`, 6],
+    [String.raw`(?:get|copy|extract|pull) (?:\w+ ){0,2}(?:words|text) (?:\w+ ){1,3}(?:videos?|mp4|webm|mov|footage)`, 14],
     [String.raw`(?:make|get|give me|need|want) (?:\w+ ){0,3}transcript|transcript of|readable transcript`, 4],
-    ["speakers", -5], ["fillers", -3], ["handwritten", -10], ["youtube", -8],
     [String.raw`picture|photo|image|screenshot|scan\w*|label|printed|menu|box|sign`, -6],
     [String.raw`shorter (?:audio|file|recording|version)|cross(?:ing)? out|strike (?:out|through)`, -8],
+    [cutFootage, -14],
     [String.raw`(?:make|cut|save) a clip|clip (?:from|of)|trim\w*|snip\w*|excerpt|sound ?bites?|listen to (?:it|that|the part)|(?:save|keep|export) (?:\w+ ){0,4}(?:audio|wav|mp3)|as (?:its own|an) audio`, -6],
   ],
   "clean-audio": [
     [String.raw`(?:improve|enhance|clarify) (?:\w+ ){0,2}(?:sound|clarity|quality) (?:\w+ ){0,4}(?:recording|voice|speech|spoken|dialogue|audio)`, 16],
-    [String.raw`denoise|de ?noise|de ?hiss|nr|noise|noisy|hiss\w*|hum|humming|buzz\w*|static|crackl\w*|fuzzy|rumble|echo|reverb|room tone|floor noise|air conditioner|fan|traffic|wind|chatter|background sound`, 9],
+    [String.raw`denoise|de ?noise|de ?hiss|nr|noise|noisy|hiss\w*|hum|humming|buzz\w*|static\w*|crackl\w*|scratchy|muffl\w*|fuzzy (?:audio|sound|voice|recording)|rumbl\w*|echo\w*|reverb|room tone|floor noise|air conditioner|fan|traffic|wind|chatter|bark\w*|keyboard|siren|background (?:sounds?|hum|voices|talking)`, 9],
+    [String.raw`(?:in|from) the background (?:of|in|on|during) (?:\w+ ){0,2}(?:audio|recordings?|voice ?overs?|podcast|interview|memo|narration|call|lecture|episode)|background (?:\w+ ){0,3}(?:audio|recording|voice ?over|podcast)`, 14],
     [String.raw`clean(?:er)? (?:up )?(?:the )?(?:audio|sound|recording|voice|speech|dialogue)|clearer|make (?:the )?(?:speech|voice) clear\w*|enhance (?:the )?(?:audio|voice|speech)|hard to hear|less (?:noisy|fuzzy)|(?:shorten|tighten|trim|cut|remove) (?:\w+ ){0,3}(?:pauses|silences?|gaps|dead air)`, 8],
     ["wantText", -3], [String.raw`write down|type (?:up|out)|transcri\w*|every word`, -8],
-    ["soundEvent", -8],
+    [cutFootage, -14],
+  ],
+  "edit-video": [
+    [cutFootage, 18],
+    [String.raw`filler words?`, 10],
+    [String.raw`${footage} edit\w*|edit (?:\w+ ){0,3}${footage}|(?:text|transcript|word) based (?:\w+ )?edit\w*|edit (?:\w+ ){0,4}(?:by|from|using|with|through) (?:\w+ ){0,3}transcript`, 12],
+    [String.raw`(?:tighten|shorten) (?:up )?(?:\w+ ){0,3}${footage}|jump cuts?`, 8],
+    [String.raw`noise|noisy|hiss\w*|hum|echo\w*|background|captions?|subtitles?|srt|vtt`, -8],
   ],
   cutout: [
-    [String.raw`(?:remove|erase|delete|drop|lose|cut|take out|strip|get rid of|clear) (?:\w+ ){0,4}(?:background|backdrop|bg|scenery|scene|room|sky)|background (?:remov|eras)\w*|bg (?:remov|eras)\w*|no background|transparent|see through|alpha|knockout|knock out|clipping (?:mask|path)|clip path|cut ?out|isolate (?:the )?(?:main )?subject|main subject|on (?:a |an )?(?:plain|solid|clean|blank|pure|simple) (?:white |black |grey |gray |colou?red )?background|(?:put|place) (?:\w+ ){0,4}(?:on|onto) (?:a )?(?:plain|white|dark|black|new|different|solid)|(?:everything|whatever|what s|stuff|all|anything) behind|subject isolation|foreground matte`, 10],
+    [String.raw`(?:remove|erase|delete|drop|lose|cut|take out|strip|get rid of|clear) (?:\w+ ){0,4}(?:background|backdrop|bg|scenery|scene|room|sky)|background (?:remov|eras)\w*|bg (?:remov|eras)\w*|no background|transparent|see through|alpha|knockout|knock out|clipping (?:mask|path)|clip path|cut ?out|isolate (?:the )?(?:main )?subject|main subject|on (?:a |an )?(?:plain|solid|clean|blank|pure|simple) (?:white |black |grey |gray |colou?red )?background|(?:put|place) (?:\w+ ){0,4}(?:on|onto) (?:a )?(?:plain|white|dark|black|new|different|solid)|(?:everything|whatever|what s|stuff|all|anything) behind|subject isolation|foreground matte|(?:from|off|out of) (?:the|its|their|a) (?:background|backdrop)|white (?:box|square|background|border|backdrop|edges?)`, 10],
     [String.raw`sticker|headshot|portrait|profile picture`, 3],
     [String.raw`the (?:bit|part|line|sentence|quote|moment) where|says|said`, -8],
   ],
   upscale: [
     [String.raw`(?:double|triple|increase) (?:\w+ ){0,2}pixel (?:count|dimensions|width|height)`, 12],
-    [String.raw`upscal\w*|upsize|enlarge\w*|bigger|larger|blow (?:it )?up|blown up|higher res\w*|resolution|more pixels|increase (?:\w+ ){0,2}(?:resolution|size)|low res\w*|super ?resolution|pixelated|blocky|resample|enhance (?:\w+ ){0,2}(?:image|photo|picture|resolution|quality)|improve (?:\w+ ){0,2}(?:quality|resolution)|sharpen\w*|unblur`, 8],
-    [String.raw`blurry|tiny|small|three times|3x|triple|300|print size|2x|4x`, 4],
+    [String.raw`upscal\w*|upsize|enlarge\w*|bigger|larger|blow (?:it )?up|blown up|higher res\w*|resolution|more pixels|increase (?:\w+ ){0,2}(?:resolution|size)|low res\w*|super ?resolution|pixelated|blocky|resample|enhance (?:\w+ ){0,2}(?:image|photo|picture|resolution|quality)|improve (?:\w+ ){0,2}(?:quality|resolution)|sharpen\w*|unblur|(?:hd|uhd|4k|8k|hi ?res|high ?res\w*|high def\w*)|\d+ ?dpi|\d ?x (?:\w+ )?(?:images?|photos?|pictures?|pics?|bigger|larger)|(?:images?|photos?|pictures?|pics?) (?:quality )?enhanc\w*|enhance (?:\w+ ){0,3}(?:pic|pics|portrait|scan|drawing)|print (?:\w+ ){0,5}(?:poster|large|big|canvas)|poster(?: size\w*)?`, 8],
+    [String.raw`blurry|fuzzy|grainy|tiny|small|three times|3x|triple|300|print size|2x|4x`, 4],
     [String.raw`\d+ ?(?:px|pixels?)(?: \w+)? (?:\w+ ){0,4}(?:to|up to|into) \d+ ?(?:px|pixels?)|up to \d+ ?(?:px|pixels?)|(?:triple|double|quadruple|increase|boost) (?:\w+ ){0,3}(?:dimensions|size|resolution)`, 8],
   ],
 };
@@ -227,17 +203,15 @@ const media = {
   voice: ["textIn"],
   transcribe: ["audio", "video"],
   "clean-audio": ["audio", "video"],
+  "edit-video": ["video"],
   cutout: ["image"],
   upscale: ["image", "screenshot"],
 };
 const mediaFacts = ["audio", "video", "image", "doc", "screenshot"];
 
-// A signal shared by several tools compiles once: a cold Worker pays for each regular expression.
-const signals = {};
 const compiled = {};
 for (const [id, list] of Object.entries(terms)) {
-  compiled[id] = list.map(([pattern, weight]) =>
-    [facts[pattern] ?? (pattern in signal ? (signals[pattern] ??= re(signal[pattern])) : re(pattern)), weight]);
+  compiled[id] = list.map(([pattern, weight]) => [facts[pattern] ?? re(pattern), weight]);
 }
 
 // A tool has evidence for a request when one of its terms worth at least this
@@ -248,10 +222,16 @@ const STRONG = 9;
 // How much less a term counts at the end of a request than at its start.
 const LATE = 0.2;
 
+const videoSign = re(String.raw`${footage}|vids?|clips?|film\w*|movies?|camera|webcam|youtube|ums?|uhs?|filler\w*`);
+/** True when a request names a video or a spoken filler. The word model may not offer Edit Video without one. */
+export const namesVideo = (query) => videoSign.test(normalizeRequest(query));
+
+/** True when a request asks for timed text. Only the CLI and local server save SRT or VTT. */
+export const wantsSubtitles = (query) => facts.wantTimed.test(normalizeRequest(query));
+
 /**
  * Scores each tool id against a request. Returns a Map of id to score, the set
- * of ids with evidence of their job, the ids named by a strong term, and the
- * request's facts.
+ * of ids with evidence of their job and the ids named by a strong term.
  */
 export function scoreTerms(query) {
   const q = typeof query === "string" && query.startsWith(" ") ? query : normalizeRequest(query);
@@ -280,7 +260,7 @@ export function scoreTerms(query) {
     if (score && named.length && !named.some((name) => media[id].includes(name))) score /= 2;
     if (score) scores.set(id, score);
   }
-  return { scores, evidence, strong, facts: f, text: q };
+  return { scores, evidence, strong };
 }
 
 // Words a request is made of, for the word model in src/tools/search-model.js:

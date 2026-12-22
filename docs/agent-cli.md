@@ -1,8 +1,10 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer 0.6.0 runs the five tools on the website from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+ToolDrawer runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same six tools in Claude or ChatGPT.
 
-`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+`edit-video` runs from a [source checkout](#edit-video-from-a-source-checkout). It is not in the published npm package yet, so the `npx` commands on this page cannot run it. If `npx -y tooldrawer@latest list` doesn't show it, the release you have doesn't include it.
+
+`upscale` needs 0.6.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
 Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
 
@@ -18,10 +20,11 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Background Remover | `cutout` | `cutout` | `cutout` |
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
+| Edit Video | `edit-video` (source checkout) | `edit_video` (source checkout) | `edit_video` |
 
 ## Which tools are installed?
 
-The website and this checkout cover the five rows above. The published npm package at 0.6.0 also has these commands. They don’t open panels on the website.
+The website and this checkout cover the six rows above. The published npm package at 0.6.0 has the first five, without Edit Video. It also has these commands. They don’t open panels on the website.
 
 | Task | CLI | Local MCP |
 | --- | --- | --- |
@@ -31,7 +34,7 @@ The website and this checkout cover the five rows above. The published npm packa
 | Inspect image metadata | `image-info` | `image_info` |
 | Get public captions | `youtube` | `youtube_transcript` |
 
-The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally.
+The version number alone can’t tell these builds apart. Compare `npx -y tooldrawer@latest list` with `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. The npm caption command contacts YouTube for a URL lookup. Use `--paste-file` to parse saved captions locally. This checkout answers those five names with exit code `2` and the command for the release that still has them.
 
 For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
@@ -50,32 +53,56 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 ## Setup for coding agents (local stdio MCP)
 
-Requires Node.js 20.10 or later.
+Requires Node.js 20.12 or later. An older Node prints the version it needs and exits `4`.
 
-**Linux x64 installs:** `onnxruntime-node` runs a postinstall script there that downloads CUDA libraries from NuGet. ToolDrawer only uses the CPU, so the download is wasted, and the install can fail when NuGet is unreachable. Set `ONNXRUNTIME_NODE_INSTALL=skip` to skip it, for example `ONNXRUNTIME_NODE_INSTALL=skip npx -y tooldrawer --version`. The CPU binaries ship inside the package. macOS, Windows and Linux arm64 download nothing at install.
+`tooldrawer install` sets up Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It is in this checkout and ships with the next npm release.
+
+```sh
+tooldrawer install --dry-run
+tooldrawer install
+tooldrawer install cursor --yes --json
+```
+
+Without a client name it sets up every one of those apps it finds. It runs the client's own `mcp add` command where one exists and adds one entry to the JSON settings file for the others. It shows each change and asks first. Outside a terminal, and with `--json`, it needs `--yes`. An older entry that runs another command is updated in the client's settings file, because `claude mcp add` refuses an existing entry and the Codex and Gemini commands drop its environment. The change shows what the entry runs now, and `env` and other keys stay. A file it edits gets a backup beside it, and other servers and unknown keys stay. It refuses a file it cannot parse and prints the entry to add by hand. An entry that is already right is left alone, so a repeat run changes nothing. It ends by starting the server the way the clients will and listing its tools. Exit code `1` means a client or the server failed. The setup for each client comes from `CLIENT_SETUP` in `src/client-setup.js`, copied into the package by `scripts/sync-cli-shared.mjs`.
+
+Run this once before adding the server, and wait for it to finish. It downloads about 160 MB. Many clients stop waiting for a new server after 30 seconds, and `gemini mcp list` after 5.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest --version
+```
+
+If a client says disconnected or timed out, the download may still be running. Wait a minute and check again.
+
+Each flag in the server command has one job:
+
+- `tooldrawer@latest`: with the bare name, `npx` runs an old global install if there is one. With `@latest` it asks npm for the current version.
+- `--fetch-retries=0`: when npm can’t be reached, the cached copy starts in about 0.3 seconds. npm’s own retries take 70 seconds. On a network that drops packets silently the wait is still about 75 seconds.
+- `--ignore-scripts`: on Linux x64, `onnxruntime-node` runs an install script that downloads 205 MB of CUDA files from NuGet, and the install fails if NuGet is unreachable. ToolDrawer uses only the CPU binaries, which ship inside the package. The other platforms download nothing there. `ONNXRUNTIME_NODE_INSTALL=skip` does the same for installs without the flag.
+
+When `tooldrawer install [client]` is on npm, it can replace the two lines for each client below and on `/install`. The [release order](listings/release-order.md#after-the-npm-publish-put-the-install-command-on-install) has the steps.
 
 ### Claude Code
 
 ```sh
-claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Codex CLI
 
 ```sh
-codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
+codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 ### Gemini CLI
 
 ```sh
-gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
 **OpenClaw**
 
 ```sh
-openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts --arg --fetch-retries=0 --arg tooldrawer@latest --arg mcp --connect-timeout 60
 openclaw mcp probe
 ```
 
@@ -88,7 +115,7 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
   "mcpServers": {
     "tooldrawer-local": {
       "command": "npx",
-      "args": ["-y", "tooldrawer", "mcp"]
+      "args": ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]
     }
   }
 }
@@ -107,7 +134,9 @@ npm ci --prefix packages/tooldrawer
 node packages/tooldrawer/bin/tooldrawer.mjs --help
 ```
 
-Then replace `npx -y tooldrawer mcp` with:
+Edit Video needs [two more steps](#edit-video-from-a-source-checkout).
+
+Then replace `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp` with:
 
 ```sh
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
@@ -115,7 +144,7 @@ node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 
 ### Running in Docker
 
-The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg and Poppler are not included.
+The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg is not included.
 
 ```sh
 docker build -t tooldrawer .
@@ -141,7 +170,7 @@ The six `mcp add` commands on this page were run on December 18, 2026 with Claud
 
 ## CLI contract and discovery
 
-Every command accepts `--json` for machine-readable output. In `--json` mode, `stdout` emits one valid JSON object with zero extra text; progress messages go to `stderr`.
+Every command except `mcp` accepts `--json` for machine-readable output. In `--json` mode, `stdout` emits one valid JSON object with zero extra text; progress messages go to `stderr`.
 
 ```sh
 tooldrawer --version
@@ -153,7 +182,7 @@ tooldrawer cache status --json
 tooldrawer doctor --json
 ```
 
-`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.10 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
+`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.12 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. For `edit-video` it asks Chrome to check H.264 and AAC encoding in a temporary profile without network access. The separate cache check looks at file sizes because hashing 580 MB is slow. The command checks each hash when it runs. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. One more `GET` asks the npm registry for the latest version, and an older copy is a warning in `checks.release`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site, release}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
 Exit codes:
 
@@ -167,7 +196,9 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
-No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
+**The published 0.6.0 replaces an existing output file without asking, and even the input file if you give the same path. It has no `--overwrite`. Always use a new output name with it.** The rest of this paragraph describes this checkout.
+
+No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. A folder it cannot write to also exits `2` before any download. No command writes over its own input file, even through a symlink or hard link.
 
 Commands that use model files add two fields to their `--json` result, including `cache prepare`:
 
@@ -178,9 +209,9 @@ Commands that use model files add two fields to their `--json` result, including
 { "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
 ```
 
-When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
+`origin` is the pinned file on Hugging Face, tried last when the mirror fails. When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Clean Up Audio uses no separate model file.
 
-An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
+An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`. The names come from `src/tools/tool-names.js`, which the hosted server uses too.
 
 Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runtime. Install the package and prepare the cache before disconnecting. The `npx` launcher itself may need the network.
 
@@ -188,9 +219,11 @@ Use `--offline` to prevent a model download. Clean Up Audio uses a bundled runti
 
 Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed the package globally. JSON examples show selected fields.
 
+Input and output paths can be relative, start with `~/` or be `file://` links. `speak` and `clean-audio` save WAV, `cutout` and `upscale` save PNG, and `edit-video` saves MP4. An output path without a file type gets the right one. Another type, such as `voice.mp3`, fails with exit code `2` before any work, and the hint gives the path to use. `--json` and `--quiet` also work before the command.
+
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
-Generates 24 kHz 16-bit mono WAV narration. Voices: `af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_adam`, `am_michael`, `bf_emma`, `bm_george`.
+Generates 24 kHz 16-bit mono WAV narration. Voices: `af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`. A voice also takes a name (`George`) or a description (`"warm US female"`). The website's own labels pick the voice they name.
 
 ```sh
 tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.wav --json
@@ -209,15 +242,23 @@ tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.
 }
 ```
 
+The first MCP call to a tool can take longer than the client waits, because it downloads the model. Run `tooldrawer cache prepare speak` first to avoid that. If it does time out, call again: the download continues where it stopped. When a call carries a `progressToken`, the server sends `notifications/progress` about once a second, and a result that needed a download says so in `note`.
+
+A client that shows progress can wait as long as the job takes, because the message says how far it is (`Preparing audio: 12 of 45`). Some clients give up after 60 seconds. The server keeps each finished sentence or stretch of recording in memory for 10 minutes, so the same call again continues where the last one stopped. This covers `speak` and `transcribe`. Nothing kept this way is written to disk. A repeated `transcribe` reads the recording again from the start, about 5 seconds for each hour of WAV on an M5 Max, so pass a recording of many hours in parts to a client that ignores progress.
+
+The voice reads English. Words in another script are left out and named in `warning`, the same as the note on the website, and a script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
+
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
 
 ### 2. Speech to Text — `transcribe` (Moonshine Tiny ONNX)
 
-Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT.
+Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT. `--format text` is one paragraph without times. The website's TXT of a long recording starts each paragraph with its time, such as `[00:21]`. Use `srt`, `vtt` or `json` here when you need times.
 
 ```sh
-tooldrawer transcribe kite.wav --format srt -o kite.srt --json
+tooldrawer transcribe kite.wav -o kite.srt --json
 ```
+
+The output file's extension picks the format: `.srt`, `.vtt` or `.json`, and plain text for anything else. `--format` overrides it. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
 
 ```json
 {
@@ -259,6 +300,8 @@ tooldrawer cutout photo.png --bg white --square 256 -o avatar.png --json
 
 Reduces steady background noise at 48 kHz while compensating for RNNoise's 20 ms frame delay so output length and timing stay aligned. Add `--shorten-pauses` to trim long silent gaps with crossfaded room tone.
 
+A recording can run up to 12 hours, for this command and for `transcribe`. Both read it in parts, so memory does not grow with its length. Cleaning more than 10 minutes keeps the cleaned audio in a temporary file until the WAV is saved, about 350 MB per hour.
+
 ```sh
 tooldrawer clean-audio noisy.wav -o clean.wav --json
 tooldrawer clean-audio noisy.wav -o tight.wav --shorten-pauses --json
@@ -289,22 +332,100 @@ npx -y tooldrawer cache prepare upscale
 npx -y tooldrawer upscale photo.jpg --detail 75 --offline
 ```
 
+### 6. Edit Video — `edit-video` / MCP `edit_video` (source checkout)
+
+Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long.
+
+#### Edit Video from a source checkout
+
+Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. Without Chrome it exits `4`. From the repository root:
+
+```sh
+npm ci
+npm ci --prefix packages/tooldrawer
+npm run build:video-cli
+node packages/tooldrawer/bin/tooldrawer.mjs cache prepare edit-video
+```
+
+`build:video-cli` builds the code that runs inside Chrome. Run it again when `src/tools/edit-video` changes. The last line checks Chrome before downloading about 580 MB of models. Add `--skip-check` only to prepare files for a different computer. Do it before an agent's first call, because many clients stop waiting before a download that size ends.
+
+#### Clean a video, then make subtitles
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs edit-video update.mp4 -o update-edited.mp4 --json
+node packages/tooldrawer/bin/tooldrawer.mjs transcribe update-edited.mp4 -o update-edited.srt --json
+```
+
+Pass the `path` from the first result to `transcribe`. Subtitles made from the original would drift after the first cut. The SRT is a separate file, and nothing is drawn on the picture. `transcribe` needs ffmpeg on `PATH` to read an MP4.
+
+```json
+{
+  "ok": true,
+  "tool": "edit-video",
+  "inputPath": "/abs/path/update.mp4",
+  "path": "/abs/path/update-edited.mp4",
+  "originalDurationSec": 12.5,
+  "durationSec": 9.25,
+  "removedSec": 3.25,
+  "fillerCuts": 2,
+  "pauseCuts": 1,
+  "held": 1,
+  "bytes": 1843200,
+  "sha256": "..."
+}
+```
+
+`held` counts possible cuts it left in, because a cut there could damage a word or lose something shown during a pause. When `fillerCuts` and `pauseCuts` are both 0, the MP4 is a re-encoded copy with nothing removed.
+
+| CLI | Local MCP | What it does |
+| --- | --- | --- |
+| `<file>` | `inputPath` | The video to edit |
+| `-o`, `--out` | `outputPath` | Where to save the MP4. The default is `<name>-edited.mp4` beside the input. |
+| `--keep-fillers` | `removeFillers: false` | Only shorten pauses |
+| `--keep-pauses` | `shortenPauses: false` | Only cut fillers |
+| `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
+| `--offline` | `offline: true` | Fail instead of downloading missing models |
+
+Both edits run by default. Turning both off is an error.
+
+For a local agent, [start the server from the checkout](#running-from-a-local-checkout) and call the two tools in order:
+
+```json
+[
+  { "name": "edit_video", "arguments": { "inputPath": "/abs/path/update.mp4", "outputPath": "/abs/path/update-edited.mp4" } },
+  { "name": "transcribe", "arguments": { "inputPath": "/abs/path/update-edited.mp4", "outputPath": "/abs/path/update-edited.srt" } }
+]
+```
+
+If a call is cut short, the next one starts the edit over. If it then says the output already exists, the earlier call may have finished, so check that file first.
+
+From Node.js in the repository root:
+
+```js
+import { editVideo, transcribe } from "./packages/tooldrawer/src/index.mjs";
+
+const edit = await editVideo({ inputPath: "update.mp4", outputPath: "update-edited.mp4" });
+await transcribe({ inputPath: edit.path, outputPath: "update-edited.srt" });
+```
+
+Play the MP4 and listen across the cuts before you share it. To choose which words go, use the [browser editor](edit-video.md).
+
 ## Model caching and SHA-256 verification
 
-Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale` or `cutout` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
+Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale`, `cutout` or `edit-video` by name. Clean Audio uses a bundled runtime. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
 
-Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. A crashed owner can leave a lock for up to 90 seconds. Cache status and clearing cover files named by the current manifest. Unrelated files, old revisions, in-progress downloads and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
+Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. It says so while it waits. The lock of a killed process on the same computer is taken over after about 2 seconds, and any other abandoned lock after 30. A download that stops part way leaves `.download-<sha256>.part`, and the next run asks the host for the rest and checks the hash of the whole file. If the cache is full or cannot be written, a tool warns once on stderr and uses the checked model from memory for that run, while `cache prepare` fails and says what to change. Cache status and clearing cover files named by the current manifest, and clearing also removes their unfinished downloads. Unrelated files, old revisions and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Its separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
+- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. If the mirror fails, the pinned revision on Hugging Face is used. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Edit Video's models also come from their publishers, with [the website's pins](edit-video.md#model-files). Image Upscaler's separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
 ## Privacy
 
-The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the two connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
+The tools process files locally. The calling agent can see results, including transcript text. Reporting is off by default. See [optional usage reports](../packages/tooldrawer/README.md#optional-usage-reports) for the opt-in fields. Model downloads and the three connectivity checks in `doctor` use the network. Use `doctor --offline` to skip the checks.
 
 ## Maintaining the package
 
@@ -314,12 +435,14 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 
 | File | Job |
 | --- | --- |
-| `bin/tooldrawer.mjs` | Entry point. Calls `runCli`. |
-| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. No imports, so it starts fast. |
+| `bin/tooldrawer.mjs` | Entry point. Checks the Node version, then calls `runCli`. It loads before the check, so it can import only files an old Node can parse. |
+| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. It imports only the voice list, so it starts fast. |
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
-| `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
+| `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference` and run in the child process (`jobs.run`). Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
+| `src/job-worker.mjs` | The MCP server's child process (`src/core/jobs.mjs`). It holds the models and ends after 2 idle minutes, so an open server gives their memory back. After a call that was cut short it waits 10 minutes. The next call starts a new one. The CLI runs tools directly. |
 | `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/install.mjs` | `tooldrawer install`: finds clients, plans, asks, applies and checks. |
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
 
@@ -332,7 +455,7 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
 4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`.
 5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `runCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--quiet`, `--offline` and `-o`.
-6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS` for any tool with an `outputPath` (it replaces a file there, so it is destructive), `READ_LOCAL_ANNOTATIONS` only when the tool writes nothing, or `WRITE_NETWORK_ANNOTATIONS` when it reaches a public site. Override `idempotentHint: false` if each call makes a new file. Write the description as: purpose; `Use it` for when; `Not for` with the sibling tool to use instead; what downloads or leaves the machine; and what it `Returns`. `test/mcp-quality.test.mjs` enforces this for every listed tool.
+6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Run the tool with `jobs.run` inside `enqueueInference`, and add it to `src/job-worker.mjs`. Pick `WRITE_LOCAL_ANNOTATIONS` for any tool with an `outputPath` (it replaces a file there, so it is destructive). A tool that writes nothing or reaches a public site needs its own set. Override `idempotentHint: false` if each call makes a new file. Write the description as: purpose; `Use it` for when; `Not for` with the sibling tool to use instead; what downloads or leaves the machine; and what it `Returns`. `test/mcp-quality.test.mjs` enforces this for every listed tool.
 7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
 8. **Export it** from `src/index.mjs`.
 9. **Update the counts and lists.** Help uses the catalog count. Update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
@@ -343,6 +466,7 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 
 ```sh
 npm ci --prefix packages/tooldrawer                  # package deps (separate from root)
+npm run build:video-cli                              # browser code for edit-video (needs root npm ci)
 node scripts/sync-cli-shared.mjs --check             # shared files match the web app
 node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
 node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
@@ -364,16 +488,17 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
-| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list five tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
-| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
+| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list six tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 
 The root check runs the shared-file and package tests. Run the package commands separately when working on this code.
 
 ### Versions and publishing
 
+- The tarball carries the MCP SDK, zod and everything they need (`bundleDependencies`), so an install never resolves them from npm. A security fix in one of them therefore needs a ToolDrawer release. npm packs them from `node_modules`: run `npm ci --prefix packages/tooldrawer` first. `npm pack` stops if they are missing.
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
-- The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
+- The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`. It then packs both copies and compares every file. The same version with different files stops the release, unless the owner passes `--allow-package-drift "<reason>"`, which is printed and saved in the release tag. Shared files such as `model-files.json` are in the package, so changing one means a new package version.
 - Publishing to npm or the MCP Registry is a production release. Do it only when the owner explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

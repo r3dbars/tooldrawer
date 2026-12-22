@@ -7,8 +7,9 @@ import { stripUnsafeFields, validEvent } from "../../src/worker/observability.js
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { intercepted } from "./capture-metrics.mjs";
 import { createRuntime } from "../../src/tools/engine-runtime.js";
+import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
 
-const UPSCALE = "https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx";
+const UPSCALE = UPSCALE_MODEL.url;
 
 async function capture(page) {
   const events = [], posts = [];
@@ -36,12 +37,17 @@ function accepted(events) {
 test("@telemetry @upscale a prewarm whose cached model cannot start is reported at its stage, and the job fails fast with the same cause", async ({ page }) => {
   const { events } = await capture(page);
   await page.goto("/health");
-  // A damaged copy of the upscaler model in the compact cache. Opening the
-  // tool prepares a worker from it, and the real session refuses the bytes.
+  // The saved model is good, and this browser's runtime cannot start it. (A
+  // damaged copy never reaches a session: model-recovery.spec.mjs.)
   await page.evaluate(async url => {
     const cache = await caches.open("tooldrawer-compact-v1");
-    await cache.put(url, new Response(new Uint8Array(4096).fill(7)));
+    await cache.put(url, await fetch(url));
   }, UPSCALE);
+  await page.context().route(/onnxruntime-web@[\d.]+\/dist\/ort\.wasm\.min\.mjs$/, route => route.fulfill({
+    contentType: "text/javascript", headers: { "access-control-allow-origin": "*" },
+    body: `export const env = { wasm: {} };
+      export const InferenceSession = { create: async () => { throw Error("Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"); } };`,
+  }));
   await page.goto("/upscale");
   await expect.poll(() => named(events, "model_load", "upscale").map(e => e.action), { timeout: 60_000 }).toContain("failed");
   const load = named(events, "model_load", "upscale");

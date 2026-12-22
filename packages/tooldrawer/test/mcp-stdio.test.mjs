@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -19,6 +19,7 @@ const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const EXPECTED_TOOLS = [
   "clean_audio",
   "cutout",
+  "edit_video",
   "speak",
   "transcribe",
   "upscale",
@@ -212,7 +213,23 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 5 expected MCP tools with valid input schemas", async () => {
+  it("serves each listed skill over stdio with verified Markdown", async () => {
+    const { z } = await import("zod");
+    const { createHash } = await import("node:crypto");
+    assert.deepEqual(client.getServerCapabilities().extensions["io.modelcontextprotocol/skills"], {});
+    const { skills } = await client.request({ method: "skills/list", params: {} }, z.object({ skills: z.array(z.any()) }));
+    assert.equal(skills.length, 9);
+    for (const skill of skills) {
+      const params = { uri: skill.uri };
+      const entry = await client.request({ method: "skills/get", params }, z.object({ skill: z.any() }));
+      assert.deepEqual(entry.skill, skill);
+      const {contents: [file]} = await client.readResource(params);
+      assert.equal("sha256:" + createHash("sha256").update(file.text).digest("hex"), skill.resources[0].digest);
+      assert.equal(Buffer.byteLength(file.text), skill.resources[0].size);
+    }
+  });
+
+  it("lists all 6 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
     const names = tools.map((t) => t.name).sort();
@@ -223,9 +240,9 @@ describe("tooldrawer stdio MCP server", () => {
       const expected = entry.jsonSchema.input;
       const actual = tool.inputSchema;
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
-      // These four stdio tools accept {} for browser guidance. The CLI still
+      // These five stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale"].includes(tool.name);
+      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),
@@ -312,6 +329,31 @@ describe("tooldrawer stdio MCP server", () => {
     assert.match(savedSrt, /kite/i);
   });
 
+  it("saves a transcript in the format its file name says", async () => {
+    const kinds = [
+      ["named.srt", "application/x-subrip", /^1\n00:00:0\d,\d{3} --> /],
+      ["named.vtt", "text/vtt", /^WEBVTT\n/],
+      ["named.json", "application/json", /^\{\n/],
+      ["named.txt", "text/plain", /^The red kite/],
+      ["named", "text/plain", /^The red kite/],
+    ];
+    for (const [name, mimeType, start] of kinds) {
+      const { result, data } = await callToolOk(client, "transcribe", {
+        inputPath: firstSpeak.path,
+        outputPath: path.join(tmpDir, name),
+      });
+      assert.match(await readFile(data.outputPath, "utf8"), start, name);
+      assert.equal(result.content.find((item) => item.type === "resource_link")?.mimeType, mimeType, name);
+    }
+  });
+
+  it("reuses a take saved to a path without a file type", async () => {
+    const outputPath = pathToFileURL(path.join(tmpDir, "mcp-take")).href;
+    const { data } = await callToolOk(client, "speak", { text: "Same words.", outputPath });
+    assert.equal(path.resolve(data.path), path.join(tmpDir, "mcp-take.wav"));
+    assert.equal((await callToolOk(client, "speak", { text: "Same words.", outputPath })).data.takeId, data.takeId);
+  });
+
   it("upscales a transparent image with the requested width and detail", async () => {
     const inputPath = path.join(tmpDir, "small.png");
     await sharp({ create: { width: 60, height: 40, channels: 4, background: "#ffff0080" } }).png().toFile(inputPath);
@@ -322,6 +364,32 @@ describe("tooldrawer stdio MCP server", () => {
     const { info, data: rgba } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
     assert.deepEqual([info.width, info.height, data.detail], [150, 100, 75]);
     assert.equal(rgba[3], 128);
+  });
+
+  it("runs edit_video and transcribes its saved MP4", async t => {
+    const { videoBlocker, checkEditedVideo, checkEditedWords } = await import("../../../tests/local-package/video.mjs");
+    const { checkVideoSupport } = await import("../src/core/video-support.mjs");
+    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    if (blocker) return t.skip(blocker.reason);
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
+    const inputPath = path.join(tmpDir, "Team update.mp4");
+    makeEditVideo(inputPath);
+    const original = sha256Hex(await readFile(inputPath));
+    const { data, result } = await callToolOk(client, "edit_video", { inputPath });
+    assert.equal(data.path, path.join(tmpDir, "Team update-edited.mp4"));
+    assert.equal(result.content.find(item => item.type === "resource_link")?.mimeType, "video/mp4");
+    const bytes = await readFile(data.path);
+    assert.equal(sha256Hex(bytes), data.sha256);
+    checkEditedVideo(data, bytes);
+    assert.equal(sha256Hex(await readFile(inputPath)), original);
+    const outputPath = path.join(tmpDir, "Team update-edited.srt");
+    const subtitles = await callToolOk(client, "transcribe", { inputPath: data.path, outputPath });
+    assert.equal(await readFile(outputPath, "utf8"), subtitles.data.srt);
+    checkEditedWords(subtitles.data.text, data);
   });
 
   it("runs cutout on a synthetic PNG", async () => {

@@ -5,7 +5,6 @@ import { registerHooks } from "node:module";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { iconLinks, shareImage } from "../src/brand.js";
 import { guides, escapeHtml, pageData, renderGuide } from "../src/guides.js";
-import { hero, navigation, shortcuts, welcome } from "../src/worker/showcase.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -32,14 +31,14 @@ if (!hasGenerated) {
       if (url !== generatedUrl.href) return next(url, context);
       return {
         format: "module",
-        source: `export const STORY_HTML = "<section id=\\"story\\"></section>";\nexport const HOME_VERSION = "stub";\nexport const STANDALONE_HTML = "";\n`,
+        source: `export const STANDALONE_HTML = "";\n`,
         shortCircuit: true,
       };
     },
   });
 }
 
-const { renderLandingPage } = await import("../src/worker/landing.js");
+const { landingHead } = await import("../src/worker/landing.js");
 const STANDALONE_HTML = hasGenerated ? (await import("../src/worker/html.generated.js")).STANDALONE_HTML : "";
 
 const LIVE_TOOLS = TOOLS_CATALOG.filter((t) => t.status === "live");
@@ -53,54 +52,32 @@ const SYNTH_STANDALONE = `<!doctype html>
 </head>
 <body>
 <nav class="topbar" id="topbar" aria-label="ToolDrawer" hidden></nav>
-<div class="intro" id="intro" hidden><h1></h1><p></p></div>
+<div class="intro" id="intro"><h1></h1><p></p></div>
+<div id="tool-panels"></div>
 <!--TOOL_GUIDE-->
 </body>
 </html>`;
 
-test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup, and bounded cache", () => {
-  const canonical = renderLandingPage("https://tooldrawer.app");
-  assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
-  assert.equal(renderLandingPage("https://TOOLDRAWER.APP:443/some/path?x=1"), canonical);
-  assert.equal(renderLandingPage(""), canonical);
-  assert.equal(renderLandingPage(undefined), canonical);
-  assert.equal(renderLandingPage(null), canonical);
-  assert.equal(renderLandingPage("not-a-url"), canonical);
-  assert.equal(renderLandingPage("ftp://example.com"), canonical);
-  assert.equal(renderLandingPage("javascript:alert(1)"), canonical);
-  assert.equal(renderLandingPage("https://a.0x1"), canonical);
-  assert.equal(renderLandingPage("https://example.com:99999"), canonical);
-  assert.ok(renderLandingPage("https://xn--bcher-kva.example").includes('<link rel="canonical" href="https://xn--bcher-kva.example/">'));
-
-  assert.ok(canonical.includes(navigation));
-  assert.ok(canonical.includes(hero));
-  assert.ok(canonical.includes(welcome));
-  assert.ok(canonical.includes(shortcuts));
-  assert.ok(canonical.includes('<link rel="canonical" href="https://tooldrawer.app/">'));
-  assert.ok(canonical.includes(`<meta property="og:image" content="https://tooldrawer.app${shareImage}">`));
-
-  // Exercise cache beyond the 16-origin cap and verify multi-origin fidelity.
-  for (let i = 0; i < 24; i++) {
-    const origin = `https://origin-${i}.example.test`;
-    const html = renderLandingPage(origin);
+test("landingHead carries the origin into its links and JSON-LD and escapes it", () => {
+  for (const origin of ["https://tooldrawer.app", "http://localhost:8787", "https://xn--bcher-kva.example"]) {
+    const html = landingHead(origin) + "</script>";
     assert.ok(html.includes(`<link rel="canonical" href="${origin}/">`));
     assert.ok(html.includes(`<meta property="og:url" content="${origin}/">`));
     assert.ok(html.includes(`<meta property="og:image" content="${origin}${shareImage}">`));
-    const ldMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
-    assert.ok(ldMatch);
-    const ld = JSON.parse(ldMatch[1]);
-    assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
-    assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+    const [org, website, list] = ld["@graph"];
+    assert.equal(org["@id"], `${origin}/#organization`);
+    assert.equal(org.logo, `${origin}/icon-512.png`);
+    assert.equal(website["@id"], `${origin}/#website`);
+    assert.equal(website.publisher["@id"], org["@id"]);
+    assert.deepEqual(list.itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
-      [origin + "/upscale", "Image Upscaler"],
+      [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Edit Video"],
     ]);
   }
-  assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
-
-  const local = renderLandingPage("http://localhost:8787/foo");
-  assert.ok(local.includes('<link rel="canonical" href="http://localhost:8787/">'));
-  assert.equal(renderLandingPage("http://localhost:8787"), local);
+  const hostile = landingHead('https://a"><script>x');
+  assert.ok(!hostile.includes('"><script>x'));
 });
 
 test("info page renderers preserve escaping, active nav, and bounded origin caching", () => {
@@ -164,6 +141,12 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
     assert.ok(out.includes(iconLinks));
     assert.ok(out.includes(`<section id="tool-guide" data-tool="${tool.id}">`));
     assert.ok(out.includes(renderGuide(tool.id)));
+    assert.ok(out.includes(`<div id="tool-panels"><main data-panel="${tool.id}"></main></div>`), tool.path + " holds the tool's place");
+    // Samples load only after the visitor asks to try one.
+    const photos = [...out.matchAll(/<img src="\/examples\/([\w-]+)\.webp"/g)].map(m => m[1]);
+    assert.deepEqual(photos, []);
+    assert.doesNotMatch(out, /class="result-example"/);
+    assert.doesNotMatch(out, /<audio(?![^>]* preload="none")/);
 
     const ldMatch = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
     assert.ok(ldMatch);
@@ -180,9 +163,8 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
   assert.ok(specialLdRaw.includes("\\u003c"));
   assert.equal(JSON.parse(specialLdRaw).url, `${special}/voice`);
 
-  // Distinct synthetic HTML strings never collide in cache, including unusual layouts.
+  // A template without some of the slots still renders.
   const reversedHtml = `<div><!--TOOL_GUIDE--></div><title>A</title><meta name="description" content="B"><body>no h1</body>`;
-  const conflictBeforeHead = `<body><title>X</title><meta name="description" content="Y"><h1></h1><p></p><!--TOOL_GUIDE--></body>`;
   const plainText = `no placeholders here`;
 
   const revOut = injectAppRouteMeta(reversedHtml, "/voice", "https://tooldrawer.app");
@@ -190,13 +172,8 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
   assert.ok(revOut.includes('<section id="tool-guide" data-tool="voice">'));
   assert.notEqual(revOut, injectAppRouteMeta(SYNTH_STANDALONE, "/voice", "https://tooldrawer.app"));
 
-  const conflictOut = injectAppRouteMeta(conflictBeforeHead, "/transcribe", "https://tooldrawer.app");
-  assert.ok(conflictOut.startsWith('<body class="standalone"><title>'));
-  assert.ok(conflictOut.includes("<h1>Speech to Text</h1>"));
-
   assert.equal(injectAppRouteMeta(plainText, "/voice", "https://tooldrawer.app"), plainText);
 
-  // Roll over template cache (>8 synthetic templates) and origin cache (>8 origins).
   for (let i = 0; i < 12; i++) {
     const customHtml = SYNTH_STANDALONE.replace("</html>", `<!--tpl-${i}--></html>`);
     const rendered = injectAppRouteMeta(customHtml, "/voice", `https://o-${i}.example.test`);
@@ -204,7 +181,7 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
     assert.ok(rendered.includes(`https://o-${i}.example.test/voice`));
   }
 
-  // Unknown pathname throws identically without polluting cache.
+  // Unknown pathname throws.
   assert.throws(() => injectAppRouteMeta(baseHtml, "/does-not-exist", "https://tooldrawer.app"), TypeError);
 });
 

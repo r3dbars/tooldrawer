@@ -61,6 +61,7 @@ const FILE_DRAWERS = [
   { name: "clean_audio", tab: "clean-audio" },
   { name: "cutout", tab: "cutout" },
   { name: "upscale", tab: "upscale" },
+  { name: "edit_video", tab: "edit-video" },
 ];
 const ALIASES = [];
 const DRAWERS = [
@@ -207,40 +208,20 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
-const demo = await getRoute("/?demo=1");
-assert(!landing.text.includes('href="/?demo=1"') && !landing.text.includes('id="chat-story"'), "The homepage opens the five demos directly");
-for (const cli of AGENT_COMMANDS) assert(demo.text.includes(cli.cmd), cli.name + " should run the local package");
 for (const id of ["chatgpt", "claude", "agents"])
   assert(landing.text.includes(`href="/install#${id}"`), "Missing setup link for " + id);
-for (const scheme of ["lmstudio:"]) {
-  const href = demo.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
-  assert(href, "Missing installer " + scheme);
-  const config = Buffer.from(new URL(scheme + href).searchParams.get("config"), "base64").toString();
-  assert(JSON.parse(config).url === "https://tooldrawer.app/mcp", scheme + " must match Copy URL");
-}
+const compare = await fetch(BASE + "/compare-apps", { redirect: "manual" });
+assert(compare.status === 308 && compare.headers.get("location")?.endsWith("/install"), "/compare-apps should lead to /install");
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-const atelier = await getRoute("/?atelier=1");
-assert(atelier.status === 200 && atelier.text.includes('id="chooser"') && atelier.text.includes("data-signature"), "Missing previous homepage demos");
-for (const token of ['id="find"', 'id="chat-story"', 'id="pegCanvas"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
-  assert(demo.text.includes(token), "Missing homepage feature " + token);
-}
-const tour = await getRoute("/?tour=1");
-assert(tour.text.includes('id="toolSearch"'), "Missing tour catalog controls");
-assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(tour.text), "Missing opening drawer canvas");
-assert(tour.text.includes(wordmarkSvg) && tour.text.includes(iconSvg), "Missing tour artwork");
-assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
 const seekable = [
   "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3",
 ];
 for (const asset of [
   ...seekable,
-  "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css", "/in-chat/drawer.js", "/in-chat/drawer.css",
-  "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  assert(landing.text.includes(asset) || demo.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
@@ -253,6 +234,15 @@ for (const asset of [
   }
 }
 console.log("Homepage artwork and font OK");
+
+// Edit Video starts its worker from the website and from chat panels on another origin.
+const runtime = await fetch(BASE + "/edit-video-runtime/worker.js");
+assert(runtime.ok && runtime.headers.get("content-type")?.startsWith("text/javascript"), "Missing Edit Video worker");
+assert(runtime.headers.get("access-control-allow-origin") === "*", "Chat panels cannot load the Edit Video worker");
+assert(runtime.headers.get("cross-origin-resource-policy") === "cross-origin", "Edit Video worker resource policy");
+assert(runtime.headers.get("cross-origin-embedder-policy") === "require-corp", "Edit Video threads need the embedder policy");
+assert(runtime.headers.get("cache-control")?.includes("no-cache"), "The plain worker address must check back after a deploy");
+assert((await fetch(BASE + "/edit-video-runtime/worker.js", { method: "POST", body: "x" })).status === 404, "The runtime route takes no uploads");
 
 // Exclude previously prepared model chunks from the website deployment.
 if (health.release === "local") {
@@ -279,21 +269,30 @@ if (health.release && health.release !== "local") {
 
 // 3b. App routes & SEO/OG tags
 const toolAssets = new Map();
+// The Worker adds no-transform to precompressed Brotli responses, including
+// stale URLs. Check the complete policy for the representation we received.
+function checkToolCache(asset, path, policy) {
+  const brotli = asset.headers.get("content-encoding") === "br";
+  const expected = brotli ? policy + ", no-transform" : policy;
+  const actual = asset.headers.get("cache-control");
+  assert(actual === expected, `${path} expected Cache-Control "${expected}", received "${actual}"`);
+}
+
 async function getToolAsset(path, mime) {
   if (toolAssets.has(path)) return toolAssets.get(path);
   const asset = await getRoute(path);
   assert(asset.status === 200 && mime.test(asset.headers.get("content-type")), `Missing asset ${path}`);
   const version = createHash("sha256").update(asset.text).digest("hex").slice(0, 12);
   assert(path.endsWith(`?v=${version}`), `Content hash mismatch for ${path}`);
-  assert(asset.headers.get("cache-control") === "public, max-age=31536000, immutable", `Uncached ${path}`);
+  checkToolCache(asset, path, "public, max-age=31536000, immutable");
   const oldPath = path.slice(0, -1) + (path.endsWith("0") ? "1" : "0");
   const old = await getRoute(oldPath);
-  assert(old.headers.get("cache-control") === "no-store", `Stale version must not be cached: ${oldPath}`);
+  checkToolCache(old, oldPath, "no-store");
   toolAssets.set(path, asset.text);
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -353,13 +352,13 @@ for (const [route, marker] of [
   assert(page.text.includes(marker), `${route} missing expected content: ${marker}`);
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
-  assert(page.text.includes("data-signature"), `${route} should render the interactive footer`);
+  assert(page.text.includes('<footer class="foot">'), `${route} should render the footer`);
   assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
-    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale"]) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     // The hosted connector omits YouTube Transcript (src/edition.js), so /docs names no call for it.
@@ -697,7 +696,7 @@ deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved 
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "open_tool", "find_tool",
+  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "open_tool", "find_tool",
 ].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");

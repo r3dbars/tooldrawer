@@ -32,7 +32,7 @@ test("@telemetry voice sample helpful feedback requires opt-in and sends once fo
   await expect(page.locator("#v-wave")).toHaveAttribute("aria-disabled", "false", { timeout: 120_000 });
   await expect(feedback).toHaveCount(0);
 
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   const choice = page.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   expect(events).toEqual([]);
@@ -49,7 +49,7 @@ test("@telemetry voice sample helpful feedback requires opt-in and sends once fo
   await expect(feedback.getByRole("button")).toHaveCount(0);
   await expect.poll(() => events.filter((e) => e.event === "feedback").length).toBe(1);
 
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   await expect(choice).toBeChecked();
 
   const started = events.find((e) => e.event === "run_started" && e.tool === "voice" && e.action === "sample");

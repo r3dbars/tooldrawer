@@ -25,6 +25,8 @@ export function requiredChecks(metrics = TOOL_METRICS) {
     { id: "discovery", check: "discovery", has: r => r.tool === null && r.metric === "top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check" },
     { id: "discovery-holdout", check: "discovery", has: r => r.tool === null && r.metric === "holdout_top1_rate" && r.value !== null, run: "node tests/discovery-bench.mjs --check --holdout" },
     { id: "local-package", check: "local-package", has: r => r.metric === "checks_passed" && r.value !== null, run: "npm run verify:local-package -- --release --skip-models --perf warn" },
+    // One real run of every tool on the website and in a chat panel (scripts/qa/required.mjs).
+    { id: "qa-required", check: "qa-required", totals: ["passed", "failed"], has: r => r.metric === "passed" && r.value !== null, run: "QA_PORT=<port> npm run qa:required" },
     // Surface parity (docs/parity.md): the run totals gate; parity.<tool> records stay in history.
     { id: "parity", check: "parity", totals: PARITY_TOTALS, has: (r, records) => r.metric === "pairs_matched" &&
       PARITY_TOTALS.every(metric => records.some(t => t.check === "parity" &&
@@ -56,9 +58,9 @@ export function missingRequired(head, { load = commit => loadScores(commit), met
 // The one command that fills in whatever is missing (scripts/loop/candidate-scores.mjs).
 export const CANDIDATE_COMMAND = "npm run score:candidate";
 
-export function parseReason(reason) {
-  if (typeof reason !== "string" || !reason.trim()) throw Error("--allow-regression needs a reason in quotes.");
-  if (reason.length > 300 || /[\r\n]/.test(reason)) throw Error("Keep the --allow-regression reason to one line under 300 characters.");
+export function parseReason(reason, flag = "--allow-regression") {
+  if (typeof reason !== "string" || !reason.trim()) throw Error(flag + " needs a reason in quotes.");
+  if (reason.length > 300 || /[\r\n]/.test(reason)) throw Error("Keep the " + flag + " reason to one line under 300 characters.");
   return reason.trim();
 }
 

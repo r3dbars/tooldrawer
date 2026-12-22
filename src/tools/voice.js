@@ -1,7 +1,10 @@
+import { allowDownload } from "./model-storage.js";
+import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
-import { normalizeText, splitSentences, splitOpeningClause } from "./voice-sentences.js";
+import { ENGLISH_ONLY, canRead, normalizeText, readable, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { PHONON_VOICES } from "./phonon-voices.js";
+import { QUICK_VOICES } from "./quick-voices.js";
 export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
@@ -37,16 +40,6 @@ const SAMPLES = [
     "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
     "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
 ].map(([id, label, voice, text]) => ({ id, label, voice, text }));
-
-// The document reader and restricted speech frame support the original bank.
-const QUICK_VOICES = [
-  ["Luna", "Bright", "kitten08", "3-f", 2],
-  ["Jasper", "Relaxed", "kitten08", "2-m", 4],
-  ["Rosie", "Warm", "kitten", "4-f", 0],
-  ["Bruno", "Direct", "kitten", "3-m", 5],
-].map(([name, tone, quick, speaker, shape]) => ({
-  ...KOKORO_VOICES[shape], name, tone, quick, speaker, id: "quick_" + name.toLowerCase(),
-}));
 
 const CPS = 17.8;
 
@@ -335,6 +328,7 @@ export function createVoiceTool({
           <button type="button" class="ghost" id="v-examples" aria-controls="v-chips" aria-expanded="false">Examples</button>
         </div>
       </div>
+      <p class="note" id="v-skips" role="status" hidden></p>
       <div class="chips" id="v-chips" role="group" aria-label="Try a sample" hidden>
         ${SAMPLES.map(
           (s) =>
@@ -389,6 +383,8 @@ export function createVoiceTool({
   const editor = $("#v-editor");
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
+  const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(deckLeft, "voice") : null;
+  let finishing;
   const deckHeader = $(".deck-top");
   const cancelBtn = $("#v-cancel");
   const timeEl = $(".time");
@@ -477,7 +473,7 @@ export function createVoiceTool({
   const waveBox = $("#v-waveBox");
   const tip = $("#v-tip");
   const head = chat && ce("i");
-  const errEl = $("#v-err");
+  const errEl = $("#v-err"), skipsNote = $("#v-skips");
   const examples = $("#v-examples");
   const chips = $("#v-chips");
   if (chat) {
@@ -628,6 +624,8 @@ export function createVoiceTool({
 
   function setProgress(pct, label) {
     if (pct === null) {
+      finishing = undefined;
+      meter?.reset();
       progEl.classList.remove("show");
       return;
     }
@@ -652,7 +650,7 @@ export function createVoiceTool({
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
     const v = curVoice;
-    let sents = splitSentences(curText);
+    let sents = voiceParts(curText);
     if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
       sents = splitOpeningClause(sents);
     const segs = new Array(sents.length);
@@ -896,7 +894,9 @@ export function createVoiceTool({
       reportLoading(preparation.latest);
       return;
     }
+    if (finishing) return;
     deckHeader.hidden = !isSynth;
+    if (meter && isSynth) return;
     deckLeft.textContent = isSynth ? "Preparing audio…" : "";
     if (!restricted && !isSynth && !activeTake && !engine.ready &&
         deferVoiceDownload() && trimmed && !isScript) {
@@ -1230,6 +1230,10 @@ export function createVoiceTool({
   }
 
   function setSynthesizingVisual(on) {
+    if (on && meter) {
+      finishing = undefined;
+      meter.update("Preparing audio", 0);
+    }
     isSynth = on;
     syncDeckHeader();
     cancelBtn.hidden = !on;
@@ -1281,7 +1285,7 @@ export function createVoiceTool({
     discardRecording();
     const controller = new AbortController();
     const entry = preload = { voice, script, controller };
-    entry.pending = recordedSpeech(voice, script, curSegs.length || splitSentences(text).length, controller).then(clips => {
+    entry.pending = recordedSpeech(voice, script, curSegs.length || voiceParts(text).length, controller).then(clips => {
       if (preload === entry && !clips) preload = null;
       entry.clips = clips;
       return clips;
@@ -1289,7 +1293,17 @@ export function createVoiceTool({
   }
 
   function reportLoading(event = {}) {
-    if (preparation?.background && (activeTake || isSynth || scriptId())) return;
+    const transfer = event.transfer || (event.totalMb && event.phase === "download"
+      ? { received: event.mb * 1e6, total: event.totalMb * 1e6 } : null);
+    if (preparation?.background && (typeof __SITE_BUILD__ !== "undefined" || activeTake || isSynth || scriptId())) return;
+    if (meter) {
+      deckHeader.hidden = cancelBtn.hidden = false;
+      if (transfer) {
+        meter.reset();
+        showTransfer(deckLeft, transfer);
+      } else meter.update(event.phase === "fallback" ? "Trying another way" : "Preparing voice");
+      return;
+    }
     // Progress counts decoded model bytes, even for a compact download.
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.totalMb || (event.gpu ? 326 : 92))));
     const label = event.phase === "fallback" ? "Trying another way…" :
@@ -1343,12 +1357,12 @@ export function createVoiceTool({
   const LOOKAHEAD_S = 30;
   function lookAhead() {
     if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
-        ahead.texts[0] !== splitSentences(curText)[0])) ahead = null;
+        ahead.texts[0] !== voiceParts(curText)[0])) ahead = null;
     if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
-    const texts = splitSentences(curText);
+    const texts = voiceParts(curText);
     const voice = curVoice.id, model = modelSelect.value;
-    if (!texts.length) return;
+    if (!texts.length || !canRead(texts[0])) return;
     for (const take of takeCache.values()) {
       if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
     }
@@ -1365,7 +1379,7 @@ export function createVoiceTool({
         if (i && (!current() || rendered >= LOOKAHEAD_S || plan.canStart(rendered, playSpeed, 0))) return;
         const started = performance.now();
         // A GPU failure moves to the CPU model. Play renders with that one.
-        const result = await (entry.runs[i] = engine.run({ text: texts[i], voice }, event => {
+        const result = await (entry.runs[i] = engine.run({ text: readable(texts[i]).text, voice }, event => {
           if (event.phase === "fallback") fallbackToCPU();
         }).then(out => modelSelect.value === model ? { out, compute: performance.now() - started } : null,
           err => { report(err); return null; }));
@@ -1381,7 +1395,7 @@ export function createVoiceTool({
       if (ahead !== entry) return;
       // Drop a failure. A newer chat request may have arrived meanwhile.
       if (!entry.count) ahead = null;
-      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== splitSentences(curText)[0] ||
+      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== voiceParts(curText)[0] ||
           voice !== curVoice.id) {
         ahead = null;
         lookAhead();
@@ -1397,7 +1411,7 @@ export function createVoiceTool({
   function prepareOnOpen() {
     routeSettled = true;
     preloadExample();
-    if (restricted || container.hidden || deferVoiceDownload()) return;
+    if (typeof __SITE_BUILD__ !== "undefined" || restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
       bind(document, "visibilitychange", prepareOnOpen, { once: true });
       return;
@@ -1487,7 +1501,14 @@ export function createVoiceTool({
     if (!raw || isSynth) return null;
     if (!alternate.hidden) return null;
 
+    if (!canRead(raw)) {
+      skipsNote.hidden = true;
+      showError(ENGLISH_ONLY);
+      return null;
+    }
+
     const script = scriptId(raw);
+    if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload(voiceMeta.dataset.engine)) return null;
     // A/A calibration only. Assignment never changes model choice or starts a download.
     const assignment = reporting() && !script && trialEligible && !engine.ready && !takeCache.size
       ? assignExperiment({ experiment: "voice_startup", eligible: true, inCooldown: false, sampleFraction: 1 })
@@ -1554,7 +1575,7 @@ export function createVoiceTool({
     const job = ++revision;
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
-    const sentences = native ? curSegs.map(seg => seg.text) : splitSentences(raw);
+    const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
     // Start playback after the first sentence once the forecast shows the rest
     // will keep up. A script of two sentences gains as much as a longer one.
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
@@ -1606,9 +1627,12 @@ export function createVoiceTool({
         for (const seg of take.segs) reuse.set(seg.text, { take, seg });
       }
       for (let i = 0; i < sentences.length; i++) {
-        const generating = () => {
-          setProgress(45 + 55 * i / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
-          showVoiceStatus();
+        const generating = fraction => {
+          if (meter) {
+            if (sentences.length === 1 && fraction == null) meter.update("Preparing audio", undefined, sentences[i].length);
+            else meter.update("Preparing audio", (i + (fraction ?? 0)) / sentences.length);
+          } else setProgress(45 + 55 * (i + (fraction ?? 0)) / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
+          if (fraction == null) showVoiceStatus();
         };
         let resumed;
         const report = event => {
@@ -1639,8 +1663,8 @@ export function createVoiceTool({
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
           if (job !== revision) return;
-          if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
-            setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
+          if (event.phase === "synthesis") {
+            generating(event.fraction);
           } else if (event.phase === "ready") {
             onCacheChanged?.();
             generating();
@@ -1688,12 +1712,12 @@ export function createVoiceTool({
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
         } else {
-          const started = performance.now();
+          const started = performance.now(), { text } = readable(sentences[i]);
           const input = isPhonon(voice)
-            ? { text: sentences[i], voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
+            ? { text, voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
             : voice.quick
-              ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
-              : { text: sentences[i], voice: voice.id };
+              ? { text, voice: voice.speaker, quick: voice.quick }
+              : { text, voice: voice.id };
           out = await engine.run(input, report);
           compute += performance.now() - Math.max(started, resumed || 0);
           if (job === revision && model === modelSelect.value && !restricted && !isAlt(voice))
@@ -1809,9 +1833,19 @@ export function createVoiceTool({
       stats.edited = edited;
       stats.regenerated = takes++ > 0;
       edited = false;
+      // Let the fill reach 100% without delaying playback or the WAV handoff.
+      if (meter && !clips) {
+        const paint = meter.finish();
+        finishing = paint;
+        paint?.then(() => {
+          if (finishing !== paint) return;
+          finishing = undefined;
+          syncDeckHeader();
+        });
+      }
       setSynthesizingVisual(false);
       if (clips) setProgress(null);
-      else {
+      else if (!meter) {
         setProgress(100);
         progressTimer = setTimeout(() => setProgress(null), 420);
       }
@@ -1932,6 +1966,9 @@ export function createVoiceTool({
     hideTip();
     showError("");
     const normalized = normalizeText(curText);
+    // Say which words will be missing before anyone presses Play or saves.
+    skipsNote.textContent = normalized && unreadableNote(normalized);
+    skipsNote.hidden = !skipsNote.textContent;
     syncChips(normalized);
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
@@ -2195,6 +2232,7 @@ export function createVoiceTool({
       setAttr(mark, "class", "v-avatar");
       pickerSummary.firstElementChild.replaceWith(mark);
     }
+    if (typeof __SITE_BUILD__ !== "undefined") voiceMeta.dataset.engine = engineKey(v);
     voiceMeta.textContent = v.name;
     voiceTone.textContent = v.tone;
   }
@@ -2686,6 +2724,25 @@ export function createVoiceTool({
   return {
     id: "voice",
     get modelReady() { return engine.ready; },
+    get modelBusy() { return isSynth && !scriptId(); },
+    async preloadModel(report, signal) {
+      const selection = choice ??= prepareChoice();
+      await selection;
+      if (signal.aborted || choice !== selection || container.hidden || !alternate.hidden ||
+          engine.ready || preparation || (isSynth && !scriptId())) return;
+      const cancel = () => { if (preparation?.background) cancelSynthesis(); };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        await prepare(event => {
+          if (event.transfer) report(event.transfer);
+          else if (event.phase === "download" && event.totalMb)
+            report({ received: event.mb * 1e6, total: event.totalMb * 1e6 });
+        }, true);
+        return engine.ready;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
     get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
@@ -2731,6 +2788,8 @@ export function createVoiceTool({
       queue.ctx?.close().catch(() => {});
       clearTimeout(warmTimer);
       clearTimeout(progressTimer);
+      finishing = undefined;
+      meter?.reset();
       clearTimeout(releaseTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
@@ -2743,6 +2802,14 @@ export function createVoiceTool({
       engine.clear();
     },
     hasAudioWork: () => isSynth || takeCache.size > 0,
+    releaseModel() {
+      clearTimeout(warmTimer);
+      preferenceRevision++;
+      choice = ahead = null;
+      if (preparation) cancelSynthesis();
+      engine.clear();
+      showVoiceStatus();
+    },
     clearCache(deletion) {
       clearTimeout(warmTimer);
       ahead = null;

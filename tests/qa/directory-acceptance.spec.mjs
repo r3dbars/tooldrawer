@@ -1,5 +1,6 @@
 import { open, writeFile } from "node:fs/promises";
 import { wavFile } from "./helpers/audio.mjs";
+import { checkEdited, cleanUp, routeVideoRuntime, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
@@ -40,9 +41,14 @@ async function rpc(request, host, method, params = {}) {
 
 // A host enforces the declared domains. 'wasm-unsafe-eval' is assumed because
 // local models compile WebAssembly; the real sandbox policy needs a signed-in check.
+// With QA_MODEL_CACHE=1 the pinned weights redirect to this run's own loopback server, so that one
+// address is allowed too. Any other undeclared origin is still refused and fails the test.
+let cachedModels = null;
+test.beforeEach(({ modelOrigin }) => { cachedModels = modelOrigin; });
+
 function policyFor(csp) {
   const resource = csp.resourceDomains.join(" ");
-  const connect = csp.connectDomains.join(" ");
+  const connect = [...csp.connectDomains, ...(cachedModels ? [cachedModels] : [])].join(" ");
   return `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: ${resource}; ` +
     `style-src 'self' 'unsafe-inline' ${resource}; img-src 'self' data: blob: ${resource}; font-src 'self' data: ${resource}; ` +
     `media-src 'self' data: blob: ${resource}; connect-src 'self' data: blob: ${connect}; worker-src 'self' blob: ${resource}; ` +
@@ -73,7 +79,10 @@ async function mount(page, request, host) {
     }
     return route.continue({ headers: { ...route.request().headers(), ...PROBE } });
   });
-  else await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.fallback());
+  else {
+    await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.fallback());
+    await routeVideoRuntime(page, request);
+  }
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, policy, host }) => {
@@ -120,11 +129,12 @@ async function launch(page, request, host, name, args = {}) {
     await expect(ctx.panel.locator(".readout .note").first()).toHaveText("");
   };
   // Save through the host after the person confirms. Nothing reaches chat on its own.
-  const save = async label => {
+  // `timeout` is for a tool that still has to make its file.
+  const save = async (label, timeout = 10_000) => {
     const before = await page.evaluate(() => window.saves.length);
     await click(label);
     expect(await page.evaluate(() => window.sent.length), "save must not share with chat").toBe(0);
-    await ctx.app.getByRole("button", { name: "Save via chat app" }).click();
+    await ctx.app.getByRole("button", { name: "Save via chat app" }).click({ timeout });
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(before + 1);
     const file = await page.evaluate(() => window.saves.at(-1));
     await test.info().attach(file.uri.split("/").pop(), file.text != null ? { body: file.text } :
@@ -204,7 +214,7 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
 
   for (const id of directoryIds) {
     const { name, args } = focusedCall(id);
-    test(`@${id} ${name} sample result and saved file`, async ({ page, request }) => {
+    test(`@${id} ${name} sample result and saved file`, { tag: "@required" }, async ({ page, request }) => {
       const t = await launch(page, request, HOSTS.claude, name, args);
       await REVIEW[name](page, t, args.text);
       await finish(page, t);
@@ -259,11 +269,21 @@ const REVIEW = {
     expect(stats.height).toBeGreaterThan(0);
     expect(stats.solid).toBe(stats.width * stats.height);
   },
+  async edit_video(page, t) {
+    test.setTimeout(EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000);
+    await t.click("Try a sample");
+    await t.ready(EDIT_VIDEO_READY);
+    const original = await cleanUp(t.panel);
+    const file = await t.save("Save video", EDIT_VIDEO_SAVE);
+    expect(file.uri).toMatch(SAVED_NAME);
+    const shown = await savedLength(t.panel);
+    checkEdited(await videoStats(page, file.bytes), { original, shown });
+  },
 };
 
 test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
   for (const c of plugin.extensions["com.openai"].review.test_cases.positive) {
-    test(`@${c.tools_triggered} ${c.description}`, async ({ page, request }) => {
+    test(`@${c.tools_triggered} ${c.description}`, { tag: "@required" }, async ({ page, request }) => {
       const script = c.prompt.match(/“([^”]+)”/)?.[1];
       const args = c.tools_triggered === "read_aloud" ? { text: script } : {};
       const t = await launch(page, request, HOSTS.chatgpt, c.tools_triggered, args);

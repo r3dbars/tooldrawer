@@ -8,7 +8,7 @@ import { rng, percentile, alignTokens, wordTiming, boxMask, binaryMask, regionSc
 import { CAPTION_SENTENCES, captionGaps, SPEECH_TEXTS, HARD_SPEECH, speechText, tableReference,
   receiptReferences, faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns,
   contactList, SCREENSHOTS, SCREENSHOT_LOOKALIKES } from "../scripts/bench/references.mjs";
-import { lumaDiff, applyDetail, traceThreshold } from "../src/tools/photo-detail.js";
+import { lumaDiff, applyDetail } from "../src/tools/photo-detail.js";
 import { TOOL_METRICS, PENDING, SHIPPED, toolOf } from "../scripts/bench/tool-metrics.mjs";
 import { benchScores } from "../scripts/bench/scores.mjs";
 import { formatScorecard } from "../scripts/bench/scorecard.mjs";
@@ -248,7 +248,6 @@ test("the upscale benchmark uses the app's own photo-detail code", () => {
   const base = new Uint8ClampedArray([100, 100, 100, 255, 10, 20, 30, 0]);
   const diff = lumaDiff(base, [120, 255]);
   assert.deepEqual([...applyDetail(base, diff, 0.5, new Uint8ClampedArray(8))], [110, 110, 110, 255, 10, 20, 30, 0]);
-  assert.ok(Math.abs(traceThreshold() - 0.53) < 1e-9);
 });
 
 test("upscale task becomes score records with seeds and gates", () => {

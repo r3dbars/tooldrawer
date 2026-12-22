@@ -1,6 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
-import { guides, guideModel } from "../../../src/guides.js";
+import { guideFacts } from "../../../src/guides.js";
+import { searchPagesFor } from "../../../src/search-paths.js";
 import { examples } from "../../../src/examples.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
 
@@ -24,14 +25,15 @@ for (const { id, path } of TOOL_REGISTRY) {
     await expect(heading).toHaveText(/\S/);
 
     await expect(page.locator("#topbar .add-btn")).toBeHidden();
-    await expect(page.locator('.js-notice a[href="/docs"]')).toBeVisible();
+    await expect(page.locator('.js-notice a[href="/support"]')).toBeVisible();
     const guide = page.locator("#tool-guide");
     await expect(guide).toBeVisible();
     await expect(guide.locator("p:visible").first()).toHaveText(/\w+\s+\w+/);
-    const { input, output, limit } = guides[id];
-    await expect(guide.locator("dd")).toHaveText([input, output, guideModel(id)].filter(Boolean));
-    await guide.locator("summary").click();
-    await expect(guide.locator("details p:visible")).toHaveText([examples[id], limit]);
+    await expect(guide.locator("dd")).toHaveText(guideFacts(id).map(([, value]) => value));
+    await guide.locator("summary", { hasText: "Example" }).click();
+    await expect(guide.locator("details p:visible")).toHaveText([examples[id]]);
+    await guide.locator("summary", { hasText: "Guides" }).click();
+    await expect(guide.locator(".guide-links a:visible")).toHaveCount(searchPagesFor(id).length + 1);
     const steps = guide.locator("ol > li:visible");
     expect(await steps.count()).toBeGreaterThanOrEqual(2);
     for (const step of await steps.all()) {
@@ -50,9 +52,8 @@ for (const { id, path } of TOOL_REGISTRY) {
     if (websiteApps[id]) {
       const others = Object.keys(websiteApps).filter(key => key !== id &&
         TOOL_REGISTRY.find(t => t.id === key).category === TOOL_REGISTRY.find(t => t.id === id).category);
-      if (id === "youtube") others.push("transcribe", "voice");
-      if (id === "transcribe") others.push("youtube");
-      expect(related).toEqual(new Set(others.map(key => "/" + key)));
+      // Edit Video is the only video tool, so it points to the audio tools people use on the same recording.
+      expect(related).toEqual(new Set(id === "edit-video" ? ["/clean-audio", "/transcribe"] : others.map(key => "/" + key)));
     } else expect(related.size).toBeGreaterThanOrEqual(2);
 
     const overflow = await guide.evaluate(async node => {

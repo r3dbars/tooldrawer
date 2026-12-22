@@ -48,7 +48,7 @@ function png(bytes) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-test("@cutout @example the daisy sample saves a real transparent cutout", async ({ page }) => {
+test("@cutout @example the daisy sample saves a real transparent cutout", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(200_000);
   await page.goto("/cutout#example");
   const main = page.getByRole("main").filter({ visible: true });
@@ -61,7 +61,7 @@ test("@cutout @example the daisy sample saves a real transparent cutout", async 
   expect((await fetched).status()).toBe(200);
   const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 150_000 });
-  const bytes = await download(page, save, /^cutout\.png$/);
+  const bytes = await download(page, save, /-cutout\.png$/);
   const header = png(bytes);
   const result = await inspect(page, bytes);
   expect(result).toMatchObject(header);
@@ -111,7 +111,7 @@ test("@cutout a PNG that is already transparent stays clear where it was clear",
   await main.locator('input[type="file"]').setInputFiles(input);
   const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 200_000 });
-  const bytes = await download(page, save, /^cutout\.png$/);
+  const bytes = await download(page, save, /-cutout\.png$/);
   const result = await page.evaluate(async ([a, b]) => {
     const read = async base64 => {
       const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob(), { premultiplyAlpha: "none" });
@@ -141,34 +141,61 @@ test("@cutout a 12 MP phone photo keeps its size and a larger one says it was re
   await main.locator('input[type="file"]').setInputFiles(await photo(page, 4032, 3024));
   await expect(save).toBeEnabled({ timeout: 200_000 });
   await expect(main.getByText(/^Saved at /)).toHaveCount(0);
-  expect(png(await download(page, save, /^cutout\.png$/))).toEqual({ width: 4032, height: 3024 });
+  expect(png(await download(page, save, /-cutout\.png$/))).toEqual({ width: 4032, height: 3024 });
 
   await main.getByRole("button", { name: "Start over", exact: true }).click();
   await main.locator('input[type="file"]').setInputFiles(await photo(page, 5200, 2600));
   await expect(main.getByText("Saved at 4096 × 2048. Your photo is 5200 × 2600.", { exact: true })).toBeVisible({ timeout: 200_000 });
-  expect(png(await download(page, save, /^cutout\.png$/))).toEqual({ width: 4096, height: 2048 });
+  expect(png(await download(page, save, /-cutout\.png$/))).toEqual({ width: 4096, height: 2048 });
 });
 
-test("@upscale @example the butterfly sample saves a 3x PNG", async ({ page }) => {
+for (const [route, file, label] of [
+  ["/upscale", "macaw.webp", "Try a sample"],
+  ["/upscale#example", "butterfly.png", "Upscale the butterfly sample"],
+]) test(`@upscale @example ${file} saves a 4x PNG`, { tag: "@required" }, async ({ page }) => {
   test.setTimeout(200_000);
-  await page.goto("/upscale#example");
+  await page.goto(route);
   const main = page.getByRole("main").filter({ visible: true });
   await expect(main).toHaveAttribute("data-panel", "upscale");
-  const source = await size(page, "/examples/butterfly.png");
+  const source = await size(page, "/examples/" + file);
   expect(Math.max(source.width, source.height), "within the upscaler budget").toBeLessThanOrEqual(1024);
   expect(source.width * source.height).toBeLessThanOrEqual(600_000);
-  const sample = main.getByRole("button", { name: "Upscale the butterfly sample", exact: true });
-  const fetched = page.waitForResponse(r => new URL(r.url()).pathname === "/examples/butterfly.png");
+  const sample = main.getByRole("button", { name: label, exact: true });
+  const fetched = page.waitForResponse(r => new URL(r.url()).pathname === "/examples/" + file);
   await sample.click();
   expect((await fetched).status()).toBe(200);
   const save = main.getByRole("button", { name: "Save PNG", exact: true });
   await expect(save).toBeEnabled({ timeout: 150_000 });
-  const bytes = await download(page, save, /^enlarged-3x\.png$/);
-  const expected = { width: source.width * 3, height: source.height * 3 };
+  if (file === "macaw.webp") {
+    const split = main.getByRole("slider", { name: "Compare original and enhanced" });
+    await expect(split).toHaveAttribute("aria-valuenow", "50");
+    await main.getByRole("button", { name: "Zoom in" }).click();
+    const frame = main.locator(".compare-frame");
+    await expect(frame).toHaveClass(/magnified/);
+    await frame.scrollIntoViewIfNeeded();
+    const box = await frame.boundingBox();
+    const drag = async (start, end) => {
+      await page.mouse.move(box.x + box.width * start, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * end, box.y + box.height / 2, { steps: 6 });
+      await page.mouse.up();
+    };
+    await drag(.5, .75);
+    await expect(split).toHaveAttribute("aria-valuenow", "75");
+    await drag(.2, .35);
+    const transforms = await frame.locator("canvas").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).transform));
+    expect(transforms).toHaveLength(2);
+    expect(transforms[0]).toBe(transforms[1]);
+    expect(transforms[0]).toMatch(/^matrix\(2, 0, 0, 2, [1-9]/);
+    await split.press("End");
+    await expect(split).toHaveAttribute("aria-valuenow", "100");
+  }
+  const bytes = await download(page, save, file === "macaw.webp" ? /^macaw-upscaled\.png$/ : /^butterfly-upscaled\.png$/);
+  const expected = { width: source.width * 4, height: source.height * 4 };
   expect(png(bytes)).toEqual(expected);
   const result = await inspect(page, bytes);
   expect(result).toMatchObject(expected);
-  expect(result.solid, "visible butterfly pixels").toBeGreaterThan(0);
+  expect(result.solid, "visible sample pixels").toBeGreaterThan(0);
 });
 
 // Draw a plain studio shot: one round orange object on a light backdrop.

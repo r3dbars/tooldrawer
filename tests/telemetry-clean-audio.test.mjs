@@ -19,7 +19,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === "mock:verified-import") {
-      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model, stats) => {" +
+      return { shortCircuit: true, format: "module", source: "export function forgetImport() {} export const deliveredImport = (model, stats) => {" +
           " if (globalThis.__mirrorFallback) Object.assign(stats, { mirror_fallback: true, fallback_reason: globalThis.__mirrorFallback });" +
           " return import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]); };" };
     }

@@ -224,30 +224,29 @@ test("CLI: bad arguments exit 2, a listing ranks every target", async () => {
   assert.ok(rows.every(r => typeof r.status === "string"));
 });
 
-// The chat demo links /in-chat/page.js, which the Worker serves through its ASSETS binding. With an
-// empty env every loop run of a page-bytes target failed on both sides ("an asset answered 404").
+// Pages link static files that the Worker serves through its ASSETS binding. With an empty env
+// every loop run of a page-bytes target failed on both sides ("an asset answered 404").
 test("page-bytes serves public/ the way the ASSETS binding does", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(join(tmpdir(), "page-bytes-assets-"));
-  mkdirSync(join(dir, "public", "in-chat"), { recursive: true });
-  writeFileSync(join(dir, "public", "in-chat", "page.js"), "export const x = 1;\n");
+  mkdirSync(join(dir, "public", "static"), { recursive: true });
+  writeFileSync(join(dir, "public", "static", "page.js"), "export const x = 1;\n");
   writeFileSync(join(dir, "secret.txt"), "outside public\n");
   const assets = assetsBinding(join(dir, "public"));
-  const ok = await assets.fetch(new Request("https://tooldrawer.app/in-chat/page.js?v=1"));
+  const ok = await assets.fetch(new Request("https://tooldrawer.app/static/page.js?v=1"));
   assert.equal(ok.status, 200);
   assert.equal(await ok.text(), "export const x = 1;\n");
-  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/in-chat/missing.js"))).status, 404);
+  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/static/missing.js"))).status, 404);
   assert.equal((await assets.fetch(new Request("https://tooldrawer.app/%2e%2e/secret.txt"))).status, 404);
-  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/in-chat"))).status, 404, "a folder is not a file");
+  assert.equal((await assets.fetch(new Request("https://tooldrawer.app/static"))).status, 404, "a folder is not a file");
 });
 
-test("page-bytes keeps the homepage independent of the chat demo assets", { skip: !existsSync("src/worker/html.generated.js") && "no build: run npm run build:ui" }, async () => {
+test("page-bytes keeps the homepage to its HTML and one script", { skip: !existsSync("src/worker/html.generated.js") && "no build: run npm run build:ui" }, async () => {
   const fetchPage = await workerFetcher();
   const home = await measurePage("/", fetchPage);
   assert.equal(home.requests, 2, "only the HTML and shared page script");
-  const m = await measurePage("/?demo=1", fetchPage);
-  assert.ok(m.requests > 1, "the demo loads assets");
-  assert.ok(home.total < m.total, "the homepage leaves out the demo");
+  const m = await measurePage("/voice", fetchPage);
+  assert.ok(m.requests > home.requests, "a tool page loads its own scripts");
   assert.ok(m.js > 0 && m.total === m.html + m.js + m.css);
 });

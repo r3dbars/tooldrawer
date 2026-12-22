@@ -18,7 +18,6 @@ test("@site SSR standalone routes render each route's real header and switcher t
       ["/cutout", "Background Remover"],
       ["/clean-audio", "Clean Up Audio"],
       ["/upscale", "Image Upscaler"],
-      ["/redact", "Redact"],
       ["/voice", "Text to Speech"],
     ];
     for (const [path, label] of routes) {

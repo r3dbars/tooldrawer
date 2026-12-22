@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { brotliDecompressSync } from "node:zlib";
 import { GENERATED_CHUNK, writeStaticFiles } from "../scripts/build-html.mjs";
+import { publicAssets } from "./build-output.mjs";
 import { bytesEtag, cachedPage, etagMatches } from "../src/worker/etag.js";
 
 test("writeStaticFiles replaces the previous build's files and keeps everything else", () => {
@@ -17,16 +19,17 @@ test("writeStaticFiles replaces the previous build's files and keeps everything 
     writeFileSync(path.join(dir, "static/aaaaaaaaaaaa/tools.js"), "old");
     const { design, staticAssets } = writeStaticFiles({
       chunks: { "/chunk-new11111.js": "export const a=1;", "/kokoro-local-0123456789ab.js": "k" },
-      design: { home: "<p>", assets: { "/in-chat/page.js": { version: "bbbbbbbbbbbb", data: "page", type: "js" } } },
+      design: { home: "<p>", assets: { "/pages.js": { version: "bbbbbbbbbbbb", data: "page", type: "js" } } },
       versioned: { "/tools.js": { version: "cccccccccccc", data: "tools", type: "js" } },
     }, dir);
     assert.deepEqual(design, { home: "<p>" });
     assert.deepEqual(staticAssets, {
       "/tools.js": { version: "cccccccccccc", file: "/static/cccccccccccc/tools.js", type: "js" },
-      "/in-chat/page.js": { version: "bbbbbbbbbbbb", file: "/static/bbbbbbbbbbbb/in-chat/page.js", type: "js" },
+      "/pages.js": { version: "bbbbbbbbbbbb", file: "/static/bbbbbbbbbbbb/pages.js", type: "js" },
     });
     assert.deepEqual(readdirSync(dir).sort(), ["chunk-new11111.js", "favicon.svg", "kokoro-local-0123456789ab.js", "static"]);
-    assert.equal(readFileSync(path.join(dir, "static/bbbbbbbbbbbb/in-chat/page.js"), "utf8"), "page");
+    assert.equal(readFileSync(path.join(dir, "static/bbbbbbbbbbbb/pages.js"), "utf8"), "page");
+    assert.equal(brotliDecompressSync(readFileSync(path.join(dir, "static/bbbbbbbbbbbb/pages.js.br"))).toString(), "page");
     assert.equal(existsSync(path.join(dir, "static/aaaaaaaaaaaa")), false);
     assert.throws(() => writeStaticFiles({ chunks: { "/../escape.js": "x" }, design: {}, versioned: {} }, dir), /Unexpected chunk/);
     assert.throws(() => writeStaticFiles({ chunks: {}, design: {}, versioned: { "/tools.js": { version: "../x", data: "", type: "js" } } }, dir), /Unexpected version/);
@@ -39,7 +42,7 @@ test("generated chunk names are the ones .gitignore and _headers cover", () => {
   const root = new URL("../", import.meta.url);
   const ignore = readFileSync(new URL(".gitignore", root), "utf8").split("\n");
   const headers = readFileSync(new URL("public/_headers", root), "utf8").split("\n");
-  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local"]) {
+  for (const prefix of ["chunk", "panel", "voice-engine", "kokoro-local", "moonshine-local", "clean-local", "edit-video-local"]) {
     assert.ok(GENERATED_CHUNK.test(prefix + "-abc123.js"), prefix);
     assert.ok(ignore.includes(`public/${prefix}-*.js`), `.gitignore ${prefix}`);
     assert.ok(headers.includes(`/${prefix}-*`), `_headers ${prefix}`);
@@ -48,6 +51,39 @@ test("generated chunk names are the ones .gitignore and _headers cover", () => {
   assert.ok(headers.includes("/static/*"));
   // Tracked files in public/ never look like build output.
   assert.equal(GENERATED_CHUNK.test("favicon.svg") || GENERATED_CHUNK.test("panel.js"), false);
+});
+
+test("scripts and styles go out as built Brotli to browsers that take it", { skip: !existsSync(new URL("../src/worker/html.generated.js", import.meta.url)) && "run npm run build:ui first" }, async () => {
+  const { default: worker } = await import("../src/worker/index.js");
+  const { STATIC_ASSETS } = await import("../src/worker/html.generated.js");
+  const get = (url, headers, { cf, env = { ASSETS: publicAssets }, method } = {}) => {
+    const request = new Request("https://tooldrawer.app" + url, { headers, method });
+    if (cf) Object.defineProperty(request, "cf", { value: cf });
+    return worker.fetch(request, env, { waitUntil() {} });
+  };
+  for (const [route, { version, file }] of Object.entries(STATIC_ASSETS)) {
+    const url = `${route}?v=${version}`, source = await (await publicAssets.fetch(new Request("https://tooldrawer.app" + file))).text();
+    const packed = await get(url, { "accept-encoding": "gzip, deflate, br, zstd" });
+    assert.equal(packed.headers.get("content-encoding"), "br", route);
+    assert.equal(packed.headers.get("vary"), "Accept-Encoding");
+    assert.equal(packed.headers.get("cache-control"), "public, max-age=31536000, immutable, no-transform");
+    assert.equal(brotliDecompressSync(await packed.arrayBuffer()).toString(), source, route);
+    for (const accept of ["", "gzip", "gzip, br;q=0", "brx"]) {
+      const plain = await get(url, { "accept-encoding": accept });
+      assert.equal(plain.headers.get("content-encoding"), null, accept);
+      assert.equal(plain.headers.get("vary"), "Accept-Encoding");
+      assert.equal(await plain.text(), source);
+    }
+  }
+  const url = "/tools.css?v=" + STATIC_ASSETS["/tools.css"].version;
+  // Cloudflare rewrites the header, so the browser's own value wins.
+  assert.equal((await get(url, { "accept-encoding": "gzip, br" }, { cf: { clientAcceptEncoding: "gzip" } })).headers.get("content-encoding"), null);
+  const head = await get(url, { "accept-encoding": "br" }, { method: "HEAD" });
+  assert.deepEqual([head.status, head.headers.get("content-encoding"), await head.text()], [200, "br", ""]);
+  // Without the packed copy the plain file still arrives.
+  const bare = { ASSETS: { fetch: request => new URL(request.url).pathname.endsWith(".br") ? new Response(null, { status: 404 }) : publicAssets.fetch(request) } };
+  const fallback = await get(url, { "accept-encoding": "br" }, { env: bare });
+  assert.deepEqual([fallback.status, fallback.headers.get("content-encoding")], [200, null]);
 });
 
 test("ETag helpers answer conditional requests", async () => {

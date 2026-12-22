@@ -3,29 +3,22 @@
 import voice from "./voice.js";
 import transcribe from "./transcribe.js";
 import clean_audio from "./clean_audio.js";
+import edit_video from "./edit_video.js";
 import player from "./player.js";
 import studio from "./studio.js";
 import vision from "./vision.js";
 import photos from "./photos.js";
 import documents from "./documents.js";
-import board from "./board.js";
-import text_tools from "./text_tools.js";
-import table_tools from "./table_tools.js";
-import image_tools from "./image_tools.js";
-import workflow from "./workflow.js";
-import video from "./video.js";
 import delivery from "./delivery.js";
 import app from "./app.js";
-import panel from "./panel.js";
 import host from "./host.js";
-import home from "./home.js";
 import library from "./library.js";
 import atelier from "./atelier.js";
 import extras from "./extras.js";
 import diagnostics from "./diagnostics.js";
 
-const areas = { voice, transcribe, clean_audio, player, studio, vision, photos, documents, board, text_tools,
-  table_tools, image_tools, workflow, video, delivery, app, panel, host, home, library, atelier, extras, diagnostics };
+const areas = { voice, transcribe, clean_audio, edit_video, player, studio, vision, photos, documents,
+  delivery, app, host, library, atelier, extras, diagnostics };
 
 // A malformed label is left out rather than thrown, because this module loads
 // in the Worker and in every page. tests/telemetry-schema.test.mjs fails on

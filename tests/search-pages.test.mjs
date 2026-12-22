@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
@@ -29,7 +32,8 @@ test("legacy task links still open their original tools", () => {
     assert.ok(!Object.hasOwn(websiteApps, page.path.slice(1)), `${page.path} must not shadow a tool path`);
     assert.ok(page.title.length <= 70, `${page.path} title fits a result`);
     assert.ok(page.description.length <= 160, `${page.path} description fits a result`);
-    assert.ok(page.faq.length >= 3 && page.sections.length >= 3);
+    // Two questions of their own. Every guide used to repeat the same account and setup questions.
+    assert.ok(page.faq.length >= 2 && page.sections.length >= 2, page.path);
   }
   assert.equal(searchPageTool("/voice"), undefined);
   assert.equal(searchPageTool("/constructor"), undefined);
@@ -78,7 +82,7 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.deepEqual([...at].sort((a, b) => a - b), at, page.path + " parts in order");
     assert.ok(html.includes('<body class="standalone">'));
     assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, page.path + " has one h1");
-    assert.ok(html.includes(`<h2>${legacyApps[page.tool]}</h2>`), page.path + " switcher heading is an h2");
+    assert.match(html, new RegExp(`<h2 aria-label="${legacyApps[page.tool]}"><button [^>]*id="toolSwitch"`), page.path + " switcher heading is an h2");
     assert.ok(html.includes(`aria-label="Switch tool. ${legacyApps[page.tool]} is open."`));
     for (const { h } of page.sections) assert.ok(html.includes(`<h2>${h}</h2>`), h);
     // Legacy links continue to work, but are omitted from search.
@@ -113,7 +117,7 @@ test("task pages escape and follow the request origin", async () => {
   assert.equal(attr(voice, /<link rel="canonical" href="([^"]*)"/), other + "/voice");
 });
 
-test("only machine-readable guides advertise legacy task pages", async () => {
+test("the machine-readable indexes list every guide, and the noindex tools page does not", async () => {
   const sitemap = await (await get("/sitemap.xml")).text();
   const llms = await (await get("/llms.txt")).text();
   const directory = await (await get("/tools.json")).json();
@@ -128,8 +132,110 @@ test("only machine-readable guides advertise legacy task pages", async () => {
   assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
 });
 
-test("tool guides do not repeat alternate marketing links", () => {
-  for (const page of SEARCH_PAGES) assert.ok(!renderGuide(page.tool).includes(`<a href="${page.path}">`), page.path);
+// Static HTML is served by the asset layer before requests reach the Worker.
+const indexedPage = path => ["/local-model-benchmarks.html", "/local-models.html"].includes(path)
+  ? new Response(readFileSync(new URL("../public" + path, import.meta.url)), { headers: { "content-type": "text/html" } })
+  : get(path);
+
+const links = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => new URL(m[1].replaceAll("&amp;", "&"), origin))
+  .filter(url => url.origin === origin).map(url => url.pathname);
+
+// Each tool page lists its own guides, collapsed. Before that, 32 of 40 sitemap pages had no link from the site.
+test("every sitemap page can be reached by following links from the homepage", async () => {
+  const xml = await (await get("/sitemap.xml")).text();
+  const wanted = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => new URL(m[1]).pathname);
+  const seen = new Set(["/"]);
+  for (const path of seen) {
+    if (/\.\w+$/.test(path) && !path.endsWith(".html")) continue;
+    const res = await indexedPage(path);
+    if (res.status !== 200 || !/^text\/html/.test(res.headers.get("content-type")) || res.headers.get("x-robots-tag") === "noindex") continue;
+    for (const link of links(await res.text())) seen.add(link);
+  }
+  assert.deepEqual(wanted.filter(path => !seen.has(path)), []);
+  for (const page of SEARCH_PAGES) assert.ok(renderGuide(page.tool).includes(`<a href="${page.path}"`), page.path);
+});
+
+// 5-word sequences that appear on no other guide. The templated guides had 36% to 43%.
+test("each guide is mostly its own text", () => {
+  const text = page => [page.lede, ...page.sections.flatMap(({ h, p = [], steps = [], list = [], code = "", after = "" }) => [h, ...p, ...steps, ...list, code, after]),
+    ...page.faq.flatMap(({ q, a }) => [q, a])].map(plainText).join(" ").toLowerCase().match(/[a-z0-9']+/g);
+  const grams = new Map(SEARCH_PAGES.map(page => {
+    const words = text(page);
+    return [page.path, new Set(words.slice(4).map((_, i) => words.slice(i, i + 5).join(" ")))];
+  }));
+  const uses = new Map();
+  for (const set of grams.values()) for (const gram of set) uses.set(gram, (uses.get(gram) || 0) + 1);
+  for (const [path, set] of grams) {
+    const own = [...set].filter(gram => uses.get(gram) === 1).length / set.size;
+    assert.ok(own >= .8, `${path}: only ${Math.round(own * 100)}% of its text is its own`);
+  }
+});
+
+// People paste these into an interactive shell, where "!" inside double quotes is history expansion.
+test("the shell commands in the guides work when pasted", () => {
+  const codeOf = path => SEARCH_PAGES.find(page => page.path === path).sections.flatMap(({ code }) => code || []);
+  for (const page of SEARCH_PAGES) for (const code of codeOf(page.path))
+    assert.doesNotMatch(code.replace(/'[^']*'/g, ""), /!/, page.path);
+  const dir = mkdtempSync(join(tmpdir(), "td-guides-"));
+  const run = script => execFileSync("bash", ["-c", script], { cwd: dir, encoding: "utf8" });
+  try {
+    writeFileSync(join(dir, "meeting.txt"), "The room is booked. I will send the file by Friday. Good. Then I'll update the budget.\n");
+    const promises = codeOf("/meeting-action-items").find(code => code.startsWith("grep"));
+    assert.equal(run(promises), " I will send the file by Friday.\n Then I'll update the budget.\n");
+    // The sample list has no newline after its last card, as many editors save it.
+    const [cards, loop] = codeOf("/audio-flashcards");
+    writeFileSync(join(dir, "cards.csv"), cards);
+    assert.equal(run(`npx() { printf '%s|%s\\n' "$4" "$6"; }\n${loop}`),
+      "Which planet has rings?|rings-question.wav\nSaturn.|rings-answer.wav\n");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("every indexed page has JSON-LD that parses and names one publisher", async () => {
+  const xml = await (await get("/sitemap.xml")).text();
+  for (const [, url] of xml.matchAll(/<loc>(.*?)<\/loc>/g)) {
+    const path = new URL(url).pathname;
+    if (["/install", "/support", "/local-model-benchmarks.html"].includes(path)) continue;
+    const html = await (await indexedPage(path)).text();
+    const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => JSON.parse(m[1]));
+    assert.equal(blocks.length, 1, path);
+    const nodes = blocks[0]["@graph"] || blocks;
+    const owner = nodes.find(node => node.publisher)?.publisher;
+    assert.equal(owner?.["@id"], origin + "/#organization", path);
+    const app = nodes.find(node => node["@type"] === "WebApplication");
+    if (app) assert.ok(app.featureList.some(fact => fact.startsWith("Limits: ")) && app.isAccessibleForFree, path);
+    const org = nodes.find(node => node["@type"] === "Organization");
+    assert.equal(Boolean(org), path === "/", path + " is the only page with the full organization");
+    if (org) assert.deepEqual(org.sameAs, ["https://github.com/r3dbars/tooldrawer", "https://www.npmjs.com/package/tooldrawer"]);
+  }
+});
+
+test("a browser gets a small 404 page and other clients keep the short reply", async () => {
+  const html = await get("/redact", { headers: { accept: "text/html,application/xhtml+xml" } });
+  assert.equal(html.status, 404);
+  assert.match(html.headers.get("content-type"), /^text\/html/);
+  assert.equal(html.headers.get("vary"), "Accept");
+  assert.ok(html.headers.get("content-security-policy"));
+  const body = await html.text();
+  assert.ok(body.includes("ToolDrawer no longer has Redact."));
+  assert.ok(body.includes('<meta name="robots" content="noindex">') && !body.includes('rel="canonical"'));
+  assert.deepEqual(Object.keys(websiteApps).filter(id => !body.includes(`<a href="/${id}">`)), []);
+  assert.match(await (await get("/youtube-transcript", { headers: { accept: "text/html" } })).text(), /no longer has YouTube Transcript/);
+  const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
+  assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
+  for (const accept of [undefined, "*/*", "application/json"]) {
+    const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
+    assert.equal(plain.status, 404);
+    assert.equal(await plain.text(), "Not Found");
+  }
+  const head = await get("/redact", { method: "HEAD", headers: { accept: "text/html" } });
+  assert.equal(head.status, 404);
+  assert.equal(await head.text(), "");
+});
+
+test("the benchmark page opens without its file extension", async () => {
+  const res = await get("/local-model-benchmarks");
+  assert.equal(res.status, 308);
+  assert.equal(res.headers.get("location"), origin + "/local-model-benchmarks.html");
 });
 
 test("the small image page explains all three limits before the picker", async () => {
@@ -146,7 +252,7 @@ test("audio and image guides describe the checks and exports available in the br
   for (const [path, details] of [
     ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz mono"]],
     ["/free-transcription", ["Short clips may have no timestamps", "Download TXT", "play the original"]],
-    ["/upscale", ["Export width", "2×", "3×", "Save PNG"]],
+    ["/upscale", ["Export width", "2×", "4×", "Save PNG"]],
   ]) {
     for (const suffix of ["", ".md"]) {
       const content = await (await get(path + suffix)).text();
@@ -155,13 +261,14 @@ test("audio and image guides describe the checks and exports available in the br
   }
 });
 
-test("the five free tools have a worked example in the initial HTML with a direct sample link", async () => {
+test("the six free tools have a worked example in the initial HTML with a direct sample link", async () => {
   for (const [path, tool, check] of [
     ["/remove-background-noise", "clean-audio", "Save clean WAV"],
     ["/remove-background", "cutout", "Save transparent PNG"],
     ["/free-transcription", "transcribe", "TXT file"],
     ["/free-text-to-speech", "voice", "red radio"],
-    ["/upscale-small-image", "upscale", "720 × 480 pixels"],
+    ["/upscale-small-image", "upscale", "960 × 640 pixels"],
+    ["/remove-filler-words", "edit-video", "Save video"],
   ]) {
     const article = (await (await get(path)).text()).split('<article id="search-page"')[1].split("</article>")[0];
     const example = article.match(/<ol>([\s\S]*?)<\/ol>/)?.[1];
@@ -271,12 +378,12 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html"];
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();
   const paths = tools.map(t => new URL(t.webUrl).pathname);
-  for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home", "/?demo=1"]) {
+  for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home"]) {
     const res = await get(path, { method: "HEAD" });
     assert.equal(res.status, 200, path);
     assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);
@@ -284,8 +391,8 @@ test("the launch pages, tasks and benchmark appear in the sitemap, with other ro
 });
 
 test("worked examples expose the same existing media in HTML and Markdown", async () => {
-  const examples = SEARCH_PAGES.filter(page => page.sections.some(s => s.h === "Practice with a sample"));
-  assert.equal(examples.length, 25);
+  const examples = SEARCH_PAGES.filter(page => JSON.stringify(page.sections).includes("](/examples/"));
+  assert.deepEqual(new Set(examples.map(page => page.tool)), new Set(Object.keys(websiteApps)));
   for (const page of examples) {
     const html = await (await get(page.path)).text();
     const md = await (await get(page.path + ".md")).text();

@@ -13,14 +13,3 @@ test("@site @voice the voice link in llms.txt opens Text to Speech with the scri
   // The script leaves the address bar once the page has read it.
   await expect(page).toHaveURL(/\/voice\?voice=bm_george$/);
 });
-
-test("@site @youtube the YouTube link in llms.txt opens the tool with the video loaded and waits for the person", async ({ page, request }) => {
-  const id = "abcDE123_-4";
-  let lookups = 0;
-  await page.route("**/api/youtube/" + id, route => { lookups++; return route.fulfill({ json: { title: "Field notes", language: "en", automatic: true, cues: [] } }); });
-  await page.route("https://i.ytimg.com/**", route => route.abort());
-  expect(await (await request.get("/llms.txt")).text()).toContain("/youtube#youtube=<11-character video ID>");
-  await page.goto("/youtube#youtube=" + id);
-  await expect(page.locator("#yt-url")).toHaveValue("https://www.youtube.com/watch?v=" + id);
-  expect(lookups).toBe(0);
-});

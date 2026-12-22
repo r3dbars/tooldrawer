@@ -10,37 +10,71 @@
 //
 // Clients without a CLI here are reported as "not installed". Exit 1 if any
 // installed client fails. Needs the network: the remote server is
-// https://tooldrawer.app/mcp and the local one is `npx -y tooldrawer mcp`
-// from npm.
+// https://tooldrawer.app/mcp with the audit mark, so these calls stay out of
+// adoption counts, and the local one is the published npm package. The remote
+// must list the calls in this checkout's catalog. The local one must list what
+// `tooldrawer list` prints for the published version, which can differ from
+// this checkout before a publish.
+//
+// Gemini CLI and OpenClaw install from npm. To include them without touching
+// your setup, install them in a scratch folder and put its node_modules/.bin on PATH.
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { HOSTED_MCP_URL, LOCAL_NAME, REMOTE_NAME } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LOCAL_NAME, LOCAL_PREFETCH, REMOTE_NAME } from "../src/connectors.js";
 import { clientSetup } from "../src/client-setup.js";
+import { hostedMcpOmits } from "../src/edition.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 
 const { values: options } = parseArgs({ options: { json: { type: "boolean" }, keep: { type: "boolean" } } });
-const EXPECTED = { [REMOTE_NAME]: 46, [LOCAL_NAME]: 10 };
+const AUDIT_URL = HOSTED_MCP_URL + "?td_probe=audit";
+const audited = (text) => text.replaceAll(HOSTED_MCP_URL, AUDIT_URL);
+const hostedCalls = () => [...new Set([
+  ...TOOLS_CATALOG.filter((tool) => tool.status === "live" && !hostedMcpOmits.includes(tool.id)).map((tool) => tool.mcpToolName),
+  "find_tool", "open_tool",
+])];
 
 function run(command, args, { env, cwd, timeoutMs = 240_000 } = {}) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
+    let out = "", stdout = "";
     const timer = setTimeout(() => child.kill(), timeoutMs);
-    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stdout.on("data", (chunk) => { out += chunk; stdout += chunk; });
     child.stderr.on("data", (chunk) => (out += chunk));
-    child.on("error", (error) => resolve({ code: -1, out: String(error.message) }));
+    child.on("error", (error) => resolve({ code: -1, out: String(error.message), stdout }));
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code, out });
+      resolve({ code, out, stdout });
     });
   });
 }
 
 // Shell-style split for the catalog's commands, which only use plain words.
-const words = (command) => command.split(" ");
+const words = (command) => audited(command).split(" ");
+async function addBoth(id, options) {
+  const setup = clientSetup(id);
+  for (const side of ["remote", "local"]) {
+    if (!setup[side]) continue;
+    const [bin, ...args] = words(setup[side].command);
+    const added = await run(bin, args, options);
+    if (added.code !== 0) throw new Error(`${setup[side].command}\n${added.out}`);
+  }
+  return setup;
+}
+// The published version and its own list of MCP names.
+async function publishedPackage(home) {
+  const [bin, ...args] = words(LOCAL_PREFETCH.replace(/ --version$/, " list --json"));
+  const listed = await run(bin, args, { env: { ...process.env, HOME: home }, cwd: home });
+  const json = JSON.parse(listed.stdout);
+  return { version: json.version, names: json.tools.map((tool) => tool.mcpName) };
+}
+const difference = (got, want) => [
+  ...want.filter((name) => !got.includes(name)).map((name) => `missing ${name}`),
+  ...got.filter((name) => !want.includes(name)).map((name) => `unexpected ${name}`),
+];
 
 async function version(bin) {
   const result = await run(bin, ["--version"], { env: process.env });
@@ -80,13 +114,8 @@ async function toolsFor(entry, env) {
 const RUNNERS = {
   async "claude-code"(home) {
     const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude") };
-    const setup = clientSetup("claude-code");
     const results = {};
-    for (const side of ["remote", "local"]) {
-      const [bin, ...args] = words(setup[side].command);
-      const added = await run(bin, args, { env, cwd: home });
-      if (added.code !== 0) throw new Error(`${setup[side].command}\n${added.out}`);
-    }
+    await addBoth("claude-code", { env, cwd: home });
     const list = await run("claude", ["mcp", "list"], { env, cwd: home });
     const written = JSON.parse(await readFile(path.join(home, ".claude", ".claude.json"), "utf8")).mcpServers;
     for (const name of [REMOTE_NAME, LOCAL_NAME]) {
@@ -98,15 +127,10 @@ const RUNNERS = {
   async codex(home) {
     const env = { ...process.env, HOME: home, CODEX_HOME: path.join(home, ".codex") };
     await mkdir(env.CODEX_HOME, { recursive: true });
-    const setup = clientSetup("codex");
-    for (const side of ["remote", "local"]) {
-      const [bin, ...args] = words(setup[side].command);
-      const added = await run(bin, args, { env, cwd: home });
-      if (added.code !== 0) throw new Error(`${setup[side].command}\n${added.out}`);
-    }
+    const setup = await addBoth("codex", { env, cwd: home });
     const toml = await readFile(path.join(env.CODEX_HOME, "config.toml"), "utf8");
     for (const side of ["remote", "local"]) {
-      if (!toml.includes(setup[side].toml)) throw new Error(`config.toml does not contain the documented block:\n${setup[side].toml}\n---\n${toml}`);
+      if (!toml.includes(audited(setup[side].toml))) throw new Error(`config.toml does not contain the documented block:\n${setup[side].toml}\n---\n${toml}`);
     }
     const results = {};
     for (const name of [REMOTE_NAME, LOCAL_NAME]) {
@@ -122,7 +146,7 @@ const RUNNERS = {
     const env = { ...process.env, HOME: home };
     const setup = clientSetup("cursor");
     await mkdir(path.join(home, ".cursor"), { recursive: true });
-    const config = { mcpServers: { ...setup.remote.config.mcpServers, ...setup.local.config.mcpServers } };
+    const config = JSON.parse(audited(JSON.stringify({ mcpServers: { ...setup.remote.config.mcpServers, ...setup.local.config.mcpServers } })));
     await writeFile(path.join(home, ".cursor", "mcp.json"), JSON.stringify(config, null, 2));
     const results = {};
     for (const name of [REMOTE_NAME, LOCAL_NAME]) {
@@ -134,13 +158,43 @@ const RUNNERS = {
     }
     return results;
   },
+  async gemini(home) {
+    // Gemini connects to servers only in a trusted folder.
+    const env = { ...process.env, HOME: home, GEMINI_CLI_TRUST_WORKSPACE: "true" };
+    await addBoth("gemini", { env, cwd: home });
+    const list = await run("gemini", ["mcp", "list"], { env, cwd: home });
+    const written = JSON.parse(await readFile(path.join(home, ".gemini", "settings.json"), "utf8")).mcpServers;
+    const results = {};
+    for (const name of [REMOTE_NAME, LOCAL_NAME]) {
+      const clientSays = (list.out.split("\n").find((row) => row.includes(name + ":")) ?? "").trim();
+      if (!/\bConnected\b/.test(clientSays)) throw new Error(`gemini mcp list: ${clientSays || list.out}`);
+      results[name] = { entry: written[name], clientSays, tools: await toolsFor(written[name], env) };
+    }
+    return results;
+  },
+  async openclaw(home) {
+    const env = { ...process.env, HOME: home };
+    await addBoth("openclaw", { env, cwd: home });
+    const written = JSON.parse(await readFile(path.join(home, ".openclaw", "openclaw.json"), "utf8")).mcp.servers[LOCAL_NAME];
+    const probe = await run("openclaw", ["mcp", "probe"], { env, cwd: home });
+    if (probe.code !== 0) throw new Error(`openclaw mcp probe\n${probe.out}`);
+    return { [LOCAL_NAME]: { entry: written, clientSays: (probe.out.split("\n").find((row) => row.includes(LOCAL_NAME)) ?? "").trim(), tools: await toolsFor(written, env) } };
+  },
 };
-const BINARIES = { "claude-code": "claude", codex: "codex", "cursor-agent": "cursor-agent" };
+const BINARIES = { "claude-code": "claude", codex: "codex", "cursor-agent": "cursor-agent", gemini: "gemini", openclaw: "openclaw" };
 
 const scratch = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-clients-"));
+process.env.TOOLDRAWER_DIAGNOSTICS = "0";
+process.env.npm_config_cache = path.join(scratch, "npm-cache");
+process.env.npm_config_prefix = path.join(scratch, "npm-prefix"); // hides a global tooldrawer
+await mkdir(path.join(process.env.npm_config_prefix, "lib"), { recursive: true });
 const report = { checked: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, hostedUrl: HOSTED_MCP_URL, clients: [] };
 let failed = false;
 try {
+  // Also fills the npm cache the clients share, as the documented first line does.
+  const published = await publishedPackage(scratch);
+  report.published = published.version;
+  const expected = { [REMOTE_NAME]: hostedCalls(), [LOCAL_NAME]: published.names };
   for (const [id, runner] of Object.entries(RUNNERS)) {
     const bin = BINARIES[id];
     const clientVersion = await version(bin);
@@ -150,11 +204,12 @@ try {
     }
     const home = path.join(scratch, id);
     await mkdir(home, { recursive: true });
+    // Some clients pass servers a trimmed environment, so npx looks in HOME for its cache.
+    await symlink(process.env.npm_config_cache, path.join(home, ".npm"));
     try {
       const servers = await runner(home);
-      const problems = Object.entries(EXPECTED)
-        .filter(([name, count]) => servers[name]?.tools.length !== count)
-        .map(([name, count]) => `${name}: ${servers[name]?.tools.length ?? 0} tools, expected ${count}`);
+      const problems = Object.entries(servers).flatMap(([name, server]) =>
+        difference(server.tools, expected[name]).map((problem) => `${name}: ${problem}`));
       const status = problems.length ? "fail" : "pass";
       if (problems.length) failed = true;
       report.clients.push({ id, version: clientVersion, status, problems, servers: Object.fromEntries(Object.entries(servers).map(([name, value]) => [name, { entry: value.entry, clientSays: value.clientSays, toolCount: value.tools.length, tools: value.tools }])) });
@@ -170,7 +225,7 @@ try {
 if (options.json) {
   console.log(JSON.stringify(report, null, 2));
 } else {
-  console.log(`MCP client configs on ${report.platform}, ${report.checked}`);
+  console.log(`MCP client configs on ${report.platform}, ${report.checked}, tooldrawer ${report.published}`);
   for (const client of report.clients) {
     if (client.status === "not installed") {
       console.log(`- ${client.id}: not installed`);

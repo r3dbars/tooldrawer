@@ -18,7 +18,7 @@ registerHooks({
       return {
         shortCircuit: true,
         format: "module",
-        source: "export const deliveredImport = (model) => import(model.npm);",
+        source: "export const deliveredImport = (model) => import(model.npm); export function forgetImport() {}",
       };
     }
     if (url === "mock:rnnoise-clean-audio") {

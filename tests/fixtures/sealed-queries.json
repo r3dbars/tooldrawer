@@ -1,0 +1,1685 @@
+{
+ "note": "Written December 21, 2026 by separate claude -p and codex exec processes that saw only one public line per tool. Scored after the last ranker change. Once its misses are read or tuned on, call it a training set.",
+ "queries": [
+  {
+   "id": "sq-001",
+   "query": "This logo I pulled off our old website is tiny and blurry when I print it. Can you make it bigger without it getting pixelated?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-002",
+   "query": "Make this thumbnail bigger please",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-003",
+   "query": "My grandma's only photo of her wedding is a little 2-inch scan. I'd love a larger version to frame.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-004",
+   "query": "Enlarge this product shot, it's too small for my Etsy listing banner",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-005",
+   "query": "I grabbed a still from my vlog as a PNG and it looks fuzzy blown up. Can you increase its resolution?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-006",
+   "query": "Need this headshot bigger for the conference program, the one I have is only 200 pixels wide",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-007",
+   "query": "Blow up this little picture of my sourdough loaf so it looks sharp on my bakery flyer",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-008",
+   "query": "Can you triple the size of this icon image?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-009",
+   "query": "The team photo the coach emailed is super small. Make it large enough for the yearbook page.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-010",
+   "query": "This screenshot of a chart is too low-res for my slide deck, can you enlarge it?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-011",
+   "query": "Got a tiny jpeg of a hiking trail sign, want it larger and crisper for my travel post",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-012",
+   "query": "Increase the size of this small scanned stamp image for my collector's catalog",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-013",
+   "query": "Get rid of everything behind the teapot in this photo so I can put it on a white page",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-014",
+   "query": "Remove the background from my headshot",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-015",
+   "query": "I want just my dog from this picture, no couch or wall behind her, with a see-through background",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-016",
+   "query": "Can you isolate the cake in this photo? I'm putting it on a custom menu design.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-017",
+   "query": "Strip out the backdrop on this sneaker pic for my online shop",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-018",
+   "query": "I saved a frame from my video as an image. Can you cut me out of it so I can use it as a sticker?",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-019",
+   "query": "Make the background transparent on this picture of our new candle",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-020",
+   "query": "Erase the messy kitchen behind my cookies in this shot",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-021",
+   "query": "Need the student volunteer photo with the background removed for the newsletter collage",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-022",
+   "query": "Pull the bike out of this photo onto a clear background",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-023",
+   "query": "Our nonprofit's logo photo has a gray wall behind it. Can you make that part transparent?",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-024",
+   "query": "Remove the beach behind me in this vacation photo, I just want me as a PNG",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-025",
+   "query": "Turn this interview recording into text so I can quote from it",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-026",
+   "query": "Can you write out what's said in this voice memo?",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-027",
+   "query": "I recorded today's lecture on my phone. I need a written copy for a student who was absent.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-028",
+   "query": "Make subtitles for this video's audio file, SRT format please",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-029",
+   "query": "Type up the podcast episode from this mp3",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-030",
+   "query": "I have a 40-minute meeting recording, need a written transcript for the minutes",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-031",
+   "query": "Convert my dictated grant notes in this audio file into text",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-032",
+   "query": "Get me the words from this recorded phone call with the vendor",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-033",
+   "query": "Need VTT captions from this audio track for my cooking video",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-034",
+   "query": "My daughter recorded her speech. Can you put it in writing so she can review it?",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-035",
+   "query": "Write down everything said in this focus group recording",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-036",
+   "query": "Transcribe this m4a for me",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-037",
+   "query": "Read this paragraph out loud and give me an audio file",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-038",
+   "query": "Turn my blog intro into a spoken WAV I can put on the post",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-039",
+   "query": "Can you make a recording of this poem being read, with a calm woman's voice?",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-040",
+   "query": "I need this lesson summary as audio so my students can listen at home",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-041",
+   "query": "Make an audio version of this bedtime story I wrote for my nephew",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-042",
+   "query": "Convert this welcome message for our phone line into speech",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-043",
+   "query": "Here's my recipe text, I want it spoken so I can listen while I bake",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-044",
+   "query": "Have a deep male voice say this announcement and save it as audio",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-045",
+   "query": "Create narration of this script for my product demo",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-046",
+   "query": "My eyes are tired, can you turn this article into something I can listen to?",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-047",
+   "query": "Produce a spoken clip of this short toast for my sister's wedding slideshow",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-048",
+   "query": "Read this cover letter aloud so I can hear how it sounds, save it as a file",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-049",
+   "query": "There's a loud air conditioner humming in my podcast recording. Can you get rid of it?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-050",
+   "query": "Remove the background noise from this voice memo",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-051",
+   "query": "My interview was recorded in a busy café and the chatter is distracting. Please clean it up.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-052",
+   "query": "Cut out the long awkward pauses in this recorded talk",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-053",
+   "query": "Reduce the wind noise in my outdoor travel vlog audio",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-054",
+   "query": "This choir rehearsal recording has a lot of hiss, can you make it cleaner?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-055",
+   "query": "Make this lecture audio less noisy, the projector fan is all you hear",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-056",
+   "query": "Tighten up my narration by trimming the dead air between sentences",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-057",
+   "query": "Clean up this recording of my grandfather's story, there's static throughout",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-058",
+   "query": "The traffic noise ruins my audiobook sample. Can you reduce it?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-059",
+   "query": "Get rid of the buzz in this webinar recording",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-060",
+   "query": "My kids were shouting in the background of this client call recording, can you tone that down?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-061",
+   "query": "Convert this WAV file to MP3 so it fits on my old player",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-062",
+   "query": "Clone my voice from these five clips so it can read my weekly newsletter in my own voice",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-063",
+   "query": "Cut the first 30 seconds off this video clip, it's just me fumbling with the camera",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-064",
+   "query": "Shrink this 40 MB PDF so I can email it",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-065",
+   "query": "Pages 3 and 4 in this PDF are upside down, can you rotate them?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-066",
+   "query": "Summarize the article I pasted below in three sentences for my team",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-067",
+   "query": "Colorize this old black and white photo of my grandparents",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-068",
+   "query": "turn this HEIC into a jpg",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-069",
+   "query": "Add a slow fade-out to the last ten seconds of my song",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-070",
+   "query": "Blur the faces of the kids in this playground photo before I post it to the school page",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-071",
+   "query": "Speed this voice memo up to 1.5x, it's way too slow to listen to",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-072",
+   "query": "Merge these four PDFs into one file in the order I sent them",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-073",
+   "query": "Find me a cheap flight from Denver to Lisbon sometime in March",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-074",
+   "query": "what's an 18% tip on $64.50",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-075",
+   "query": "Write a Python function that checks whether a string is a palindrome",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-076",
+   "query": "Draft a polite email to sam.rivera@example.com asking to move our meeting to Thursday afternoon",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-077",
+   "query": "Air fryer or toaster oven for a tiny apartment kitchen?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-078",
+   "query": "How long do I boil eggs for jammy yolks?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-079",
+   "query": "Plan a relaxed three-day itinerary for Kyoto, we're traveling with a toddler",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-080",
+   "query": "This SQL query keeps returning duplicate rows, can you fix it?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-081",
+   "query": "Make this picture bigger.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-082",
+   "query": "Can you triple the dimensions of this little photo?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-083",
+   "query": "I need a larger version of this headshot for the conference program.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-084",
+   "query": "This is the only picture I have of my grandma. Can you blow it up for framing?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-085",
+   "query": "Get this 300 pixel wide image to 900 pixels wide please.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-086",
+   "query": "My rental listing photo looks tiny on a desktop. Can you make it bigger?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-087",
+   "query": "I grabbed a still from our trail camera footage and need it enlarged for a field report.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-088",
+   "query": "Double the size of this illustration without making it all blocky.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-089",
+   "query": "Can you give me a higher resolution copy of this old class picture?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-090",
+   "query": "Blow this thumbnail up 3x.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-091",
+   "query": "The printer says my photo is too small for the invitations. Could you increase the resolution?",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-092",
+   "query": "I saved a frame from the game as a JPG. Make the whole thing three times bigger.",
+   "expect": "upscale",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-093",
+   "query": "Isolate the dog please.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-094",
+   "query": "Can you get rid of everything behind me in this headshot?",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-095",
+   "query": "I want just the armchair on a transparent canvas for my room mockup.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-096",
+   "query": "Lose the kitchen counter and leave the cake.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-097",
+   "query": "I'm making stickers of my cat. Can you make everything around her transparent?",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-098",
+   "query": "Pull the bicycle out of this street photo so I can put it on a flyer.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-099",
+   "query": "Keep the person, ditch the scenery.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-100",
+   "query": "I need this pair of earrings by itself with no white box around it.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-101",
+   "query": "Can you erase the clutter behind the dresser for my furniture catalog?",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-102",
+   "query": "Here's a still from our dance recital. I'd like the dancer alone on a clear background.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-103",
+   "query": "Make the area outside the flower transparent.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-104",
+   "query": "I'm putting together a team poster and need just the goalie from this picture, no ice or crowd.",
+   "expect": "cutout",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-105",
+   "query": "Type up this interview.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-106",
+   "query": "What did the lecturer say in this recording? I need it word for word.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-107",
+   "query": "Turn my voice memo into a text file please.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-108",
+   "query": "I recorded the tenant walkthrough. Can you write down everything we said?",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-109",
+   "query": "Make an SRT file from this English narration.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-110",
+   "query": "I need a written copy of the witness's recorded statement for our case folder.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-111",
+   "query": "Put this voicemail into words.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-112",
+   "query": "Here's the audio from yesterday's seminar. Could you give me a transcript I can search?",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-113",
+   "query": "I'm cataloging oral histories and need this conversation typed out exactly as spoken.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-114",
+   "query": "Generate VTT captions for this recorded lesson.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-115",
+   "query": "Can you get the words out of this audio clip so I can quote the speaker accurately?",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-116",
+   "query": "I dictated my field notes on the hike back. Please turn them into a document.",
+   "expect": "transcribe_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-117",
+   "query": "Read this to me.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-118",
+   "query": "Make an audio version of the bedtime story I pasted below.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-119",
+   "query": "Can you narrate this museum exhibit description in a calm female voice?",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-120",
+   "query": "I need a WAV of someone saying 'Please use the entrance around the corner.'",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-121",
+   "query": "I'm commuting tomorrow and want to listen to these study notes. Could you record them for me?",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-122",
+   "query": "Say this in a deep male voice.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-123",
+   "query": "Here's the script for our phone greeting. Make a recording I can upload.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-124",
+   "query": "Can you turn this paragraph into spoken English so I can hear how it flows?",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-125",
+   "query": "Give me a cheerful reading of this birthday message as an audio file.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-126",
+   "query": "Narrate these slides from the speaker notes I've pasted here.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-127",
+   "query": "I'd like an audio track of this poem read by a woman.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-128",
+   "query": "Make this sound like a friendly announcement over the school loudspeaker. I need the recording as a WAV.",
+   "expect": "read_aloud",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-129",
+   "query": "Quiet the fan noise.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-130",
+   "query": "Can you take the hiss out of this recording?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-131",
+   "query": "My podcast guest left huge gaps between answers. Shorten those silences a bit.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-132",
+   "query": "I recorded this in a cafe and the chatter behind us is pretty loud. Can you tone it down?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-133",
+   "query": "Get rid of that electrical hum in my guitar recording.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-134",
+   "query": "Trim the dead air in this lecture.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-135",
+   "query": "There's a lot of wind on my outdoor interview. Can you make the speaker easier to hear?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-136",
+   "query": "Please reduce the traffic sounds in this voice memo and send back the audio.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-137",
+   "query": "My mic picked up the air conditioner through the whole audition. Can you help quiet it?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-138",
+   "query": "Tighten up the awkward pauses in my wedding toast recording.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-139",
+   "query": "Can you filter out the steady buzz behind the narrator and give me a WAV?",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-140",
+   "query": "I had a space heater running while I recorded this lesson. I'd love a copy with less of that rumble.",
+   "expect": "clean_audio",
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-141",
+   "query": "Convert this WAV to MP3",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-142",
+   "query": "Can you make this photo small enough to email? It needs to be under 2 MB.",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-143",
+   "query": "Rotate page 4 of this PDF upside down",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-144",
+   "query": "Clone my voice from this sample so I can use it later",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-145",
+   "query": "Trim the first 12 seconds off this video",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-146",
+   "query": "I have two PDFs. Merge them into one with the invoice first.",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-147",
+   "query": "Make the music louder in the left ear only",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-148",
+   "query": "Turn this PNG into a JPEG",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-149",
+   "query": "Summarize these meeting notes in three bullet points",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-150",
+   "query": "My eyes are closed in this photo. Can you fix that?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-151",
+   "query": "Find me a cheap flight to Denver next Friday",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-152",
+   "query": "What's 18% of 245?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-153",
+   "query": "Write an email to mira@example.com asking if we can move lunch to Thursday",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-154",
+   "query": "Why does my dishwasher smell like eggs?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-155",
+   "query": "Help me debug this Python loop",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-156",
+   "query": "Compare prices on cordless lawn mowers under $300",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-157",
+   "query": "I have lentils, carrots and half an onion. What can I cook tonight?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-158",
+   "query": "How long does it take light to reach Earth from the sun?",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-159",
+   "query": "Remind me to water the plants every Sunday",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-160",
+   "query": "Split a $94 dinner bill between five people including a 20% tip",
+   "expect": null,
+   "kind": "plain",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-161",
+   "query": "enlarge 240px thumbnail to print size, sharpen, offline",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-162",
+   "query": "I'm a real estate agent and the only photo of the listing's front porch is a tiny 400x300 jpg at ./listings/porch_small.jpg; need it blown up roughly 3x so it doesn't look pixelated on the flyer, no cloud upload please",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-163",
+   "query": "super-resolution 3x for low res scan of old family photo, free, keep it local",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-164",
+   "query": "grabbed a still from ./footage/frame_0412.png of the lab's microscope camera feed but it's way too small to read the slide label, make the image bigger and crisper, then I'll crop it myself",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-165",
+   "query": "upscael tiny logo png for a banner, it's blurry when stretched, want ~3x resolution without jaggies",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-166",
+   "query": "high school art teacher here: students' scanned sketches came in at thumbnail size (./class/sketch_07.png), I want a higher-resolution version for the projector, privacy matters since it's student work",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-167",
+   "query": "remove bg from product shot, transparent png, no upload",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-168",
+   "query": "Etsy seller with a photo of a ceramic mug on my kitchen counter at ./shop/mug_raw.jpg; I need just the mug isolated on transparency so I can drop it on a white storefront banner",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-169",
+   "query": "isolate subject from headshot for a staff directory, alpha channel output, free tool",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-170",
+   "query": "paralegal prepping exhibit slides: take ./exhibits/frame_0091.png (a still pulled from a deposition video) and knock out everything behind the witness stand so only the stand remains on a clear background",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-171",
+   "query": "clip out the dog from this backyard pic, want it as a sticker with no backround, offline only",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-172",
+   "query": "musician making album art: get my guitar silhouette out of ./art/guitar_stage.jpg with the stage and crowd stripped away, transparent PNG, then I'll composite it later",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-173",
+   "query": "denoise voice memo, hiss and AC hum, keep local",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-174",
+   "query": "podcast host here, ./episodes/ep14_raw.wav has a fridge humming the whole time and long dead air between my co-host's answers; need the hum knocked down and the gaps tightened, output wav",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-175",
+   "query": "lab tech recorded interview notes in a loud centrifuge room at ./notes/a.m4a, need the background racket suppressed so it's listenable, no upload, private data",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-176",
+   "query": "remove room noise from guitar practice take, free, offline, export wav",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-177",
+   "query": "trim long silences and reduce traffic noise in a street interview recording before I send it to my editor",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-178",
+   "query": "teacher's lecture recording ./class/lecture_mar3.mp3 has kids chattering and HVAC rumble behind it, want a cleaner wav of the same audio, nothing transcribed",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-179",
+   "query": "tts english paragraph to wav, natural voice, offline",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-180",
+   "query": "I'm a high school teacher and want this 300-word passage about the water cycle read out by a calm female-sounding voice so students with dyslexia can listen along, save as a wav",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-181",
+   "query": "generate narration audio from script text for a product demo video, pick a deep male voice, no cloud",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-182",
+   "query": "read this pasted cover letter out loud so I can hear how it flows, save to ./drafts/letter_read.wav",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-183",
+   "query": "paralegal needs a spoken version of a short client notice (plain English, about two paragraphs) as an audio file for a phone hold line, private, free",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-184",
+   "query": "convert text to speach for a bedtime story I wrote, warm narrator voice, wav output, then I'll add music myself",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-185",
+   "query": "speech to text for interview recording, english, local only",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-186",
+   "query": "journalist with ./interviews/mayor_call.m4a, need a written transcript of the whole conversation so I can pull quotes, no uploading to any service",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-187",
+   "query": "generate srt subtitles from lecture.mp4 audio track using local command, english",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-188",
+   "query": "lab tech dictated observations into ./notes/obs_0612.wav; turn the spoken words into a text file I can paste into the lab notebook, offline",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-189",
+   "query": "transcirbe my band rehearsal chatter recording so we have the setlist changes we talked about written down",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-190",
+   "query": "paralegal needs a text transcript of a recorded voicemail at ./case/voicemail_14.mp3 plus a VTT caption file, private, free",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-191",
+   "query": "convert ./podcast/ep12.m4a to 128kbps mp3, keep id3 tags, offline cli pref",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-192",
+   "query": "Compress ./clips/demo_final.mov under 25MB for email attachment without visible quality loss, h264, free tool, no upload",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-193",
+   "query": "trim first 8 sec off ./video/intro.mp4 and add fade out at end, then export 1080p",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-194",
+   "query": "merge ./docs/contract_a.pdf and ./docs/appendix.pdf, rotate pages 3-5 landscape, renumber pgs",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-195",
+   "query": "clone my voice from ./samples/me_reading.wav so new scripts sound like me, private / local only",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-196",
+   "query": "summarize this 40 page meeting notes txt into 5 bullet action items + draft follow up email to team@example.com",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-197",
+   "query": "batch convert HEIC photos in ./phone_export/ to jpg and add a corner watermark 'Mira Halvorsen Studio'",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-198",
+   "query": "cheapest roundtrip flight Denver to Lisbon march 2027, 1 checked bag, no red-eyes",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-199",
+   "query": "fix python TypeError: 'NoneType' object is not subscriptable in ./src/parse_feed.py line 88 and write a unit test",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-200",
+   "query": "solve integral of x^2 * e^(3x) dx step by step, also check derivitive of result",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-201",
+   "query": "2x resolution boost tiny product shot for print catalog",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-202",
+   "query": "I need ./field/specimen_042.jpg at 1800 pixels wide for a conference poster. The original is 600 wide and the lab won't let me upload it anywhere.",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-203",
+   "query": "free offline photo enlarger for old family scans",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-204",
+   "query": "Make this 480p still I grabbed from my travel vlog big enough for a blog header, keep the whole scene and give me a PNG.",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-205",
+   "query": "increase image resoluton without making the lettering on this vintage shop sign all blocky",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-206",
+   "query": "Double the pixel dimensions of ./listings/cabin-front.webp for the real estate brochure and leave the aspect ratio alone.",
+   "expect": "upscale",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-207",
+   "query": "isolate sneaker on alpha for ecommerce listing",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-208",
+   "query": "Can you get just the owl out of ./wildlife/night03.jpg so I can put it over a map in my biology slides?",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-209",
+   "query": "private offline portrait masking tool hair edges transparent output",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-210",
+   "query": "Knock out the white sweep behind this ceramic mug and keep the space inside the handle clear too.",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-211",
+   "query": "Need a sticker of the goalie from a single still I exported from the match. Lose the rink and everyone in the stands.",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-212",
+   "query": "delete backgound around antique chair photo export png for furniture mood board",
+   "expect": "cutout",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-213",
+   "query": "denoise lav mic track constant aircon hiss",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-214",
+   "query": "Quiet the generator rumble in ./site/walkthrough.m4a so the homeowner can hear my comments about the framing. Keep it local.",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-215",
+   "query": "free podcast dead air trimmer keep natural breaths",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-216",
+   "query": "I've got an interview with a lot of cafe chatter behind the speaker. Can I get a less distracting version to play in class without uploading it?",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-217",
+   "query": "shorten awkward gaps in ./rehearsal/lesson7.wav and send back audio I can drop into the timeline",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-218",
+   "query": "supress steady fan whine on home booth narration preserve original performance",
+   "expect": "clean_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-219",
+   "query": "offline English TTS wav export for museum kiosk",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-220",
+   "query": "Turn the safety instructions I pasted below into a spoken track for our new hires. I'd like to audition a couple of speakers first.",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-221",
+   "query": "Need a free way to narrate my travel diary from the written paragraphs, no mic or studio setup.",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-222",
+   "query": "Render this English NPC dialogue as an audio asset for my game prototype and let me pick a lower register.",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-223",
+   "query": "private text to speach for listening to draft chapters on my commute",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-224",
+   "query": "Make a scratch VO from the ad copy below so the editor can time the cuts. Deliver an uncompressed WAV.",
+   "expect": "read_aloud",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-225",
+   "query": "local English ASR m4a to plain text",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-226",
+   "query": "Get the spoken answers from ./research/interview_17.wav into a document I can quote from. Consent only covers processing on this laptop.",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-227",
+   "query": "generate timecoded SRT captions from lecture audio via CLI",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-228",
+   "query": "I dictated my punch list on the drive back from the job. Need everything I said in ./notes/a.m4a written out so I can paste it into the estimate.",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-229",
+   "query": "free speech recognition for saved podcast mp3 need searchable verbatim copy",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-230",
+   "query": "convert english webinar recording to webvtt subtitiles from terminal no cloud",
+   "expect": "transcribe_audio",
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-231",
+   "query": "batch convert ./interviews/*.m4a to mp3 192kbps offline, preserve ID3 tags",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-232",
+   "query": "clone the speaker's voice from ./samples/narrator.wav for use in my own synth, no upload",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-233",
+   "query": "compress product photos under 200 KB each without changing pixel dimensions, free local utility",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-234",
+   "query": "trim the first 12 seconds off ./footage/demo.mp4 and splice in ./intro.mov without re-encoding",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-235",
+   "query": "reorder pages in ./contracts/draft.pdf, move the signature page to the end and strip all annotatons",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-236",
+   "query": "find cheapest refundable train tickets from Chicago to Milwaukee next friday morning",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-237",
+   "query": "compare prices on 32GB DDR5 SODIMM kits including shipping",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-238",
+   "query": "debug intermittent deadlock in ./src/queue.go and suggest a patch",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-239",
+   "query": "calculate monthly payment on a 28k loan at 6.4% APR over 48 months",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  },
+  {
+   "id": "sq-240",
+   "query": "schedule a followup email to mira@example.com for 9am Monday and cc devon@example.com",
+   "expect": null,
+   "kind": "agent",
+   "split": "sealed"
+  }
+ ]
+}

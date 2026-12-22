@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectHost, reportHostError } from "../src/ui/host-input.js";
-import { pickupAudioHandoff } from "../src/ui/handoff.js";
 import { nativeQueue, localWorker } from "../src/ui/grok-voice.js";
 import { encodeWav } from "../src/tools/encode-wav.js";
 import { createEngine } from "../src/tools/engine.js";
@@ -143,60 +142,6 @@ test("one successful connect is one handshake_ok, and host input records only a 
   const input = entries.find(e => e.event === "host" && e.action === "input");
   assert.equal(input.fields.chars, "A private script line".length);
   assert.ok(!JSON.stringify(entries).includes("private script"));
-});
-
-function idb({ fail, record }) {
-  globalThis.indexedDB = {
-    open() {
-      const req = {};
-      queueMicrotask(() => {
-        if (fail) {
-          req.error = fail;
-          return req.onerror();
-        }
-        const tx = {};
-        req.result = {
-          close() {},
-          transaction: () => Object.assign(tx, {
-            objectStore: () => ({
-              get() {
-                const read = {};
-                queueMicrotask(() => {
-                  read.result = record;
-                  read.onsuccess();
-                  queueMicrotask(() => tx.oncomplete());
-                });
-                return read;
-              },
-              delete() {},
-            }),
-          }),
-        };
-        req.onsuccess();
-      });
-      return req;
-    },
-  };
-}
-
-test("an audio handoff reports a storage failure once and a missing record as input", async t => {
-  t.after(() => delete globalThis.indexedDB);
-  const state = { activeTab: "transcribe" };
-  let failed = 0;
-  const tool = { handoffFailed: () => failed++, transcribeFile() {} };
-
-  let mark = diagnosticLog().length;
-  idb({ fail: new DOMException("Internal error opening backing store", "UnknownError") });
-  await pickupAudioHandoff("token", state, tool);
-  assert.deepEqual(errors(mark).map(e => [e.action, e.fields.err_name, e.fields.err_code]),
-    [["storage", "UnknownError", "idb_failed"]]);
-
-  mark = diagnosticLog().length;
-  idb({ record: undefined });
-  await pickupAudioHandoff("token", state, tool);
-  assert.deepEqual(errors(mark).map(e => [e.action, e.fields.err_name, e.fields.err_code]),
-    [["input_read", "NotFoundError", "empty_input"]]);
-  assert.equal(failed, 2);
 });
 
 test("a refused play in the Grok card reports playback, an interruption does not", async t => {

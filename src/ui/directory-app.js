@@ -6,9 +6,7 @@
 // side over the same host traffic and compares everything they do.
 //
 // This is the canonical PostMessage JSON-RPC bridge: every external MCP host
-// talks to ToolDrawer through it. panel-app.js is a smaller client only for our
-// own website demo panels (same-origin bridge.js). The two stay separate because
-// this one must match the SDK's validation exactly; they share postTarget.
+// talks to ToolDrawer through it, so it must match the SDK's validation exactly.
 import { postTarget } from "./post-target.js";
 
 // ---------- Validation with the SDK schemas' semantics ----------

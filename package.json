@@ -1,12 +1,13 @@
 {
   "name": "tooldrawer",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "description": "Free, private local-AI superpowers inside Claude, ChatGPT, and your browser. Zero uploads, zero installs, runs on your own device.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "verify:local-package": "node scripts/verify-local-package.mjs",
-    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun build src/ui/home.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
+    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs && node scripts/edit-video-runtime.mjs && npm run build:video-cli",
+    "build:video-cli": "node scripts/build-video-cli.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",
@@ -22,6 +23,7 @@
     "add-model": "node scripts/add-model.mjs",
     "new-tool": "node scripts/new-tool.mjs",
     "qa": "node scripts/qa/run.mjs",
+    "qa:required": "node scripts/qa/required.mjs",
     "qa:coverage": "node scripts/qa/telemetry-coverage-run.mjs",
     "qa:connectors": "npm run qa -- tests/qa/embedded.spec.mjs --grep @connectors",
     "qa:directory": "npm run qa -- tests/qa/directory-acceptance.spec.mjs",
@@ -78,10 +80,14 @@
     "mediabunny": "1.66.8"
   },
   "devDependencies": {
+    "@huggingface/jinja": "0.5.10",
+    "@huggingface/tokenizers": "0.2.0",
     "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "1.66.0",
     "acorn": "8.19.2",
+    "esbuild": "0.28.2",
     "hash-wasm": "4.12.0",
+    "onnxruntime-web": "1.31.1",
     "terser": "5.51.4",
     "wrangler": "4.175.0"
   }

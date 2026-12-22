@@ -4,9 +4,9 @@
 // drawer.js (split-website-tools in scripts/build-html.mjs), which loads them as
 // separate chunks on first use. tests/app-extras.test.mjs keeps the exports equal.
 import { library } from "./library.js";
-import { intentFor, fallbackTools } from "../tools/intent.js";
+import { rankTools } from "../tools/intent.js";
 
-const helpers = { intentFor, fallbackTools, workflowIntent: () => null };
+const helpers = { rankTools };
 export function getIntentHelpers() { return helpers; }
 export function loadIntentHelpers() { return Promise.resolve(helpers); }
 export function getLibrary() { return library; }

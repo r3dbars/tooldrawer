@@ -200,12 +200,3 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);
 });
-
-test("redact still preserves its masked document until Start over", (t) => {
-  const { drawer, face, notice } = setupStudio(t, { id: "redact", name: "Redact" });
-  face.hidden = true;
-  const replacement = new File([new Uint8Array([1, 2, 3])], "replacement.png", { type: "image/png" });
-  drawer.acceptFiles([replacement], false, false, false, "drop");
-  assert.match(notice.textContent, /Choose Start over/);
-  assert.equal(face.hidden, true);
-});

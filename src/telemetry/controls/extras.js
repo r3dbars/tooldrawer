@@ -14,13 +14,7 @@ export default [
   "extras.add_open",
   "extras.add_open_chatgpt",
   "extras.add_open_claude",
-  "extras.drawer_play",
-  "extras.home_mark",
   // Sound effects toggle; sfx.js setupSound emits it with on.
   "extras.sound",
   "extras.tool_switch",
-  "extras.tour_escape",
-  "extras.tour_link",
-  "extras.tour_skip",
-  "extras.tour_to_drawer",
 ];

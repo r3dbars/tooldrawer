@@ -1,42 +1,88 @@
 import { websiteApps } from "./website.js";
 import { examples } from "./examples.js";
-import { DRAWERS } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
+import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
+import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
+import { searchPagesFor } from "./search-paths.js";
 
-// The model behind each tool. The entry screen speaks plainly about privacy
-// and download size; the technical name lives here, in How it works.
+// The model behind each tool and its license. The entry screen speaks plainly
+// about privacy and download size; the technical name lives here, in How it works.
 const MODELS = {
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
+  upscale: "Real-ESRGAN General x4v3",
 };
+const LICENSES = {
+  voice: "Apache 2.0",
+  transcribe: "MIT",
+  "clean-audio": "BSD 3-Clause",
+  cutout: "Apache 2.0",
+  upscale: "BSD 3-Clause",
+  "edit-video": "Apache 2.0",
+};
+const names = voices => voices.map(v => v.name).join(", ");
+const accent = reg => names(KOKORO_VOICES.filter(v => v.reg === reg));
+export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "edit-video": {
+    summary: `Free video editing by transcript, in your browser. Cut words, ums and long pauses from an English video up to ${MAX_VIDEO_MINUTES} minutes, preview the cuts and save a new video. No account, and the video stays on your device.`,
+    input: "One MP4, MOV or WebM video with English speech",
+    output: "A new video without the parts you removed. MP4 where the browser can make one, otherwise WebM",
+    extra: [["Language", "English"], ["Browser", "Chrome on a computer. Phones and other browsers are not tested yet"]],
+    limit: `Videos up to ${MAX_VIDEO_MINUTES} minutes. It only removes parts. It does not add captions, music, effects or new footage. The transcript can miss or mishear words, and a cut can show as a jump in the picture.`,
+    modelNote: ". Six smaller sound models help find ums, pauses and overlapping voices: FireRedVAD and CED-Tiny (Apache 2.0), Silero VAD, pyannote segmentation 3.0 and Clarity Filler Detector (MIT), and NVIDIA MarbleNet (NVIDIA Open Model License). Full notices are at /licenses/edit-video.txt",
+    downloadNote: ". Use Wi-Fi. It runs on your processor, so a long video can take a while",
+    linkText: "Edit a video by its transcript",
+    title: "Edit Video by Transcript | Cut Ums and Pauses",
+    description: "Delete words, ums and long pauses from the transcript of an English video. Preview the cuts, undo any of them and save a new video. It stays on your device.",
+    heading: "How to cut words out of a video",
+    steps: [
+      `Open this page in Chrome on a computer and choose an English video up to ${MAX_VIDEO_MINUTES} minutes long. Keep the tab open while the transcript is made.`,
+      "Choose Clean up video to remove fillers and shorten pauses together. You can also use either fix separately or select words and press Delete. Undo reverses the last change. Click a crossed-out word to put it back.",
+      "Press Play to preview the edit. Listen to each cut and watch for jumps in the picture. Then choose Save video.",
+    ],
+    question: "Does this change my original video?",
+    answer: "No. Save video makes a new file and leaves the original alone. Keep the original until you have watched the new one through.",
+    related: ["clean-audio", "transcribe"],
+  },
   upscale: {
+    summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
-    output: "PNG up to 3× the original width and height",
+    output: "PNG up to 4× the original width and height",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
-    title: "Image Upscaler | Enlarge a Small Image 3×",
-    description: "Enlarge a small image 2× or 3× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
+    title: "Image Upscaler | Enlarge a Small Image 4×",
+    description: "Enlarge a small image 2× or 4× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
     heading: "How to make a small photo bigger",
     steps: [
       "Choose a small photo or try the sample.",
-      "Choose View at 100%. Find a fine edge and switch between Original and Enhanced.",
-      "In Enhanced, lower Detail if edges look harsh. Keep the full 3× size or set Export width to twice the original width for 2×. Choose Save PNG.",
+      "Drag the divider to compare the original on the left with the enhanced image on the right. Pinch or use + to zoom, then drag the image to pan.",
+      "Lower Detail if edges look harsh. Keep the full 4× size or set Export width to twice the original width for 2×. Choose Save PNG.",
     ],
     question: "Will this recover missing details?",
-    answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
+    answer: "The model predicts fine detail. It can introduce outlines or change lettering. Check the original for fine print.",
     related: ["cutout"],
   },
   voice: {
+    summary: `Free English text to speech, in your browser. Choose from ${VOICE_COUNT} US and UK voices and save a WAV. No account, and your text stays on your device.`,
     input: "Pasted or typed text",
-    output: "WAV audio file",
+    output: "WAV audio file, 24 kHz mono",
+    extra: [
+      ["Voices", `${KOKORO_VOICES.length} full voices: ${accent("US")} (US), ${accent("UK")} (UK). ${QUICK_VOICES.length} Quick voices: ${names(QUICK_VOICES)} (US)`],
+      ["Language", "English"],
+    ],
+    modelNote: ". Quick voices use Kitten TTS Nano, Apache 2.0 license",
+    downloadNote: `. Quick voices download separately, ${QUICK_DOWNLOAD_SIZE} for each pair`,
+    // Machine-readable copy only. A person picks from the list on the page.
+    agentNote: `Assistants and terminal commands can choose ${KOKORO_VOICES.length} of the ${VOICE_COUNT} voices. The others are chosen on the page: ${names(QUICK_VOICES)}.`,
     limit: "Playback speed (1×, 1.25×, 1.5× or 0.8×) does not affect the WAV, which saves at 1×.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
-    description: "Choose from 12 voices to hear a draft, replay a sentence or download a WAV file. Your text stays in your browser. No account needed.",
+    description: `Choose from ${VOICE_COUNT} voices to hear a draft, replay a sentence or download a WAV file. Your text stays in your browser. No account needed.`,
     heading: "How to turn text into speech",
     steps: [
       "Choose Edit text to paste your draft, or open Examples to try a sample.",
@@ -48,9 +94,11 @@ export const guides = {
     related: ["transcribe", "clean-audio"],
   },
   transcribe: {
+    summary: `Free English transcription, in your browser. Choose a recording up to ${MAX_FILE_MB} MB or record up to ${MAX_RECORDING_MINUTES} minutes, then copy the text or save a TXT file. No account, and the recording stays on your device.`,
+    extra: [["Language", "English"]],
     input: "MP3, WAV, M4A, OGG, FLAC, video or microphone",
     output: "Plain text or TXT",
-    limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
+    limit: `Files up to ${MAX_FILE_MB} MB. Microphone recordings stop after ${MAX_RECORDING_MINUTES} minutes. One recording at a time. Video requires a browser that can decode its audio.`,
     linkText: "Transcribe audio",
     title: "Free Speech to Text | Transcribe MP3, M4A & WAV",
     description: "Transcribe an English voice memo, meeting or microphone recording in your browser. Replay the original to check a quote, then copy the text or save a TXT file.",
@@ -61,13 +109,14 @@ export const guides = {
       "Replay names and numbers to check them. If you see a timestamp, select it to jump there. Copy the text or save a TXT file.",
     ],
     question: "What gets downloaded?",
-    answer: "On first use, your browser downloads Moonshine Tiny, a speech model of about 50 MB. Your recording stays on this device.",
+    answer: `When you open this tool, your browser can download Moonshine Tiny, a speech model. The download is about ${DOWNLOAD_SIZE.transcribe}. Your recording stays on this device.`,
     related: ["voice", "clean-audio"],
   },
   "clean-audio": {
+    summary: "Free noise reduction for recorded speech, in your browser. Choose a recording or video up to 2 hours long and save the cleaned voice as a WAV. No account, and the recording stays on your device.",
     input: "One audio or video file",
     output: "48 kHz mono WAV",
-    limit: "Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
+    limit: "Recordings up to 2 hours. Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
     linkText: "Clean up audio",
     title: "Clean Up Audio | Remove Background Noise Free",
     description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
@@ -82,6 +131,7 @@ export const guides = {
     related: ["transcribe", "voice"],
   },
   cutout: {
+    summary: "Free background removal for photos, in your browser. Save the subject as a PNG with a transparent, white or dark background. No account, and the photo stays on your device.",
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
     limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
@@ -176,7 +226,10 @@ export function pageData(id, origin) {
       operatingSystem: "Any modern web browser",
       isAccessibleForFree: true,
       offers: FREE_OFFER,
+      inLanguage: "en",
+      featureList: guideFacts(id).map(([label, value]) => label + ": " + value),
       isPartOf: { "@id": origin + "/#website" },
+      publisher: { "@type": "Organization", "@id": origin + "/#organization", name: "ToolDrawer", url: origin + "/" },
     },
   };
   if (typeof origin === "string") {
@@ -194,15 +247,28 @@ export function pageData(id, origin) {
 
 const guideHtmlCache = Object.create(null);
 
-/** The Model row of a tool's guide, or undefined when it has no model. */
-export function guideModel(id) {
-  return MODELS[id] && MODELS[id] + ", runs on this device";
+/** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
+export function guideFacts(id) {
+  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  return [
+    ["Input", input],
+    ["Output", output],
+    ...extra,
+    ["Limits", limit],
+    ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
+    ["Download", `About ${id === "upscale" ? "17 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+  ];
 }
 
 export function renderGuide(id) {
   const cached = guideHtmlCache[id];
   if (cached !== undefined) return cached;
-  const { heading, steps, question, answer, related, input, output, limit } = guides[id];
+  const { heading, summary, steps, question, answer, related } = guides[id];
+  const factsHtml = guideFacts(id).map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
+  // These open beside the tool, so unsaved work stays where it is.
+  const guideLinks = [...searchPagesFor(id), ["/local-model-benchmarks.html", "How the models did in our tests"]]
+    .map(([path, text]) => `<li><a href="${path}" target="_blank" rel="noopener">${escapeHtml(text)}</a></li>`).join("");
   let stepsHtml = "";
   for (let i = 0; i < steps.length; i++) stepsHtml += "<li>" + escapeHtml(steps[i]) + "</li>";
   let relatedHtml = "";
@@ -211,15 +277,13 @@ export function renderGuide(id) {
     relatedHtml += `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`;
   }
   const html = `<h2>${escapeHtml(heading)}</h2>
-    <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
-      <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div>${MODELS[id] ? `
-      <div><dt>Model</dt><dd>${escapeHtml(guideModel(id))}</dd></div>` : ""}</dl>
+    <p>${escapeHtml(summary)}</p>
     <ol>${stepsHtml}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
-    <details><summary>Example and limits</summary>
-      <p>${escapeHtml(examples[id])}</p><p>${escapeHtml(limit)}</p>
-    </details>
+    <dl>${factsHtml}</dl>
+    <details><summary>Example</summary><p>${escapeHtml(examples[id])}</p></details>
+    <details class="guide-links"><summary>Guides</summary><ul>${guideLinks}</ul></details>
     <nav aria-label="Related tools">${relatedHtml}</nav>`;
   guideHtmlCache[id] = html;
   return html;

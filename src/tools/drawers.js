@@ -7,6 +7,28 @@ export const FORMER_NAMES = Object.freeze({
   upscale: ["Photo Upscaler"],
 });
 
+// What the first use of each tool downloads. Every surface reads these, and
+// tests/tool-facts.test.mjs holds them to the compressed bytes in model-files.json.
+// Text to Speech uses the smaller file on a GPU and the larger one on a CPU.
+export const DOWNLOAD_SIZE = Object.freeze({
+  voice: "32–35 MB",
+  transcribe: "21 MB",
+  "clean-audio": "3 MB",
+  cutout: "30 MB",
+  // A 240 KB model plus the 2 MB compressed ONNX runtime.
+  upscale: "2.2 MB",
+  // The speech model plus the smaller ones that place each cut.
+  "edit-video": "580 MB",
+});
+
+// Speech to Text reads and decodes the whole file in memory, so a larger one
+// is refused before reading starts. A microphone take stops itself at the limit.
+export const MAX_FILE_MB = 500;
+export const MAX_RECORDING_MINUTES = 60;
+
+// Edit Video refuses a longer video before it starts reading the words.
+export const MAX_VIDEO_MINUTES = 30;
+
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats }) {
   const aliases = FORMER_NAMES[id] || [];
@@ -46,32 +68,49 @@ export const DRAWERS = [
     pick: "Choose file",
     formats: "WAV, MP3, M4A or video",
   }),
-  drawer({
-    id: "cutout",
-    name: "Background Remover",
-    category: "Images",
-    model: "OR-MBG",
-    tagline: "Remove the background and save a transparent PNG.",
-    keywords: "background remove remover cutout photo transparent png picture isolate subject",
-    examplePrompt: "Remove the background from a photo",
-    accept: "image/*",
-    pick: "Choose a photo",
-    formats: "JPG, PNG or WebP",
-  }),
+  {
+    ...drawer({
+      id: "cutout",
+      name: "Background Remover",
+      category: "Images",
+      model: "OR-MBG",
+      tagline: "Remove the background and save a transparent PNG.",
+      keywords: "background remove remover cutout photo transparent png picture isolate subject",
+      examplePrompt: "Remove the background from a photo",
+      accept: "image/*",
+      pick: "Choose a photo",
+      formats: "JPG, PNG or WebP",
+    }),
+    size: DOWNLOAD_SIZE.cutout,
+  },
+  {
+    ...drawer({
+      id: "edit-video",
+      name: "Edit Video",
+      category: "Video",
+      model: "Cohere Transcribe 2 Nano",
+      tagline: "Cut words, ums and long pauses from an English video by editing its transcript.",
+      keywords: "video transcript edit cut delete words filler ums uhs hesitation pauses silences interview talking footage mp4 mov webm",
+      examplePrompt: "Remove the ums and long pauses from my interview video",
+      accept: "video/*",
+      pick: "Choose a video",
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+    }),
+    size: DOWNLOAD_SIZE["edit-video"],
+  },
   {
     ...drawer({
       id: "upscale",
       name: "Image Upscaler",
       category: "Images",
-      model: "ESPCN",
-      tagline: "Enlarge a small photo to three times its size.",
+      model: typeof __SITE_BUILD__ !== "undefined" ? "Real-ESRGAN General x4v3" : "ESPCN",
+      tagline: typeof __SITE_BUILD__ !== "undefined" ? "Enlarge a small photo to four times its size." : "Enlarge a small photo to three times its size.",
       keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 3x small",
       examplePrompt: "Make this small photo bigger and sharper",
       accept: "image/jpeg,image/png,image/webp",
       pick: "Choose a small photo",
       formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
     }),
-    // A 240 KB model plus the 2 MB compressed ONNX runtime on first use.
-    size: "2.2 MB",
+    size: DOWNLOAD_SIZE.upscale,
   },
 ];

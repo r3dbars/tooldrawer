@@ -12,7 +12,7 @@ import * as opencode from "../scripts/agent-trials/adapters/opencode.mjs";
 import * as cursor from "../scripts/agent-trials/adapters/cursor.mjs";
 import { sandboxProfile } from "../scripts/agent-trials/adapters/isolate.mjs";
 import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { namesIn } from "../scripts/agent-trials/isolation.mjs";
+import { LOCAL, namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
 test("a provider rate limit stops the trial even with a success envelope", () => {
@@ -226,9 +226,10 @@ test("the write sandbox allows writes only under the given folders", () => {
 });
 
 test("the isolation check reads tool names from a listing", () => {
-  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__ocr";
+  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__upscale\n- edit_video";
   assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
-  assert.deepEqual(namesIn(text), ["speak", "clean_audio", "ocr"]);
+  assert.deepEqual(namesIn(text), ["speak", "clean_audio", "upscale", "edit_video"]);
+  assert.deepEqual([...LOCAL].sort(), ["clean_audio", "cutout", "edit_video", "speak", "transcribe", "upscale"], "the local server has six tools");
 });
 
 test("organic search queries stay distinct from MCP and shell actions", () => {

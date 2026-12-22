@@ -33,7 +33,7 @@ export const GATES = {
   check: { runs: [["node", "scripts/check.mjs"]], checks: ["check"] },
   // One voice loop also writes check, voice-qa, voice-gate and qa.<flow> records for the voice specs.
   "voice-loop": { runs: [["node", "scripts/voice/loop.mjs"]], checks: ["voice-loop"] },
-  // Pass the spec after --, for example: npm run score:repeat -- 5 qa -- tests/qa/e2e-data.spec.mjs
+  // Pass the spec after --, for example: npm run score:repeat -- 5 qa -- tests/qa/e2e-audio.spec.mjs
   qa: { runs: [["node", "scripts/qa/run.mjs"]], checks: ["qa.*"] },
 };
 

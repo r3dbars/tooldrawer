@@ -89,3 +89,8 @@ async function verify() {
 }
 await Promise.all(Array.from({ length: 3 }, verify));
 console.log("Checked", count, "R2 objects", quick ? "(metadata)" : "(SHA-256)");
+// Edit Video's files are not on R2. Browser QA needs them in the same folder.
+if (cache) {
+  const { cacheVideoModels } = await import("./qa/video-models.mjs");
+  console.log("Edit Video models:", await cacheVideoModels());
+}

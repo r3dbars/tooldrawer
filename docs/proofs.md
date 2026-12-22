@@ -7,7 +7,7 @@ npm run proof                        # every proof once
 npm run proof -- --list              # proofs, what each needs, and its mutations
 npm run proof -- --only field-regression,panel-outcome
 npm run proof -- --mutate            # also break each feature and expect its proof to fail
-npm run proof -- --mutate-only --only hill-climb
+npm run proof -- --mutate-only --only field-regression
 npm run proof -- --host m1mac --only field-regression   # on a fleet computer, report kept here
 ```
 
@@ -25,12 +25,14 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 
 | Proof | Needs | What it proves |
 | --- | --- | --- |
-| `iphone-six` | `iphone`, `production`, `network` | The six homepage tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG or TXT, and has one in-page mutation per tool. Setup: [device QA](device-qa.md#six-homepage-tools-on-a-physical-iphone) |
-| `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
+| `field-regression` | nothing | A planted field regression goes through triage: briefed once, escalated, fixed, verified and reopened. See [below](#field-regression-a-planted-field-regression-goes-through-triage) |
+| `iphone-six` | `iphone`, `production`, `network` | The six tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG, TXT or MP4, and has one in-page mutation per tool. Edit Video has not been run on the phone yet. Setup: [device QA](device-qa.md#the-six-tools-on-a-physical-iphone) |
+| `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Clean Up Audio and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
 | `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 | `ios-download-retry` | nothing | An iPhone voice download that the network dropped is named `fetch_failed` and retried once on the same backend, never after the model loaded, offline or for a code bug |
 | `ios-retry-device` | `iphone`, `production`, `network` | The same retry on the paired physical iPhone in Safari: this checkout's site code runs in the released `/voice` page, the load the person's tap waits on is dropped with WebKit's own network error, and one tap still saves a WAV the local transcriber reads back. Setup: [device QA](device-qa.md#a-dropped-voice-download-on-a-physical-iphone) |
 | `production` | `production`, `network` | tooldrawer.app serves the newest `live-*` tag: `/health` and `/api/status` name it, its own MCP smoke test passes, about 260 served bodies match its build byte for byte, and a marker from each commit in the latest release is live. Read-only. See [below](#production-production-serves-the-newest-live-tag) |
+| `muted-script-errors` | `slot` | An error from a script on another site, which the browser reports as a bare “Script error.”, is not counted as a Text to Speech failure, and its finding goes through the ledger |
 | `panel-outcome` | `slot` | In a simulated chat host, a panel run's outcome arrives with fixed labels only, and nothing arrives without model context, with Global Privacy Control or with Card diagnostics off. See [below](#panel-outcome-the-run-outcome-reaches-the-host-content-free) |
 
 ## Reports
@@ -148,32 +150,7 @@ The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` event
 | --- | --- | --- |
 | `no-retry` | the engine never retries a dropped cold download, as released | one tap, no failure shown, one retry, attempt 2, every WAV check |
 | `fetch-failed-not-retried` | `fetch_failed`, WebKit's "Load failed", is not worth a retry | the same |
-### `hill-climb`: the score compare keeps and reverts on real benchmark output
 
-`scripts/proof/proofs/hill-climb.mjs` shows that `npm run score -- compare` keeps a real improvement and reverts a real regression. It runs the real Blur Faces browser benchmark (`node scripts/bench/run.mjs --run blur-faces`) on four sides, each in its own scratch worktree on ports 9350–9353, so no score reaches the checkout's `dist/scores` or the shared store. It needs a slot and the network (the detector comes from its upstream host) and takes about 75 seconds.
-
-| Side | Code |
-| --- | --- |
-| original | The parent of `a8a2d6ba`, before tiled detection |
-| baseline | `a8a2d6ba`, the first tiled detector (2×2 and 3×3 grids) |
-| candidate | `ctx.root` as it stands |
-| worse | `ctx.root` with tiling turned off (`minSide = Infinity` in `src/tools/face-tiles.js`) |
-
-The sides run interleaved, twice each (`HILL_CLIMB_REPEATS` changes it), so the comparison sees repeats.
-
-- **Original comparison.** `compare original candidate` still runs. The proof checks both repeat times against the raw benchmark. An increase beyond the scorer’s tolerance must produce REVERT for `repeat_ms` alone with reason `beyond tolerance`. Within tolerance the comparison must pass. The 100 ms ceiling applies separately.
-- **Keep.** `compare baseline candidate` exits 0 and its `face_recall` row is `improved`. The candidate covers more of the 11 synthetic faces (8 to 9 in the December 19 run), no case loses one, and the median repeat stays within the Blur Faces budget of 100 ms a photo.
-- **Revert.** The worse side covers fewer faces, and `compare candidate worse` exits 1 with a regressed `face_recall` row.
-- **Scorer cross-check.** Every `face_recall` record must equal faces covered over faces in that run's `results.json`, so a broken scorer cannot pass.
-
-Its files land in `dist/proof/<stamp>/hill-climb/`: each bench log and `results.json` under `runs/`, the four score files under `scores/`, and `compare-original.json`, `compare-keep.json` and `compare-revert.json`. The report records each historical SHA and the actual candidate SHA. This comparison measures the complete versions, so it cannot isolate the effect of grid count alone.
-
-| Mutation | Breaks | Caught by |
-| --- | --- | --- |
-| `compare-ignores-regressions` | `score compare` no longer fails on a regressed row | revert exit |
-| `budget-allows-lost-faces` | the Blur Faces budget lets face recall fall a whole point | revert names `face_recall` |
-| `tiles-lose-offset` | tiled detection drops each tile's offset in `face-tiles.js` | keep: more faces, none lost |
-| `scorer-counts-faces-as-covered` | the bench scorer's pooled `face_recall` counts every face as covered | scorer cross-check |
 ### `production`: production serves the newest live tag
 
 Read-only checks of https://tooldrawer.app after a release. It never deploys or writes, and its requests carry `X-ToolDrawer-Probe: smoke`.

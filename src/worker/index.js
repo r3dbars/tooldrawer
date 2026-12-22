@@ -1,20 +1,22 @@
+import { skillList, skillByUri } from "../../packages/tooldrawer/src/skills.mjs";
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { DEV_FAULT } from "./dev-fault.js";
 import { sample } from "./sample.js";
-import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
-import * as build from "./html.generated.js";
+import { homepage, stylePage } from "./site.js";
+import { videoRuntime, VIDEO_RUNTIME_PATH } from "./video-runtime.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL, withAliases } from "./mcp-analytics.js";
-import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, observeUpstream, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
+import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply, timeUpstream } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { directoryIds, hostedMcpOmits } from "../edition.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderSearchPage,
   renderDocsPage,
+  renderNotFoundPage,
   renderSupportPage,
   renderProPage,
   renderPrivacyPage,
@@ -22,12 +24,13 @@ import {
 } from "./pages.js";
 import { websiteCatalog } from "./site-tools.js";
 import { renderToolsPage } from "./tools-page.js";
-import { renderLandingPage } from "./landing.js";
-import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
-import { searchTools, relatedResults } from "./find-tool-search.js";
+import { BRAND, TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
+import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
+import { retiredTool } from "../tools/tool-names.js";
 import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
+import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
-import { prefersMarkdown } from "./accept.js";
+import { acceptsBrotli, prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { guides } from "../guides.js";
@@ -47,6 +50,10 @@ const SERVER_INFO = {
   icons: serverCard.icons,
 };
 
+// PyPI serves one file, Edit Video's pinned sound preprocessors
+// (src/tools/edit-video/origins.json). It is fetched as data and never run, so
+// it is a connect domain only.
+const VIDEO_CONNECT_DOMAIN = "https://files.pythonhosted.org";
 const CSP_CONFIG = {
   connectDomains: [
     "https://storage.googleapis.com",
@@ -57,6 +64,7 @@ const CSP_CONFIG = {
     "https://*.xethub.hf.co",
     "https://cdn.jsdelivr.net",
     "https://fastly.jsdelivr.net",
+    VIDEO_CONNECT_DOMAIN,
   ],
   resourceDomains: [
     "https://storage.googleapis.com",
@@ -73,8 +81,9 @@ const CSP_CONFIG = {
 // Neither endpoint lists YouTube thumbnails (i.ytimg.com): no hosted panel shows
 // YouTube Transcript (src/edition.js hostedMcpOmits).
 // The focused Claude edition loads runtimes from jsDelivr and models from
-// models.tooldrawer.app with a pinned Hugging Face fallback. It does not need
-// MediaPipe's Google Cloud Storage models.
+// models.tooldrawer.app with a pinned Hugging Face fallback. Edit Video's models
+// come from Hugging Face and PyPI. It does not need MediaPipe's Google Cloud
+// Storage models.
 const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com"]);
 const FOCUSED_CSP_CONFIG = {
   connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
@@ -142,7 +151,8 @@ function callFirst(text) {
 }
 
 // Panels that accept text from chat through open_tool. Text to Speech (voice)
-// takes text too and is handled on its own.
+// takes text too and is handled on its own. None today: `npm run new-tool`
+// adds a text tool's id here.
 const TEXT_CAPABLE_TOOL_IDS = new Set();
 const OPEN_TOOL_TEXT_DESCRIPTION =
   "Optional text already in chat for Text to Speech. Omit for private scripts so the user can paste them in the local panel.";
@@ -150,7 +160,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. " + panelCall("audio or video") + " Clean up to 2 hours. For long recordings, share webUrl if chat blocks large downloads."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For a transcript use transcribe_audio. To speak text use read_aloud. To cut words from footage use edit_video. " + panelCall("audio or video") + " Up to 2 hours; share webUrl if chat blocks large downloads."
   ),
   drawerTool(
     "cutout",
@@ -159,6 +169,10 @@ const DRAWER_TOOLS = [
   drawerTool(
     "upscale",
     "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels; detail can alter small lettering."
+  ),
+  drawerTool(
+    "edit_video",
+    "Cut words, fillers and long pauses out of an English video by editing its transcript, then save the shorter video. Use it for footage, not to fix sound. For text only use transcribe_audio. To reduce noise use clean_audio. " + panelCall("a video") + " Up to 30 minutes; if chat can't edit video, share webUrl for a desktop browser."
   ),
 ];
 
@@ -214,7 +228,7 @@ const CALLABLE_TOOLS = [
       properties: {
         query: {
           type: "string",
-          description: "A short, generic description of the result wanted, such as remove a photo background. No names or private content. Omit to list all tools.",
+          description: "A short, generic description of the result wanted, in English, such as remove a photo background. No names or private content. Omit to list all tools.",
         },
       },
     },
@@ -231,7 +245,7 @@ const CALLABLE_TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio or upscale. Call names such as clean_audio also work.",
+          description: "home for the library, or a lowercase tool ID from find_tool: voice, transcribe, cutout, clean-audio, edit-video or upscale. Call names such as clean_audio also work.",
         },
         text: {
           type: "string",
@@ -278,8 +292,8 @@ const panelOutput = (extra) => ({ type: "object", properties: extra ? { ...PANEL
 const PANEL_OUTPUT = panelOutput();
 const FIND_OUTPUT_FIELDS = {
   query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, any mcpArgs to pass, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
-  unsupported: { type: "string", description: "Set when no tool does the job; readyNow is then empty." },
-  instead: { ...LIST, description: "Related tools that make a different result, said in makes. None does the requested job." },
+  unsupported: { type: "string", description: "Set when readyNow is empty. no-tool: no clear match. Any other label: a job ToolDrawer can't do." },
+  instead: { ...LIST, description: "With no-tool, every tool and what it makes. Otherwise related tools that make a different result, said in makes." },
 };
 // An unknown tool_id opens no panel: status, message and suggestions replace tab.
 const OPEN_OUTPUT_FIELDS = {
@@ -321,7 +335,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = {
         ...t.inputSchema,
         properties: {
-          tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or a tool ID: voice, transcribe, cutout, clean-audio or upscale." },
+          tool_id: { type: "string", enum: ["home", ...directoryIds], description: `home for the library, or a tool ID: ${directoryIds.slice(0, -1).join(", ")} or ${directoryIds.at(-1)}.` },
           text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
           voice: { type: "string", enum: KOKORO_VOICES, description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it." },
         },
@@ -341,24 +355,9 @@ const HOSTED_LIVE_TOOLS = LIVE_TOOLS.filter(onHostedMcp);
 const BROWSER_ONLY_HOW = "Browser or CLI only: share webUrl or run cliCommand. The hosted MCP endpoint does not offer it.";
 const LIVE_TOOL_BY_PATH = new Map();
 const LIVE_TOOL_BY_MD_PATH = new Map();
-const TOOL_BY_KEY = new Map();
 const TOOL_HOW_TO_OPEN = new Map();
 const TOOL_PATH_BY_ID = new Map();
 const TOOL_STATIC_NOTE = new Map();
-
-for (const tool of CATALOG_LIST) {
-  if (!tool) continue;
-  const idKey = String(tool.id ?? "").toLowerCase().trim();
-  if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
-  for (const name of [tool.name, ...(tool.aliases ?? [])]) {
-    const nameKey = String(name ?? "").toLowerCase().trim();
-    if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
-  }
-  if (tool.mcpToolName) {
-    const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
-    if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
-  }
-}
 
 for (const tool of LIVE_TOOLS) {
   const path = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id || ""}`;
@@ -371,6 +370,8 @@ for (const tool of LIVE_TOOLS) {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "edit-video"
+        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,
@@ -383,7 +384,7 @@ const TOOLS_BY_NAME = new Map(CALLABLE_TOOLS.map((t) => [t.name, t]));
 const DIRECTORY_TOOLS_BY_NAME = new Map(directoryTools.map((t) => [t.name, t]));
 withAliases(TOOLS, []);
 withAliases(directoryTools, []);
-const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, TOOL_BY_KEY.get(t.name.toLowerCase())]));
+const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, getToolById(t.name)]));
 const VOICE_TOOL = { id: "voice" };
 const TRANSCRIBE_TOOL = { id: "transcribe" };
 
@@ -414,7 +415,7 @@ const healthCache = new Map();
 const robotsCache = new Map();
 const sitemapCache = new Map();
 const toolsJsonCache = new Map();
-const landingHtmlCache = new Map();
+const homeHtmlCache = new Map();
 const staticPageCache = new Map();
 const toolHtmlCache = new Map();
 const mdInitCache = new Map();
@@ -481,6 +482,7 @@ function initializeTails(instructions) {
               tools: {},
               resources: {},
               extensions: {
+                "io.modelcontextprotocol/skills": {},
                 "io.modelcontextprotocol/ui": {
                   mimeTypes: [RESOURCE_MIME_TYPE],
                 },
@@ -502,12 +504,6 @@ const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
 const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
 const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
 const DIRECTORY_TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: directoryTools });
-
-function lookupTool(id) {
-  if (!id) return null;
-  const key = id.trim().toLowerCase();
-  return key ? TOOL_BY_KEY.get(key) ?? null : null;
-}
 
 function normalizeVoice(voice = DEFAULT_VOICE) {
   const exact = VOICE_NAME_ALIASES.get(voice);
@@ -536,6 +532,7 @@ function callFields(tool) {
   return { mcpToolName: tool.mcpToolName };
 }
 
+const SUBTITLE_CLI = LOCAL_CLI_EXAMPLES.transcribe.replace("--format text -o transcript.txt", "--format srt -o captions.srt");
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
 // The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
 const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
@@ -698,10 +695,7 @@ function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice) {
   if (TEXT_CAPABLE_TOOL_IDS.has(tool.id) && typeof args.text === "string" && args.text) {
     payload.text = args.text;
     if (args.text.trim()) {
-      const next =
-        "In the panel, review the prefilled text and select " +
-        (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.");
-      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
+      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. In the panel, review the prefilled text and select Continue. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.${localCli ? LOCAL_CLI_NOTE : ""}`;
       return payload;
     }
   }
@@ -725,7 +719,7 @@ function getFindAllCached(origin, focused) {
 
   let note;
   if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    note = `ToolDrawer has ${liveMatches.length} ready tools. Pick the one that makes the result the user wants. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
@@ -795,28 +789,34 @@ function buildFindToolPayload(query, origin, focused) {
 
   // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
   // model cannot present a loosely related tool as the answer.
-  const boundary = result.boundary;
-  const instead = boundary
-    ? boundary.instead
-      .map(id => LIVE_TOOLS.find(t => t.id === id))
-      .filter(t => t && (focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t)))
-    : [];
+  // Nothing matching at all, such as one unknown word, is no clear match too.
+  const boundary = result.boundary ?? (liveMatches.length || upcomingMatches.length ? undefined : NO_TOOL);
+  const unclear = boundary?.id === NO_TOOL.id;
+  const served = LIVE_TOOLS.filter(t => focused ? DIRECTORY_ID_SET.has(t.id) : onHostedMcp(t));
+  const instead = boundary ? served.filter(t => unclear || boundary.instead.includes(t.id)) : [];
+  // Speech to Text covers subtitles, but its panel saves plain text.
+  const subtitles = liveMatches[0]?.id === "transcribe" && wantsSubtitles(query);
 
   let note;
-  if (boundary) {
+  if (unclear) {
+    note = `${boundary.message}${/[^\x00-\x7f]/.test(query) ? " Search reads English, so try the request in English." : ""} The tools in instead are everything ToolDrawer makes. Open one only if its makes field is the result the user wants. If none is, say ToolDrawer can't do it. Browse tools at ${drawerLink}.`;
+  } else if (subtitles) {
+    note = `The Speech to Text panel saves plain text. For an SRT file run localCli in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open the panel only if plain text is enough.`;
+  } else if (boundary) {
     // Only the first sentence: a second one about a related tool reads as a way to do the job.
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
   } else if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
-  } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`}${liveMatches.length === totalLive ? ". Pick the one that makes the result the user wants" : " for this"}. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else {
-    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   }
 
   const payload = {
     query,
-    readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
+    readyNow: liveMatches.map((tool, i) => {
+      const summary = summarizeLiveTool(tool, origin, focused);
+      return subtitles && i === 0 ? { ...summary, localCli: SUBTITLE_CLI } : summary;
+    }),
     comingSoon: upcomingMatches.map(summarizeUpcomingTool),
     totalLive,
     totalCatalog,
@@ -825,14 +825,24 @@ function buildFindToolPayload(query, origin, focused) {
   if (boundary) {
     payload.unsupported = boundary.id;
     // No webUrl or howToOpen: these tools don't do the job, so nothing here invites opening one.
-    payload.instead = instead.map((tool) => ({ id: tool.id, name: tool.name, mcpToolName: tool.mcpToolName, makes: relatedResults[tool.id] ?? tool.tagline }));
+    payload.instead = instead.map((tool) => ({ id: tool.id, name: tool.name, mcpToolName: tool.mcpToolName, makes: toolResults[tool.id] }));
   }
   return payload;
 }
 
+// The local server and saved prompts use other names for the same tools. Say
+// which call works here. Never repeats the caller's text.
+function unknownCallMessage(name) {
+  const tool = getToolById(name);
+  if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
+  const localCli = LOCAL_CLI_EXAMPLES[tool.id];
+  const file = tool.id === "voice" ? "" : " It takes no file path: the user picks the file in its panel." + (localCli ? ` To process a local file in a terminal, run ${localCli}` : "");
+  return `Unknown tool. On this server the call is ${tool.mcpToolName}.${file}`;
+}
+
 function buildOpenToolPayload(args, origin, focused, resolvedTool) {
   const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
-  const tool = resolvedTool !== undefined ? resolvedTool : lookupTool(toolId);
+  const tool = resolvedTool !== undefined ? resolvedTool : getToolById(toolId);
 
   if (tool && tool.status === "live") {
     return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
@@ -851,6 +861,21 @@ function buildOpenToolPayload(args, origin, focused, resolvedTool) {
         tagline: tool.tagline,
         message: `${tool.name || tool.id} is still in the ToolDrawer workshop and is not live yet. Offer the user one of the ready tools below instead, or point them to ${drawerUrl} to see what is coming.`,
         liveTools,
+        drawerUrl,
+      },
+    };
+  }
+
+  const retired = retiredTool(toolId);
+  if (retired) {
+    return {
+      withUi: false,
+      payload: {
+        status: "not_found",
+        tool_id: toolId,
+        message: `${retired.message} ${retired.nearest ? "Open it only if that result is what the user wants." : "No other ToolDrawer tool makes this result, so tell the user it is not available."}`,
+        suggestions: retired.nearest ? [summarizeLiveTool(getToolById(retired.nearest), origin, false)] : [],
+        comingSoon: [],
         drawerUrl,
       },
     };
@@ -967,8 +992,8 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         uri,
         name: "ToolDrawer Interactive App",
         description: focused
-          ? "ToolDrawer local audio and image tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler).",
+          ? "ToolDrawer local audio, image and video tools."
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Edit Video and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },
@@ -1010,7 +1035,6 @@ const CORS_HEADERS = new Headers(CORS_HEADER_OBJ);
 const CORS_202_INIT = Object.freeze({ status: 202, headers: CORS_HEADERS });
 const CORS_204_INIT = Object.freeze({ status: 204, headers: CORS_HEADERS });
 const CORS_404_INIT = Object.freeze({ status: 404, headers: CORS_HEADERS });
-const METHOD_NOT_ALLOWED_GET_INIT = Object.freeze({ status: 405, headers: new Headers({ allow: "GET" }) });
 const METHOD_NOT_ALLOWED_MCP_INIT = Object.freeze({
   status: 405,
   headers: new Headers({ allow: "POST, OPTIONS", ...CORS_HEADER_OBJ }),
@@ -1209,7 +1233,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
 
       const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
       const schema = toolMap.get(name)?.inputSchema;
-      if (!schema) return jsonRpcError(id, -32602, "Unknown tool. Call tools/list for the tool names.");
+      if (!schema) return jsonRpcError(id, -32602, unknownCallMessage(name));
       const required = schema.required;
       if (required) {
         for (let i = 0; i < required.length; i++) {
@@ -1275,8 +1299,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
           if (argCount !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
           return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
         }
-        const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
-        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
+        const tool = getToolById(normalizedId);
+        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, retiredTool(normalizedId)?.message ?? "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
         if (tool && !onHostedMcp(tool))
           return jsonRpcError(id, -32602, `${tool.name} is unavailable in this connector.`, "unavailable");
         const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
@@ -1301,6 +1325,15 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
     case "resources/templates/list":
       return jsonRpcOkTail(id, TEMPLATES_LIST_TAIL_BYTES);
 
+    case "skills/list":
+      return jsonRpcOkRaw(id, JSON.stringify(skillList));
+
+    case "skills/get": {
+      const entry = skillByUri.get(params?.uri);
+      if (!entry) return jsonRpcError(id, -32602, "Unknown skill.");
+      return jsonRpcOkRaw(id, JSON.stringify({ resultType: "complete", skill: entry.skill }));
+    }
+
     case "resources/list": {
       const host = focused ? "claude" : getHostHint();
       const entry = await getResourceEntry(origin, pathname, host, focused, search);
@@ -1309,6 +1342,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
 
     case "resources/read": {
       const uri = params?.uri;
+      const entrySkill = skillByUri.get(uri);
+      if (entrySkill) return jsonRpcOkRaw(id, JSON.stringify({ contents: [entrySkill.content] }));
       if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
         return jsonRpcError(id, -32602, "Unknown resource.");
       }
@@ -1359,9 +1394,9 @@ function brandSlogan() {
 const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
 const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
 const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
-// Search engines see the five flagship tools and their task landing pages.
+// Search engines see the website tools and their task landing pages.
 // Bookmarks, the machine catalog and chat panels still use the complete route table.
-const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html"];
+const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
@@ -1415,20 +1450,29 @@ const DISCOVERY_JSON_INIT = Object.freeze({
   }),
 });
 
-const HTML_NO_STORE_INIT = Object.freeze({
-  status: 200,
-  headers: new Headers({
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    ...SITE_HTML_SECURITY_HEADERS,
-  }),
-});
 const HTML_CACHE_300_INIT = Object.freeze({
   status: 200,
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "public, max-age=300",
     ...SITE_HTML_SECURITY_HEADERS,
+  }),
+});
+const HTML_404_INIT = Object.freeze({
+  status: 404,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    vary: "Accept",
+    ...SITE_HTML_SECURITY_HEADERS,
+  }),
+});
+const INSTALL_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    ...Object.fromEntries(HTML_CACHE_300_INIT.headers),
+    link: '</install.md>; rel="alternate"; type="text/markdown"',
+    vary: "Accept",
   }),
 });
 function unlisted(init) {
@@ -1501,7 +1545,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
       "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
-      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.join(" "),
+      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.filter(d => d !== VIDEO_CONNECT_DOMAIN).join(" "),
   }),
 });
 
@@ -1512,13 +1556,23 @@ const VOICE_ENGINE_INIT = Object.freeze({
 // under that address.
 const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
 const STATIC_BARE = "public, max-age=300";
-const staticInit = (type, cacheControl, etag) => Object.freeze({
-  headers: new Headers({
+// Each file has a .br copy from the build. no-transform keeps the edge from
+// packing it again.
+const staticInit = (type, cacheControl, etag) => {
+  const plain = {
     "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
     "cache-control": cacheControl,
+    vary: "Accept-Encoding",
     ...(etag ? { etag } : {}),
-  }),
-});
+  };
+  return Object.freeze({
+    plain: Object.freeze({ headers: new Headers(plain) }),
+    brotli: Object.freeze({
+      encodeBody: "manual",
+      headers: new Headers({ ...plain, "content-encoding": "br", "cache-control": cacheControl + ", no-transform" }),
+    }),
+  });
+};
 const STATIC_ASSET_MAP = new Map();
 for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS || {})) {
   const etag = '"' + version + '"';
@@ -1538,11 +1592,17 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
   const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
   const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
   if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
-    return new Response(null, { status: 304, headers: init.headers });
+    return new Response(null, { status: 304, headers: init.plain.headers });
   }
-  const file = await env?.ASSETS?.fetch(new Request(new URL(asset.file, url), { method: isHead ? "HEAD" : "GET" }));
+  const read = path => env?.ASSETS?.fetch(new Request(new URL(path, url), { method: isHead ? "HEAD" : "GET" }));
+  // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
+  if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
+    const packed = await read(asset.file + ".br");
+    if (packed?.ok) return new Response(isHead ? null : packed.body, init.brotli);
+  }
+  const file = await read(asset.file);
   if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
-  return new Response(isHead ? null : file.body, init);
+  return new Response(isHead ? null : file.body, init.plain);
 }
 
 const TASK_PAGES_BY_TOOL = Map.groupBy(SEARCH_PAGES, page => page.tool);
@@ -1553,7 +1613,7 @@ function toolDirectory(origin) {
     mcpUrl: HOSTED_MCP_URL,
     localCli: {
       package: "tooldrawer",
-      mcpCommand: "npx -y tooldrawer mcp",
+      mcpCommand: LOCAL_MCP_COMMAND,
     },
     docs: origin + "/docs",
     usage: "Call mcpToolName with inputSchema arguments, plus mcpArgs when listed, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. For headless coding agents with terminal access, run cliCommand or start the local stdio MCP server with localCli.mcpCommand. Use localRecipe.call as example tools/call params only on that local server. Substitute the input and a new output path, then verify the result with localRecipe.check. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
@@ -1563,7 +1623,7 @@ function toolDirectory(origin) {
         ...summarizeLiveTool(tool, origin),
         ...(cliCommand ? { cliCommand } : {}),
         ...(localRecipes[tool.id] ? { localRecipe: localRecipes[tool.id] } : {}),
-        description: guides[tool.id].description,
+        description: [guides[tool.id].description, guides[tool.id].agentNote].filter(Boolean).join(" "),
         input: guides[tool.id].input,
         output: guides[tool.id].output,
         limitation: guides[tool.id].limit,
@@ -1612,13 +1672,8 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getLandingHtmlBytes(site, tour, atelier, demo) {
-  const key = (tour ? "tour:" : atelier ? "atelier:" : demo ? "demo:" : "site:") + site;
-  const year = new Date(Date.now()).getUTCFullYear();
-  const cached = landingHtmlCache.get(key);
-  if (cached?.year === year) return cached.bytes;
-  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier, demo);
-  return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
+function getHomeHtmlBytes(site) {
+  return homeHtmlCache.get(site) ?? boundedSet(homeHtmlCache, site, UTF8_ENCODER.encode(homepage(site)));
 }
 
 function getStaticPageHtmlBytes(site, pathname, renderFn) {
@@ -1834,7 +1889,6 @@ async function route(request, env, ctx) {
         /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
       return timeUpstream(env, "sample", "assets", () => sample(request, env));
 
-    if (pathname === "/live-api/panel") return livePanel(request, url, worker);
     if (pathname === "/api/local-events") return localEvents(request, env, ctx);
     if (pathname === "/api/panel-events") return collect(request, env, ctx, true);
     if (pathname === "/api/events") return collect(request, env, ctx);
@@ -1956,6 +2010,9 @@ async function route(request, env, ctx) {
       const asset = STATIC_ASSET_MAP.get(pathname);
       if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
+      if (pathname.startsWith(VIDEO_RUNTIME_PATH))
+        return videoRuntime(url, request, APP_BUILD, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
+
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 
       switch (pathname) {
@@ -1965,16 +2022,17 @@ async function route(request, env, ctx) {
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
           {
-            const tour = url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1";
-            const atelier = url.searchParams.get("atelier") === "1";
-            const demo = url.searchParams.get("demo") === "1" || url.searchParams.has("opening") || url.searchParams.get("review") === "tumble";
-            const init = siteInit(site, HOME_HTML_INIT);
-            const bytes = getLandingHtmlBytes(site, tour, atelier, demo);
-            return cachedPage(request, isHead, bytes, await bytesEtag(bytes), tour || atelier || demo ? unlisted(init) : init);
+            const bytes = getHomeHtmlBytes(site);
+            return cachedPage(request, isHead, bytes, await bytesEtag(bytes), siteInit(site, HOME_HTML_INIT));
           }
 
+        // The retired chat comparison. Its links came for the setup steps.
         case "/compare-apps":
-          return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
+          return Response.redirect(url.origin + "/install", 308);
+
+        // The benchmark page is a static file, so only its .html address has content.
+        case "/local-model-benchmarks":
+          return Response.redirect(url.origin + "/local-model-benchmarks.html", 308);
 
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
@@ -2045,11 +2103,16 @@ async function route(request, env, ctx) {
         case "/tools":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), UNLISTED_HTML_INIT);
 
+        case "/install.md":
+          return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", true));
+
         case "/install": {
+          if (prefersMarkdown(request.headers.get("accept")))
+            return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", false));
           const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url))));
           if (!page.ok) return new Response(null, CORS_404_INIT);
           const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
-          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }
 
         case "/docs":
@@ -2103,9 +2166,7 @@ async function route(request, env, ctx) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }
-        const page = url.searchParams.get("comparison") === "1"
-          ? UTF8_ENCODER.encode(withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site)))
-          : getToolHtmlBytes(site, pathname);
+        const page = getToolHtmlBytes(site, pathname);
         return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 
@@ -2134,6 +2195,10 @@ async function route(request, env, ctx) {
         url.pathname = pathname.slice(0, -1);
         return Response.redirect(url.href, 308);
       }
+
+      // Only a browser asks for text/html by name. Agents and scripts keep the short reply.
+      if (/text\/html/i.test(request.headers.get("accept") || ""))
+        return new Response(isHead ? null : renderNotFoundPage(pathname), HTML_404_INIT);
     }
 
     return new Response("Not Found", CORS_404_INIT);

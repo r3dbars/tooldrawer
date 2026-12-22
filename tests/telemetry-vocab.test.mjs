@@ -1,3 +1,4 @@
+import { QUICK_VOICES } from "../src/tools/quick-voices.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -39,8 +40,7 @@ test("ERROR_CODES keeps its original order; new codes are only appended", () => 
 });
 
 test("voice labels match the voices the speech tools ship", async () => {
-  const src = await readFile(new URL("../src/tools/voice.js", import.meta.url), "utf8");
-  const quick = [...src.matchAll(/\["([A-Z][a-z]+)", "[A-Z][a-z]+", "kitten(?:08)?"/g)].map((m) => "quick_" + m[1].toLowerCase());
+  const quick = QUICK_VOICES.map(voice => voice.id);
   assert.ok(quick.length >= 4);
   for (const id of quick) assert.ok(VOICE_IDS.includes(id), id);
   const worker = await readFile(new URL("../src/worker/index.js", import.meta.url), "utf8");
@@ -251,7 +251,7 @@ test("phase 3 additions: names, codes, models, backends, asset and transfer labe
   // Appended codes keep their order; later appends follow them.
   const appended = ERROR_CODES.indexOf("webgl_unavailable");
   assert.deepEqual(ERROR_CODES.slice(appended, appended + 6), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable", "invalid_input"]);
-  for (const id of ["yamnet", "ner", "translate", "diarize", "handwriting", "face"]) assert.ok(MODEL_IDS.includes(id), id);
+  for (const id of ["yamnet", "ner", "translate", "diarize", "handwriting", "face", "cohere", "filler", "marblenet_vad", "firered_vad", "ced"]) assert.ok(MODEL_IDS.includes(id), id);
   assert.equal(MODEL_IDS.at(-1), "other");
   assert.ok(v.BACKENDS.includes("webgl"));
   for (const [name, list] of Object.entries({ BACKENDS: v.BACKENDS, ASSET_KINDS: v.ASSET_KINDS, TRANSFER_KINDS: v.TRANSFER_KINDS })) {

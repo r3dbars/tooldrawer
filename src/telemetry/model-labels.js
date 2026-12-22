@@ -14,9 +14,18 @@ export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
 // the `package@version` whose package carries its own weights.
 export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-weights-2025-1-5",
+  "CoderViking/realesr-general-x4v3-onnx": "realesr-general-x4v3-onnx-c6a9717",
   "KittenML/kitten-tts-nano-0.2": "kitten-tts-nano-0-2-9c81564",
   "KittenML/kitten-tts-nano-0.8-int8": "kitten-tts-nano-0-8-int8-84781d7",
+  "ark-tech/filler-detector-coreml": "filler-detector-coreml-6feebc3",
   "gradium/phonon-31m-en": "phonon-31m-en-92741c5",
+  "istupakov/firered-vad-onnx": "firered-vad-onnx-a9f00d6",
+  "istupakov/marblenet-vad-onnx": "marblenet-vad-onnx-7ab92aa",
+  "istupakov/silero-vad-onnx": "silero-vad-onnx-4eb4457",
+  "mispeech/ced-tiny": "ced-tiny-ace276d",
+  "onnx-asr": "onnx-asr-086b6b8",
+  "onnx-community/cohere-transcribe-2.0-nano-ONNX": "cohere-transcribe-2-0-nano-onnx-772ddbc",
+  "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
   "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
 });
 
@@ -24,9 +33,11 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
 export const RUNTIME_LABELS = /* @__PURE__ */ Object.freeze({
   "@huggingface/transformers@3.5.1": "transformers-3-5-1",
   "@huggingface/transformers@4.3.2": "transformers-4-3-2",
+  "@huggingface/transformers@4.4.0-next.1": "transformers-4-4-0-next-1",
   "@shiguredo/rnnoise-wasm@2025.1.5": "rnnoise-2025-1-5",
   "kokoro-js@1.2.1": "kokoro-js-1-2-1",
   "onnxruntime-web@1.22.0": "ort-1-22-0",
   "onnxruntime-web@1.23.2": "ort-1-23-2",
+  "onnxruntime-web@1.31.1": "ort-1-31-1",
   "phonon-tts@0.10.0": "phonon-0-10-0",
 });

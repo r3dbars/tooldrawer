@@ -2,14 +2,14 @@ import { mixMono } from "./mono.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { el, line, button, save } from "./controls.js";
+import { el, line, button, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
 import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
-import { deliveredImport } from "./verified-import.js";
+import { deliveredImport, forgetImport } from "./verified-import.js";
 
 const REPORTED = Symbol.for("td.reported");
 function reported(err) {
@@ -470,7 +470,19 @@ const DENOISE_LABELS = modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled"
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
 // The module is pinned in model-files.json ("rnnoise") and comes from the model
 // mirror, with its pinned jsDelivr URL as the fallback.
-async function loadNoiseModel() {
+export async function releaseNoise() {
+  const { models } = await import("./model-manifest.js");
+  await noiseModel?.catch(() => {});
+  noiseModel = null;
+  firstDenoise = false;
+  forgetImport(models.rnnoise);
+}
+
+export function prepareNoise(ctx) {
+  return noiseModel ??= loadNoiseModel(ctx).catch(error => { noiseModel = null; throw error; });
+}
+
+async function loadNoiseModel(ctx) {
   const timer = modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS });
   const net = {};
   let stage = "model_fetch";
@@ -478,7 +490,9 @@ async function loadNoiseModel() {
     timer.mark("start", { tool: CLEAN });
     timer.mark("fetch_start");
     const { models } = await import("./model-manifest.js");
-    const { Rnnoise } = await deliveredImport(models.rnnoise, net);
+    const { Rnnoise } = await deliveredImport(models.rnnoise, net, (_, received, total, unpacking) => {
+      if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, { received, total, unpacking });
+    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await Rnnoise.load();
@@ -487,7 +501,8 @@ async function loadNoiseModel() {
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
-    timer.fail(error, stage, { tool: CLEAN });
+    if (ctx.signal.aborted) timer.mark("cancelled", { tool: CLEAN });
+    else timer.fail(error, stage, { tool: CLEAN });
     throw error;
   }
 }
@@ -501,7 +516,7 @@ function nextTask() {
     port2.postMessage(null);
   });
 }
-async function denoise(ctx, pcm, model, first) {
+async function denoise(ctx, pcm, model, first, source) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
@@ -514,6 +529,9 @@ async function denoise(ctx, pcm, model, first) {
     // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.
     // Process two padded frames so the final syllable survives at EOF.
     const delay = 2 * size;
+    // Short clips can finish before the usual three-second progress tick.
+    const stride = typeof __SITE_BUILD__ !== "undefined"
+      ? size * Math.max(1, Math.min(300, Math.ceil(pcm.length / size / 100))) : size * 300;
     for (let i = 0; i < pcm.length + delay; i += size) {
       // Reads past the end of a typed array are slow, so pad the last frame instead.
       const read = Math.min(size, pcm.length - i);
@@ -528,8 +546,8 @@ async function denoise(ctx, pcm, model, first) {
         for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
         if ((i - delay) / size < voice.length) voice[(i - delay) / size] = heard || 0;
       }
-      const progress = i % (size * 300) === 0;
-      if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
+      const progress = i % stride === 0;
+      if (progress) ctx.status(typeof __SITE_BUILD__ !== "undefined" ? "Reducing noise" : "Quieting background noise…", Math.min(1, i / pcm.length));
       if (progress || performance.now() - slice > 8) {
         await nextTask();
         ctx.signal.throwIfAborted();
@@ -545,21 +563,22 @@ async function denoise(ctx, pcm, model, first) {
   keepVoice(out, pcm, voice, size);
   const originalGain = compareGain(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
-  return showClean(ctx, out, pcm, originalGain, silent);
+  return showClean(ctx, source, out, pcm, originalGain, silent);
 }
 
-function showClean(ctx, out, pcm, originalGain, silent, stored) {
+function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
     let file = stored?.[name]?.file, encodeMs;
+    const filename = outputName(source, name + ".wav");
     return {
-      name, samples, plot: waveform(samples), label: "Save " + name + " WAV",
+      name, filename, samples, plot: waveform(samples), label: "Save " + name + " WAV",
       get file() {
         if (file) return file;
         const start = performance.now();
         try {
-          file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
+          file = new File([wav(samples, 48000)], filename, { type: "audio/wav" });
         } catch (error) {
           reportError("output", error, { tool: CLEAN });
           throw reported(error);
@@ -592,11 +611,11 @@ function showClean(ctx, out, pcm, originalGain, silent, stored) {
   player.addEventListener("play", () => pending && (pending.playing = true));
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
-  download.title = "clean.wav";
+  download.title = clean.filename;
   download.addEventListener("click", () => {
     const file = selected.file;
     report("save_" + selected.name, selected.timing());
-    save(file, file.name);
+    save(file, selected.filename);
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -656,7 +675,7 @@ function showClean(ctx, out, pcm, originalGain, silent, stored) {
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
-    download.title = next.name + ".wav";
+    download.title = next.filename;
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
@@ -778,7 +797,7 @@ export async function soundTool(ctx, file) {
         throw error;
       }
     })(),
-    noiseModel ??= loadNoiseModel().catch(error => { noiseModel = null; throw error; }),
+    prepareNoise(ctx),
   ]);
   ctx.signal.throwIfAborted();
   // Time the first frame after a fresh load on its own, apart from decoding the file.
@@ -791,7 +810,7 @@ export async function soundTool(ctx, file) {
     const stored = await longClean(ctx, file, model, LONG_CLEAN_SECONDS, nextTask,
       () => first?.mark("first_infer", { tool: CLEAN }), compareGain);
     ctx.signal.throwIfAborted();
-    return showClean(ctx, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
+    return showClean(ctx, file.name, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
   }
-  return denoise(ctx, pcm, model, first);
+  return denoise(ctx, pcm, model, first, file.name);
 }

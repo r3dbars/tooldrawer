@@ -1,10 +1,17 @@
+import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
-import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
+import { noteFallbacks } from "../core/diagnostics.mjs";
+import { finishedPieces } from "../core/finished.mjs";
+import { floatConvolutions } from "../core/kokoro-float.mjs";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
+import { ENGLISH_ONLY, canRead, readable, splitSentences, unreadableNote } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -23,7 +30,19 @@ const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const MAX_TEXT_LENGTH = 30_000;
 
+// What floatConvolutions() must make of each verified download: SHA-256 in, SHA-256 out.
+export const FLOAT_MODELS = {
+  // The compact file, decoded.
+  e938defc8ff756e4ceb59893b65e771a30c788c152620a817807398eeee1dc2e: "1618109c8d53cefaab89b66fbb6c4de41cf0d0618d5f8afad927d8ec66e86b2a",
+  // The standard Q8 file.
+  fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478: "78bb28305dfdc36e95937b5a80913e2168be646ef9b7ff87d5f7608a370c6e4e",
+};
+
 const textDecoder = new TextDecoder();
+
+// Speech already voiced in this process, by exactly what the model was given.
+// 128 MB holds about 45 minutes, more than the longest script makes.
+const voiced = finishedPieces(128 * 1024 * 1024);
 
 const getSession = voiceSessionCache(loadSession);
 let inferenceQueue = Promise.resolve();
@@ -51,12 +70,7 @@ function validateSpeakOptions({ text, voice, speed = 1.0 }) {
       { length: text.length, maxLength: MAX_TEXT_LENGTH },
     );
   }
-  if (!/[a-z0-9]/i.test(text)) {
-    throw inputError(
-      "Text must contain at least one English letter or number.",
-      "Provide readable English text rather than punctuation or whitespace alone.",
-    );
-  }
+  if (!canRead(text)) throw inputError(ENGLISH_ONLY, "Provide text with English words or numbers.");
   if (typeof speed !== "number" || !Number.isFinite(speed) || speed < MIN_SPEED || speed > MAX_SPEED) {
     throw inputError(
       `Speed must be a finite number between ${MIN_SPEED} and ${MAX_SPEED}.`,
@@ -88,6 +102,27 @@ function toFloat32Style(bytes) {
   return new Float32Array(aligned.buffer);
 }
 
+// The float version is about three times as fast on Apple silicon. Linux and
+// Windows keep the quantized graph until someone has measured both there.
+const FLOAT_IS_FASTER = process.platform === "darwin";
+const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3 };
+const FLOAT_OPTIONS = {
+  ...SESSION_OPTIONS,
+  // Half the cores, so the rest of the computer stays responsive.
+  intraOpNumThreads: Math.min(8, Math.max(4, os.availableParallelism() >> 1)),
+  // Without this, onnxruntime dequantizes the weights again on every run.
+  extra: { session: { disable_quant_qdq: "1" } },
+};
+
+// The float version of a verified file, or nothing if the rewrite is not
+// exactly the one that was tested.
+export function floatModel({ bytes, sha256: digest }) {
+  try {
+    const model = floatConvolutions(bytes);
+    if (sha256(model) === FLOAT_MODELS[digest]) return model;
+  } catch { /* Not the graph the rewrite knows. */ }
+}
+
 async function loadSession({ compact, offline, onProgress, signal }) {
   signal?.throwIfAborted();
   const [modelAsset, tokenizerAsset] = await Promise.all([
@@ -106,9 +141,12 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   ]);
   signal?.throwIfAborted();
 
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(modelAsset.bytes, {
-    intraOpNumThreads: 4,
-    logSeverityLevel: 3,
+  const [model, options] = FLOAT_IS_FASTER ? [floatModel(modelAsset), FLOAT_OPTIONS] : [modelAsset.bytes, SESSION_OPTIONS];
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options).catch((error) => {
+    if (!FLOAT_IS_FASTER) throw error;
+    // The verified file itself still works, only slower.
+    noteFallbacks([{ from: "other", to: "cpu", reason: "session_failed" }]);
+    return ort.InferenceSession.create(modelAsset.bytes, SESSION_OPTIONS);
   }));
 
   const tokenizerData = JSON.parse(textDecoder.decode(tokenizerAsset.bytes));
@@ -120,6 +158,7 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   return {
     session,
     vocab,
+    modelHash: modelAsset.sha256,
     initialCached: Boolean(modelAsset.cached),
   };
 }
@@ -149,6 +188,37 @@ export function voiceSessionCache(load) {
   };
 }
 
+// The token groups one script is voiced in. Each sentence is voiced on its own,
+// as the website does, so no breath falls inside one. Words in a script the
+// voice cannot read are passed over, and the result's `warning` names them.
+export function speechGroups(text, voiceId, vocab) {
+  return splitSentences(text)
+    .filter(canRead)
+    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b")), vocab));
+}
+
+// Voice one group of tokens as 16-bit audio.
+async function voiceGroup(session, ids, style, speed) {
+  const styleIndex = Math.max(0, Math.min(ids.length - 2, Math.floor(style.length / STYLE_DIM) - 1));
+  const offset = styleIndex * STYLE_DIM;
+  const { waveform } = await stageStep("model_infer", () => session.run({
+    input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
+    style: new ort.Tensor("float32", style.subarray(offset, offset + STYLE_DIM), [1, STYLE_DIM]),
+    speed: new ort.Tensor("float32", Float32Array.of(speed), [1]),
+  }));
+  // Keep occasional peaks above full scale from clipping during PCM conversion.
+  const pcm = waveform.data;
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+  if (peak > PEAK_LIMIT) {
+    const scale = PEAK_LIMIT / peak;
+    for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+  }
+  const { audio } = packVoice(pcm, SAMPLE_RATE);
+  waveform.dispose();
+  return audio;
+}
+
 export async function speakToBuffer(opts = {}) {
   if (!opts || typeof opts !== "object") {
     throw inputError("Options must be an object with a non-empty text field.");
@@ -167,7 +237,7 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
   const validated = validateSpeakOptions({ text, voice, speed });
 
-  const [{ session, vocab, cachedModel }, voiceAsset] = await Promise.all([
+  const [{ session, vocab, modelHash, cachedModel }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal }),
     fetchAsset(MODEL_KEY, `voices/${validated.voiceId}.bin`, {
       offline: Boolean(offline),
@@ -178,11 +248,9 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
 
   const style = toFloat32Style(voiceAsset.bytes);
-  const ipa = phonemes(validated.text, dictionary, validated.voiceId.startsWith("b"));
-
   let lines;
   try {
-    lines = groups(ipa, vocab);
+    lines = speechGroups(validated.text, validated.voiceId, vocab);
   } catch (err) {
     if (err?.code === "empty_input" || err?.code === "too_large") {
       throw inputError(err.message);
@@ -190,53 +258,20 @@ export async function speakToBuffer(opts = {}) {
     throw err;
   }
 
+  const warning = unreadableNote(validated.text);
   const chunks = await enqueueInference(async () => {
     const encodedChunks = [];
-    const maxStyleIndex = Math.floor(style.length / STYLE_DIM) - 1;
-    const speedTensor = new ort.Tensor("float32", Float32Array.of(validated.speed), [1]);
-
-    try {
-      for (const ids of lines) {
-        signal?.throwIfAborted();
-        const styleIndex = Math.max(0, Math.min(ids.length - 2, maxStyleIndex));
-        const offset = styleIndex * STYLE_DIM;
-        const inputIdsTensor = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]);
-        const styleTensor = new ort.Tensor(
-          "float32",
-          style.subarray(offset, offset + STYLE_DIM),
-          [1, STYLE_DIM],
-        );
-
-        let waveform;
-        try {
-          ({ waveform } = await stageStep("model_infer", () => session.run({
-            input_ids: inputIdsTensor,
-            style: styleTensor,
-            speed: speedTensor,
-          })));
-          // Keep occasional peaks above full scale from clipping during PCM conversion.
-          const pcm = waveform.data;
-          let peak = 0;
-          for (let i = 0; i < pcm.length; i++) {
-            peak = Math.max(peak, Math.abs(pcm[i]));
-          }
-          if (peak > PEAK_LIMIT) {
-            const scale = PEAK_LIMIT / peak;
-            for (let i = 0; i < pcm.length; i++) {
-              pcm[i] *= scale;
-            }
-          }
-          encodedChunks.push(packVoice(pcm, SAMPLE_RATE).audio);
-        } finally {
-          waveform?.dispose?.();
-          inputIdsTensor.dispose?.();
-          styleTensor.dispose?.();
-        }
+    for (const [i, ids] of lines.entries()) {
+      signal?.throwIfAborted();
+      onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
+      const key = [modelHash, validated.voiceId, validated.speed, ...ids].join();
+      let audio = voiced.get(key);
+      if (!audio) {
+        audio = await voiceGroup(session, ids, style, validated.speed);
+        voiced.add(key, audio, audio.byteLength);
       }
-    } finally {
-      speedTensor.dispose?.();
+      encodedChunks.push(audio);
     }
-
     return encodedChunks;
   });
 
@@ -257,6 +292,8 @@ export async function speakToBuffer(opts = {}) {
     sha256: wavHash,
     cachedModel,
     characters: validated.text.length,
+    // Words the voice had to leave out, so nobody publishes audio with a gap unawares.
+    ...(warning && { warning }),
   };
 }
 
@@ -269,15 +306,18 @@ export async function speak(opts = {}) {
   if (outputPath !== undefined && outputPath !== null && typeof outputPath !== "string") {
     throw inputError("outputPath must be a string.", "Provide a file path such as ./speech.wav.");
   }
-  const trimmedOutput = typeof outputPath === "string" ? outputPath.trim() : "";
+  const chosen = outputPath?.trim() ? resolveOutputPath(null, outputPath, "wav") : null;
 
-  if (trimmedOutput) await assertOutputPathAllowed(trimmedOutput, { overwrite });
+  if (chosen) await assertOutputPathAllowed(chosen, { overwrite });
+  else await assertOutputFolder(process.cwd());
   const result = await speakToBuffer(synthesisOpts);
   synthesisOpts.signal?.throwIfAborted();
 
-  const defaultName = `${result.voice.slice(3)}-${result.sha256.slice(0, 8)}.wav`;
-  const outPath = resolveOutputPath(null, trimmedOutput || defaultName, "wav", "");
-  await writeOutputFile(outPath, result.buffer, { overwrite });
+  const outPath = chosen ?? resolve(`${result.voice.slice(3)}-${result.sha256.slice(0, 8)}.wav`);
+  // Without a chosen path the name comes from the sound, so saying the same words
+  // again finds the file already there.
+  const saved = !chosen && await readFile(outPath).then(sha256, () => null) === result.sha256;
+  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite });
 
   return {
     tool: "speak",
@@ -291,5 +331,6 @@ export async function speak(opts = {}) {
     sha256: result.sha256,
     cachedModel: result.cachedModel,
     characters: result.characters,
+    ...(result.warning && { warning: result.warning }),
   };
 }

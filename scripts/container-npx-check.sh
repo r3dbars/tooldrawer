@@ -87,6 +87,21 @@ node -e '
 ' > transcript.txt || fail "transcript: $(cat transcript.txt)"
 note "- \`transcribe fox.wav\` → $(cat transcript.txt)"
 
+# Edit Video needs Google Chrome, which this container does not have. It must say
+# so at once: exit 4, where to get Chrome, no model download and no output file.
+set +e
+td edit-video fox.wav -o refused.mp4 --offline --json > video.json
+video_exit=$?
+set -e
+[ "$video_exit" = "4" ] || fail "edit-video without Chrome exited $video_exit, expected 4: $(cat video.json)"
+[ ! -e refused.mp4 ] || fail "edit-video without Chrome left an output file"
+node -e '
+  const { ok, error } = require("./video.json");
+  if (ok || error.code !== "unsupported" || !/Google Chrome/.test(error.message) || !/google\.com\/chrome/.test(error.hint)) process.exit(1);
+  console.log(error.message);
+' > video.txt || fail "edit-video without Chrome: $(cat video.json)"
+note "- \`edit-video\` without Chrome → exit 4, \"$(cat video.txt)\" (editing itself is not tested here)"
+
 # The releases people get from npm today. Recorded, not required.
 for published in tooldrawer@0.5.2 tooldrawer@latest; do
   set +e

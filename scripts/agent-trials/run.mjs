@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_SETUPS, ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
 import { runProcess } from "./adapters/common.mjs";
-import { CLI, buildFixtures } from "./fixtures.mjs";
+import { CLI, VIDEO, buildFixtures, buildVideoFixture } from "./fixtures.mjs";
 import { runCheck, snapshot } from "./checks.mjs";
 import { TARGETS, scoreRecords, scoreTask, summarize, toolDrawerActions } from "./score.mjs";
 import { appendScores, gitState, readScores } from "../loop/contracts.mjs";
@@ -74,7 +74,9 @@ if (opt.summary) {
   process.exit(0);
 }
 
-const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "ocr", "redact", "clean_audio"]);
+const HEAVY = new Set(["speak", "transcribe", "cutout", "upscale", "clean_audio", "edit_video"]);
+// An oracle is one command, or a list of commands to run in order.
+const oracleSteps = task => !task.oracle ? [] : Array.isArray(task.oracle[0]) ? task.oracle : [task.oracle];
 
 async function toolIdMap() {
   const { TOOL_REGISTRY } = await import(join(ROOT, "src/tools/registry.js"));
@@ -161,7 +163,7 @@ async function runSetup(setupId, ctx) {
   let workBase = join(ctx.workRoot, ctx.runId, label);
   if (setup.kind === "cli" && !opt.oracle) workBase = join(prepareCliPrefix(ctx.workRoot, opt["cli-version"]), ctx.runId + "-" + label);
   const heavy = mutex();
-  const timeout = Number(opt.timeout || (setup.agent === "opencode" ? 600 : 300));
+  const usual = setup.agent === "opencode" ? 600 : 300;
   const resultsFile = join(outDir, "results.jsonl");
   let done = 0, stopped = null;
   const results = await pool(items, Number(opt.concurrency), async ({ task, kind }) => {
@@ -173,13 +175,17 @@ async function runSetup(setupId, ctx) {
       rmSync(join(workBase, task.id), { recursive: true, force: true });
       mkdirSync(dirs.work, { recursive: true });
       for (const f of task.fixtures || []) copyFileSync(join(ctx.fixtures, f), join(dirs.work, f));
+      const timeout = Number(opt.timeout || Math.max(usual, task.timeoutSec || 0));
       const before = snapshot(dirs.work);
       const t0 = Date.now();
       let r, parsed;
       if (opt.oracle) {
-        const args = task.oracle ? [CLI, ...task.oracle, "--json", "--quiet"] : null;
-        r = args ? await runProcess({ cmd: process.execPath, args, env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir } }, dirs.work, timeout * 1000) : { code: 0, out: "", err: "" };
-        parsed = { model: "oracle", toolCalls: [], shellCommands: task.oracle ? ["tooldrawer " + task.oracle.join(" ")] : [], finalText: r.out };
+        r = { code: 0, out: "", err: "" };
+        for (const step of oracleSteps(task)) {
+          r = await runProcess({ cmd: process.execPath, args: [CLI, ...step, "--json", "--quiet"], env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir } }, dirs.work, timeout * 1000);
+          if (r.code !== 0) break;
+        }
+        parsed = { model: "oracle", toolCalls: [], shellCommands: oracleSteps(task).map(step => "tooldrawer " + step.join(" ")), finalText: r.out };
         writeFileSync(join(taskOut, "transcript.jsonl"), r.out);
         writeFileSync(join(taskOut, "transcript.stderr.txt"), r.err);
       } else {
@@ -232,10 +238,10 @@ function rescore(dir) {
       const prev = JSON.parse(readFileSync(join(dir, s.label, id, "result.json"), "utf8"));
       if (prev.aborted) { aborted.push(prev.aborted); return null; }
       const text = readFileSync(join(dir, s.label, id, "transcript.jsonl"), "utf8");
-      const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: ["tooldrawer " + (task.oracle || []).join(" ")], finalText: text } : setup.adapter.parse(text);
-      if (parsed.error?.startsWith("provider:")) { aborted.push(parsed.error); return null; }
       const task = all.find(t => t.id === id);
       if (!task) return null;
+      const parsed = s.version === "oracle" ? { model: "oracle", toolCalls: [], shellCommands: oracleSteps(task).map(step => "tooldrawer " + step.join(" ")), finalText: text } : setup.adapter.parse(text);
+      if (parsed.error?.startsWith("provider:")) { aborted.push(parsed.error); return null; }
       parsed.model ||= prev.model;
       const r = { ...scoreTask({ task, kind: prev.kind, surface: setup.surface, parsed, check: prev.check, toolIds: ctx.toolIds, origins: ctx.origins, exit: { code: prev.exit_code, timedOut: prev.timed_out } }), ms: prev.ms };
       if (prev.check) r.check = prev.check;
@@ -304,10 +310,19 @@ async function runOnce(rep) {
 if (!opt.rescore) {
   (opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS)).forEach(parseSetup);
   // Models once into a scratch cache, then the synthetic inputs.
-  for (const t of ["speak", "transcribe", "cutout", "upscale", "ocr"]) {
+  for (const t of ["speak", "transcribe", "cutout", "upscale"]) {
     execFileSync(process.execPath, [CLI, "cache", "prepare", t, "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
   }
   await buildFixtures(ctx.fixtures, { cacheDir: ctx.cacheDir, log });
+  // Edit Video's model files are about 580 MB, so only a run with a video task fetches them.
+  const setups = opt.oracle ? ["claude-cli"] : (opt.setups ? opt.setups.split(",") : DEFAULT_SETUPS);
+  if (setups.some(id => tasksFor(parseSetup(id)).some(({ task }) => task.fixtures?.includes(VIDEO)))) {
+    log("preparing Edit Video (about 580 MB the first time)");
+    // The browser code is built, not committed. Without it every video task would fail.
+    if (!existsSync(join(ROOT, "packages/tooldrawer/src/video-runtime/agent.js"))) throw Error("Run npm run build:video-cli first, or name the other tasks with --only.");
+    buildVideoFixture(ctx.fixtures);
+    execFileSync(process.execPath, [CLI, "cache", "prepare", "edit-video", "--json", "--quiet"], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: ctx.cacheDir }, stdio: ["ignore", "ignore", "inherit"] });
+  }
 }
 let failing = 0;
 for (let rep = 1; rep <= repeat; rep++) failing += (await runOnce(rep)).length;

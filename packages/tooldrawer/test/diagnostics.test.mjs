@@ -19,7 +19,7 @@ test("reports are optional, isolated, content-free and best effort", async t => 
   });
   const run = async () => {
     await assetLookup(async()=>({cached:true}),[]);
-    await download(async()=>Buffer.alloc(30),[]);
+    await download(async()=>({bytes:Buffer.alloc(30)}),[]);
     return {text:"secret"};
   };
   delete process.env.TOOLDRAWER_DIAGNOSTICS;
@@ -197,6 +197,97 @@ test("a failed run names the step it failed in, and every row carries cohort lab
   }
   assert.equal(new Set(rows.map(r => r.process)).size, 1, "one random ID for the whole process");
   assert.doesNotMatch(JSON.stringify(rows), /not a model|missing\.png|taken\.wav|offline|later|inference/);
+});
+
+// Edit Video loads its models side by side while a browser page does the work.
+const SPEECH = "cohere-transcribe-2.0-nano-ONNX";
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function reporting(t) {
+  const dir = await mkdtemp(join(tmpdir(), "td-video-"));
+  const keys = ["TOOLDRAWER_CACHE_DIR","TOOLDRAWER_DIAGNOSTICS","DO_NOT_TRACK"], saved = keys.map(k => process.env[k]);
+  t.after(async () => {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    await rm(dir, {recursive:true, force:true});
+  });
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+  delete process.env.DO_NOT_TRACK;
+  const rows = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => { rows.push(JSON.parse(options.body)); return new Response(null, {status:204}); });
+  return rows;
+}
+
+test("an Edit Video report counts models loaded side by side and names the transcriber", async t => {
+  const rows = await reporting(t);
+  const {deliveryFields, trackDelivery} = await import("../src/core/diagnostics.mjs");
+  const cached = ms => async () => { await wait(ms); return {cached:true, source:"cache"}; };
+  let told;
+  await measure("edit-video","0.8.0",null,false,() => trackDelivery(async () => {
+    await Promise.all([
+      assetLookup(cached(1), [], {key:"silero-vad-onnx", file:"silero_vad.onnx"}),
+      assetLookup(async () => ({...await download(async () => ({bytes:Buffer.alloc(40)}), []), source:"network"}), [], {key:SPEECH, file:"onnx/encoder_model_q4.onnx_data"}),
+      assetLookup(cached(5), [], {key:SPEECH, file:"tokenizer.json"}),
+      assetLookup(cached(8), [], {key:"ced-tiny", file:"model.onnx"}),
+    ]);
+    told = deliveryFields();
+    return {inputPath:"/Users/avery/Quarterly lanterns.mp4", path:"/Users/avery/Quarterly lanterns-edited.mp4", fillerCuts:7, pauseCuts:3, held:2, removedSec:9.5};
+  }));
+  const [row] = rows;
+  assert.deepEqual([row.tool, row.ok, row.hits, row.attempts, row.bytes], ["edit-video", true, 3, 1, 40]);
+  assert.deepEqual([row.model_rev, row.model_variant, row.runtime], ["cohere-transcribe-2-0-nano-onnx-772ddbc", "q4", "transformers-4-4-0-next-1"]);
+  assert.deepEqual(told, {source:"network", fallbacks:[]});
+  // Nothing about the video or the edit: exactly the fields every command sends.
+  assert.deepEqual(Object.keys(row).sort(), ["agent","arch","attempts","bytes","download_ms","hits","model_rev","model_variant","ms",
+    "node_major","ok","os","os_major","process","return_band","runtime","surface","tool","version"]);
+});
+
+test("a failed Edit Video report names a fixed code and step, whatever ran beside it", async t => {
+  const rows = await reporting(t);
+  const {collect, absorb, noteFailure} = await import("../src/core/diagnostics.mjs");
+  const {step} = await import("../src/core/stage.mjs");
+  const {coded} = await import("../src/core/reasons.mjs");
+  const load = (ms, fail) => assetLookup(async () => { await wait(ms); if (fail) throw fail; return {cached:true, source:"cache"}; }, []);
+  // The page's own failure, after its models loaded side by side.
+  const inPage = code => async () => {
+    await Promise.all([load(1), load(4), load(2)]);
+    throw coded(new Error("Priya said lanterns in /Users/avery/talk.mp4, see https://example.com/talk"), code);
+  };
+  const codes = [["decode_failed","input_read"], ["too_large","input_read"], ["session_failed","model_session"], ["wasm_unsupported","model_session"],
+    ["inference_failed","model_infer"], ["encode_failed","output"], ["worker_crashed","run"], ["empty_input","run"], ["Priya's talk","run"]];
+  for (const [code] of codes) await measure("edit-video","0.8.0",null,false,inPage(code)).catch(() => {});
+  assert.deepEqual(rows.splice(0).map(r => [r.err_code, r.stage]), codes.map(([code, stage]) => [code === "Priya's talk" ? "unknown" : code, stage]));
+
+  // A download that failed is reported later, once the others have finished.
+  const lost = coded(new Error("https://example.com/model"), "http_503");
+  const late = async () => {
+    const first = await Promise.allSettled([load(1, lost), load(6), load(3)]);
+    await step("input_read", async () => {});
+    throw first[0].reason;
+  };
+  await measure("edit-video","0.8.0",null,false,late).catch(() => {});
+  // The CLI turns the error into an exit code, and the MCP server hears it from its child process.
+  await measure("edit-video","0.8.0",null,false,async () => { try { await late(); } catch (err) { noteFailure(err); return 3; } });
+  const child = JSON.parse(JSON.stringify(await collect(late)));
+  await measure("edit-video","0.8.0","claude-code",false,async () => { absorb(child.notes); throw Object.assign(new Error("rebuilt"), child.error); }).catch(() => {});
+  for (const row of rows) assert.deepEqual([row.ok, row.err_code, row.stage], [false, "http_503", "model_fetch"], row.surface);
+  assert.deepEqual(rows.map(r => r.surface), ["cli", "cli", "stdio"]);
+  assert.doesNotMatch(JSON.stringify(rows), /Priya|lanterns|avery|example\.com|talk/);
+});
+
+test("a step that finished gives way to the one around it, not to one beside it", async () => {
+  const {step, trackStages} = await import("../src/core/stage.mjs");
+  const at = {};
+  await trackStages(at, async () => {
+    await step("model_infer", async () => {
+      await Promise.all([step("model_fetch", () => wait(2)), step("input_read", () => wait(6))]);
+      assert.equal(at.stage, "model_infer");
+      // A failure that was dealt with is not left behind by the next step.
+      await step("model_fetch", async () => { throw new Error("first try"); }).catch(() => {});
+      await step("model_fetch", async () => {});
+      assert.equal(at.stage, "model_infer");
+    });
+    assert.equal(at.stage, undefined);
+  });
 });
 
 test("each ONNX tool marks its session and inference steps", async () => {

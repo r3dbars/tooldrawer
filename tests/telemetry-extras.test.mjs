@@ -6,9 +6,9 @@ import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.j
 import { diagnosticLog } from "../src/ui/metrics.js";
 
 const files = [
-  "src/ui/feedback.js", "src/ui/setup-copy.js", "src/ui/add-modal.js",
-  "src/ui/add-modal.html", "src/ui/drawer-play.js", "src/ui/minimal.js", "src/ui/app-extras-lazy.js",
-  "src/ui/components/header.js", "src/ui/showcase.js", "src/ui/sfx.js",
+  "src/ui/feedback.js", "src/ui/add-modal.js",
+  "src/ui/add-modal.html", "src/ui/app-extras-lazy.js",
+  "src/ui/components/header.js", "src/ui/sfx.js",
 ];
 const source = files.map((p) => readFileSync(new URL("../" + p, import.meta.url), "utf8")).join("\n");
 
@@ -35,7 +35,7 @@ test("every extras control the code emits is listed, and every listed one is emi
 
 test("telemetry calls in extras carry no text, labels or URLs", () => {
   const calls = source.match(/\b(?:control|reportError)\([^;]*?\)/g) ?? [];
-  assert.ok(calls.length > 15);
+  assert.ok(calls.length > 5);
   for (const call of calls) {
     const code = call.replace(/"[^"]*"/g, '""');
     assert.doesNotMatch(code, /textContent|aria|href|\.name\b|text\b|url\b/i, call);
@@ -47,26 +47,6 @@ const since = (n) => diagnosticLog().slice(n).filter((e) => e.event === "error")
 function setNavigator(value) {
   Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
 }
-
-test("a blocked clipboard is reported and the selection fallback still copies", async () => {
-  setNavigator({ onLine: true, clipboard: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) } });
-  globalThis.isSecureContext = true;
-  const appended = [];
-  globalThis.document = {
-    activeElement: null,
-    createElement: () => ({ setAttribute() {}, style: {}, select() {}, remove() {} }),
-    execCommand: () => true,
-  };
-  const { copySetupText } = await import("../src/ui/setup-copy.js");
-  const n = diagnosticLog().length;
-  await copySetupText("claude mcp add tooldrawer", { appendChild: (x) => appended.push(x) });
-  assert.equal(appended.length, 1);
-  const errors = since(n);
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].action, "output");
-  assert.equal(errors[0].fields.err_name, "NotAllowedError");
-  assert.doesNotMatch(JSON.stringify(errors), /tooldrawer/);
-});
 
 test("a voice sample that cannot play reports playback with its real name", async () => {
   const { createAuditions } = await import("../src/ui/feedback.js");

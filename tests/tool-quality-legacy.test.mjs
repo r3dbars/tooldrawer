@@ -28,7 +28,7 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
   has(bench, "engine.postMessage({ kind, gpu: false, input }", 'engineRun("voice")', "for (const sentence of splitSentences(text)) parts.push(unpack(await run({ text: sentence, voice })));");
   // voice-sentences.js: the panel splits the script the same way, and plays each sentence with
   // the selected voice; the bench's voices are the panel's first and a featured second one.
-  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "splitSentences(raw)", "{ text: sentences[i], voice: voice.id }",
+  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "voiceParts(raw)", "{ text } = readable(sentences[i])", "{ text, voice: voice.id }",
     'const featured = ["af_heart", "af_nova", "bm_george"]', "let curVoice = voices[0]");
   has(bench, 'import { splitSentences } from "/voice-sentences.js"', "export const DEFAULT_VOICE = KOKORO_VOICES[0].id;", 'SECOND_VOICE = "bm_george"');
   assert.equal(KOKORO_VOICES[0].id, "af_heart");

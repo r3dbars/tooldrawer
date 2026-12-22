@@ -4,7 +4,7 @@ test("@cutout recovers from a corrupt paste and keeps preview changes out of the
   await page.goto("/cutout");
   const studio = page.locator("main:not([hidden]) .studio");
   const button = name => studio.getByRole("button", { name, exact: true });
-  const save = () => download(page, button("Save transparent PNG"), /^cutout\.png$/);
+  const save = () => download(page, button("Save transparent PNG"), /-cutout\.png$/);
   await expect(studio.locator(".pick")).toBeVisible();
 
   // Dispatch clipboard files without reading or replacing the system clipboard.

@@ -7,9 +7,12 @@ export { assetBase };
 const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
 
 export async function examples(id, ctx) {
-  // A standalone page opened with #example swaps in fixed showcase files.
-  const showcase = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase && globalThis.location?.hash === "#example" &&
-    { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id];
+  if (id === "edit-video") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx)];
+  // Keep dedicated homepage demos tied to the image the visitor saw there.
+  const site = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase;
+  const showcase = site && (globalThis.location?.hash === "#example"
+    ? { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id]
+    : id === "upscale" && "macaw.webp");
   if (showcase) {
     const res = await fetch("/examples/" + showcase, { signal: ctx.signal });
     if (!res.ok) throw unavailable(res);

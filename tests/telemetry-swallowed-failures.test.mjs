@@ -5,6 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { claim, release } from "../src/tools/warm.js";
 import { infer, prepareModel } from "../src/tools/inference.js";
+import { createHash } from "node:crypto";
+import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
 import { createRuntime } from "../src/tools/engine-runtime.js";
 import { createEngine } from "../src/tools/engine.js";
@@ -122,7 +124,12 @@ test("a prewarm that found nothing cached sends nothing, and a parked crash name
 });
 
 // Run a serialized worker with mocked imports, cache and network.
+const SAVED = new Uint8Array([1, 2, 3]);
+const MODEL = { url: "https://example.test/model.onnx", bytes: SAVED.length,
+  integrity: "sha256-" + createHash("sha256").update(SAVED).digest("base64") };
 function harness(fn, imports, { cache }) {
+  // cachedModel reads the global, as it would inside a worker.
+  globalThis.caches = { open: async () => cache };
   const posted = [], self = {};
   self.postMessage = (message) => posted.push(message);
   const enlargeTiles = async (inp, ort, sess) => {
@@ -130,9 +137,9 @@ function harness(fn, imports, { cache }) {
     return new Uint8ClampedArray(16);
   };
   const source = fn.toString().replace(/await import\([^)]+\)/g, "await __imports()");
-  new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "enlargeTiles", "return (" + source + ")(null, undefined, enlargeTiles)")(
+  new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "enlargeTiles", "model", "cachedModel", "return (" + source + ")(model, cachedModel, enlargeTiles)")(
     async () => imports, self, { open: async () => cache },
-    async () => new Response(new Uint8Array([1, 2, 3])), globalThis.crypto, Response, enlargeTiles);
+    async () => new Response(new Uint8Array([1, 2, 3])), globalThis.crypto, Response, enlargeTiles, MODEL, cachedModel);
   return { self, posted };
 }
 const ort = (create) => ({
@@ -162,12 +169,12 @@ test("an image worker reports a prepare that fails in the session, not one that 
   assert.deepEqual(empty.posted, []);
   // Cached, but the session cannot start: a prepare failure at model_session.
   const broken = harness(compactWorker, ort(async () => { throw new RangeError("could not allocate memory"); }),
-    { cache: { match: async () => new Response(new Uint8Array([1])), put: async () => {} } });
+    { cache: { match: async () => new Response(SAVED), put: async () => {} } });
   await broken.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.equal(broken.posted.length, 1);
   assert.deepEqual([broken.posted[0].prepare, broken.posted[0].errorStage, broken.posted[0].errorName], [true, "model_session", "RangeError"]);
   // A ready prepare says so.
-  const ready = harness(compactWorker, ort(session), { cache: { match: async () => new Response(new Uint8Array([1])), put: async () => {} } });
+  const ready = harness(compactWorker, ort(session), { cache: { match: async () => new Response(SAVED), put: async () => {} } });
   await ready.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(ready.posted, [{ prepare: true, loaded: true }]);
 });

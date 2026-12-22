@@ -1,0 +1,98 @@
+Edit Video: model and library notices
+
+These files are pinned, and ToolDrawer does not change the weights. The
+hesitation model has its own notice at /licenses/clarity.txt. Apache License
+2.0 text is at /licenses/kokoro.txt and
+https://www.apache.org/licenses/LICENSE-2.0
+
+Models
+
+Speech recognition: Cohere Transcribe 2 Nano, Q4 ONNX (Apache-2.0)
+https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/tree/772ddbc4c50b683b944afd58dc48e1bbc9040797
+Original model: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+onnx-community converted the original to ONNX and stored its weights in 4 bits.
+
+Speech detection: FireRedVAD ONNX (Apache-2.0)
+https://huggingface.co/istupakov/firered-vad-onnx/tree/a9f00d663d884726668a9425b1309957c8860b9f
+Original model: https://github.com/FireRedTeam/FireRedVAD
+istupakov converted the original to ONNX and built in its input normalization.
+
+Laughter detection: CED-Tiny ONNX (Apache-2.0)
+https://huggingface.co/mispeech/ced-tiny/tree/ace276d29dd0bb3f3517b0fa8cf300738c409019
+Copyright 2023 Xiaomi Corporation and The HuggingFace Inc. team.
+CED: Consistent ensemble distillation for audio tagging, by Heinrich Dinkel
+and others: https://arxiv.org/abs/2308.11957
+The Apache-2.0 license is the one the publisher states for this model
+repository. ToolDrawer does not use code from the separate CED training
+repository, which is GPL-3.0.
+
+Speech detection: Frame VAD Multilingual MarbleNet v2.0 ONNX
+https://huggingface.co/istupakov/marblenet-vad-onnx/tree/7ab92aa50dedf18e15ffd7d713a46c31358d020c
+Original model: https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0
+istupakov converted the original to ONNX.
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+Full agreement: /licenses/nvidia-open-model-license.txt
+Use must also follow NVIDIA's Trustworthy AI terms:
+https://www.nvidia.com/en-us/agreements/trustworthy-ai/terms/
+
+Speech detection: Silero VAD 6.3 ONNX (MIT)
+https://huggingface.co/istupakov/silero-vad-onnx/tree/4eb445749f1adca3812a6a971e870c7d344d733d
+Original model: https://github.com/snakers4/silero-vad
+Copyright (c) 2020-present Silero Team
+The MIT terms below apply.
+
+Overlapping voices: pyannote segmentation 3.0 ONNX (MIT)
+https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854
+Original model: https://huggingface.co/pyannote/segmentation-3.0
+onnx-community converted the original to ONNX.
+The copyright line is from https://github.com/pyannote/pyannote-audio
+Copyright (c) 2020 CNRS
+The MIT terms below apply.
+
+Sound preparation: firered_conv.onnx and nemo80_vad_conv.onnx, unchanged from
+onnx-asr 0.13.0 (MIT)
+https://pypi.org/project/onnx-asr/0.13.0/
+https://github.com/istupakov/onnx-asr/tree/v0.13.0
+Copyright (c) 2025 Ilya Stupakov
+The MIT terms below apply.
+
+Libraries
+
+Transformers.js (Apache-2.0), built from an open pull request, not a release
+https://github.com/huggingface/transformers.js/tree/6ba6832863ce831e0b0fd357ff93e8f92232efc8
+https://github.com/huggingface/transformers.js/pull/1995
+The build includes @huggingface/tokenizers (Apache-2.0) and @huggingface/jinja
+(MIT).
+@huggingface/jinja: Copyright (c) 2023 Hugging Face
+The MIT terms below apply to @huggingface/jinja.
+
+ONNX Runtime Web 1.31.1 (MIT)
+https://github.com/microsoft/onnxruntime/tree/v1.31.1
+Copyright (c) Microsoft Corporation
+The MIT terms below apply. Notices for the software inside it are in
+/licenses/onnxruntime-web-third-party.txt
+
+Mediabunny 1.66.8 (MPL-2.0), bundled with no source changes. It reads and writes
+the video.
+Source code: https://www.npmjs.com/package/mediabunny/v/1.66.8
+License: https://www.mozilla.org/en-US/MPL/2.0/
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

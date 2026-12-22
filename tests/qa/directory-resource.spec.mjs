@@ -64,7 +64,7 @@ test("@directory @embedded every directory tool opens from its own call without 
       await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: tool.mcpToolName, arguments: args }));
       await expect(panel).toHaveAttribute("data-panel", id);
       await expect(app.getByRole("button", { name: "Switch tool. " + tool.label + " is open." })).toBeVisible();
-      if (args.text) await expect(panel.getByRole("textbox").first()).toHaveValue(args.text);
+      if (args.text) await expect(panel.locator("#v-reader")).toHaveText(args.text);
     });
   }
   await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }));
@@ -73,58 +73,17 @@ test("@directory @embedded every directory tool opens from its own call without 
   expect(await page.evaluate(() => window.methods.filter(m => m === "ui/update-model-context" || m === "ui/message"))).toEqual([]);
 });
 
-test("@directory @host-output redact saves through the host and shares only on request", async ({ page, request }) => {
-  const app = await open(page, request);
-  const panel = app.getByRole("main");
-  const text = "Write to alex@example.org about the invoice.";
-  await post(page, "ui/notifications/tool-input", { arguments: { text } });
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "redact", arguments: { text } }));
-  await expect(panel).toHaveAttribute("data-panel", "redact");
-  await panel.getByRole("button", { name: "Review text", exact: true }).click();
-  await expect(panel.locator("progress")).toBeHidden({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "Save TXT", exact: true }).click();
-  expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
-  await app.getByRole("button", { name: "Save via chat app" }).click();
-  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
-  const file = await page.evaluate(() => window.saves[0]);
-  expect(file.uri).toMatch(/^file:\/\/\/.+\.txt$/);
-  expect(file.text).toContain("invoice");
-  expect(file.text).not.toContain("alex@example.org");
-  expect(await page.evaluate(() => window.sent.length)).toBe(0);
-  await panel.getByRole("button", { name: "Send to chat", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
-  const [sent] = await page.evaluate(() => window.sent);
-  expect(sent).not.toHaveProperty("content");
-  expect(JSON.stringify(sent.structuredContent)).not.toContain("alex@example.org");
-});
-
-test("@directory @host-output a workflow sample saves its CSV through the host", async ({ page, request }) => {
-  const app = await open(page, request);
-  const panel = app.getByRole("main");
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "clean_contacts", arguments: {} }));
-  await expect(panel).toHaveAttribute("data-panel", "clean-contacts");
-  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
-  await expect(panel.locator("progress")).toBeHidden({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "Save CSV", exact: true }).first().click();
-  await app.getByRole("button", { name: "Save via chat app" }).click();
-  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
-  const file = await page.evaluate(() => window.saves[0]);
-  expect(file.uri).toMatch(/^file:\/\/\/.+\.csv$/);
-  expect(file.text.split("\n").length).toBeGreaterThan(2);
-  expect(await page.evaluate(() => window.sent.length)).toBe(0);
-});
-
 test("@directory @embedded teardown answers the host and stops accepting tool results", async ({ page, request }) => {
   const app = await open(page, request);
   const panel = app.getByRole("main");
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "extract", arguments: {} }));
-  await expect(panel).toHaveAttribute("data-panel", "extract");
+  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "cutout", arguments: {} }));
+  await expect(panel).toHaveAttribute("data-panel", "cutout");
   const reply = await page.evaluate(() => new Promise(resolve => {
     addEventListener("message", event => event.data?.id === 77 && resolve(event.data));
     document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", id: 77, method: "ui/resource-teardown", params: {} }, "*");
   }));
   expect(reply).toEqual({ result: {}, jsonrpc: "2.0", id: 77 });
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "spreadsheet", arguments: {} }));
+  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "upscale", arguments: {} }));
   await page.waitForTimeout(300);
-  await expect(panel).toHaveAttribute("data-panel", "extract");
+  await expect(panel).toHaveAttribute("data-panel", "cutout");
 });

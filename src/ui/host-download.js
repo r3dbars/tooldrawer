@@ -87,8 +87,9 @@ export function installHostDownloads(app) {
     // the host or claims success when sandbox policy blocks the download.
     let local;
     // The host requires one base64 string. A two-hour WAV would need
-    // 922 million characters, beyond browser string limits.
-    const directOnly = blob.type === "audio/wav" && blob.size > 200 * 1024 * 1024;
+    // 922 million characters, beyond browser string limits. A long video too.
+    const isVideo = blob.type.startsWith("video/");
+    const directOnly = (isVideo || blob.type === "audio/wav") && blob.size > 200 * 1024 * 1024;
     function offerLocal() {
       if (!directOnly && !/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
           globalThis.origin !== "https://tooldrawer-app.web-sandbox.oaiusercontent.com") return;
@@ -191,7 +192,7 @@ export function installHostDownloads(app) {
       dialog.showModal();
       close.focus({ preventScroll: true });
       if (directOnly) {
-        await fallback("unsupported", "This WAV is too large to send through chat. Choose Download directly to keep it on this device.");
+        await fallback("unsupported", "This " + (isVideo ? "video" : "WAV") + " is too large to send through chat. Choose Download directly to keep it on this device.");
       } else if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
         // The host protocol still requires a single base64 string. Warn

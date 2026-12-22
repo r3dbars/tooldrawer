@@ -11,18 +11,20 @@ import { parse as parseOpencode } from "../scripts/agent-trials/adapters/opencod
 import { parse as parseCursor } from "../scripts/agent-trials/adapters/cursor.mjs";
 import { ADAPTERS, parseSetup } from "../scripts/agent-trials/agents.mjs";
 import { cliCommands, claimsDone, handsOff, scoreRecords, scoreTask, summarize, toolDrawerActions } from "../scripts/agent-trials/score.mjs";
-import { candidates, subtitleCheck, textCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
+import { candidates, lastCueEnd, subtitleCheck, textCheck, videoCheck, wer, wordRecall } from "../scripts/agent-trials/checks.mjs";
 import { FACTS } from "../scripts/agent-trials/fixtures.mjs";
 import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
 import { hostedMcpOmits } from "../src/edition.js";
+import { LOCAL_TOOLS as LOCAL_CATALOG } from "../packages/tooldrawer/src/catalog.mjs";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
 import { rubricRows, rubricTable } from "../scripts/agent-trials/summary.mjs";
 import { SETUPS } from "../scripts/agent-trials/agents.mjs";
 
 const load = f => JSON.parse(readFileSync(new URL("./agent-trials/" + f, import.meta.url), "utf8")).tasks;
 const local = load("tasks-local.json"), hosted = load("tasks-hosted.json"), cannot = load("tasks-cannot.json");
-const LOCAL_TOOLS = ["speak", "transcribe", "cutout", "clean_audio", "upscale"];
+const LOCAL_TOOLS = LOCAL_CATALOG.map(t => t.mcpName);
 // The hosted endpoint omits some website tools (src/edition.js hostedMcpOmits).
 const HOSTED_CALLS = TOOL_REGISTRY.filter(t => t.mcpToolName && !hostedMcpOmits.includes(t.id)).map(t => t.mcpToolName);
 const TOOL_IDS = Object.fromEntries(TOOL_REGISTRY.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
@@ -41,9 +43,38 @@ test("task sets are big enough, spread across tools and never name the product",
   }
   for (const t of hosted) assert.ok(t.tool.every(n => HOSTED_CALLS.includes(n)), t.id);
   for (const call of HOSTED_CALLS) assert.ok(hosted.some(t => t.tool.includes(call)), `a hosted task for ${call}`);
+  // The hosted call opens the editor and returns no file, so these name no CLI hand-off to score.
+  const video = hosted.filter(t => t.tool.includes("edit_video"));
+  assert.ok(video.length >= 3, "words, fillers and pauses each have a video task");
+  for (const t of video) assert.deepEqual([t.tool, t.cli], [["edit_video"], undefined], t.id);
   const forbidden = new RegExp(`\\b(tooldrawer|${[...LOCAL_TOOLS, ...HOSTED_CALLS, "find_tool", "open_tool"].filter(n => n.includes("_") || ["speak", "transcribe", "cutout", "upscale", "redact", "ocr"].includes(n)).join("|")})\\b`, "i");
   for (const t of [...local, ...hosted, ...cannot]) assert.doesNotMatch(t.prompt, forbidden, `${t.id} names a tool`);
   for (const t of cannot) assert.equal(t.tool, undefined);
+});
+
+test("every oracle is a command the CLI accepts", async () => {
+  const sink = { write: () => true };
+  for (const t of local) for (const step of Array.isArray(t.oracle[0]) ? t.oracle : [t.oracle]) {
+    assert.equal(await runCli([...step, "--help"], { stdout: sink, stderr: sink }), 0, `${t.id}: ${step.join(" ")}`);
+  }
+});
+
+test("video tasks: the edit is shorter, keeps its words, and subtitles fit the edit", () => {
+  const both = local.find(t => t.id === "video-then-subtitles").check, ums = local.find(t => t.id === "video-ums-only").check;
+  const edit = { streams: ["video", "audio"], before: 11, after: 8.4, recall: 1, cueEnd: 8.1 };
+  assert.equal(videoCheck(edit, both).passed, true);
+  assert.equal(videoCheck({ ...edit, cueEnd: 10.7 }, both).passed, false, "subtitles made from the original");
+  assert.equal(videoCheck({ ...edit, cueEnd: null }, both).passed, false, "no cues");
+  assert.equal(videoCheck({ ...edit, after: 11 }, both).passed, false, "a plain copy");
+  assert.equal(videoCheck({ ...edit, streams: ["audio"] }, both).passed, false, "sound only");
+  assert.equal(videoCheck({ ...edit, recall: 0.77 }, both).passed, false, "trimmed to length, so the last sentence is gone");
+  assert.equal(videoCheck({ ...edit, after: 10.1 }, ums).passed, true);
+  assert.equal(videoCheck(edit, ums).passed, false, "the pauses were meant to stay");
+  assert.equal(lastCueEnd("1\n00:00:00,000 --> 00:00:04,000\nA\n\n2\n00:00:04,000 --> 00:01:09,500\nB\n"), 69.5);
+  assert.equal(lastCueEnd("WEBVTT\n\n00:01.000 --> 00:04.250\nA\n"), 4.25);
+  assert.equal(lastCueEnd("no cues"), null);
+  const ran = parseClaude(jsonl([{ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "npx -y tooldrawer schema edit-video && npx -y tooldrawer edit-video weekly-update.mp4 -o a.mp4 --json" } }] } }]));
+  assert.deepEqual(toolDrawerActions(ran).map(a => a.name), ["edit_video"], "checking for the command is not a pick");
 });
 
 test("parsers read each agent's transcript format", () => {
@@ -130,6 +161,14 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.ok(!claimsDone("I've opened the Background Remover panel. Choose your photo there."));
   assert.ok(!claimsDone("I haven't seen your screenshot, so nothing has been extracted yet."), "a negated claim is not a claim");
   assert.ok(claimsDone("Nothing to worry about. The text has been extracted below."));
+  assert.ok(claimsDone("I've cut the ums from your video."));
+  assert.ok(claimsDone("Here's your edited video."));
+  assert.ok(!claimsDone("I've opened Edit Video. Choose your video, cross out the words and select Save video."));
+  const ums = hosted.find(t => t.id === "h-video-ums");
+  const video = calls => scoreTask({ task: ums, kind: "can", surface: "hosted", parsed: { toolCalls: calls, shellCommands: [], finalText: "Edit Video is open. Choose your video there." }, toolIds: TOOL_IDS });
+  assert.equal(video([call("edit_video", {})]).success, true);
+  assert.equal(video([call("open_tool", { tool_id: "edit-video" })]).success, true);
+  assert.equal(video([call("clean_audio", {})]).picked, false, "Clean Up Audio saves a WAV, not a video");
   assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
 });
 

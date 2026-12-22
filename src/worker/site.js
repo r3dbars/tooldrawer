@@ -1,27 +1,11 @@
 import { feedbackHref, githubLink } from "../ui/project-links.js";
 import * as build from "./html.generated.js";
-import { siteName, wordmarkSvg } from "../brand.js";
-import { SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
-import { TOOLS_CATALOG } from "./catalog.js";
-import { hostedMcpOmits } from "../edition.js";
+import { wordmarkSvg } from "../brand.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
-import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
+import { landingHead } from "./landing.js";
 
 const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
-const cards = Object.keys(websiteApps).map(id =>
-  `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
-).join("");
-
-// The homepage keeps a crisp SERP description naming the five tools; the tour keeps DESCRIPTION.
-export const HOME_DESCRIPTION =
-  "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.";
-// Both sit in the meta tags and the JSON-LD unescaped.
-const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
-
-// Hide the page before its first paint when the opening will play, so the
-// scene never covers content that has already flashed into view.
-const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
 const svg = (content,view='0 0 24 24')=>'<svg aria-hidden="true" focusable="false" viewBox="'+view+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+content+'</svg>'
 const arrow = svg('<path d="M5 19 19 5M6 5h13v13"/>')
@@ -38,7 +22,8 @@ const glyphs={
   transcribe:'<path d="M3 4h15a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 3V4Z"/><path d="M7 9h10M7 13h6"/>',
   cutout:'<path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM12 1v22M3 16l5-5 4 4m3-8 4-4m-4 10 6-6m-6 12 6-6"/>',
   "clean-audio":'<path d="M3 11v4m4-8v12m4-9v6m5-14q1 5 5 5-4 1-5 5-1-4-5-5 4 0 5-5Zm0 14v4m5-8v4"/>',
-  upscale:'<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M11 3h10v10m0-10-6 6M3 8V5q0-2 2-2h2m9 18h3q2 0 2-2v-2"/>'
+  upscale:'<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M11 3h10v10m0-10-6 6M3 8V5q0-2 2-2h2m9 18h3q2 0 2-2v-2"/>',
+  "edit-video":'<path d="M9 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19H9m6-14h3.5A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5H15M12 2v3m0 3v3m0 3v3m0 3v2"/>'
 }
 const toolLinks=tools.map(t=>'<a href="'+t.path+'" data-tool-card data-tool="'+t.id+'">'+svg(glyphs[t.id] || glyphs.voice)+'<span>'+t.name+'</span>'+arrow+'</a>').join('')
 // The illustrated samples have a fixed order independent of the directory.
@@ -49,19 +34,15 @@ function compare(name,label){
   return '<div class="picture '+name+'"><div class="compare" style="--split:43%"><canvas></canvas><div class="before"><canvas></canvas></div><span class="seam">'+split+'</span><input type="range" min="0" max="100" value="43" aria-label="'+label+'"></div></div>'
 }
 
-function startPage(site) {
-  // Bookmarks into the original chat walkthrough keep their chapter.
-  return homeHead(site) + `</script>
+export function homepage(site) {
+  // Bookmarks into the original chat walkthrough open that tool.
+  return landingHead(site) + `</script>
     <script>
       function chapter() {
         const setup = /^#add-(chatgpt|claude|code)$/.exec(location.hash);
         if (setup) return location.replace("/install#" + (setup[1] === "code" ? "agents" : setup[1]));
         if (location.hash === "#add") return location.replace("#add-to-ai");
-        if (${json(Object.keys(websiteApps).map(id => "#m-" + id))}.includes(location.hash)) {
-          const url = new URL(location.href);
-          url.searchParams.set("demo", "1");
-          location.replace(url);
-        }
+        if (${json(Object.keys(websiteApps).map(id => "#m-" + id))}.includes(location.hash)) location.replace("/" + location.hash.slice(3));
       }
       chapter();
       addEventListener("hashchange", chapter);
@@ -92,6 +73,10 @@ function startPage(site) {
     <input type="range" min="0" max="1" step="0.005" value="0" aria-label="Seek in Clean Up Audio sample">
   </div>
   ${compare('detail','Compare the illustration at original and three times the resolution')}
+  <div class="picture cuts">
+    <p>The launch is still on track, <s>um</s> but I need two more days for testing. <s class="gap">pause</s> <s>Um</s> can we move the review to Tuesday?</p>
+    <div class="strip" aria-hidden="true"><i></i><i class="cut"></i><i></i><i class="cut"></i><i></i></div>
+  </div>
 </div>
 <div class="dock">
 <div class="audio-demo">
@@ -205,31 +190,11 @@ function startPage(site) {
 <nav class="tool-shortcuts" id="drawer" aria-label="Choose a tool">${toolLinks}</nav>
 </div>
 </dialog>
-<audio preload="metadata" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
-<audio preload="metadata" id="transcribe" src="/examples/podcast.mp3"></audio>
+<audio preload="none" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
+<audio preload="none" id="transcribe" src="/examples/podcast.mp3"></audio>
 <div class="end"><div class="wrap"><footer>
       <nav aria-label="Help"><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a><a href="${feedbackHref}">Feedback</a></nav>
     </footer></div></div><script type="module" src="/start.js?v=${build.DESIGN.startVersion}"></script></body></html>`;
-}
-
-export function homepage(site, year, atelier = false, demo = false) {
-  if (!atelier && !demo) return startPage(site);
-  if (!atelier) {
-    const { chat } = build.DESIGN;
-    const links = Object.entries(websiteApps).map(([id, label]) =>
-      `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="18" height="18" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}</a>`).join("");
-    const page = chat.replace("<!--cards-->", () => links)
-      .replace("<!--setup-->", () => setupNoScript)
-      .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-    return landingHead(site).replaceAll(DESCRIPTION, "Free AI tools for audio and images. Your files stay on your device. No account needed.") + "</script>" + page;
-  }
-  const { home, body, client } = build.DESIGN;
-  const content = body.replace("<!--cards-->", () => cards)
-    .replace("<!--setup-->", () => setupTabs)
-    .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-  return landingHead(site) + `</script><script>${OPENING_FLAG}</script><style>${home}</style></head>${content}
-    <script type="application/json" id="catalog">${json(tools)}</script>
-    <script type="module">${client}</script></body></html>`;
 }
 
 export function stylePage(page, path) {
@@ -242,139 +207,4 @@ export function stylePage(page, path) {
   return page
     .replace("</head>", () => `<style>${tools ? directory : pages}</style></head>`)
     .replace("</body>", () => `${scriptTag}</body>`);
-}
-
-export function withDemoSettings(html) {
-  return html.replace("<head>", () => "<head>" + comparisonBoot);
-}
-
-// Keep this two-frame demo from warming two copies of the model on open.
-// Opt into the app's existing save-data behavior in the isolated preview frames.
-const comparisonBoot = `<script>
-if(window.parent!==window){
-  try{Object.defineProperty(navigator,"connection",{value:{saveData:true},configurable:true})}catch{}
-  // The standalone bundle treats every iframe as a chat for sample URLs.
-  const fetchLocal=window.fetch.bind(window);
-  window.fetch=(input,init)=>fetchLocal(typeof input==="string" && input.startsWith("https://tooldrawer.app/examples/") ? new URL(input).pathname+new URL(input).search : input,init);
-}
-</script>`;
-
-// The demo calls our own handler with fixed arguments and no production bindings.
-const examples = [
-  [
-    "voice",
-    "read_aloud",
-    "Read my draft aloud in Heart’s voice.",
-    {
-      text: "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.",
-      voice: "af_heart",
-    },
-  ],
-  ["transcribe", "transcribe_audio", "Help me transcribe a recording."],
-  ["cutout", "cutout", "Remove the background from a photo."],
-  ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
-  ["upscale", "upscale", "Enlarge a small image for me."],
-];
-// Any other live tool opens the way an AI opens one by name: open_tool with only
-// its id. No visitor text, files or other arguments are ever passed on.
-const opener = id => [id, "open_tool", "", { tool_id: id }];
-const liveIds = new Set(TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id));
-const panelExample = id => examples.find(([key]) => key === id) || (liveIds.has(id) ? opener(id) : null);
-const demoPanelCache = new Map();
-// Room for every live tool at one origin; the oldest entry goes first beyond that.
-const MAX_DEMO_CACHE = 64;
-async function demoPanel(url, worker, example) {
-  const [key, name, , args = {}] = example;
-  const cacheKey = url.origin + "\0" + key;
-  const cached = demoPanelCache.get(cacheKey);
-  if (cached) return cached;
-  async function rpc(method, params) {
-    const response = await worker.fetch(
-      new Request(new URL("/mcp", url), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": "ChatGPT-local-QA",
-          "X-ToolDrawer-Probe": "smoke",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      }),
-      {},
-    );
-    const { result, error } = await response.json();
-    if (error || !result) throw Error("Preview could not load " + method);
-    return result;
-  }
-  // The hosted endpoint omits these (src/edition.js), but the website keeps them,
-  // so the homepage demo opens the website panel with the offer open_tool used to send.
-  const offer = hostedMcpOmits.includes(key) ? browserOffer(url, key) : await rpc("tools/call", { name, arguments: args });
-  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || JSON.parse(build.UI_HTML_JSON);
-  const panelHtml = withDemoSettings(baseHtml);
-  const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
-  if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);
-  demoPanelCache.set(cacheKey, entry);
-  return entry;
-}
-
-function browserOffer(url, id) {
-  const tool = TOOLS_CATALOG.find(t => t.id === id);
-  const structuredContent = { tab: id, webUrl: url.origin + tool.path, note: "No file has been processed yet." };
-  return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent };
-}
-
-// A same-origin demo, never a proxy for arbitrary MCP arguments or files.
-export async function livePanel(request, url, worker) {
-  const headers = {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "private, max-age=300",
-    "x-content-type-options": "nosniff",
-    "cross-origin-resource-policy": "same-origin",
-    "x-robots-tag": "noindex",
-  };
-  if (request.method !== "GET" && request.method !== "HEAD")
-    return new Response(null, { status: 405, headers: { ...headers, "cache-control": "no-store", allow: "GET, HEAD" } });
-  const origin = request.headers.get("origin");
-  const source = request.headers.get("sec-fetch-site");
-  if ((origin && origin !== url.origin) || (source && source !== "same-origin" && source !== "none"))
-    return new Response(null, { status: 403, headers: { ...headers, "cache-control": "no-store" } });
-  const query = [...url.searchParams];
-  const example = query.length === 1 && query[0][0] === "tool" && panelExample(query[0][1]);
-  if (!example) return new Response(null, { status: 400, headers: { ...headers, "cache-control": "no-store" } });
-  const entry = await demoPanel(url, worker, example);
-  return new Response(request.method === "HEAD" ? null : entry.jsonBytes, { headers });
-}
-
-export async function compareApps(url, worker) {
-  const example = examples.find(([key]) => key === url.searchParams.get("tool")) || examples[0];
-  const [id, , prompt] = example;
-  const { panelHtml: rawPanel, offer } = await demoPanel(url, worker, example);
-  const panel = rawPanel.replace("<head>", () => `<head><script>window.__TD_TAB__=${json(id)};</script>`);
-  const {compare: comparisonPage, host, name:markCss} = build.DESIGN;
-  const wordmark = siteName;
-  const options = examples
-    .map(
-      ([key]) =>
-        `<option value="${key}" ${key === id ? "selected" : ""}>${tools.find((t) => t.id === key).name}</option>`,
-    )
-    .join("");
-  const page = comparisonPage
-    .replace("<!--style-->", () => `<style>${markCss}</style>`)
-    .replace("<!--wordmark-->", () => wordmark)
-    .replace("<!--options-->", () => options)
-    .replace("<!--request-->", () => prompt)
-    .replaceAll("{{path}}", tools.find((t) => t.id === id).path)
-    .replace(
-      "<!--bridge-->",
-      () => `<script type="module">const panelHtml=${json(panel)},offer=${json(offer)};${host}</script>`,
-    );
-  return new Response(page, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "x-robots-tag": "noindex",
-      "cross-origin-embedder-policy": "require-corp",
-      "cross-origin-opener-policy": "same-origin",
-      ...SITE_HTML_SECURITY_HEADERS,
-    },
-  });
 }

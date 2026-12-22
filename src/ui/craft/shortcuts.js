@@ -1,5 +1,4 @@
 // Shortcuts the active panel's own handlers support. The parent adds the shared ⌘K and Esc.
-const TEXT = [["Esc", "Cancel transcript edits"], ["⌘ or Ctrl Enter", "Save transcript edits"]];
 const MAP = {
   voice: [
     ["Space", "Play or pause"],
@@ -9,7 +8,6 @@ const MAP = {
     ["← → Home End", "Choose a voice"],
     ["Enter", "Play from a sentence"],
   ],
-  youtube: TEXT,
 };
 
 export function shortcutsFor(panel) {

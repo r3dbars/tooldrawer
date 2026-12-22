@@ -14,7 +14,7 @@ import { releaseRequired } from "../scripts/loop/noise-required.mjs";
 import { noiseMain } from "../scripts/loop/noise-cli.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
-const rec = (commit, metric, { check = "qa.e2e-data", tool = null, value = 1, dirty = false, at = "2026-12-18T10:00:00Z", unit = "count", better = "higher" } = {}) =>
+const rec = (commit, metric, { check = "qa.e2e-images", tool = null, value = 1, dirty = false, at = "2026-12-18T10:00:00Z", unit = "count", better = "higher" } = {}) =>
   score({ check, tool, metric, value, unit, better, git: { commit, dirty }, at });
 const tableOf = entries => ({ v: 1, min_repeats: MIN_REPEATS, entries });
 const any = () => true;
@@ -28,14 +28,14 @@ test("last run: newest clean run in this checkout's history, every key it wrote"
     rec(C, "passed", { at: "2026-12-18T12:00:00Z" }), rec(C, "other_branch_metric", { at: "2026-12-18T12:00:00Z" }),
   ];
   const ours = lastRuns(records, { current: any, ancestors: new Set([A, B]) });
-  assert.deepEqual(Object.keys(ours.gates.qa).sort(), ["qa.e2e-data|-|duration_ms", "qa.e2e-data|-|passed"]);
-  assert.equal(ours.gates.qa["qa.e2e-data|-|passed"].ours, true);
+  assert.deepEqual(Object.keys(ours.gates.qa).sort(), ["qa.e2e-images|-|duration_ms", "qa.e2e-images|-|passed"]);
+  assert.equal(ours.gates.qa["qa.e2e-images|-|passed"].ours, true);
   // With no history to go by, the newest clean run.
   const all = lastRuns(records, { current: any });
-  assert.deepEqual(Object.keys(all.gates.qa).sort(), ["qa.e2e-data|-|other_branch_metric", "qa.e2e-data|-|passed"]);
+  assert.deepEqual(Object.keys(all.gates.qa).sort(), ["qa.e2e-images|-|other_branch_metric", "qa.e2e-images|-|passed"]);
   // A check with only dirty runs still lists its keys.
   const dirty = lastRuns([rec(B, "passed", { dirty: true })], { current: any });
-  assert.deepEqual(Object.keys(dirty.gates.qa), ["qa.e2e-data|-|passed"]);
+  assert.deepEqual(Object.keys(dirty.gates.qa), ["qa.e2e-images|-|passed"]);
 });
 
 test("last run: checks outside GATES go to other, and old checks are dropped", () => {
@@ -51,25 +51,25 @@ test("last run: checks outside GATES go to other, and old checks are dropped", (
 
 test("current checks: candidates that became the shipped adapter, gone tasks and removed specs", () => {
   const shipped = { upscale: "espcn", ocr: "best-int", "cutout-hard": "ormbg", cutout: "ormbg" };
-  const flows = new Set(["e2e-data"]);
+  const flows = new Set(["e2e-images"]);
   assert.equal(currentCheck("bench.upscale.espcn", { shipped, flows }), false);
   assert.equal(currentCheck("bench.ocr.fast", { shipped, flows }), true);
   assert.equal(currentCheck("bench.ocr", { shipped, flows }), true);
   assert.equal(currentCheck("bench.cutout-hard.modnet", { shipped, flows }), true);
   assert.equal(currentCheck("bench.retired", { shipped, flows }), false);
-  assert.equal(currentCheck("qa.e2e-data", { shipped, flows }), true);
+  assert.equal(currentCheck("qa.e2e-images", { shipped, flows }), true);
   assert.equal(currentCheck("qa.upscale-model", { shipped, flows }), false);
   assert.equal(currentCheck("check", { shipped, flows }), true);
 });
 
 test("classify: measured with five repeats on any host, exempt, or missing", () => {
   const t = tableOf({
-    "qa.e2e-data|-|passed|m5": { check: "qa.e2e-data", tool: null, metric: "passed", n: 5, exact: true },
-    "qa.e2e-data|-|duration_ms|m5": { check: "qa.e2e-data", tool: null, metric: "duration_ms", n: 4 },
+    "qa.e2e-images|-|passed|m5": { check: "qa.e2e-images", tool: null, metric: "passed", n: 5, exact: true },
+    "qa.e2e-images|-|duration_ms|m5": { check: "qa.e2e-images", tool: null, metric: "duration_ms", n: 4 },
   });
   const exempt = [{ gate: "release", check: "release", kind: "derived", why: "Counts from compare over stored records", measure: "x" }];
-  const rows = classify({ qa: ["qa.e2e-data|-|passed", "qa.e2e-data|-|duration_ms"], release: ["release|-|compared"] }, t, { exempt });
-  assert.deepEqual(rows.map(r => [r.id, r.status]), [["qa.e2e-data|-|passed", "measured"], ["qa.e2e-data|-|duration_ms", "missing"], ["release|-|compared", "exempt"]]);
+  const rows = classify({ qa: ["qa.e2e-images|-|passed", "qa.e2e-images|-|duration_ms"], release: ["release|-|compared"] }, t, { exempt });
+  assert.deepEqual(rows.map(r => [r.id, r.status]), [["qa.e2e-images|-|passed", "measured"], ["qa.e2e-images|-|duration_ms", "missing"], ["release|-|compared", "exempt"]]);
   assert.equal(rows[0].exact, true);
 });
 
@@ -92,7 +92,7 @@ test("fill commands name the gate's own repeat", () => {
   assert.match(fillFor("bench", "guard.bench.caption"), /--run caption --repeat 5 --guard$/);
   assert.match(fillFor("bench", "bench.cutout.modnet"), /--run cutout --repeat 5 --candidates$/);
   assert.match(fillFor("bench", "bench.cutout-hard"), /--run cutout-hard --repeat 5 --shipped$/);
-  assert.match(fillFor("qa", "qa.e2e-data"), /score:repeat -- 5 qa -- tests\/qa\/e2e-data\.spec\.mjs$/);
+  assert.match(fillFor("qa", "qa.e2e-images"), /score:repeat -- 5 qa -- tests\/qa\/e2e-images\.spec\.mjs$/);
   assert.equal(fillFor("mcp-perf", "mcp-perf"), "npm run score:repeat -- 5 mcp-perf");
 });
 
@@ -104,7 +104,7 @@ test("noise missing --all lists every key of the last stored runs, and exits 1 w
   const code = await noiseMain(["missing", "--all", "--json", "--dir", dir, "--store", store, "--file", file], { log: s => out.push(s), error: s => out.push(s) });
   assert.equal(code, 1);
   const j = JSON.parse(out.join("\n"));
-  assert.ok(j.missing.some(m => m.key === "qa.e2e-data|-|passed" && /score:repeat -- 5 qa/.test(m.fill)));
+  assert.ok(j.missing.some(m => m.key === "qa.e2e-images|-|passed" && /score:repeat -- 5 qa/.test(m.fill)));
   assert.ok(j.no_run.some(g => g.gate === "fleet" && g.why));
 });
 
@@ -115,9 +115,9 @@ test("skip-only QA groups neither erase a measured run nor inflate its repeat co
     records.push(rec(A, "passed", { at, value: i ? 1 : null }), rec(A, "duration_ms", { at, unit: "ms" }));
   }
   records.push(rec(B, "passed", { at: "2026-12-19T10:00:00Z", value: null }));
-  assert.equal(lastRuns(records).gates.qa["qa.e2e-data|-|passed"].commit, A.slice(0, 10));
+  assert.equal(lastRuns(records).gates.qa["qa.e2e-images|-|passed"].commit, A.slice(0, 10));
   assert.deepEqual(buildEntries(records), {});
-  assert.deepEqual([...lastRuns(records.slice(0, 2)).skipped], ["qa.e2e-data"]);
+  assert.deepEqual([...lastRuns(records.slice(0, 2)).skipped], ["qa.e2e-images"]);
 });
 
 test("empty history cannot pass the all-gate audit", async () => {

@@ -11,21 +11,42 @@ export const LOCAL_STAGES = Object.freeze([
   "model_fetch", "model_session", "model_infer", "input_read", "output", "network", "run",
 ]);
 
+// { holder, stage }: the command's holder and the step the code runs inside.
 const scope = new AsyncLocalStorage();
+// The innermost step each error came out of. Edit Video loads many models at
+// once, so by the time one failure is reported another step may have finished.
+const failedIn = new WeakMap();
 
 // Track the steps of one command. `holder.stage` is the step under way.
 export function trackStages(holder, run) {
-  return scope.run(holder, run);
+  return scope.run({ holder }, run);
 }
 
 // Run `fn` as `stage`. If it throws, the stage stays, so the failure names it;
-// if it returns, the step before it is restored.
+// if it returns, the step around it is restored, whatever ran beside it.
 export async function step(stage, fn) {
-  const holder = scope.getStore();
-  if (!holder || !LOCAL_STAGES.includes(stage)) return fn();
-  const before = holder.stage;
+  const around = scope.getStore();
+  if (!around || !LOCAL_STAGES.includes(stage)) return fn();
+  const { holder } = around;
   holder.stage = stage;
-  const out = await fn();
-  holder.stage = before;
+  let out;
+  try {
+    out = await scope.run({ holder, stage }, fn);
+  } catch (err) {
+    if (err && typeof err === "object" && !failedIn.has(err)) failedIn.set(err, stage);
+    holder.stage = failedStage(err) ?? stage;
+    throw err;
+  }
+  holder.stage = around.stage;
   return out;
+}
+
+// The step an error came out of, or undefined if it was thrown outside one.
+export const failedStage = (err) => failedIn.get(err);
+
+// Record a step that ran in the MCP server's child process, or the one a
+// caught error came out of.
+export function noteStage(stage) {
+  const holder = scope.getStore()?.holder;
+  if (holder && LOCAL_STAGES.includes(stage)) holder.stage = stage;
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { modelBytes } from "../src/tools/cached-model.js";
+import { dropDamaged, modelBytes } from "../src/tools/cached-model.js";
 
 const key = "https://models.tooldrawer.app/v1/example";
 const bytes = Uint8Array.of(4, 5, 6);
@@ -129,4 +129,21 @@ test("after a lock timeout the cache is read again before downloading", async t 
   assert.deepEqual(await modelBytes(key, hash, bytes.length, undefined, n => notes.push(n)), bytes);
   assert.deepEqual(requests, [key]);
   assert.deepEqual(loads(notes), [false]);
+});
+
+test("only a library's damaged files are dropped, and a decoded compact copy counts as good", async t => {
+  const { saved } = fixture(t);
+  const sha = b => createHash("sha256").update(b).digest("hex"), root = "https://huggingface.co/onnx-community/m/resolve/main/";
+  const decoded = Uint8Array.of(7, 7, 7), files = { "a.onnx": { sha256: hash }, "b.onnx": { sha256: hash, compact: { decoded: sha(decoded) } }, "c.json": { sha256: hash } };
+  const copy = () => new Response(decoded, { headers: { "x-tooldrawer-decoded": sha(decoded) } });
+  saved.set(root + "a.onnx", new Response(bytes)).set(root + "b.onnx", copy());
+  // Self-contained: the workers run its source.
+  const drop = (0, eval)("(" + dropDamaged.toString() + ")");
+  assert.equal(await drop({ m: { files } }, "m"), false);
+  assert.equal(saved.size, 2);
+  saved.set(root + "a.onnx", new Response(Uint8Array.of(9, 9, 9)));
+  assert.equal(await drop({ m: { files } }, "m"), true);
+  assert.deepEqual([...saved.keys()], [root + "b.onnx"]);
+  globalThis.caches.open = async () => { throw new DOMException("Denied", "SecurityError"); };
+  assert.equal(await drop({ m: { files } }, "m"), false);
 });

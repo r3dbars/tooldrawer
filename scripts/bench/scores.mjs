@@ -6,6 +6,7 @@ import { score } from "../loop/contracts.mjs";
 import { TOOL_METRICS, SHIPPED, toolOf } from "./tool-metrics.mjs";
 import { DOC_QUALITY } from "./scores-docs.mjs";
 import { AUDIO_QUALITY } from "./tasks/audio-refs.mjs";
+import { editVideoQuality } from "./tasks/edit-video-refs.mjs";
 
 const key = (name) => String(name).toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
 const avg = (list, f) => (list.length ? list.reduce((t, s) => t + f(s), 0) / list.length : null);
@@ -109,6 +110,7 @@ Object.assign(QUALITY, {
 QUALITY["takes-camera"] = QUALITY.takes;
 Object.assign(QUALITY, DOC_QUALITY);
 Object.assign(QUALITY, AUDIO_QUALITY);
+QUALITY["edit-video"] = editVideoQuality;
 
 export function benchScores(row, { run_id, git, at } = {}) {
   const shipped = SHIPPED[row.task] === row.id;

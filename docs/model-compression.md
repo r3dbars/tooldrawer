@@ -132,6 +132,8 @@ The CPU path runs the Q8 graph, so its compact file must decode to that exact gr
 
 It is less efficient than the FP32 route (34.5 MB vs 31.9 MB). Q8's activation quantization adds its own noise, so weight error adds on top of an existing floor.
 
+**The package runs the Q8 convolutions in float.** ONNX Runtime quantizes an activation, runs `ConvInteger` and scales the result back for each of the 87 convolutions. On an Apple silicon Mac that operator was 89% of the run time. `floatConvolutions()` in [`kokoro-float.mjs`](../packages/tooldrawer/src/core/kokoro-float.mjs) edits the verified file in memory, so each chain becomes `DequantizeLinear > Conv` with the same 8-bit weights. The result must match a SHA-256 pinned in `speak.mjs` for each source file. If it does not match, or the session cannot start, the verified Q8 graph runs instead. Linux and Windows still run the Q8 graph: nobody has compared the two there yet (`FLOAT_IS_FASTER` in `speak.mjs`). No new download is needed. A new Kokoro file needs a new pin, which `test/kokoro-float.test.mjs` checks.
+
 ### The `.tdk` format
 
 All integers are little-endian. The decoder is [`src/tools/kokoro-compact.js`](../src/tools/kokoro-compact.js) (`decodeKokoroCompact`).

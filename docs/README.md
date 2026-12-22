@@ -6,8 +6,9 @@
 
 | I want to… | Read this first |
 | --- | --- |
-| Check what I saved | [Five sample walkthroughs](sample-checks.md) |
+| Check what I saved | [Sample walkthroughs](sample-checks.md) |
 | Give my assistant access | [Choose a server](../llms-install.md) and [copy the setup for my client](listings/install-links.md#links-by-client) |
+| Cut words out of a video | [Edit Video: steps, limits and model sources](edit-video.md) |
 | Work with files in a script | [Commands, schemas and exit codes](agent-cli.md) |
 | Understand what stays local | [Follow a voice memo through the code](architecture.md) |
 | Try a change on my computer | [Fork and run the app](../CONTRIBUTING.md#make-a-change) |
@@ -66,6 +67,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 | --- | --- |
 | [Directory submission](connector-submission.md) | Claude and ChatGPT directory submissions |
 | [Distribution](distribution.md) | Registry, npm, GitHub and other directories |
+| [Next package release](release-notes/next-package.md) | Draft notes for the next npm version |
 | [Listing drafts](listings/README.md) | Copy and install links for MCP directories |
 | [Demos and onboarding](demos/README.md) | Storyboards, walkthrough scripts and listing copy |
 | [Release and acceptance proofs](proofs.md) | What an end-to-end check covers |
@@ -78,7 +80,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. Older 
 
 These notes record proposals and past tests. Check the live catalog before following an older walkthrough.
 
-[Caption reader](caption-origin.md) · [Distribution experiments](organic-distribution.md) · [Installation study](installed-100.md)
+[Distribution experiments](organic-distribution.md) · [Installation study](installed-100.md)
 
 
 | Doc | Use it for |

@@ -1,0 +1,17 @@
+{
+  "realesr-general-x4v3-onnx": {
+    "revision": "c6a971706797c7502945a2b4c4274fce4900d4ab",
+    "repo": "CoderViking/realesr-general-x4v3-onnx",
+    "files": {
+      "realesr-general-x4v3.onnx": {
+        "bytes": 4866417,
+        "parts": [
+          "i5ovNFU8A76nGWmLyQvisTnIsTBsdE0mqQs2MSbu9dY=",
+          "+T5PjA+roT0zQANyWkFzIaOPD1VfnpnFBR1Xj8aYZeA="
+        ],
+        "sha256": "1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112",
+        "gzip": 4532589
+      }
+    }
+  }
+}

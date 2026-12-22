@@ -14,7 +14,8 @@ export async function clearOCR() {
 
 async function clearStore() {
   const name = "keyval-store";
-  // See handoff.js: skip databases() in an opaque card and let open() throw.
+  // An opaque card has no IndexedDB. Skip databases() there, which Chrome also
+  // reports as an unhandled rejection, and let open() throw.
   if (indexedDB.databases && globalThis.origin !== "null" && !(await indexedDB.databases()).some(db => db.name === name)) return;
   await new Promise((resolve, reject) => {
     const req = indexedDB.open(name);

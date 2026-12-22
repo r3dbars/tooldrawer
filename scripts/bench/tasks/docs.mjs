@@ -1,8 +1,7 @@
 // Document, OCR and data tool tasks for the benchmark page: Searchable PDF, Support Ticket,
 // Compare Estimates, Handwriting, Fill Forms, Charts and Redact. Fixtures are drawn at run time
 // from references-docs.mjs; each adapter runs the panel's own modules (served from src/tools by
-// run.mjs) and the app's model settings; scores come from quality-docs.mjs. YouTube runs in
-// Node (tasks/youtube.mjs).
+// run.mjs) and the app's model settings; scores come from quality-docs.mjs.
 import { ocr } from "../models.mjs";
 import { errors } from "../metrics.mjs";
 import { rng } from "../quality.mjs";

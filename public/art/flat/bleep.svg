@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Bleep Audio">
-  <path d="M4 23H14L30 10V54L14 41H4Z" fill="#5915BD"/>
-  <path d="M39 22Q48 32 39 42M48 14Q65 32 48 50" fill="none" stroke="#5915BD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M8 7L56 57" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M8 7L56 57" fill="none" stroke="#FF591F" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

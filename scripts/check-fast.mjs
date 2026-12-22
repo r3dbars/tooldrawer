@@ -40,14 +40,15 @@ export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/buil
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and
 // a change that reaches one rebuilds the UI before tests run.
 export const GENERATED = {
+  "packages/tooldrawer/src/video-runtime/agent.js": ["scripts/build-video-cli.mjs", "src/tools/edit-video/agent.js", "src/tools/edit-video/worker.js"],
   "src/worker/html.generated.js": ["scripts/build-html.mjs"],
   "dist/guides.js": ["src/guides.js"],
-  "dist/home.js": ["src/ui/home.js"],
+  "public/edit-video-runtime/worker.js": ["scripts/edit-video-runtime.mjs", "src/tools/edit-video/worker.js"],
 };
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
 // Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
-export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9"];
+export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "dev-10"];
 
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).

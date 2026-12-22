@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Missing Receipts">
-  <rect x="10" y="4" width="42" height="55" rx="6" fill="#00AB88"/>
-  <path d="M19 16h20M19 25h23M19 34h14" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="45" cy="45" r="16" fill="#FF591F"/>
-  <path d="M45 36V46" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="45" cy="53" r="2.7" fill="#FFFFFF"/>
-</svg>

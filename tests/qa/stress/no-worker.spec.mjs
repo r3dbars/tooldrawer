@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "../fixture.mjs";
-import { isCutoutPreview } from "../helpers/cutout.mjs";
 
 test("@cutout @error blocked workers offer browser recovery and private retry", async ({ page }) => {
   // Skip the warm-up on open so each attempt below is the job's own worker.
@@ -14,7 +13,6 @@ test("@cutout @error blocked workers offer browser recovery and private retry", 
   await page.route(/^https?:/, route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (isCutoutPreview(request, origin)) return route.continue();
     if (request.method() === "GET" && url.href === origin + "/favicon.png?v=6") return route.continue();
     // Basic diagnostics post to this origin; the fixture checks those bodies carry no content.
     if (request.method() === "POST" && url.href === origin + "/api/events") return route.continue();

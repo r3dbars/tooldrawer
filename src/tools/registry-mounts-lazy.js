@@ -1,11 +1,10 @@
 import { TOOL_REGISTRY, toolById } from "./registry.js";
 
 // Split website builds use this in place of registry-mounts.js (see
-// scripts/build-html.mjs): no tool module or intent search is in the first
+// scripts/build-html.mjs): no tool module is in the first
 // bundle, and loadTool fetches one family of tools on first use.
 
 export const mountFor = () => null;
-export const intentOf = () => null;
 
 const loads = new Map();
 export function loadTool(id) {

@@ -25,6 +25,14 @@ on:
       - "scripts/container-npx-check.sh"
       - "scripts/mcp-list-tools.mjs"
       - "src/tools/model-files.json"
+      - "src/tools/edit-video/**"
+      - "src/tools/edit-video/origins.json"
+      - "src/tools/edit-video/clarity-origin.json"
+      - "scripts/edit-video-runtime.mjs"
+      - "scripts/build-video-cli.mjs"
+      - "public/licenses/**"
+      - "package-lock.json"
+      - "package.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
       # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
@@ -33,11 +41,17 @@ on:
       - "src/tools/upscale-tiles.js"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
+      - "src/tools/voice-sentences.js"
+      - "src/tools/voice-boundary.js"
+      - "src/tools/kokoro-voices.js"
+      - "src/tools/speech-cuts.js"
+      - "src/tools/subtitle-cues.js"
       - "src/tools/pauses.js"
       - "src/tools/voice-mix.js"
       - "src/tools/formats.js"
-      - "src/youtube.js"
-      - "src/tools/pasted-captions.js"
+      - "src/tools/tool-names.js"
+      - "src/connectors.js"
+      - "src/client-setup.js"
       - "src/telemetry/fallback.js"
       - "LICENSE"
       - "scripts/verify-local-package.mjs"
@@ -51,6 +65,14 @@ on:
       - "scripts/container-npx-check.sh"
       - "scripts/mcp-list-tools.mjs"
       - "src/tools/model-files.json"
+      - "src/tools/edit-video/**"
+      - "src/tools/edit-video/origins.json"
+      - "src/tools/edit-video/clarity-origin.json"
+      - "scripts/edit-video-runtime.mjs"
+      - "scripts/build-video-cli.mjs"
+      - "public/licenses/**"
+      - "package-lock.json"
+      - "package.json"
       - "server.json"
       - "scripts/sync-cli-shared.mjs"
       # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
@@ -59,11 +81,17 @@ on:
       - "src/tools/upscale-tiles.js"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
+      - "src/tools/voice-sentences.js"
+      - "src/tools/voice-boundary.js"
+      - "src/tools/kokoro-voices.js"
+      - "src/tools/speech-cuts.js"
+      - "src/tools/subtitle-cues.js"
       - "src/tools/pauses.js"
       - "src/tools/voice-mix.js"
       - "src/tools/formats.js"
-      - "src/youtube.js"
-      - "src/tools/pasted-captions.js"
+      - "src/tools/tool-names.js"
+      - "src/connectors.js"
+      - "src/client-setup.js"
       - "src/telemetry/fallback.js"
       - "LICENSE"
       - "scripts/verify-local-package.mjs"
@@ -133,11 +161,29 @@ jobs:
       - name: Verifier unit tests
         run: node --test tests/local-package.test.mjs
 
+      - name: Install the video build dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # npm packs the bundled MCP SDK and zod from node_modules.
+      - name: Install the package's dependencies
+        run: npm ci --prefix packages/tooldrawer --ignore-scripts --no-audit --no-fund
+
+      - name: Install ffmpeg for the spoken video fixture
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            case "$RUNNER_OS" in
+              Linux) sudo apt-get update && sudo apt-get install -y ffmpeg ;;
+              macOS) brew install ffmpeg ;;
+              Windows) choco install ffmpeg -y --no-progress ;;
+            esac
+          fi
+
       - name: Verify the packed package
         run: |
           args=(--report "$REPORT")
           if [[ "${{ inputs.release }}" == "true" ]]; then args+=(--release); fi
           if [[ "${{ inputs.skip-models }}" == "true" ]]; then args+=(--skip-models); fi
+          if [[ "$RUNNER_OS" == "Linux" ]]; then args+=(--allow-unsupported-video); fi
           node scripts/verify-local-package.mjs "${args[@]}"
 
       - name: Upload report
@@ -163,7 +209,9 @@ jobs:
       - name: Pack the package
         run: |
           mkdir -p /tmp/pack /tmp/out
+          npm ci --ignore-scripts --no-audit --no-fund
           cd packages/tooldrawer
+          npm ci --ignore-scripts --no-audit --no-fund
           npm pack --pack-destination /tmp/pack
 
       - name: npx -y as a non-root user with an empty HOME and npm cache

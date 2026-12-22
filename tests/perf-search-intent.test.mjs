@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
-import { intentFor, fallbackTools } from "../src/tools/intent.js";
+import { intentFor } from "../src/tools/intent.js";
 import { classifyIntent, intentCategories } from "../src/tools/intent-category.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "../src/worker/catalog.js";
 import {
@@ -13,7 +13,6 @@ import {
   toolByPath,
   resolveTool,
   toolInCategory,
-  toolMatchesQuery,
 } from "../src/tools/registry.js";
 
 function loadFixtures(dir) {
@@ -96,7 +95,7 @@ test("classifyIntent ASCII and Unicode input, word boundaries, and priority", ()
   assert.equal(intentCategories.at(-1), "unknown");
 });
 
-test("searchCatalog, fallbackTools, and getToolById preserve exact catalog references and edge cases", () => {
+test("searchCatalog and getToolById preserve exact catalog references and edge cases", () => {
   assert.equal(BRAND.name, "ToolDrawer");
   const catalogSet = new Set(TOOLS_CATALOG);
 
@@ -137,16 +136,9 @@ test("searchCatalog, fallbackTools, and getToolById preserve exact catalog refer
     assert.ok(r1.liveMatches.every((m) => catalogSet.has(m)));
     assert.equal(new Set(r1.liveMatches.map((m) => m.id)).size, r1.liveMatches.length);
   }
-
-  // fallbackTools rejects single-word, empty, and >512-char queries
-  assert.deepEqual(fallbackTools(""), []);
-  assert.deepEqual(fallbackTools("voice"), []);
-  assert.deepEqual(fallbackTools("a ".repeat(300)), []);
-  assert.ok(fallbackTools("remove background noise from audio").length <= 3);
-  assert.deepEqual(fallbackTools("list all available tools"), []);
 });
 
-test("registry lookups, category checks, and toolMatchesQuery handle registry and custom tools", () => {
+test("registry lookups and category checks handle registry and custom tools", () => {
   assert.ok(TOOL_CATEGORIES.length >= 2);
   for (const t of TOOL_REGISTRY) {
     assert.equal(toolById(t.id), t);
@@ -159,10 +151,6 @@ test("registry lookups, category checks, and toolMatchesQuery handle registry an
     assert.equal(toolInCategory(t, "all"), true);
     assert.equal(toolInCategory(t, ""), true);
     assert.equal(toolInCategory(t, t.category), true);
-    assert.equal(toolMatchesQuery(t, ""), true);
-    assert.equal(toolMatchesQuery(t, t.id), true);
-    assert.equal(toolMatchesQuery(t, t.mcpToolName), true);
-    assert.equal(toolMatchesQuery(t, t.label.toUpperCase()), true);
   }
   assert.equal(toolById("nope"), null);
   assert.equal(toolByPath("/"), null);
@@ -172,12 +160,6 @@ test("registry lookups, category checks, and toolMatchesQuery handle registry an
   assert.equal(resolveTool(""), null);
   assert.equal(resolveTool(null), null);
   assert.equal(resolveTool("nope"), null);
-
-  // Explicit intent overrides literal miss, while explicit null suppresses intent fallback
-  const voice = toolById("voice");
-  assert.equal(toolMatchesQuery(voice, "can you read this email out loud?"), true);
-  assert.equal(toolMatchesQuery(voice, "can you read this email out loud?", "voice"), true);
-  assert.equal(toolMatchesQuery(voice, "can you read this email out loud?", null), false);
 
   // Non-registry custom tool object still works identically
   const custom = {
@@ -194,8 +176,4 @@ test("registry lookups, category checks, and toolMatchesQuery handle registry an
   assert.equal(toolInCategory(custom, "images"), true);
   assert.equal(toolInCategory(custom, "privacy"), true);
   assert.equal(toolInCategory(custom, "audio"), false);
-  assert.equal(toolMatchesQuery(custom, "frobnicate pixels", null), true);
-  assert.equal(toolMatchesQuery(custom, "custom_widget", null), true);
-  assert.equal(toolMatchesQuery(custom, "unrelated query", null), false);
-  assert.equal(toolMatchesQuery(custom, "unrelated query", "custom-widget"), true);
 });

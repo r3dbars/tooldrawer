@@ -9,11 +9,9 @@ const handled = [
   "#toolSwitch",
   ".dr-item",
   "[data-cat]",
-  "[data-drawer-reset]",
   "#clearCacheBtn",
   ".tx-actions button",
   '[data-panel="voice"] :is(button,summary)',
-  "#voiceModes button",
   ".transport button",
   "#demo .play",
   "#demo [aria-label^=Play]",
@@ -60,7 +58,7 @@ export function installFeedback(mount) {
     "click",
     (event) => {
       if (!event.isTrusted) return;
-      const control = event.target.closest('button,summary,[data-signature],a[href^="#"]');
+      const control = event.target.closest('button,summary,a[href^="#"]');
       if (!control || control.matches(handled) || control.closest('[aria-disabled="true"]')) return;
       if (control.matches("summary")) cue(control.parentElement.open ? "close" : "open");
       else if (control.matches("[data-close]")) cue("close");

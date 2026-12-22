@@ -1,0 +1,5 @@
+<rect x="19" y="23" width="74" height="54" rx="12" fill="url(#main)"/>
+<path d="M43 35.5V53.5L58.5 44.5Z" fill="url(#base)" stroke="url(#base)" stroke-width="5"/>
+<rect x="47" y="59" width="56" height="35" rx="12" fill="url(#base)"/>
+<rect x="51" y="63" width="48" height="27" rx="8.5" fill="url(#accent)"/>
+<path d="M59 71.5V77a4.5 4.5 0 0 0 9 0V71.5M68 77V81.5M74 81.5V71.5M74 76a4 4 0 0 1 8 0V81.5M82 76a4 4 0 0 1 8 0V81.5" fill="none" stroke="#fff8ed" stroke-width="3.8"/>

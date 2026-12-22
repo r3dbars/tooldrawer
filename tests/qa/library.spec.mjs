@@ -1,5 +1,5 @@
 import { download, expect, test, localMedia } from "./fixture.mjs";
-import { directoryIds, hostedMcpOmits } from "../../src/edition.js";
+import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 
 function client(request, path) {
@@ -26,7 +26,7 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
   expect(all.structuredContent.readyNow.map(t => t.id).sort()).toEqual([...directoryIds].sort());
   for (const tool of TOOL_REGISTRY) {
     const denied = !directoryIds.includes(tool.id);
-    const direct = await invoke(tool.mcpToolName, {}, denied);
+    const direct = await invoke(tool.mcpToolName, tool.id === "voice" ? { text: "A short line." } : {}, denied);
     const routed = await invoke("open_tool", { tool_id: tool.id }, denied);
     if (denied) continue;
     for (const result of [direct, routed]) {
@@ -34,12 +34,16 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
       expect(new URL(result.structuredContent.webUrl).pathname).toBe("/claude/" + tool.id);
     }
   }
-  for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD", "audiobook", "something-unknown"]) {
-    await invoke("open_tool", { tool_id: hint }, true);
+  // Any name people use for a live tool opens it. Removed and unknown names are refused.
+  for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD"]) {
+    const { structuredContent } = await invoke("open_tool", { tool_id: hint });
+    expect(new URL(structuredContent.webUrl).pathname, hint).toBe("/claude/voice");
   }
+  for (const hint of ["audiobook", "something-unknown"]) await invoke("open_tool", { tool_id: hint }, true);
   await invoke("open_tool", { tool_id: "home", text: "private" }, true);
   await rpc("resources/read", { uri: "ui://tooldrawer/app-old.html" }, true);
-  expect((await request.get("/claude/voice")).status()).toBe(404);
+  expect((await request.get("/claude/voice")).status()).toBe(200);
+  expect((await request.get("/claude/audiobook")).status()).toBe(404);
   const support = await request.get("/support");
   expect(await support.text()).toContain("mailto:hello@tooldrawer.app");
 });
@@ -71,15 +75,15 @@ for (const focused of [true, false]) {
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"].filter(id => !hostedMcpOmits.includes(id));
-    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : featured.length);
+    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"];
+    await expect(main.locator(".lib-open")).toHaveCount(featured.length);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
-    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
-    await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
-    await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Turn a recording into text");
-    await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Remove a photo background");
+    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(1);
+    await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
+    await expect(main.locator(".lib-open strong").nth(1)).toHaveText("Turn a recording into text");
+    await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
     await expect(main).toContainText("No extra subscription");
     // The active filter's underline is a straight line, not an arc under "All".
     expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
@@ -92,15 +96,16 @@ for (const focused of [true, false]) {
       await page.screenshot({ path: test.info().outputPath("library-" + width + ".png") });
     }
     const search = main.getByRole("searchbox");
-    if (!focused) {
-      expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin)))
-        .toEqual(featured);
-      await search.fill("spreadsheet");
-      await expect(main.locator('[data-pin="spreadsheet"]')).toBeVisible();
-    }
-    await search.fill(focused ? "receipts to CSV" : "make a voiceover");
-    await expect(main.locator(".lib-open")).toHaveCount(1);
-    await expect(main.locator(".lib-open")).toContainText(focused ? "Editable CSV" : "8 voices · WAV");
+    expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin))).toEqual(featured);
+    // A job no tool does gets a plain answer above the full list, and Enter opens nothing.
+    await search.fill("translate this pdf into french");
+    await expect(main.locator(".lib-results h3")).toHaveText("ToolDrawer can't translate documents, text or subtitles.");
+    await expect(main.locator(".lib-open")).toHaveCount(featured.length);
+    await search.press("Enter");
+    await expect(main).toHaveAttribute("data-panel", "home");
+    await page.screenshot({ path: test.info().outputPath("library-no-tool.png") });
+    await search.fill("make a voiceover");
+    await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
@@ -109,18 +114,16 @@ for (const focused of [true, false]) {
     await expect(main.locator(".lib-open")).toHaveCount(1);
     await main.locator(".lib-open").click();
     await expect(main).toHaveAttribute("data-panel", "transcribe");
-    await expect(main.locator("#tx-readBtn")).toHaveCount(focused ? 0 : 1);
+    await expect(main.locator("#tx-readBtn")).toHaveCount(1);
     await main.locator("#tx-sampleBtn").click();
     const transcript = main.locator("#tx-output");
     await expect(transcript).toContainText(/my fellow americans/i, { timeout: 120000 });
     const text = await transcript.innerText();
-    await main.getByRole("button", { name: "Redact", exact: true }).click();
-    await expect(main.getByRole("textbox")).toHaveValue(text);
     await app.getByRole("button", { name: "Open ToolDrawer home" }).click();
     await expect(search).toHaveValue("");
     await expect(main.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
     await main.getByRole("button", { name: "Recent", exact: true }).click();
-    await expect(main.locator(".lib-open").first()).toContainText("Redact");
+    await expect(main.locator(".lib-open").first()).toContainText("Speech to Text");
     await main.getByText("Device & privacy").click();
     await main.getByText("Copy diagnostics").click();
     await expect(main.locator("pre")).not.toContainText(text);
@@ -134,13 +137,14 @@ for (const focused of [true, false]) {
 }
 
 test("@mcp directory browser fallback filters deep links and switcher", async ({ page }) => {
-  await page.goto("/claude/home?tab=voice");
+  await page.goto("/claude/home?tab=audiobook"); // a tool this edition does not have
   await page.getByRole("button", { name: /Turn a recording into text/ }).click();
   await expect(page).toHaveURL(/\/claude\/transcribe$/);
   await page.locator("#toolSwitch").click();
   await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
   await page.locator("#drawerSearch").fill("read aloud");
-  await expect(page.locator('[data-tool="voice"]')).toHaveCount(0);
+  await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", "voice");
+  await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
 });
 
 test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {
@@ -156,7 +160,7 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
   await width.fill("0");
   await expect(main.getByRole("button", { name: "Save PNG" })).toBeDisabled();
   await width.fill("320");
-  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /resized\.png$/);
+  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /-upscaled\.png$/);
   expect(data.readUInt32BE(16)).toBe(320);
   expect(data.readUInt32BE(20)).toBe(Math.round(320 * 440 / 680));
   const alpha = await page.evaluate(async base64 => {
@@ -167,36 +171,4 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
     return [pixels[3], pixels.some((v, i) => i % 4 === 3 && v > 250)];
   }, data.toString("base64"));
   expect(alpha).toEqual([0, true]);
-});
-
-test("@workflow grouped notes pass the edited draft to Redact", async ({ page }) => {
-  await page.goto("/claude/cluster");
-  const main = page.locator("main[data-panel]:visible");
-  await main.getByRole("textbox").fill("Visit Rome\nEmail Sam\nBook Rome hotel");
-  await main.getByRole("button", { name: "Continue", exact: true }).click();
-  await main.getByText("Group notes", { exact: true }).click();
-  const grouped = main.getByRole("textbox", { name: "Grouped notes" });
-  await expect(grouped).toHaveValue(/Visit Rome/, { timeout: 90000 });
-  const edited = (await grouped.inputValue()) + "\nContact test@example.org";
-  await grouped.fill(edited);
-  await main.getByRole("button", { name: "Redact", exact: true }).click();
-  await expect(main.getByRole("textbox")).toHaveValue(edited);
-  await page.getByRole("button", { name: "Open ToolDrawer home" }).click();
-  await expect(main).toHaveAttribute("data-panel", "home");
-  await expect(page).toHaveURL(/\/claude\/home$/);
-});
-
-
-test("@mcp first sample works without WebAssembly or external downloads", async ({ page }) => {
-  await page.addInitScript(() => { WebAssembly.Module = class { constructor() { throw Error("blocked"); } }; });
-  await page.route("https://**", route => route.abort());
-  await page.goto("/claude/home");
-  const main = page.locator("main[data-panel]:visible");
-  await expect(main.locator(".lib-open").first()).toContainText("Clean Contacts");
-  await main.locator(".lib-open").first().click();
-  await main.getByText("Try a sample", { exact: true }).click();
-  await main.getByText("Merge pair", { exact: true }).click();
-  const csv = await download(page, main.getByRole("button", { name: "Save CSV" }), /csv$/);
-  expect(csv.toString().split("\n")).toHaveLength(3);
-  expect(csv.toString()).toContain("Dover");
 });

@@ -10,10 +10,11 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { ROOT, SETUPS, localMcpCommand, parseSetup } from "./agents.mjs";
+import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 
 const PROMPT = "List the exact name of every MCP tool you can call, grouped by MCP server, one per line. If tool names are deferred, use your tool search or discovery to list them, but do not call any of the tools themselves. If you have no MCP tools, say exactly: NO MCP TOOLS.";
 
-export const LOCAL = ["speak", "transcribe", "cutout", "clean_audio", "upscale", "ocr", "redact", "youtube_transcript", "convert_image", "image_info"];
+export const LOCAL = LOCAL_TOOLS.map(t => t.mcpName);
 
 // Which of the known tool names an answer lists, as whole words after any server prefix
 // (`mcp__tooldrawer__`, `tooldrawer-local_`, `tooldrawer_`).

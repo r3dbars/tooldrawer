@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Read Handwriting">
-  <path d="M5 49C20 21 24 44 13 50S9 24 22 20Q36 19 21 45Q21 56 30 45M5 58h49" fill="none" stroke="#5915BD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <g transform="translate(30 -8) rotate(38 35 7)">
-  <rect x="29" y="1" width="13" height="39" rx="3" fill="#FF591F"/>
-  <rect x="29" y="8" width="13" height="4" fill="#000000"/>
-  <path d="M29 42h13l-6.5 11Z" fill="#5915BD"/>
-  </g>
-</svg>

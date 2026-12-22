@@ -146,6 +146,21 @@ for (const early of [false, true]) {
   });
 }
 
+for (const joined of [false, true]) {
+  test(`a background load failure is recoverable only before the file joins (joined=${joined})`, async t => {
+    const reports = [];
+    const { requests } = harness(t, w => w.reply({ error: "Failed to fetch" }));
+    const engine = createEngine("transcribe", { relay: note => reports.push(note) });
+    const preparation = engine.preload(true, undefined, { background: true });
+    if (!joined) await preparation;
+    engine.preload();
+    await assert.rejects(engine.run(new Float32Array(4)), /fetch/);
+    assert.equal(requests.length, joined ? 1 : 2);
+    const errors = reports.filter(note => note.kind === "error");
+    assert.deepEqual(errors.map(note => !!note.fields.fallback), joined ? [false] : [true, false]);
+  });
+}
+
 test("a failed preload is the job's failure, without a second download", async t => {
   const { requests } = harness(t, w => w.reply({ error: "Failed to fetch" }));
   const engine = createEngine("transcribe");

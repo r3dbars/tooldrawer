@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Fill Forms">
-  <rect x="5" y="7" width="43" height="50" rx="5" fill="#279EEB"/>
-  <path d="M12 19l3 3 6-7M12 33l3 3 6-7M26 20h12M26 34h6M13 47h12" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <g transform="translate(30 -8) rotate(38 35 7)">
-  <rect x="29" y="1" width="13" height="39" rx="3" fill="#FF591F"/>
-  <rect x="29" y="8" width="13" height="4" fill="#000000"/>
-  <path d="M29 42h13l-6.5 11Z" fill="#5915BD"/>
-  </g>
-</svg>

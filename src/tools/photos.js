@@ -1,8 +1,10 @@
-import { el, button, line, save, scrollSafe } from "./controls.js";
+import { imageCompare } from "../ui/components/image-compare.js";
+import { el, button, line, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
+import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
 import { infer } from "./inference.js";
-import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "./photo-detail.js";
+
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -111,14 +113,17 @@ async function enlarge(ctx, file, step) {
     let alpha = false;
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
-    const luma = await infer(ctx, "upscale", { width, height, rgb: rgba });
+    const web = typeof __SITE_BUILD__ !== "undefined";
+    const scale = web ? 4 : 3;
+    const expected = width * height * (web ? 48 : 9);
+    const enhanced = await infer(ctx, "upscale", { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
-    ctx.measure?.("upscale_invalid_detail", 1, luma?.length === width * height * 9 ? 0 : 1);
-    if (!luma || typeof luma.length !== "number" || luma.length < width * height * 9) {
+    ctx.measure?.("upscale_invalid_detail", 1, enhanced?.length === expected ? 0 : 1);
+    if (!enhanced || typeof enhanced.length !== "number" || enhanced.length < expected) {
       throw Object.assign(new Error("Could not upscale this photo. Try again."), { code: "inference_failed" });
     }
-    photo = canvas(width * 3, height * 3);
+    photo = canvas(width * scale, height * scale);
     photo.className = "";
     const g = context2d(photo, { willReadFrequently: true });
     g.imageSmoothingQuality = "high";
@@ -126,13 +131,13 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-    let baseDiff = null;
+
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    const detail = range("Detail", 0, 100, web ? 100 : UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -144,6 +149,7 @@ async function enlarge(ctx, file, step) {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
     });
+    const comparison = web && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
     const dimensions = el("label", "photo-range", "Export width");
     const widthField = el("input");
     widthField.type = "number";
@@ -161,18 +167,18 @@ async function enlarge(ctx, file, step) {
         }
         job.status?.("Saving PNG...");
         const w = widthField.valueAsNumber;
-        let file;
-        if (w === photo.width) file = await png(photo);
+        let result;
+        if (w === photo.width) result = await png(photo);
         else {
           resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
-          file = await png(resized, true);
+          result = await png(resized, true);
           resized = null;
         }
         job.signal.throwIfAborted();
-        await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+        await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
       } catch (err) {
         if (resized) vision.release(resized);
         failed(job, "export", err);
@@ -196,25 +202,33 @@ async function enlarge(ctx, file, step) {
       widthField.oninput();
       g.putImageData(original ? base : adjusted, 0, 0);
     }
+    let baseDiff;
     function draw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      baseDiff ??= lumaDiff(p, luma);
-      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
+      const amount = Number(detail.field.value) / 100;
+      if (!web) {
+        baseDiff ??= lumaDiff(p, enhanced);
+        applyDetail(p, baseDiff, amount, q);
+      } else for (let k = 0, i = 0; k < p.length; k += 4) {
+        const weight = amount * p[k+3] / 255;
+        for (let c = 0; c < 3; c++) q[k+c] = p[k+c] + weight * (enhanced[i++] - p[k+c]);
+        q[k+3] = p[k+3];
+      }
       show(false);
     }
     draw();
-    ctx.show(line(before, after), viewport, detail.wrap,
+    ctx.show(...(web ? [comparison] : [line(before, after), viewport]), detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        " px. Check fine edges and lettering at full size."),
-      dimensions, line(zoom, saveButton));
+        (web ? " px. Drag the line to compare. Zoom in and drag the photo to move around." : " px. Check fine edges and lettering at full size.")),
+      dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
+      if (web) vision.release(source);
       vision.release(photo);
-      baseDiff = null;
+
     });
     retained = true;
   } finally {
-    vision.release(source);
+    if (!retained || typeof __SITE_BUILD__ === "undefined") vision.release(source);
     if (!retained && photo) vision.release(photo);
   }
 }

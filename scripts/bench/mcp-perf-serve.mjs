@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { extname, normalize } from "node:path";
+import { QA_MODELS, VIDEO_PINS } from "../qa/video-models.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const TYPES = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml",
@@ -61,8 +62,18 @@ export async function serveModels() {
   return { origin: "http://127.0.0.1:" + server.address().port, close: () => server.close() };
 }
 
-export function routeModels(context, modelOrigin) {
-  return context.route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin(?:\.gz)?$/, route => {
+const VIDEO_SHA = new Map(VIDEO_PINS.map(pin => [pin.url, pin.sha256]));
+const VIDEO_URL = new RegExp("^(?:" + [...VIDEO_SHA.keys()].map(url => RegExp.escape(url)).join("|") + ")$");
+
+export async function routeModels(context, modelOrigin, videoDir = QA_MODELS) {
+  // Edit Video's files come from their publishers, not our mirror. Only the exact pinned address is
+  // answered, and the tool still checks the bytes. A file that is not cached goes to the network.
+  await context.route(VIDEO_URL, route => {
+    const file = "/" + VIDEO_SHA.get(route.request().url()) + ".bin";
+    if (route.request().method() !== "GET" || !existsSync(videoDir + file)) return route.fallback();
+    return route.fulfill({ status: 302, headers: { "access-control-allow-origin": "*", location: modelOrigin + file } });
+  });
+  await context.route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin(?:\.gz)?$/, route => {
     let path = new URL(route.request().url()).pathname.slice(3);
     if (route.request().method() !== "GET") return route.fallback();
     // Use a packed fixture when present. Otherwise replay the decoded QA bytes.

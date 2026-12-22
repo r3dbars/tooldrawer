@@ -7,7 +7,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await page.goto("/");
     await page.locator(".browse").click();
     const list = page.getByRole("navigation", { name: "Choose a tool" });
-    await expect(list.getByRole("link")).toHaveCount(5);
+    await expect(list.getByRole("link")).toHaveCount(6);
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
@@ -16,7 +16,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     }
     await page.keyboard.press("Escape");
     await expect(page.locator(".browse")).toBeFocused();
-    await expect(page.locator(".sequence button")).toHaveCount(5);
+    await expect(page.locator(".sequence button")).toHaveCount(6);
     await expect(page.locator("iframe, #chat-story, .card-preview")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const header = page.getByRole("banner");
@@ -34,6 +34,18 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(header.getByRole("link", { name: "ToolDrawer home" })).toHaveAttribute("href", "/");
   });
 }
+
+test("@site @voice model details follow the selected voice", async ({ page }) => {
+  await page.goto("/voice");
+  const note = page.locator(".model-note");
+  await expect(note).toContainText("Kokoro 82M");
+  await expect(note.locator("a")).toHaveAttribute("href", "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX");
+  await page.locator(".voices summary").click();
+  await page.getByRole("radio", { name: /Luna/ }).click();
+  await expect(note).toContainText("KittenTTS Nano 0.8");
+  await expect(note).toContainText("28 MB");
+  await expect(note.locator("a")).toHaveAttribute("href", "https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8");
+});
 
 for (const width of [320, 390, 1280]) {
   test(`@site setup links point to each app at ${width}px`, async ({ page }) => {
@@ -84,7 +96,7 @@ test("@site footer links land on the requested support section", async ({ page }
   }
 });
 
-test("@site homepage anchors stay local and demo bookmarks keep their chapter", async ({ page }) => {
+test("@site homepage anchors stay local and old chapter bookmarks open their tool", async ({ page }) => {
   await page.goto("/#drawer");
   await expect(page.getByRole("navigation", { name: "Choose a tool" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#drawer$/);
@@ -95,11 +107,11 @@ test("@site homepage anchors stay local and demo bookmarks keep their chapter", 
   await expect(page.getByRole("heading", { name: "Why I built it" })).toBeInViewport();
   await expect(page).toHaveURL(/\/#why$/);
   await page.goto("/#m-cutout");
-  await expect(page).toHaveURL(/demo=1#m-cutout$/);
-  await expect(page.locator("#chat-story")).toBeVisible();
+  await expect(page).toHaveURL(/\/cutout$/);
+  await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
 });
 
-test("@site @mobile all five tool links open their own panel directly", async ({ page }) => {
+test("@site @mobile all six tool links open their own panel directly", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [id, name] of Object.entries(websiteApps)) {
     await page.goto("/");
@@ -112,29 +124,15 @@ test("@site @mobile all five tool links open their own panel directly", async ({
   }
 });
 
-test("@site result examples load before a job and only one clip plays at a time", async ({ page }) => {
-  await page.setViewportSize({width: 320, height: 680});
-  for (const id of ["clean-audio", "transcribe", "cutout", "upscale"]) {
+for (const id of ["transcribe", "clean-audio", "upscale", "cutout", "edit-video"]) {
+  test(`@site @${id} keeps Try a sample without a separate example`, async ({ page }) => {
     await page.goto("/" + id);
-    const example = page.getByRole("region", { name: "Example result" });
-    await expect(example).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-    if (id === "upscale" || id === "cutout") {
-      await expect(example.locator("img")).toHaveCount(2);
-      await example.locator("img").evaluateAll(imgs => Promise.all(imgs.map(img => img.decode())));
-    } else {
-      const audio = example.locator("audio");
-      await expect(audio).toHaveCount(id === "transcribe" ? 1 : 2);
-      for (const player of await audio.all()) {
-        await player.evaluate(node => node.play());
-        await expect.poll(() => player.evaluate(node => node.currentTime)).toBeGreaterThan(0);
-        expect(await audio.evaluateAll(els => els.filter(el => !el.paused).length)).toBe(1);
-      }
-    }
-  }
-});
+    await expect(page.getByRole("button", { name: "Try a sample" })).toBeVisible();
+    await expect(page.locator(".result-example")).toHaveCount(0);
+  });
+}
 
-test("@site the drawer and directory offer the same five destinations", async ({ page }) => {
+test("@site the drawer and directory offer the same six destinations", async ({ page }) => {
   await page.goto("/");
   const all = page.getByRole("link", { name: "Browse all tools" });
   await expect(all).toHaveAttribute("href", "/tools");
@@ -191,7 +189,17 @@ for (const width of [320, 390, 1280]) {
       await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[id]);
       await expect(page.locator("#toolSwitchIcon img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
       await expect(page.locator("#standaloneBar #td-actions")).toBeVisible();
-      await expect(page.locator("#app .hd #sound")).toBeVisible();
+      const note = page.locator(".model-note");
+      await expect(note).toContainText(/MB on |Ready on this device/);
+      await expect(note).not.toContainText("↗");
+      await expect(note.locator("a")).toHaveCount(1);
+      await expect(note.locator("a")).toHaveAttribute("href", id === "clean-audio" ? /^https:\/\/github\.com\/shiguredo/ : /^https:\/\/huggingface\.co\//);
+      const sound = page.locator("#app .tool-info #sound");
+      await expect(sound).toBeVisible();
+      const panel = await page.locator("#tool-panels").boundingBox();
+      const button = await sound.boundingBox();
+      expect(button.y).toBeGreaterThanOrEqual(panel.y + panel.height);
+      expect(button.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     }
   });

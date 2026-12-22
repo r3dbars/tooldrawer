@@ -1,0 +1,12 @@
+[
+  "transcript based video editor, local, free",
+  "user recorded ./pitch.mp4 and wants the filler words gone from the video itself",
+  "cut words out of a video by deleting text",
+  "shorten pauses in a talking head clip, export video",
+  "remove ums uhs from webcam recording mp4, private, on device",
+  "delete a flubbed line from ./shoot/take_04.mov, output a new video file",
+  "auto remove silence gaps from a tutorial video",
+  "word level cuts on an interview video, select words in the transcript then save",
+  "user wants to drop one spoken name from a video before sharing it",
+  "clean up speech on a video, take out ums and dead air"
+]

@@ -45,16 +45,15 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
   await press("Tab");
   await expect(page.locator("#topbar .tb-brand")).toBeFocused();
   await press("Tab");
-  await expect(page.locator("#td-actions")).toBeFocused();
+  await expect(page.locator("#topbar .github")).toBeFocused();
   await press("Tab");
-  await expect(page.locator("#topbar .tb-link")).toHaveText("Docs");
-  await expect(page.locator("#topbar .tb-link")).toBeFocused();
+  await expect(page.locator("#topbar .feedback-link")).toBeFocused();
   await press("Tab");
   await expect(add).toBeFocused();
 
   // Dismissing a shortcut-opened drawer should return to the original control.
   await press("Control+k");
-  await checkWrap(page, search, drawer.locator("#drawerBrowse"));
+  await checkWrap(page, search, drawer.locator(".dr-item[tabindex='0']"));
   await press("Escape");
   await expect(drawer).toBeHidden();
   await expect(add).toBeFocused();
@@ -103,5 +102,23 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       await expect(modal).toBeHidden();
       await expect(add).toBeFocused();
     });
+  }
+});
+
+test("@desktop @keyboard @voice a voice reached by keyboard stays clear of the Play row on a short window", async ({ page }) => {
+  await page.setViewportSize({ width: 951, height: 555 });
+  await page.goto("/voice");
+  await page.locator(".voices summary").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const voices = page.locator("#v-keys .key");
+  const row = page.locator('[data-panel="voice"] .transport');
+  for (let i = 0; i < await voices.count(); i++) {
+    if (i) await page.keyboard.press("ArrowRight");
+    await expect(voices.nth(i)).toBeFocused();
+    await expect.poll(async () => {
+      const voice = await voices.nth(i).boundingBox(), play = await row.boundingBox();
+      return voice.y >= 0 && voice.y + voice.height <= play.y;
+    }, String(i)).toBe(true);
   }
 });

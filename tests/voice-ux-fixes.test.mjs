@@ -374,3 +374,42 @@ test("Phonon voices are paused out of the default picker and never fetch sample 
     cleanup();
   }
 });
+
+test("words the voice cannot read are named before Play and never sent to the model", async t => {
+  const said = [];
+  const { container, tool, getWorkerCalls } = createVoiceHarness(t, {
+    workerBehavior: (w, msg) => {
+      if (msg.input?.prepare) {
+        w.onmessage({ data: { progress: { phase: "ready", gpu: false } } });
+        return w.onmessage({ data: { result: {} } });
+      }
+      said.push(msg.input.text);
+      w.onmessage({ data: { result: { audio: new Uint8Array(24000 * 2), peaks: new Float32Array(100).fill(0.4), sampling_rate: 24000 } } });
+    },
+  });
+  const [note, err, reader, play] = ["#v-skips", "#v-err", "#v-reader", "#v-playBtn"].map(s => container.querySelector(s));
+  tool.applyInput({ text: "Café “day” costs €5 🎉." });
+  assert.equal(note.hidden, true, "accents, quotes, currency and emoji are fine");
+
+  tool.applyInput({ text: "Hello 你好 friend. 世界和平。 Привет! Bye now." });
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, "This voice reads English text only. It skips 你好, 世界和平, Привет.");
+  assert.match(reader.textContent, /你好.*世界和平.*Привет/, "the script still shows every word");
+  play.click();
+  await flush(80);
+  assert.deepEqual(said, ["Hello friend.", "Bye now."]);
+  assert.equal(err.hidden, true);
+
+  tool.applyInput({ text: "Привет, как дела?" });
+  assert.equal(note.textContent, "This voice reads English text only.");
+  assert.match(reader.textContent, /Привет, как дела\?/);
+  const calls = getWorkerCalls();
+  play.click();
+  await flush(80);
+  assert.equal(getWorkerCalls(), calls, "nothing to voice, so no model runs");
+  assert.equal(err.textContent, "This voice reads English text only.");
+  assert.equal(err.hidden, false);
+  assert.equal(note.hidden, true, "said once");
+  tool.applyInput({ text: "All English again." });
+  assert.deepEqual([note.hidden, err.hidden], [true, true]);
+});

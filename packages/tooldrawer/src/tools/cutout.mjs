@@ -2,17 +2,9 @@ import ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
-import { inputError, unsupportedError } from "../core/errors.mjs";
+import { inputError } from "../core/errors.mjs";
+import { imageError } from "../core/image-error.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
-
-const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export) and use that file.";
-const HEIC_BRANDS = /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/;
-function heicError(err, absInput, head) {
-  const message = String(err?.message || err);
-  if ((head && HEIC_BRANDS.test(head.toString("latin1", 4, 12))) || /heif|heic|not been built in/i.test(message))
-    return unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
-  return null;
-}
 
 const MODEL_KEY = "ormbg-ONNX";
 const MODEL_FILE = "onnx/model_quantized.onnx";
@@ -23,9 +15,9 @@ const TRIM_ALPHA_THRESHOLD = 8;
 const MAX_SQUARE_SIZE = 4096;
 const SQUARE_MARGIN_RATIO = 0.08;
 
-const NAMED_BACKGROUNDS = Object.freeze({
+export const NAMED_BACKGROUNDS = Object.freeze({
   white: Object.freeze({ r: 255, g: 255, b: 255 }),
-  dark: Object.freeze({ r: 17, g: 18, b: 22 }),
+  dark: Object.freeze({ r: 34, g: 34, b: 34 }), // #222, the website's Dark
 });
 
 let cachedSession = null;
@@ -116,7 +108,9 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       signal,
       onProgress:
         typeof onProgress === "function"
-          ? ({ loaded, total }) => {
+          ? (event) => {
+              const { loaded, total } = event;
+              if (loaded === undefined) return onProgress(event);
               const frac = total > 0 ? Math.min(1, loaded / total) : 0;
               onProgress({
                 stage: "model",
@@ -134,7 +128,7 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       message: "Initializing background removal model",
       progress: 0.4,
     });
-    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path, {
+    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path ?? asset.bytes, {
       executionProviders: ["cpu"],
       logSeverityLevel: 3,
     }));
@@ -224,13 +218,7 @@ export async function cutout({
     height = decoded.info.height;
   } catch (err) {
     if (signal?.aborted) throw err;
-    const heic = heicError(err, absInput);
-    if (heic) throw heic;
-    throw inputError(
-      `Could not decode image: ${err?.message || err}`,
-      "Provide a valid PNG, JPEG, WebP, AVIF, TIFF, or GIF image.",
-      { path: absInput },
-    );
+    throw imageError(err, absInput);
   }
   signal?.throwIfAborted();
 

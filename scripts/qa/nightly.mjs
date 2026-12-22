@@ -1,5 +1,4 @@
-// Local browser journeys for the current catalog. Keep the retired tools' specs
-// available for historical builds without scheduling them on the five-tool site.
+// Local browser journeys for the current catalog.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { spawnSync } from "node:child_process";
 
@@ -21,7 +20,7 @@ const scenarios = [
 ];
 const result = spawnSync("node_modules/.bin/playwright", [
   "test", "--config=tests/qa/playwright.config.mjs",
-  "(e2e-(audio|images|shell-app|shell-controls|shell-more|shell-panel|video)|audio-controls|embedded|telemetry-basic|atelier-tools)\\.spec\\.mjs$",
+  "(e2e-(audio|images|shell-app|shell-controls|shell-more|shell-panel)|audio-controls|embedded|telemetry-basic|atelier-tools)\\.spec\\.mjs$",
   "--grep", scenarios.join("|"), "--workers=2", ...process.argv.slice(2),
 ], { stdio: "inherit", env: { ...process.env, TD_QA_MATRIX: "1" } });
 if (result.error) throw result.error;

@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 import { read, readJson } from "./helpers.mjs";
 
@@ -42,7 +45,7 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   assert.ok(ui.shortDescription.trim() && ui.shortDescription.length <= 30);
   assert.ok(submission.includes(ui.shortDescription));
   assert.equal(ui.defaultPrompt.length, 3);
-  for (const [i, tool] of ["Text to Speech", "Cutout", "Clean Audio"].entries())
+  for (const [i, tool] of ["Text to Speech", "Background Remover", "Clean Up Audio"].entries())
     assert.ok(submission.split("\n").some(row => row.startsWith("| " + tool + " ·") && row.includes(ui.defaultPrompt[i])), tool);
   for (const { cmd } of CLI_COMMANDS) assert.ok(readme.includes(cmd), cmd);
   for (const host of ["claude", "chatgpt"]) for (const tool of TOOL_REGISTRY) {
@@ -108,4 +111,51 @@ test("Add buttons use the custom setup until a directory listing URL is set", as
   }
   assert.equal(INVITES.claude, SETUP.claude.href);
   if (DIRECTORY_LISTINGS.chatgpt) assert.equal(INVITES.chatgpt, DIRECTORY_LISTINGS.chatgpt);
+});
+
+test("the Claude screenshot set covers exactly the tools the directory build opens", async () => {
+  const { directoryIds } = await import("../src/edition.js");
+  const read = f => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  const prompts = [...read("plugin/claude-review/prompts.md").matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
+  assert.deepEqual(prompts.toSorted(), [...directoryIds].sort());
+  const steps = read("scripts/capture-claude-review.mjs").match(/const STEPS = \{([\s\S]*?)\n\};/)[1];
+  for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
+});
+
+test("the Claude review ZIP holds 3 to 5 chosen screenshots and only their prompts", t => {
+  const script = fileURLToPath(new URL("../scripts/package-claude-review.mjs", import.meta.url));
+  const source = read("plugin/claude-review/prompts.md");
+  const all = [...source.matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
+  const cwd = mkdtempSync(join(tmpdir(), "claude-review-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  cpSync(new URL("../plugin", import.meta.url), join(cwd, "plugin"), { recursive: true });
+  mkdirSync(join(cwd, "dist/claude-review"), { recursive: true });
+  // Placeholder PNG headers, 1360 px wide. No real capture is needed to test packaging.
+  const png = Buffer.alloc(24);
+  png.write("89504e470d0a1a0a0000000d49484452", "hex");
+  png.writeUInt32BE(1360, 16);
+  png.writeUInt32BE(900, 20);
+  for (const id of all) writeFileSync(join(cwd, "dist/claude-review", id + ".png"), png);
+
+  const pack = (...ids) => execFileSync(process.execPath, [script, ...ids], { cwd, stdio: "pipe" });
+  const zip = join(cwd, "dist/tooldrawer-claude-review.zip");
+  const check = ids => {
+    const files = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n");
+    assert.deepEqual(files.sort(), [...ids.map(id => id + ".png"), "prompts.md", "tooldrawer.png"].sort());
+    const packed = execFileSync("unzip", ["-p", zip, "prompts.md"], { encoding: "utf8" });
+    const expected = source.split("\n").filter(line => !/^- [a-z-]+\.png/.test(line) || ids.some(id => line.startsWith(`- ${id}.png`)));
+    assert.equal(packed, expected.join("\n"));
+  };
+
+  pack();
+  check(["voice", "transcribe", "clean-audio", "cutout", "edit-video"]);
+  pack("edit-video", "upscale", "voice");
+  check(["voice", "upscale", "edit-video"]);
+
+  const fails = (ids, message) => assert.throws(() => pack(...ids), e => message.test(String(e.stderr)));
+  fails(["voice", "edit-video"], /3 to 5 screenshots/);
+  fails(all, /3 to 5 screenshots/);
+  fails(["voice", "voice", "edit-video"], /Name each tool once/);
+  fails(["voice", "cutout", "missing"], /missing is not in prompts\.md/);
+  assert.equal(readFileSync(join(cwd, "plugin/claude-review/prompts.md"), "utf8"), source);
 });

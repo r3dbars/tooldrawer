@@ -613,11 +613,14 @@ function toolState(id) {
 // A model_load event joins its load (a new one on `start`, or the open load of
 // that tool and model) and updates the tool's context. Other events take the
 // tool's backend, and run endings, first values and model errors its load.
+// A helper model's load leaves the tool's context alone.
+const helperLoads = new Set();
 function withToolContext(event, action, data) {
   try {
     const state = toolState(toolOf(data?.tool));
     let out = data;
-    if (event === "model_load") {
+    if (event === "model_load" && helperLoads.has(data.load)) { /* Its timer already names the load. */ }
+    else if (event === "model_load") {
       const key = toolOf(data.tool) + "|" + data.model_id;
       const load = runId(data.load) ? data.load : (action !== "start" && modelLoads.get(key)) || newId();
       modelLoads.set(key, load);
@@ -702,11 +705,17 @@ const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session
 
 // labels: model_rev, model_variant and runtime (see modelLabels in vocab.js).
 // Every stage of one timer carries the same random `load` ID (timer.load). A
-// timer for a later stage of an earlier load passes that load's ID.
-export function modelTimer(model_id, { backend, attempt, load, ...labels } = {}) {
+// timer for a later stage of an earlier load passes that load's ID. `helper`
+// marks a small model a tool loads after its main one: the load is reported,
+// but the tool's run and first value stay with the main model.
+export function modelTimer(model_id, { backend, attempt, load, helper, ...labels } = {}) {
   const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt, ...labels },
     ["model_id", "backend", "attempt", ...LOAD_LABELS]);
-  try { base.load = runId(load) ? load : newId(); } catch {}
+  try {
+    base.load = runId(load) ? load : newId();
+    if (helper) helperLoads.add(base.load);
+    if (helperLoads.size > 64) helperLoads.delete(helperLoads.values().next().value);
+  } catch {}
   const start = now(), totals = {};
   let last = start, fetchStart, state = "open";
   const emit = (stage, extra, more) => {
@@ -724,7 +733,7 @@ export function modelTimer(model_id, { backend, attempt, load, ...labels } = {})
     if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
     last = t;
     const out = withToolContext("model_load", stage, { ...fields, ...clean(totals, Object.keys(totals)), ...more });
-    noteLoad(stage, out);
+    if (!helper) noteLoad(stage, out);
     const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
     record("model_load", stage, out, sent);
   };
@@ -1072,8 +1081,8 @@ function diagnosticsDisclosure(parent) {
     });
     // Sit under the page's footer bar and take its type: body itself has no font.
     const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
+    const look = bar && getComputedStyle(bar);
     if (bar) {
-      const look = getComputedStyle(bar);
       details.style.cssText = "font-family:" + look.fontFamily + ";font-size:" +
         (bar.tagName === "FOOTER" ? look.fontSize : "12px") + ";color:" + look.color +
         ";padding:0 20px 24px;max-width:100%;overflow-wrap:anywhere";

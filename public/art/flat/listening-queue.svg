@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Listening Queue">
-  <path d="M5 12h48M5 25h25M5 38h20M5 51h20" fill="none" stroke="#5915BD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="46" cy="42" r="16" fill="#FF591F"/>
-  <path d="M42 34L54 42 42 50Z" fill="#FFFFFF"/>
-</svg>

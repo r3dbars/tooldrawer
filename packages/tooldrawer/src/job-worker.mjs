@@ -1,0 +1,49 @@
+// The child process src/core/jobs.mjs starts. It loads the models, runs one
+// job at a time and never writes to the server's stdout.
+import { collect } from "./core/diagnostics.mjs";
+import { releaseModelLocks } from "./core/model-lock.mjs";
+
+const TOOLS = {
+  speak: async () => (await import("./tools/speak.mjs")).speak,
+  transcribe: async () => (await import("./tools/transcribe.mjs")).transcribe,
+  cutout: async () => (await import("./tools/cutout.mjs")).cutout,
+  "clean-audio": async () => (await import("./tools/clean-audio.mjs")).cleanAudio,
+  upscale: async () => (await import("./tools/upscale.mjs")).upscale,
+  "edit-video": async () => (await import("./tools/edit-video.mjs")).editVideo,
+};
+// Edit Video runs a browser. Ending this process without telling it would leave
+// that browser and its temporary files behind.
+const CLEANS_UP = new Set(["edit-video"]);
+const CLEAN_UP_MS = 3000;
+
+let controller, running, leaving = false;
+const send = (message) => process.connected && process.send(message, () => {});
+
+process.on("message", async ({ cancel, tool, options }) => {
+  if (cancel) return controller?.abort();
+  controller = new AbortController();
+  running = tool;
+  const { signal } = controller;
+  const { result, error, notes } = await collect(async () => {
+    const run = await TOOLS[tool]();
+    return run({ ...options, signal, onProgress: (progress) => send({ progress }) });
+  });
+  running = undefined;
+  if (leaving) process.exit();
+  send({ result, error, notes });
+});
+
+// Leave now, or after a job that has to clean up has stopped.
+function leave() {
+  if (leaving) return;
+  if (!CLEANS_UP.has(running)) process.exit();
+  leaving = true;
+  controller.abort();
+  setTimeout(() => process.exit(), CLEAN_UP_MS);
+}
+
+// Let the next run start its download at once if this one is stopped.
+process.once("exit", releaseModelLocks);
+process.on("SIGTERM", leave);
+// The server is gone, however it ended.
+process.on("disconnect", leave);

@@ -102,6 +102,30 @@ test("CLI rows may name the model and library that ran, and every label the pack
     [["kokoro-82m-v1-0-onnx-1939ad2", "ort-node-1-24-3"], ["kokoro-82m-v1-0-onnx-1939ad2", "other"]]);
 });
 
+test("an Edit Video run names its models as the website does, and its largest row fits", async () => {
+  const { modelIdentity } = await import("../packages/tooldrawer/src/core/model-identity.mjs");
+  const { LABELS_OF } = await import("../src/tools/edit-video/loads.js");
+  const { VIDEO_FILES } = await import("../packages/tooldrawer/src/core/video-assets.mjs");
+  const { LOCAL_EVENT_MAX_BYTES } = await import("../src/worker/local-events.js");
+  const website = Object.values(LABELS_OF).map(x => JSON.stringify(x));
+  const named = VIDEO_FILES.map(([key, file]) => modelIdentity(key, file, "network"));
+  for (const { bytes, ...labels } of named) {
+    assert.ok(website.includes(JSON.stringify(labels)), JSON.stringify(labels));
+    assert.ok(validLocalEvent({...sample, tool:"edit-video", ...labels}));
+  }
+  assert.equal(new Set(named.map(({ bytes, ...labels }) => JSON.stringify(labels))).size, new Set(website).size, "every model is covered");
+  // The largest file names the run, and that is the transcriber.
+  const { bytes, ...speech } = named.toSorted((a, b) => b.bytes - a.bytes)[0];
+  assert.deepEqual(speech, LABELS_OF.speech);
+  const big = {...sample, tool:"edit-video", version:"1000.1000.1000", surface:"stdio", agent:"claude-code", ok:false, hits:1000, attempts:1000,
+    bytes:2**32, download_ms:86400000, ms:86400000, err_code:"connection_reset", stage:"model_session", return_band:"same_day",
+    fallback_reason:"decompress_failed", ...speech, arch:"arm64", node_major:999, os_major:999, process:"0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e"};
+  assert.ok(validLocalEvent(big));
+  assert.ok(JSON.stringify(big).length < LOCAL_EVENT_MAX_BYTES, String(JSON.stringify(big).length));
+  // What was cut, from which file, never fits in a row.
+  for (const extra of [{fillerCuts:3}, {removedSec:4}, {inputPath:"talk.mp4"}, {tool:"edit_video"}]) assert.ok(!validLocalEvent({...sample, tool:"edit-video", ...extra}));
+});
+
 test("CLI rows may carry cohort labels: architecture, Node and OS majors, the failed step and a process ID", async t => {
   const { LOCAL_STAGES } = await import("../packages/tooldrawer/src/core/stage.mjs");
   const { ERROR_STAGES } = await import("../src/telemetry/vocab.js");

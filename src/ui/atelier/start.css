@@ -98,6 +98,15 @@ canvas{display:block;width:100%;height:100%}
 .words span{transition:color .13s}
 .words .spoken{color:var(--gold)}
 .words .later{color:#8d8b89}
+/* Edit Video: the transcript is the edit, and the strip shows what leaves the picture. */
+.cuts{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(16px,2.1vw,34px);padding:0 12.5%}
+.cuts p{font-size:clamp(17px,2.05vw,33px);font-weight:490;letter-spacing:-.04em;line-height:1.36;text-align:center;text-wrap:balance;color:#eeeae4}
+.cuts s{color:#98958f;text-decoration-color:var(--gold);text-decoration-thickness:.09em}
+.cuts .gap{font-size:.62em;letter-spacing:0;padding:.18em .6em;border-radius:1em;background:#232325;vertical-align:.16em}
+.strip{display:flex;gap:3px;width:100%;height:clamp(26px,3vw,48px)}
+.strip i{flex:35;border-radius:6px;background:repeating-linear-gradient(90deg,#0000 0 11%,#09090a59 11% 12%),linear-gradient(#ffdb7c,#c58d35)}
+.strip i:nth-child(2){flex:6}.strip i:nth-child(3){flex:21}.strip i:nth-child(4){flex:22}.strip i:nth-child(5){flex:20}
+.strip .cut{background:none;box-shadow:inset 0 0 0 1px #6b6862;opacity:.7}
 .subtitle{position:absolute;top:58%;left:0;width:100%;font-size:clamp(13px,1.12vw,17px);color:#e0dcd5;text-align:center;line-height:1.25;letter-spacing:-.018em;text-wrap:balance;pointer-events:none}
 .dock{position:absolute;top:67%;width:81%;z-index:2;left:9.5%;padding:clamp(12px,1.2vw,20px) clamp(15px,1.55vw,26px);background:linear-gradient(140deg,#1c1c1d,#121213);border-radius:clamp(17px,1.7vw,28px);box-shadow:inset 0 0 0 1px #ffffff17,inset 0 1px #ffffff09,0 14px 36px #0004}
 .listen:active,.rotate:active{transform:scale(.95)}
@@ -321,3 +330,8 @@ dialog[open]::backdrop{animation:fadeIn .2s}
 @media(forced-colors:active){.paths [aria-selected=true],.window{outline:1px solid}.routes{stroke:CanvasText}}
 
 .td-skip{--td-paper:#fff;--td-ink:#111;--td-line:#333;--td-radius:8px}
+@media (max-width:639px),(pointer:coarse) and (max-height:520px){
+  /* Keep the last links above the phone browser's floating bottom bar. */
+  html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+  footer{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}

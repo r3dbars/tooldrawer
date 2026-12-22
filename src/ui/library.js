@@ -1,8 +1,8 @@
 import { metric, offerPanelMetrics, control, reportError } from "../ui/metrics.js";
 import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
-import { TOOL_REGISTRY, startingTools, toolById, toolMatchesQuery } from "../tools/registry.js";
-import { intentFor } from "../tools/intent.js";
+import { startingTools, toolById } from "../tools/registry.js";
+import { rankTools } from "../tools/intent.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/asset-base.js";
@@ -14,18 +14,19 @@ export { remember };
 // Keep the task and the deliverable together. Other tools already have
 // action-oriented blurbs in the shared registry.
 const featured = {
-  voice: ["Make a voiceover from a script", "8 voices · WAV"],
+  voice: ["Make a voiceover from a script", "English voices · WAV"],
   cutout: ["Remove a photo background", "Transparent PNG"],
   "clean-audio": ["Clean up a noisy recording", "WAV"],
   upscale: ["Enlarge a small photo", "PNG"],
   transcribe: ["Turn a recording into text", "TXT"],
+  "edit-video": ["Cut words, ums and pauses from a video", "MP4 or WebM"],
 };
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {
   panel.className = "library";
   const search = el("input");
   search.type = "search";
-  search.placeholder = "Search all " + TOOL_REGISTRY.length + " tools";
+  search.placeholder = "Search all " + startingTools.length + " tools";
   search.setAttribute("aria-label", "Search ToolDrawer");
   const filters = el("div", "lib-filters");
   const results = el("div", "lib-results");
@@ -34,7 +35,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   if (!canCompile()) privacy.textContent = "This view blocks some local models. If a tool cannot run here, open it in your browser.";
   const status = el("span", "sr-only");
   status.setAttribute("role", "status");
-  let filter = "All";
+  let filter = "All", found;
   let iconReported = false;
   for (const label of ["All", "Favorites", "Recent"]) {
     const tab = button(label, () => {
@@ -49,16 +50,9 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   function draw() {
     for (const tab of filters.children) tab.setAttribute("aria-pressed", String(tab.textContent === filter));
     const q = search.value.trim();
-    const intent = intentFor(q);
-    const tools = filter === "All" ? (q ? TOOL_REGISTRY : startingTools) : list(filter.toLowerCase()).map(toolById);
-    const words = q.toLowerCase().split(/\s+/);
-    const matches = tools.filter(t => {
-      if (!q || toolMatchesQuery(t, q, intent)) return true;
-      const task = featured[t.id]?.join(" ").toLowerCase();
-      return task && words.every(word => task.includes(word));
-    });
+    const listed = filter === "All" ? startingTools : list(filter.toLowerCase()).map(toolById);
+    const { tools, message } = found = rankTools(q, listed);
     results.replaceChildren();
-    const picks = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
     function section(name, rows) {
       if (!rows.length) return;
       results.append(el("h3", "", name));
@@ -114,25 +108,23 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         results.append(row);
       }
     }
-    if (directoryBuild && filter === "All" && !q) {
-      section("Start here", picks.map(toolById).filter(Boolean));
-    } else section(filter === "All" ? (q ? "Search results" : "Start here") : filter, matches);
-    if (!matches.length) results.append(el("p", "", q ? "No matches. Try another word." :
-      filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
-    status.textContent = matches.length + " tools";
+    section(message || (q ? "Search results" : filter === "All" ? "Start here" : filter), tools);
+    if (!tools.length) results.append(el("p", "", filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
+    status.textContent = [message, tools.length === 1 ? "1 tool" : tools.length + " tools"].filter(Boolean).join(" ");
     results.scrollTop = 0;
   }
   let pickRank = false;
   search.oninput = () => { pickRank = true; draw(); };
   search.onchange = () => {
-    const matches = parseInt(status.textContent, 10);
     if (!search.value.trim()) return;
+    // A search that got a note is reported as a miss, so unmet demand still shows.
+    const matches = found.message ? 0 : found.matched;
     metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
     // Length and result count only, never the words.
-    control("library.search", {chars:search.value.trim().length, count:Number.isFinite(matches) ? matches : 0});
+    control("library.search", {chars:search.value.trim().length, count:matches});
   };
   search.onkeydown = e => {
-    if (e.key === "Enter" && !e.isComposing) results.querySelector(".lib-open")?.click();
+    if (e.key === "Enter" && !e.isComposing && found.matched) results.querySelector(".lib-open")?.click();
   };
   const settings = el("details");
   const details = el("pre");

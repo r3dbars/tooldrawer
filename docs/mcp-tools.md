@@ -5,7 +5,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists seven calls. Five open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- Each endpoint lists eight calls. Six open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
 
@@ -61,7 +61,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 | Every call is `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `openWorldHint` is `false` on every call. | `TOOL_ANNOTATIONS`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | Every call except `find_tool` carries `_meta.ui.resourceUri`, `ui/resourceUri` and `openai/outputTemplate`, all equal to the listed resource. `find_tool` carries none. | `UI_TOOL_META`; `assertUiMeta` and `assertTextOnly` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | A call never says a file was processed. Its `note` says nothing ran yet and offers `webUrl` if the host shows no panel. It also says a `tooldrawer_run` status may follow (`RUN_OUTCOME_NOTE`). | Notes in [src/worker/index.js](../src/worker/index.js); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs); snapshot |
-| A job no tool can finish (PDF to Word, format conversion, compression, document translation) lists no tool. `find_tool` returns an empty `readyNow`, an `unsupported` label and an `instead` list of related tools; the website search shows the same message for the rules in `search-boundary.js`. `find_tool` also knows the rules in `search-boundary-more.js` (PDF pages, photo and media edits, making music or images, writing, code) and answers `no-tool` when no tool shows evidence of the job ([search measurement](search-measurement.md#how-find_tool-ranks)). A new tool that does one of these jobs must remove its rule. | [src/tools/search-boundary.js](../src/tools/search-boundary.js); [src/tools/search-boundary-more.js](../src/tools/search-boundary-more.js); [tests/search-boundary.test.mjs](../tests/search-boundary.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| A job no tool can finish (PDF to Word, format conversion, compression, document translation) lists no tool. `find_tool` returns an empty `readyNow`, an `unsupported` label and an `instead` list of related tools; the search boxes on the website and in the panel show the same message for the rules in `search-boundary.js`. `find_tool` also knows the rules in `search-boundary-more.js` (PDF pages, photo and media edits, making music or images, writing, code) and answers `no-tool` when no tool shows evidence of the job. That answer says only that no match is clear, and its `instead` lists what every tool makes ([search measurement](search-measurement.md#how-find_tool-ranks)). A new tool that does one of these jobs must remove its rule. | [src/tools/search-boundary.js](../src/tools/search-boundary.js); [src/tools/search-boundary-more.js](../src/tools/search-boundary-more.js); [tests/search-boundary.test.mjs](../tests/search-boundary.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | Arguments and queries never reach analytics. | [tests/mcp-no-content.test.mjs](../tests/mcp-no-content.test.mjs) |
 | Each live tool has exactly one MCP call name and one catalog entry. | [tests/catalog.test.mjs](../tests/catalog.test.mjs) |
 | The panel is one self-contained HTML file: no `<script src>`, CSS inlined as gzip. Both builds stay under 540,000 bytes. | [tests/perf-build-bundle.test.mjs](../tests/perf-build-bundle.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
@@ -130,7 +130,7 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | Name | Where |
 | --- | --- |
 | `tooldrawer` | `serverInfo.name`, the plugin name and the CLI install commands in [src/connectors.js](../src/connectors.js) |
-| `tooldrawer-local` | The local stdio server (`npx -y tooldrawer mcp`) |
+| `tooldrawer-local` | The local stdio server (`npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`) |
 | `ToolDrawer` | Display name and the Claude prefilled connector name |
 | `io.github.r3dbars/tooldrawer` | MCP Registry name in [server.json](../server.json) |
 | `https://tooldrawer.app/mcp` | `HOSTED_MCP_URL`. Setup always points here, even from a local preview. |
@@ -151,6 +151,27 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | `checks` | `{mirror, ms, age_s}`. `mirror` is `skipped` unless the request has `?check=mirror`, then `ok` or `fail` |
 
 `?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.
+
+### Edit Video in chat
+
+`edit_video` takes `{}` and opens the Edit Video panel. The person picks an English video up to 30 minutes long there. **Clean up video** cuts the fillers and shortens the long pauses in one press. **Remove fillers**, **Shorten pauses** and the transcript do it piece by piece. The video, its transcript and the cut copy stay on the device: the Worker has no route that accepts them, and [tests/mcp-video.test.mjs](../tests/mcp-video.test.mjs) checks that the runtime route refuses a POST.
+
+The local stdio server has a call with the same name and a different job:
+
+| Server | Arguments | What comes back |
+| --- | --- | --- |
+| Hosted (`/mcp`, `/mcp/claude`) | `{}` only. It takes no file or path. | A panel, or a `webUrl`. Nothing has been edited yet. |
+| Local stdio, [from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline` | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
+
+With `{}`, the local call returns the web link and makes no file. The local call is not in the published npm package yet. Neither one adds captions to the picture.
+
+- **Two downloads on first use.** The editor is one file, `/edit-video-local-<hash>.js`, imported with a pinned SHA-256. The analysis worker, its libraries and their WebAssembly are in `/edit-video-runtime/`. The models are about 580 MB in all. They come from Hugging Face, except two small sound preprocessors inside a Python package on `https://files.pythonhosted.org`. That host is in `connectDomains` only, because the file is read as data and never run.
+- **Headers on `/edit-video-runtime/`.** [video-runtime.js](../src/worker/video-runtime.js) serves these files through the Worker (`run_worker_first` in `wrangler.toml`). Panels are on another origin, so they need `Access-Control-Allow-Origin: *`. The website page is cross-origin isolated, so the scripts it starts as threads need `Cross-Origin-Embedder-Policy: require-corp`. Only `?v=<this build>` is cached for good. The other names have no hash, so they revalidate with an ETag.
+- **Starting the worker.** A panel can't start a worker from another origin. It starts a small `blob:` module worker that imports the absolute address. Panels are not cross-origin isolated, so WebAssembly runs on one thread there and takes longer than on the website.
+- **Hosts without video codecs.** The panel needs `VideoDecoder`, `VideoEncoder`, `AudioDecoder` and `AudioEncoder` ([support.js](../src/tools/edit-video/support.js)). If one is missing it says "This chat can't edit video" and links to the website before the file picker opens or anything downloads.
+- **Saving.** Up to 200 MiB, a video can go through the host's save request after the person allows it. Above that the save dialog offers a direct browser download, as Clean Up Audio does, because the host requires one base64 string.
+
+Run `QA_PORT=9456 npm run qa -- embedded.spec.mjs --grep '@edit-video'`. The full job in a panel also needs `QA_MODEL_CACHE=1` and the cached models, and skips without them. Real signed-in hosts have not been checked.
 
 ### Long recordings in Clean Up Audio
 

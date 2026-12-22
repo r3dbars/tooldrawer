@@ -24,7 +24,7 @@ async function syncPage(id, name) {
   for (const part of document.querySelectorAll("[data-search-page]")) part.hidden = part.dataset.searchPage !== id;
   if (taskTitle && location.pathname === taskPath && guide.dataset.tool === id) {
     document.title = taskTitle;
-    guide.querySelector(`nav a[href="${taskPath}"]`)?.remove();
+    guide.querySelector(`li a[href="${taskPath}"]`)?.closest("li").remove();
   }
   guide.hidden = guide.dataset.tool !== id;
   controls?.layoutGuide(id, guide);
@@ -75,7 +75,6 @@ function installAddDialog(options) {
 }
 
 boot(null, { syncPage, installAddDialog,
-  loadSiteSearch: () => import("./atelier/switch-search.js"),
 });
 
 enhancements.then(module => module?.install()).catch(() => {});

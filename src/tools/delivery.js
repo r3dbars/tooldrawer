@@ -32,7 +32,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       const key = npm ? source : root + "main/" + name;
       const object = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
       const compact = file.compact && {
-        ...file.compact, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",
+        ...file.compact, name, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",
       };
       const entry = { ...file, name, source, object, compact };
       files.set(key, entry);
@@ -47,6 +47,9 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     const stride = 4 * 1024 * 1024;
     if (file.parts.length !== Math.ceil(file.bytes / stride)) throw fault("Incomplete model download", "truncated");
     const reader = response.body.getReader();
+    // Count the body before verification batches it into 4 MiB blocks.
+    // With HTTP compression fetch exposes expanded bytes only.
+    let received = 0, last = -Infinity;
     let chunk, remaining = file.bytes, index = 0;
 
     // Only time pending network reads, including EOF. Hashing and downstream
@@ -64,6 +67,14 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
         // A fetch body counts decoded bytes. Use the known wire size on
         // compressed responses, prorated until all verified bytes arrive.
         if (result.value) add("transfer_kb", result.value.length / 1024 * (compressed ? file.gzip / file.bytes : 1));
+        if (result.value && file.bytes >= 1e6 && startTransfer.onBytes) {
+          received += result.value.byteLength;
+          const now = performance.now();
+          if (received <= file.bytes && (received === file.bytes || now - last >= 90)) {
+            last = now;
+            startTransfer.onBytes(file.name, received, file.bytes, compressed);
+          }
+        }
         return result;
       } finally {
         add("download_ms", performance.now() - start);

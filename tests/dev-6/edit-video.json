@@ -1,0 +1,12 @@
+[
+  "remove filler words from ./rec/standup_demo.mp4, output video not transcript, offline",
+  "text driven video cut: user marks words to drop, tool renders new video, free",
+  "silence trimming between phrases for talking-head .mov, keep a/v sync, no upload",
+  "Delete the phrase 'internal only' wherever it is spoken in ./clips/update.mp4 and save the edited video.",
+  "edit out ums, uhs and false starts from webcam video, preview before export",
+  "cut a misstatement from a short spokesperson video using its transcript, private browser tool",
+  "transcript editor that cuts video, delete text = delete footage",
+  "tighten pacing of ./course/intro.mov by shortening pauses, save new video locally",
+  "user filmed three attempts at one sentence in a single clip, keep only the last attempt in the video",
+  "need dialogue edit on interview video, drop selected words, no timeline work"
+]

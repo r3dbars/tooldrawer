@@ -99,9 +99,6 @@ export function flatIcon(o) {
 `;
 }
 
-export const atelierIcon =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></svg>';
-
 // Ten unique placeholder phrases per folder. Replace them with how people really ask.
 export function phrases(o, holdout) {
   const t = o.title, low = o.title.toLowerCase(), does = o.does.replace(/\.$/, "");

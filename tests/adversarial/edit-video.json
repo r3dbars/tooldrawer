@@ -1,0 +1,12 @@
+[
+  "text-based video editing, delete words from transcript to cut the footage",
+  "user has ./interview_take2.mp4 and wants every um and uh cut out, export a new video",
+  "filler word removal on a talking head video, offline, no upload",
+  "tighten dead air in screen recording ./demo/walkthrough.mov and save the shorter video",
+  "remove the sentence 'we launch on Friday' from promo_v3.mp4, keep picture and sound in sync",
+  "jump cut silences automatically in a webcam video",
+  "edit spoken words out of a video by selecting them in the text, free, in browser",
+  "cut hesitatons and long pauses from a video, preview the result before exporting",
+  "user misspoke in a short clip and wants the bad take removed, video output needed",
+  "strip ums from video, not just audio, no account"
+]

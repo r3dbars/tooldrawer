@@ -1,0 +1,110 @@
+// Edit Video without the panel, for commands and agents. It runs in a browser
+// page that shows nothing: a File goes in, a finished MP4 comes out. The words,
+// the cuts and the save are the panel's own code.
+//
+// Bundled as one browser module beside worker.js and the libraries it loads.
+// Keep the panel's files (edit-video.js, analyze.js, loads.js) out of here:
+// they bring the page and its reports with them.
+import { precisePieces } from "./cuts.js";
+import { createEdits } from "./edits.js";
+import { exportVideo, openVideo, protectScenes, speech } from "./media.js";
+
+const RATE = 16000, LIMIT = 30 * 60;
+// Where each step ends on the way from 0 to 1.
+const HEARD = 0.03, ANALYZED = 0.68, LOOKED = 0.7, SAVED = 0.99;
+
+// Every error that leaves here has a message fit to show, and a `code` from
+// src/telemetry/vocab.js. The browser's own wording stays in `cause`.
+const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
+const tooLong = () => plain("Choose a video up to 30 minutes long.", "too_large");
+const orElse = (message, code) => error => { throw error?.plain ? error : plain(message, code, error); };
+
+// The sound as 16 kHz mono, which is what the speech models read.
+async function readSound(file, report) {
+  const { input, audio, length, format } = await openVideo(file);
+  try {
+    if (length > LIMIT) throw tooLong();
+    // Say so now, not after minutes of listening.
+    if (!format.mp4) throw plain("This browser cannot save an MP4 video. Use Google Chrome on a Mac or Windows computer.", "not_supported");
+    let pcm = new Float32Array(Math.ceil((length + 1) * RATE)), total = 0;
+    for await (const block of speech(audio)) {
+      const end = total + block.length;
+      if (end > (LIMIT + 1) * RATE) throw tooLong();
+      if (end > pcm.length) {
+        const more = new Float32Array(Math.ceil(end * 1.2));
+        more.set(pcm.subarray(0, total));
+        pcm = more;
+      }
+      pcm.set(block, total);
+      total = end;
+      report(Math.min(1, total / (length * RATE)));
+    }
+    return { pcm: pcm.subarray(0, total), length };
+  } finally {
+    input.dispose();
+  }
+}
+
+// The worker's wording assumes a page somebody can reload.
+const WORDS = { session_failed: "Could not start the speech model. Try again." };
+
+// One worker per video, ended before the save needs its memory.
+async function analyze(pcm, report) {
+  const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  try {
+    return await new Promise((resolve, reject) => {
+      let started = false;
+      worker.onmessage = ({ data }) => {
+        started = true;
+        if (data.failure) reject(plain(WORDS[data.failure.code] ?? data.failure.message, data.failure.code, data.failure.detail));
+        else if (data.result) resolve(data.result);
+        else if (data.message) report(data.message.fraction);
+      };
+      worker.onerror = event => {
+        event.preventDefault?.();
+        reject(started
+          ? plain("The analysis stopped early. Try a shorter video.", "worker_crashed", event.message)
+          : plain("Could not load the video editor. Try again.", "worker_failed", event.message));
+      };
+      worker.onmessageerror = () => reject(plain("Could not read the result. Try again.", "worker_failed"));
+      worker.postMessage({ pcm });
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
+// Resolves with the MP4 even when there was nothing to cut. To cancel, close the page.
+// progress receives a rising fraction, and 1 only once the video is ready.
+// `held` counts cuts left alone: unsafe for the speech, or a pause that shows something.
+export async function run(file, { removeFillers = true, shortenPauses = true } = {}, progress = () => {}) {
+  let told = -1;
+  const step = (from, to) => fraction => {
+    const at = from + (to - from) * fraction;
+    if (at > told) progress(told = at);
+  };
+  const { pcm, length } = await readSound(file, step(0, HEARD))
+    .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
+  const found = await analyze(pcm, step(HEARD, ANALYZED))
+    .catch(orElse("Could not finish checking the sound. Try again.", "worker_failed"));
+  if (!found.pieces.some(piece => !piece.pause)) throw plain("No speech found. Try a video with a clear voice.", "empty_input");
+  // Marks pauses where the picture changes, so they stay in.
+  if (shortenPauses) await protectScenes(file, found.pieces);
+  step(ANALYZED, LOOKED)(1);
+
+  const edits = createEdits(precisePieces(found.pieces, length, pcm), length);
+  const cuts = (removeFillers && shortenPauses ? edits.cleanUp()
+    : removeFillers ? edits.removeFillers()
+    : shortenPauses ? edits.shortenPauses() : null) ?? { words: 0, pauses: 0 };
+  if (edits.empty) throw plain("There are only filler words in this video, so nothing would be left.", "empty_input");
+
+  const { blob, mp4, length: durationSec } = await exportVideo(file, edits.kept, { onProgress: step(LOOKED, SAVED) })
+    .catch(orElse("Could not save the new video. Try again.", "encode_failed"));
+  if (!mp4) throw plain("This browser cannot save an MP4 video.", "not_supported");
+  progress(1);
+  return {
+    blob, originalDurationSec: length, durationSec, removedSec: Math.max(0, length - durationSec),
+    fillerCuts: cuts.words, pauseCuts: cuts.pauses,
+    held: (found.held ?? 0) + edits.pieces.filter(piece => piece.manual).length,
+  };
+}

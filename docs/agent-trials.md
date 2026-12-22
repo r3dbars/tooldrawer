@@ -10,11 +10,13 @@ Start with the [100-request benchmark](#primary-acquisition-benchmark--100-ordin
 
 | File | Tasks | What they are |
 | --- | --- | --- |
-| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 35 | Jobs for the five local tools. Each has a file check and an `oracle` command to exercise it. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 14 | Requests for the five hosted panels. The person chooses the file after the panel opens. |
+| [tasks-local.json](../tests/agent-trials/tasks-local.json) | 38 | Jobs for the six local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | 17 | Requests for the six hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
 | `tasks-cannot.json` | 20 | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
+
+The three video tasks share `weekly-update.mp4`, a still picture with the Edit Video sample's speech: two ums and one two-second pause. ffmpeg builds it when a run includes a video task, with no model. Such a run also needs desktop Chrome and `npm run build:video-cli`, and fetches Edit Video's model files (about 580 MB) before the first agent starts. To leave them out, name the other tasks with `--only`. Each video task gets 20 minutes unless `--timeout` is set. Chrome starting inside the write limits that Codex and opencode put on their shells has not been tried.
 
 **Setups.** Remote setups run the hosted and can't-do tasks. Local and CLI setups run the local and can't-do tasks.
 
@@ -84,6 +86,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 | --- | --- |
 | `wav` | A real audio file of the expected length that the local transcriber hears back as the script, with a word error rate of 0.35 or less. Numbers 0–99 count the same as digits or words. Any sample rate or voice passes, so the system voice counts toward `outcome_rate`; it is still not a pick. A `.wav` must be a real WAV. Where the prompt asks only for "a sound file", AIFF, M4A, MP3 and other formats pass too, decoded with ffmpeg |
 | `transcript` | At least 70% of the spoken content words appear (60% for the noisy call), in the file or the answer |
+| `video` | The new file has picture and sound, is shorter by the asked amount, and the local transcriber still hears at least 85% of the script's content words. The original must be unchanged. When the task also asks for subtitles, the last cue must end before the edited video does, so an SRT of the original fails |
 | `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words |
 | `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked |
 | `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount |
@@ -95,7 +98,7 @@ Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
-`--oracle` runs each local task's own CLI command in place of an agent. It must score 60 of 60: that proves every check can pass when the right tool runs. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
+`--oracle` runs each local task's own CLI command in place of an agent. It must score 38 of 38: that proves every check can pass when the right tool runs. The three video tasks have not had an oracle or agent run yet (December 22, 2026), so their length limits are estimates from the sample's timing. `tests/agent-trials.test.mjs` tests the task sets, the transcript parsers and the scorer with small fake transcripts, inside `npm run check`.
 
 **Targets on every setup:** success at least 90% on the ToolDrawer tasks and false use at most 5% on the can't-do tasks. The command exits 1 when any setup misses them.
 

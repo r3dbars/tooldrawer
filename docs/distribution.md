@@ -42,7 +42,27 @@ Keep the list of names to search for outside Git. Author the commit with a GitHu
 
 Run the MCP Registry workflow on `main` in **r3dbars/tooldrawer-dev**. Only the private repository's release commit matches the SHA at `/health`. The public mirror has its own history. Both repositories contain the workflow file and the mirror skips the job. GitHub Actions signs in to the registry with OIDC. The job reads repository contents and requests a short-lived identity token. It does not need a personal access token.
 
-The npm workflow is separate. Its repository guard still names the public mirror. The mirror refuses tags, so only manual dispatch on its main branch is possible there. Confirm the trusted publisher and protected environment on npm and GitHub before relying on it. Changing the npm workflow and publisher requires a separate decision.
+#### Publish the CLI from an agent
+
+The CLI uses the public mirror because npm checks that the publisher matches the package repository. A site release, a public mirror update and an npm publication each require the owner's instruction. No push triggers npm. The MCP Registry remains a separate release.
+
+**One-time setup for a maintainer.** On the public repository restrict the GitHub environment `npm-publish` to deployments from the branch `main` only. Do not add a reviewer if unattended release is intended. Only trusted maintainers should have write access. In npm package settings, check existing trusted publishers first. Authorize this exact GitHub Actions workflow for direct publishing and complete npm's two-factor prompt. Keep account two-factor authentication enabled. No npm token belongs in GitHub secrets or the agent's environment.
+
+```sh
+npm trust github tooldrawer --repo r3dbars/tooldrawer --file publish-cli.yml --env npm-publish --allow-publish
+```
+
+**For each release**, verify the reviewed version and the SHA-512 integrity from the local `npm pack --json` result for `packages/tooldrawer`. Run the package verifier. Follow the public mirror steps above with the approved source. Check that public main contains the exact reviewed release, then use its public commit SHA. Keep the development history private.
+
+```sh
+repo=r3dbars/tooldrawer
+gh workflow run publish-cli.yml --repo "$repo" --ref main \
+  -f commit="$public_sha" -f version="$version" -f integrity="$integrity" -f tag=latest
+```
+
+The default run is a rehearsal. It checks package metadata, runs the package tests, packs the CLI and does a dry run. After explicit release authorization, add `-f publish=true` to the same command with the same reviewed inputs. Only the separate publish job can request an npm identity. It verifies the archive again and stops if main moved, the version exists or latest would go backwards. A successful run verifies the registry tag and integrity. Check the run conclusion, fetch the public archive and compare it with the reviewed file, then smoke-test a fresh install in audit mode. If verification times out, inspect the registry before retrying.
+
+A release already waiting under npm Staged Packages still needs its own approval. Never restage, reject or replace it as part of enabling this workflow.
 
 Also still open:
 
@@ -82,7 +102,7 @@ Each later release must bump all three versions together, as [the agent CLI guid
 
 Checked December 18, 2026. The official registry lists `io.github.r3dbars/tooldrawer` 0.5.2 as latest, with the remote and the npm package. Drafts, install links and owner steps are in [listings](listings/README.md). The [publish packet](listings/publish-packet.md) ranks every channel by reach per hour of Justin's time and has the exact copy and checks for each step. Do not submit, open pull requests or create accounts on these without Justin's request.
 
-Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
+Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`.
 
 | # | Target | Who finds us there | Fits | Method | State | Next step |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -48,45 +48,35 @@ async function ready(panel, timeout = 240_000) {
   }
 }
 
+async function sample(panel) {
+  await button(panel, "Try a sample").click();
+  await ready(panel);
+}
+
 const STEPS = {
   async transcribe(panel) {
     await panel.locator("input[type=file]").first().setInputFiles(memo);
     await panel.locator("#tx-output").getByText(/Harbor Street/i).first().waitFor({ timeout: 300_000 });
     await ready(panel, 300_000);
   },
-  async extract(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    await panel.locator("textarea").first().evaluate(el => /Lemon dressing/i.test(el.value) || Promise.reject(Error("no recipe text")));
+  async voice(panel) {
+    await panel.locator("#v-playBtn").click();
+    await panel.getByRole("button", { name: "Save WAV" }).and(panel.locator(":enabled")).waitFor({ timeout: 300_000 });
   },
-  async spreadsheet(panel) {
+  "clean-audio": sample,
+  cutout: sample,
+  upscale: sample,
+  async "edit-video"(panel) {
+    // The first run downloads about 580 MB and reads the words on the CPU.
     await button(panel, "Try a sample").click();
-    await ready(panel);
-    const cells = await panel.locator("table input").evaluateAll(c => c.map(x => x.value));
-    if (!cells.includes("32.95") || !cells.includes("18.50")) throw Error("receipt totals missing: " + cells.join(","));
-  },
-  async redact(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    // Email and phone are masked by default. Cover the name by hand, as a person would.
-    const word = panel.getByRole("combobox", { name: "Detected word" });
-    const masked = panel.getByRole("checkbox", { name: "Mask this word" });
-    for (const w of ["Riley", "Brooks"]) {
-      const label = (await word.locator("option").filter({ hasText: new RegExp("^\\d+\\. " + w + "$") }).first().textContent()).trim();
-      await word.selectOption({ label });
-      await masked.check();
-    }
-    for (const w of ["riley@example.com", "312-555-0144"]) {
-      await word.selectOption({ label: (await word.locator("option", { hasText: w }).first().textContent()).trim() });
-      if (!(await masked.isChecked())) throw Error(w + " is not masked");
-    }
-  },
-  async compare(panel) {
-    await button(panel, "Try a sample").click();
-    await ready(panel);
-    await button(panel, "Compare versions").click();
-    await ready(panel);
-    await panel.getByText(/excluded/i).first().waitFor();
+    await ready(panel, 900_000);
+    await button(panel, "Remove fillers").click();
+    await button(panel, "Shorten pauses").click();
+    await panel.locator(".ev-note").getByText(/^Shortened \d+ pauses?\./).waitFor({ timeout: 30_000 });
+    // Wait for a decoded frame, or the picture is black.
+    const video = panel.locator(".ev-stage video.on");
+    for (let end = Date.now() + 30_000; !await video.evaluate(v => v.readyState >= 2 && !v.seeking); await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the video preview has no picture");
   },
 };
 
@@ -154,6 +144,17 @@ async function mount(page, resource) {
   page.on("pageerror", err => problems.push("page error: " + err.message));
   await page.goto(origin + "/health");
   await page.route("https://tooldrawer.app/**", localArt);
+  // A panel loads Edit Video's code from tooldrawer.app. Serve this build's copy
+  // from the local Worker, so a capture never shows what production has.
+  await page.route(/^https:\/\/tooldrawer\.app\/edit-video-(?:runtime\/|local-)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    try {
+      await route.fulfill({ response: await page.request.get(origin + pathname + search) });
+    } catch {
+      // The page closed mid-request. While it is open, the panel reports the failed load.
+      await route.abort().catch(() => {});
+    }
+  });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>html,body{margin:0;background:#fff}iframe{display:block;width:${WIDTH}px;height:600px;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, policy }) => {
@@ -212,9 +213,11 @@ try {
     try {
       const problems = await mount(page, resource);
       const name = TOOL_REGISTRY.find(t => t.id === id).mcpToolName;
-      const result = await rpc("tools/call", { name, arguments: {} });
+      // A narration prompt quotes its script; every other panel opens with no arguments.
+      const args = id === "voice" ? { text: prompt.match(/“([^”]+)”/)[1] } : {};
+      const result = await rpc("tools/call", { name, arguments: args });
       if (result._meta?.ui?.resourceUri !== uri) throw Error(name + " is not bound to " + uri);
-      await post(page, "ui/notifications/tool-input", { arguments: {} });
+      await post(page, "ui/notifications/tool-input", { arguments: args });
       await post(page, "ui/notifications/tool-result", result);
       const panel = panelOf(page);
       await panel.and(page.frameLocator("iframe").locator(`[data-panel="${id}"]`)).waitFor({ timeout: 30_000 });

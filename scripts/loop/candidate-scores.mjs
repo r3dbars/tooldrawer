@@ -34,6 +34,7 @@ const STEPS = [
   { id: "discovery-holdout", covers: c => c.id === "discovery-holdout", cmd: "node", args: () => ["tests/discovery-bench.mjs", "--check", "--holdout"] },
   { id: "local-package", covers: c => c.check === "local-package", cmd: "node",
     args: () => ["scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn"], needs: ["package"] },
+  { id: "qa-required", covers: c => c.check === "qa-required", cmd: "node", args: () => ["scripts/qa/required.mjs"], port: true, needs: ["wrangler"] },
   { id: "parity", covers: c => c.check === "parity", cmd: "node",
     args: (_, port) => ["scripts/parity/run.mjs", "--port", String(port)], port: true, needs: ["package", "wrangler"] },
   // One bench run for every missing task: one server, and its records are written once at the end.

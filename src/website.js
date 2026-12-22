@@ -6,13 +6,23 @@ export const websiteApps = Object.freeze({
   cutout: "Background Remover",
   "clean-audio": "Clean Up Audio",
   upscale: "Image Upscaler",
+  "edit-video": "Edit Video",
 });
+
+// The line under a tool's name on its own page. The server sends it and the app
+// keeps it, so the page does not jump when the app starts. Other tools show their
+// tagline.
+export const websiteIntros = Object.freeze({
+  voice: "Paste text, pick a voice and listen.",
+  transcribe: "",
+  cutout: "Cut out the subject of a photo.",
+  upscale: "Enlarge a small photo to four times its size.",
+  "clean-audio": "",
+  "edit-video": "Cut words, ums and long pauses from an English video.",
+});
+
+export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;
 
 export function websiteIcon(id) {
   return `/art/flat/${id}.svg`;
-}
-
-export function exactApp(query) {
-  const term = query.trim().toLowerCase();
-  return Object.keys(websiteApps).find(id => websiteApps[id].toLowerCase() === term);
 }

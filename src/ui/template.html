@@ -304,11 +304,8 @@ button.brand:hover{background:var(--hover)}
   color:var(--text);white-space:nowrap;letter-spacing:-.01em;
 }
 .time .tot{color:var(--mute)}
-.spacer{flex:1 1 auto}
-.tbreak{display:none;flex-basis:100%;height:0}
 
 .speed button{font:500 11px/1 var(--mono);padding:7px 7px;letter-spacing:-.02em;min-width:38px}
-.divider{width:1px;height:18px;background:var(--line);margin:0 2px;flex:none}
 .act{
   appearance:none;border:0;background:none;cursor:pointer;flex:none;
   display:inline-flex;align-items:center;gap:6px;color:var(--mute);
@@ -401,23 +398,6 @@ details.voices{margin:0 var(--pad) 14px}
 
 /* ---------- Transcribe Studio (matching hardware craft) ---------- */
 .tx{padding:0 var(--pad) 18px;display:flex;flex-direction:column;gap:16px}
-#yt-submit{border:0;border-radius:12px;min-height:44px;padding:0 22px;font:600 15px var(--sans);background:none;color:var(--mute);cursor:pointer}
-#yt-form,.yt-view{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);font:600 16px/1.35 var(--sans)}
-#yt-form small,.yt-view small{display:block;font:400 13px/1.45 var(--sans);color:var(--mute)}
-#yt-submit{background:#5421e2;color:white}
-#yt-submit:disabled{opacity:.65}
-#yt-import summary{cursor:pointer;color:var(--purple-ink);padding:12px 0}
-#yt-import textarea{display:block;resize:vertical;margin:10px 0}
-#yt-use{width:100%;min-height:44px;justify-content:center;font-size:14px}
-#yt-import a{display:block;color:var(--purple-ink);font-weight:600;margin-bottom:6px}
-#yt-issue{font:500 14px/1.5 var(--sans);color:var(--text);margin:0;padding:10px 12px;background:var(--purple-tint);border-radius:10px}
-#yt-form input,#yt-form textarea,.yt-view input{width:100%;min-height:46px;padding:9px 12px;border-radius:12px;border:1px solid var(--line-strong);color:var(--text);background:var(--card);font:400 16px var(--sans)}
-.yt-heading{display:flex;gap:12px;align-items:center;overflow-wrap:anywhere}
-.yt-heading img{width:28%;max-width:116px;border-radius:10px;aspect-ratio:16/9}
-.yt-list{max-height:320px;overflow:auto;user-select:text;-webkit-user-select:text;font:400 16px/1.45 var(--sans)}
-.yt-list>div{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
-.yt-list a{flex:none;min-height:44px;padding:12px 3px;font:600 14px var(--mono);color:var(--purple-ink)}
-.yt-list a:focus-visible{outline-offset:-2px}
 .tx-hero{
   display:flex;flex-direction:column;align-items:center;text-align:center;
   padding:14px 16px 6px;border-radius:12px;transition:background .2s,box-shadow .2s;
@@ -471,7 +451,6 @@ details.voices{margin:0 var(--pad) 14px}
 .td-recovery span{flex-basis:100%;text-align:center;color:var(--mute)}
 .td-recovery button{min-height:44px}
 .td-recovery.td-boot-recovery{margin:0 var(--pad) 18px;padding:24px 18px;border-radius:14px;background:var(--field);box-shadow:inset 0 0 0 1px var(--line);gap:12px;font-size:14px}
-body.standalone:has(> #intro) .td-recovery.td-boot-recovery{margin-top:var(--pad)}
 .td-recovery.td-boot-recovery strong{flex-basis:100%;text-align:center;font:620 15px/1.35 var(--sans);color:var(--text)}
 .td-recovery.td-boot-recovery span{max-width:44ch;line-height:1.45;color:var(--soft)}
 .td-recovery.td-boot-recovery .hw-btn{padding:10px 18px;font-size:14px}
@@ -552,14 +531,10 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 .chip:hover svg{color:var(--purple)}
 .chip[aria-pressed="true"] svg{color:var(--signal)}
 .chip:disabled{opacity:.5;cursor:default}
-.kbd-hint{display:none;align-items:center;gap:5px;font:400 10.5px/1 var(--mono);color:var(--dim);white-space:nowrap}
 .kbd{
   display:inline-block;padding:3px 5px;border-radius:4px;font:500 10px/1 var(--mono);color:var(--mute);
   background:var(--card);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 0 var(--line-strong);
 }
-.app.editing .kbd-hint{display:inline-flex}
-.row-r{display:flex;align-items:center;gap:14px}
-@media (hover:none){.kbd-hint,.app.editing .kbd-hint{display:none}}
 
 /* ---------- Add Everywhere modal ---------- */
 body.modal-open{overflow:hidden}
@@ -615,12 +590,6 @@ body.modal-open{overflow:hidden}
   background:var(--card-2);
   box-shadow:inset 0 0 0 1px var(--line);
 }
-.step-n{
-  width:22px;height:22px;border-radius:50%;flex:none;display:grid;place-items:center;
-  font:600 10.5px/1 var(--mono);color:var(--soft);background:var(--well);
-  box-shadow:var(--inset);transition:background .2s,color .2s,box-shadow .2s;
-}
-.step.done .step-n{color:var(--on-purple);background:var(--purple);box-shadow:none}
 .step-tx{flex:1;min-width:0}
 .step-tx b{display:block;font:600 13px/1.25 var(--sans);letter-spacing:-.01em}
 .step-tx span{display:block;margin-top:3px;font:400 14px/1.5 var(--sans);color:var(--mute)}
@@ -677,7 +646,7 @@ body.standalone .dropzone{display:grid}
   box-shadow:inset 0 0 0 1px var(--line-strong),var(--raise);
 }
 .dz-ring i{width:22px;height:22px;border-radius:50%;background:var(--signal);box-shadow:0 0 0 4px #ff5a1f24;animation:pulseFast 1.1s ease-in-out infinite}
-.dropzone h3{margin:18px 0 0;font:600 18px/1.2 var(--sans);letter-spacing:-.016em}
+.dropzone strong{display:block;margin:18px 0 0;font:600 18px/1.2 var(--sans);letter-spacing:-.016em}
 .dropzone p{margin:7px 0 0;font:400 11.5px/1.3 var(--mono);color:var(--mute)}
 
 .standalone-bar .sb-add{display:none}
@@ -751,7 +720,6 @@ body.standalone :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   box-shadow:inset 0 0 0 1.5px var(--purple);
 }
 .dr-cat[aria-pressed="true"] .n{color:var(--purple-ink)}
-.dr-cat.zero{opacity:.45}
 .dr-body{
   flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px 8px 8px;
   scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;
@@ -783,14 +751,6 @@ button.dr-item:hover,.dr-item.kb{
 .dr-name b{font:670 16px/1.2 var(--sans);letter-spacing:-.025em;color:var(--text);overflow-wrap:anywhere}
 .dr-name em{font:400 10.5px/1.2 var(--mono);font-style:normal;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dr-blurb{display:block;margin-top:4px;font:400 13px/1.35 var(--sans);color:var(--mute);text-wrap:pretty}
-.badge{
-  flex:none;font:600 9px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--mute);
-  padding:4px 6px;border-radius:999px;background:var(--card-2);box-shadow:inset 0 0 0 1px var(--line-strong);
-}
-.dr-empty{padding:26px 16px 22px;text-align:center}
-.dr-empty b{display:block;font:600 13.5px/1.3 var(--sans);letter-spacing:-.01em}
-.dr-empty span{display:block;margin-top:6px;font:400 12px/1.45 var(--sans);color:var(--mute)}
-.dr-empty .hw-btn{margin-top:14px}
 .dr-ft{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;
   padding:10px 12px 11px 14px;border-top:1px solid var(--line);
@@ -843,14 +803,11 @@ button.dr-item:hover,.dr-item.kb{
   .deck{padding:9px 12px}
   .wave{height:70px}
   .transport{flex-wrap:wrap;row-gap:10px;padding:12px 12px 2px}
-  .tbreak{display:block}
-  .divider{display:none}
   .wav{margin-left:auto}
   .long{display:none}
   .transport{padding-bottom:14px;column-gap:5px}
   .transport .act{padding-inline:5px}
   .keys{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .vmeta-long{display:none}
   .tx-deck-acts{flex-wrap:wrap;gap:2px}
   .chips{margin-top:12px}
   .modal{place-items:end center;padding:0}
@@ -869,7 +826,7 @@ button.dr-item:hover,.dr-item.kb{
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .drawer{container:drawer / size}
 @container drawer (max-height:260px){
-  .dr-sheet .dr-grip,.dr-sheet .dr-sec-hd{display:none}
+  .dr-sheet .dr-grip{display:none}
   .dr-sheet .dr-cats{padding-block:3px}
   .dr-sheet .dr-top{padding-top:4px}
   .dr-sheet .dr-ft{padding-block:5px}
@@ -915,7 +872,6 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 @media(min-width:561px) and (max-width:780px){
   .keys{grid-template-columns:repeat(4,minmax(0,1fr))}
   .transport{flex-wrap:wrap}
-  .tbreak{display:block}
   .wav{margin-left:auto}
 }
 @media (prefers-reduced-motion:reduce){
@@ -991,9 +947,21 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 
 /* Size to the usable panel, so a split view and a narrow chat use the same controls. */
 #tool-panels{container-type:inline-size}
-body.standalone #tool-panels:empty{min-height:420px}
-body.standalone:has(> #intro) #app .hd{display:none}
-body.standalone:has(> #intro) #app .tool-info{visibility:hidden}
+/* The server sends an empty panel. It holds the height its tool will need, so
+   nothing below moves when the tool arrives. tests/qa/page-load.spec.mjs checks it. */
+.standalone main:empty{min-height:191px}
+.standalone main[data-panel=clean-audio]:empty{min-height:201px}
+.standalone main[data-panel=voice]:empty{min-height:456px}
+@media(max-width:560px){
+  .standalone main[data-panel=upscale]:empty{min-height:211px}
+  .standalone main[data-panel=voice]:empty{min-height:430px}
+}
+/* Their text takes one more line on narrow phones. */
+@media(max-width:403px){.standalone main[data-panel=edit-video]:empty{min-height:210px}}
+@media(max-width:379px){.standalone main[data-panel=clean-audio]:empty{min-height:224px}}
+@media(max-height:740px){.standalone main[data-panel=voice]:empty{min-height:390px}}
+.standalone .status:has(#statusText:empty){visibility:hidden}
+#tool-panels:has(> .td-boot-recovery) > main:empty{display:none}
 /* Chat hosts set their frame height from our content. Base the embedded
    layout on available width so a resize can't cause another resize. */
 body:not(.standalone) #tool-panels{container-name:split-voice}
@@ -1039,23 +1007,9 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
     :where(.standalone) .transport{order:-1}
   }
 }
-/* Print the tool contents as plain ink on paper. */
-/* Voice shares one workspace across script and document input. */
-#voiceModes{
-  display:flex;margin:0 var(--pad) 6px;padding:4px;gap:4px;
-  border-radius:18px;background:var(--purple-tint);
-}
 @media(min-width:600px){
   .intro:has(.sw-ico img:not([hidden])):has(p:empty){min-height:var(--tile);align-content:center}
-  #voiceModes{max-width:400px;margin-inline:auto}
 }
-#voiceModes button{
-  display:flex;align-items:center;justify-content:center;gap:7px;
-  border:0;flex:1;min-width:0;min-height:44px;border-radius:14px;
-  color:var(--purple-ink);font:650 15px/1 var(--sans);cursor:pointer;background:none;
-}
-#voiceModes [aria-pressed=true]{background:var(--card);box-shadow:0 1px 4px #26165c24;color:var(--text)}
-#voiceModes svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #v-reader,#v-editor{border-radius:16px;line-height:1.52}
 #v-editBtn{color:var(--purple-ink);font-weight:650}
 #v-voiceMeta{font-weight:650}
@@ -1066,17 +1020,13 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   body.standalone #v-reader,body.standalone #v-editor{padding:14px 16px;font-size:17px;min-height:112px}
   body.standalone .voices summary{min-height:52px}
 }
-@media (max-height:615px), (orientation:landscape) and (max-height:740px){
-  body.standalone .app > #voiceModes{margin:0 var(--pad) 6px;order:1}
-  body.standalone .app:has(> #voiceModes:not([hidden])){display:flex;flex-direction:column}
-}
 @media print{
   html body{--card:#fff;--card-2:#fff;--well:#fff;--field:#fff;--text:#000;--soft:#222;--mute:#444;--dim:#555;--line:#0003;--line-strong:#0005;color-scheme:light}
   body.standalone{background:#fff;padding:0}
   .app,body.standalone .app{box-shadow:none;border:1px solid #0003;border-radius:0}
-  .app::before,#sound,.drawer,.modal,.dropzone,.dr-grip,.transport,.chips,.kbd-hint,.sw-end,.sw-led,.led{display:none !important}
+  .app::before,#sound,.drawer,.modal,.dropzone,.dr-grip,.transport,.chips,.sw-end,.led{display:none !important}
   .app *{box-shadow:none !important;text-shadow:none !important}
-  .reader,.editor,#v-reader,#v-editor,.tx-out,.studio textarea,.studio pre,.studio .quotes,.studio .gridwrap{max-height:none !important;overflow:visible !important}
+  .reader,.editor,#v-reader,#v-editor,.tx-out,.studio textarea,.studio pre,.studio .quotes{max-height:none !important;overflow:visible !important}
 }
 .transport .wav{box-shadow:inset 0 0 0 1px var(--line)}
 </style>
@@ -1098,13 +1048,6 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
     </button>
   </div>
 </nav>
-<div class="intro" id="intro" hidden>
-  <a class="tb-back" href="/#drawer" id="allToolsLink">All tools
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-  </a>
-  <h1></h1>
-  <p></p>
-</div>
 
 <div class="app" id="app">
 
@@ -1112,19 +1055,16 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
     <div class="brand">
       <svg aria-hidden="true"><use href="#td-mark"/></svg>
     </div>
-    {{tool-switch}}
-
+    <div class="intro" id="intro">
+      <a class="tb-back" href="/#drawer" id="allToolsLink">All tools
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      </a>
+      <h1>{{tool-switch}}</h1>
+      <p></p>
+    </div>
   </header>
 
   <div id="hostStatus" role="status" class="sr-only"></div>
-  <div id="voiceModes" role="group" aria-label="Text to Speech input" hidden>
-    <button type="button" data-voice-mode="voice">
-      <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h8"/></svg>Script
-    </button>
-    <button type="button" data-voice-mode="audiobook">
-      <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H4V2h1Zm6 0v5h5M7 11h6M7 14h4"/></svg>Document
-    </button>
-  </div>
   <div id="tool-panels"></div>
   <div class="tool-info">
     <div class="status"><i class="led"></i><span id="statusText"></span></div>
@@ -1150,7 +1090,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 <div class="dropzone" id="dropzone" aria-hidden="true">
   <div>
     <div class="dz-ring"><i></i></div>
-    <h3>Drop to transcribe</h3>
+    <strong></strong>
     <p>Stays on this device. Nothing is uploaded.</p>
   </div>
 </div>

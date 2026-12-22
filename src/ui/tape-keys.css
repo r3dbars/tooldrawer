@@ -1,6 +1,6 @@
 /* Voice keeps the host's dark palette, with a warm shell in light mode. */
 @media screen {
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){
     background:linear-gradient(125deg,var(--card),color-mix(in srgb,var(--card) 52%,var(--well)));
     box-shadow:inset 0 0 0 1px var(--line),inset 0 -3px 5px #683b1510,0 3px var(--line-strong),0 10px 18px #32152c0d;
   }
@@ -8,14 +8,14 @@
     background:linear-gradient(#201126,#482944);
     box-shadow:inset 0 0 0 2px #695060,inset 0 4px 7px #120817,0 1px 1px #ffffff80;
   }
-  :is([data-key],[data-panel=voice] :is(button,summary),#sound,#voiceModes button){
+  :is([data-key],[data-panel=voice] :is(button,summary),#sound){
     -webkit-touch-callout:none;
     -webkit-user-select:none;
     user-select:none;
     -webkit-tap-highlight-color:transparent;
     touch-action:manipulation;
   }
-  :is([data-key],[data-panel=voice] :is(button,summary),#sound,#voiceModes button) *{
+  :is([data-key],[data-panel=voice] :is(button,summary),#sound) *{
     -webkit-user-select:none;
     user-select:none;
     -webkit-touch-callout:none;
@@ -58,19 +58,19 @@
     :is([data-panel=voice],[data-panel=transcribe]) .transport{margin:0}
   }
 
-  :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#voiceModes button,#sound,#v-cancel,#v-alternate button){
+  :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#sound,#v-cancel,#v-alternate button){
     transition:translate 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease;
   }
-  :is([data-panel=voice],#voiceModes) [data-down]:not(.transport button),.app #sound[data-down]{
+  #tool-panels :where([data-panel=voice]) [data-down]:not(.transport button),.app #sound[data-down]{
     translate:0 3px;filter:brightness(.91);transition-duration:96ms;
   }
   [data-panel=voice] :is(.key,.chip):active{transform:none}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])) #sound{
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) #sound{
     min-height:44px;padding:0 10px;border-radius:12px;
     background:var(--card);box-shadow:inset 0 0 0 1px var(--line),0 3px var(--line-strong);color:var(--text);
   }
   @media(prefers-reduced-motion:reduce){
-    :is([data-panel=voice],#voiceModes) [data-down]:not(.transport button),.app #sound[data-down]{translate:none}
+    #tool-panels :where([data-panel=voice]) [data-down]:not(.transport button),.app #sound[data-down]{translate:none}
   }
   @media(forced-colors:active){
     .transport .cap{border:1px solid ButtonText}
@@ -104,11 +104,8 @@
   }
   #v-examples[aria-expanded=true]::after{transform:rotate(225deg);margin:3px 0 0}
   #v-copyBtn svg{width:19px;height:19px}
-  .tool-info #voiceModes{margin:0;padding:0;background:none;order:0}
-  .tool-info #voiceModes [aria-pressed=true]{display:none}
-  .tool-info #voiceModes button{padding:0;font-size:14px}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
   [data-panel=voice] .voices summary{border:none;background:none;padding-inline:4px;min-height:44px}
   [data-panel=voice] #v-voiceMeta{background:none;padding:0}
   [data-panel=voice] .voices{margin-bottom:6px}
@@ -118,11 +115,11 @@
   }
 }
 @media screen{
-  .app #sound svg,.app .hd #sound span,.app .hd #sound:after,
+  .app #sound svg,.app :is(.hd, .site-sound) #sound span,.app :is(.hd, .site-sound) #sound:after,
   #sound[aria-pressed=true] .mute,#sound[aria-pressed=false] .waves{display:none}
-  .app .hd #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
-  .app .hd #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){max-width:540px;margin-inline:auto}
+  .app :is(.hd, .site-sound) #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
+  .app :is(.hd, .site-sound) #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:540px;margin-inline:auto}
   .app [data-panel=voice]:not([hidden]){display:block;padding:0}
   .app [data-panel=voice] .stage{padding:10px var(--pad)}
   .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px var(--line);min-height:60px;color:var(--purple-ink);font-size:14px}
@@ -130,7 +127,7 @@
   .v-avatar{width:40px;height:40px;flex:none;stroke:white;stroke-width:3;stroke-linecap:round;border-radius:14px;background:#5324df}
   .v-label{margin-right:auto;color:var(--text)}
   .v-label small{display:block;color:var(--mute);font-weight:500;font-size:13px}
-  .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
+  .app :is(.hd, .site-sound) button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
   .voice-row button.hear{border:0}
   .td-keys [data-key=play].play:not(.is-playing) .i-pause,.td-keys [data-key=play].play:not(.is-loading) .i-spin,.td-keys [data-key=play]:is(.is-playing,.is-loading) .i-play{display:none}
   #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:min(54vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:2px}
@@ -153,9 +150,16 @@
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
   .app :is([data-panel=voice],[data-panel=transcribe]) .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
 }
+/* The page header sits above the website player, so its Play key needs the tighter fit on taller screens too. */
+@media screen and (max-height:600px) {
+  .standalone .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
+  .standalone .app [data-panel=voice] .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+  /* Keep a voice reached by keyboard above that sticky row. */
+  .standalone .app [data-panel=voice] .voice-row button{scroll-margin-bottom:70px}
+}
 
 /* Transcribe shares the same shell and key travel as Text to Speech. */
-.app:has(:is([data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}
+.app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}
 .tx .tx-hero{padding:0;gap:12px}
 .tx-intake-copy{text-align:start}
 .tx-intake-copy :is(#tx-formats,.tx-size){display:block}
@@ -274,8 +278,6 @@
     #v-actions button:hover{background:var(--hover)}
     #v-copyBtn::after{content:"Copy text"}
     #v-copyBtn.done::after{content:"Copied"}
-    #voiceModes{margin:0;background:none;padding:0}
-    #voiceModes [aria-pressed=true]{display:none}
     .voices,.deck,.transport{margin-block:8px}
     .voices summary{min-height:46px;padding:5px 10px;box-shadow:none}
     .v-avatar{width:30px;height:30px}

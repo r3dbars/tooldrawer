@@ -8,7 +8,7 @@ const sampleWords = ["tiny radio", "windowsill", "sound of the sea"];
 
 test("@voice @telemetry editing a local sample draft without regenerating detaches copy from the old run and feedback", async ({ page }) => {
   const events = await capture(page);
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   await page.locator("#usage-choice").check();
 
   await page.addInitScript(() => { if (location.protocol === "http:") localStorage.setItem("tooldrawer:voice-model", "small"); });

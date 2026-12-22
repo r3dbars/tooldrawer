@@ -1,18 +1,6 @@
-import { showResultExample } from "./result-examples.js";
-// Keep the full guide available without JS. Fold the longer instructions below the tool once it loads.
-function foldGuide(guide) {
-  const heading = guide.querySelector(":scope > h2");
-  if (!heading) return;
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  summary.append(heading);
-  details.append(summary, ...guide.childNodes);
-  guide.append(details);
-}
-
 const footer = document.getElementById("standaloneBar");
 const cache = footer.querySelector(".sb-left");
-let help, dialog, storage;
+let help, dialog;
 
 function showHelpButton(guide) {
   if (!dialog) {
@@ -39,9 +27,7 @@ function showHelpButton(guide) {
 // Keep the original guide and cache controls, including their event handlers,
 // when switching between tools or using browser history.
 export function layoutGuide(id, guide) {
-  showResultExample(id);
-  if (["voice", "transcribe", "clean-audio", "cutout", "upscale"].includes(id) && !guide.hidden) {
-    storage?.remove();
+  if (["voice", "transcribe", "clean-audio", "cutout", "upscale", "edit-video"].includes(id) && !guide.hidden) {
     showHelpButton(guide);
     return;
   }
@@ -49,19 +35,5 @@ export function layoutGuide(id, guide) {
     dialog.close();
     dialog.before(guide);
     help.replaceWith(cache);
-  }
-  if (id === "youtube") {
-    foldGuide(guide);
-    if (!storage) {
-      storage = document.createElement("details");
-      storage.innerHTML = "<summary>Storage</summary>";
-    }
-    storage.open = false;
-    if (!storage.contains(cache)) {
-      cache.replaceWith(storage);
-      storage.append(cache);
-    }
-  } else if (storage?.contains(cache)) {
-    storage.replaceWith(cache);
   }
 }

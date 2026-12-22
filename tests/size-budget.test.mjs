@@ -8,6 +8,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { withBuildFiles } from "./build-output.mjs";
+import { measurePage, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const generatedPath = path.join(root, "src/worker/html.generated.js");
@@ -19,15 +20,9 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
 
   // The Worker parses this module on every cold start. Chunks and versioned
   // scripts and styles are static files in public/, so only the chat
-  // resources and page templates stay inline. Raised to 1,720,000 bytes after
-  // adding 3D Photo Pop (WebGL 3D depth mesh) and Split Any Song (HTDemucs v4).
+  // resources and page templates stay inline.
   const total = fs.statSync(generatedPath).size;
-  assert.ok(total < 1_720_000, `html.generated.js is ${kb(total)}, over the 1,720,000 byte budget`);
-
-  // The home page script (includes search index). Raised to 66,500 bytes gzipped
-  // after adding 3D Photo Pop and Split Any Song.
-  const client = gzip(gen.CLIENT_JS);
-  assert.ok(client < 66_500, `CLIENT_JS is ${kb(client)} gzipped, over the 66,500 byte budget`);
+  assert.ok(total < 1_140_000, `html.generated.js is ${kb(total)}, over the 1,140,000 byte budget`);
 
   // The streaming demuxer/decoder (Mediabunny) is only fetched after a
   // long file is chosen. Keep the ordinary chunk budget intact, and cap
@@ -44,19 +39,33 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
       assert.ok(Buffer.byteLength(code) < 440_000 && gzip(code) < 125_000, "chat decoder exceeds budget");
       continue;
     }
+    // The video editor with its media reader and writer, fetched after a
+    // video is chosen (scripts/edit-video-asset.mjs).
+    if (name.startsWith("/edit-video-local-")) {
+      assert.ok(Buffer.byteLength(code) < 632_000 && gzip(code) < 168_000, `video editor is ${kb(Buffer.byteLength(code))}, ${kb(gzip(code))} gzipped, over budget`);
+      continue;
+    }
     const bytes = Buffer.byteLength(code);
     assert.ok(bytes < 119_000, `${name} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
   }
 
-  // The worker serves the story page scripts from this minified build, never
-  // their public/in-chat source (wrangler.toml run_worker_first).
-  // Measured 51,909 and 12,576 bytes gzipped.
-  const assets = gen.ASSETS;
-  for (const [file, limit] of [["/in-chat/page.js", 60_000], ["/in-chat/add-to-ai.js", 14_500]]) {
-    assert.ok(assets[file], `${file} should be in the generated site assets`);
-    const { data } = assets[file];
+  // The homepage script and the shared script of the text pages.
+  for (const [file, limit] of [["/start.js", 38_500], ["/pages.js", 26_000]]) {
+    const { data } = gen.ASSETS[file];
     assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
-    assert.ok(!/\n {2,}\S/.test(data), `${file} should be served minified`);
+  }
+});
+
+// The page, styles and scripts a visitor downloads before choosing a file.
+// scripts/loop/page-bytes.mjs prints the same numbers.
+test("each page's first load stays inside its size budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
+  const fetcher = await workerFetcher();
+  for (const [page, limit] of Object.entries({
+    "/": 54_000, "/voice": 135_000, "/transcribe": 118_000,
+    "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000, "/edit-video": 99_000,
+  })) {
+    const { total } = await measurePage(page, fetcher);
+    assert.ok(total < limit, `${page} first load is ${kb(total)} gzipped, over the ${limit} byte budget`);
   }
 });
 
@@ -66,7 +75,6 @@ test("sample and card images stay inside their size budget", () => {
   const budgets = {
     "art/drawer.webp": 73_000,
     "art/minimal/share.jpg": 50_000,
-    "examples/audio-objects.webp": 140_000,
     "examples/studio.webp": 60_000,
     "examples/studio-cutout.webp": 64_000,
     "examples/dial.webp": 64_000,

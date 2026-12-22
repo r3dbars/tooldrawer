@@ -75,12 +75,30 @@ test("@audio-controls @clean-audio comparison and WAV share the file run", async
     name: canary + ".wav", mimeType: "audio/wav", buffer: await (await page.request.get("/examples/jfk.wav")).body(),
   });
   await expect(button("Original")).toBeVisible({ timeout: 60000 });
+  await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device");
+  const remove = page.getByRole("button", { name: "Delete RNNoise" });
+  const other = "https://example.invalid/another-model";
+  await page.evaluate(async url => {
+    const cache = await caches.open("tooldrawer-compact-v1");
+    await cache.put(url, new Response("keep"));
+  }, other);
+  page.once("dialog", dialog => dialog.dismiss());
+  await remove.click();
+  await expect(remove).toBeVisible();
+  page.once("dialog", dialog => dialog.accept());
+  await remove.click();
+  await expect(remove).toBeHidden();
+  await expect(page.locator(".model-note")).toContainText("MB on first use");
+  const remaining = await page.evaluate(async () =>
+    (await (await caches.open("tooldrawer-compact-v1")).keys()).map(r => r.url));
+  expect(remaining).toContain(other);
+  expect(remaining.some(url => url.includes("/models/rnnoise/"))).toBe(false);
   await button("Play").click();
   await button("Original").click();
   await button("Pause").click();
   await studio.locator(".scrub").press("ArrowRight");
   await button("Cleaned").click();
-  await download(page, button("Save clean WAV"), /^clean\.wav$/);
+  await download(page, button("Save clean WAV"), /-clean\.wav$/);
   await expect.poll(() => events.some(e => e.action === "browser_started")).toBe(true);
   await verify(events, "clean-audio", ["play", "compare_original", "pause", "seek", "compare_clean", "save_clean"]);
 });

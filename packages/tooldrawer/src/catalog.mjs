@@ -1,5 +1,7 @@
 // Static catalog of ToolDrawer's local tools.
-// Kept dependency-free so `tooldrawer list` and `tooldrawer schema` start instantly.
+// Kept free of heavy imports so `tooldrawer list` and `tooldrawer schema` start instantly.
+
+import { VOICE_LIST } from "./tools/voices.mjs";
 
 export const LOCAL_TOOLS = Object.freeze([
   Object.freeze({
@@ -34,7 +36,7 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             default: "af_heart",
             description:
-              "Voice ID, name, or natural description. Supported voices: af_heart (Heart, warm US female), af_bella (Bella, soft US female), af_nova (Nova, bright US female), af_sky (Sky, airy US female), am_michael (Michael, deep US male), am_adam (Adam, crisp US male), bf_emma (Emma, British female), bm_george (George, British male).",
+              `Voice ID, name, or natural description. Supported voices: ${VOICE_LIST}.`,
           },
           speed: {
             type: "number",
@@ -77,6 +79,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sampleRate: { type: "integer", default: 24000 },
           bytes: { type: "integer", description: "WAV size in bytes." },
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
+          warning: { type: "string", description: "Names the words left out because the voice reads English text only." },
         },
         required: ["path", "voice", "speed", "durationSec", "sha256"],
       },
@@ -103,7 +106,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file.",
+            description: "Path to a local audio file, up to 12 hours long.",
           },
           outputPath: {
             type: "string",
@@ -118,8 +121,7 @@ export const LOCAL_TOOLS = Object.freeze([
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
-            default: "text",
-            description: "Transcript output format.",
+            description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
           chunkSec: {
             type: "number",
@@ -140,7 +142,8 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "transcribe" },
           inputPath: { type: "string" },
-          outputPath: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          path: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          outputPath: { type: ["string", "null"], description: "The same as path, kept for older scripts." },
           model: { type: "string" },
           text: { type: "string", description: "Full plain-text transcript." },
           srt: { type: "string", description: "SRT subtitle output." },
@@ -258,7 +261,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file to denoise.",
+            description: "Path to a local audio file to denoise, up to 12 hours long.",
           },
           outputPath: {
             type: "string",
@@ -288,6 +291,11 @@ export const LOCAL_TOOLS = Object.freeze([
             maximum: 30000,
             default: 900,
             description: "Minimum quiet interval in milliseconds eligible for shortening.",
+          },
+          offline: {
+            type: "boolean",
+            default: false,
+            description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
           },
         },
       },
@@ -351,6 +359,75 @@ export const LOCAL_TOOLS = Object.freeze([
           sha256: { type: "string" },
         },
         required: ["path", "width", "height", "detail", "bytes", "sha256"],
+      },
+    }),
+  }),
+  Object.freeze({
+    id: "edit-video",
+    cliName: "edit-video",
+    mcpName: "edit_video",
+    mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/edit-video" },
+    title: "Edit Video",
+    model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
+    approxSize: "~580 MB, one time",
+    summary: "Cut filler words and shorten long pauses in an English video locally and save a new, re-encoded MP4.",
+    input: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    output: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
+    exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["inputPath"],
+        properties: {
+          inputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Path to a local English video, up to 30 minutes long.",
+          },
+          outputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Destination MP4 file path. Defaults to <name>-edited.mp4 beside the input.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
+          removeFillers: {
+            type: "boolean",
+            default: true,
+            description: "Cut filler words such as um and uh (CLI: --keep-fillers turns this off). Cannot be off together with shortenPauses.",
+          },
+          shortenPauses: {
+            type: "boolean",
+            default: true,
+            description: "Shorten long pauses between words (CLI: --keep-pauses turns this off). Cannot be off together with removeFillers.",
+          },
+          offline: {
+            type: "boolean",
+            default: false,
+            description: "Fail instead of downloading missing model files.",
+          },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "edit-video" },
+          inputPath: { type: "string" },
+          path: { type: "string", description: "Absolute path to the edited MP4. Pass it to another tool as its input." },
+          originalDurationSec: { type: "number" },
+          durationSec: { type: "number" },
+          removedSec: { type: "number" },
+          fillerCuts: { type: "integer", description: "Filler words cut. 0 with pauseCuts 0 means the MP4 is a re-encoded copy with nothing removed." },
+          pauseCuts: { type: "integer", description: "Pauses shortened." },
+          held: { type: "integer", description: "Possible cuts left in because cutting could damage speech, or because the picture changes during the pause." },
+          bytes: { type: "integer" },
+          sha256: { type: "string" },
+        },
+        required: ["path", "originalDurationSec", "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held", "bytes", "sha256"],
       },
     }),
   }),

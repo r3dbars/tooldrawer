@@ -1,6 +1,6 @@
 # Local model scorecard
 
-This scorecard includes historical model trials. The current runner covers the five jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
+This scorecard includes historical model trials. The current runner covers the six jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
 
 See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
 
@@ -16,13 +16,21 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-For one job, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
+The default run includes five jobs. For one of them, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
+### Edit Video
+
+Run `QA_PORT=8979 npm run bench:models -- --run edit-video --repeat 5 --shipped` separately after building the UI. Each repeat starts a fresh Chrome profile and downloads about 580 MB. This lets the later analyses in that repeat reuse the large model in normal browser storage. The video task has a 30-minute deadline per repeat.
+
+The [three synthetic cases](../scripts/bench/references/edit-video.json) cover a single voice, a noisy conversation and speech that should stay intact. The first noisy fixture pronounced the isolated fillers like “dumb” and “luh”. We switched the respondent to a voice checked by ear. It also speaks in the clean case, so the two cases share a speaker. The noisy conversation is informational. The clean and leave-alone cases have pass criteria. We tuned the pause guards using the quiet reply in the third case and a false start in an interview. Use these cases to catch regressions. They cannot establish accuracy on new speakers.
+
+[Cut scoring](../scripts/bench/tasks/edit-video-refs.mjs) checks how much of each known filler and pause remains, how much wanted speech was cut and whether a selected sentence was removed. The browser QA and parity tests separately decode the exports and check the picture and sound.
+
 ### What the benchmark cannot measure
 
-`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
+`bench:models` serves a blank page, not the app ([run.mjs](../scripts/bench/run.mjs)). Shipped adapters run the app's own worker programs where it can load them. Text to Speech and Transcribe run the engine worker the panels start (`engineScript` in [engine-runtime.js](../src/tools/engine-runtime.js)), with its verified delivery and compact Kokoro decoder. So `bench.voice` cold bytes show the compact download (about 38.9 MB, against 65.9 MB through the earlier page loader). What still differs from a visit: every run starts with an empty Cache Storage and IndexedDB, the engine runs on the CPU (`gpu: false`) in one thread except for Edit Video, which can use multiple threads, and Extract Text reads without writing Tesseract's language file to IndexedDB. Candidates (Kitten, Tesseract Fast, Whisper, MODNet) and RNNoise keep their own page loaders, which call `installDelivery` without the compact decoder.
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 
@@ -303,7 +311,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 
 <!-- metric-bar:start (generated by node scripts/bench/metric-bar.mjs --write) -->
 
-5 of 5 tools meet the bar.
+6 of 6 tools meet the bar.
 
 | Tool | Task(s) | Tiers measured (hard in bold) | Gates | Shipped adapter | Shared module (import check only) | Noise n | Status |
 | --- | --- | --- | ---: | --- | --- | ---: | --- |
@@ -311,6 +319,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | transcribe | transcribe, transcribe-hard | transcribe-hard, transcribe-hard:four-voices-babble-3db, **transcribe-hard:small-voices-0db**, transcribe-hard:two-voices-5db, transcribe:0db, transcribe:10db, transcribe:clean | 3 | moonshine, moonshine | engine-runtime.js, transcribe-chunks.js | 5 | Meets the bar |
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
 | cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
+| edit-video | edit-video | edit-video:clean, edit-video:leave-alone, **edit-video:noisy-pair** | 7 | cohere-nano | analyze.js, cuts.js, edits.js | 5 | Meets the bar |
 | upscale | upscale | upscale:shapes, **upscale:text** | 2 | espcn | photo-detail.js | 5 | Meets the bar |
 
 <!-- metric-bar:end -->
@@ -361,9 +370,21 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 
 - **Shipped q8 WASM, one thread.** The session run takes 10.0–10.9 s here and about 5 s on a quieter machine. That is over 95% of a Cutout. Decoding, resizing, preprocessing, the mask and both PNG encodes take about 160 ms together.
 - **FP32 or FP16 on WASM.** 9.6–10.6 s, so no faster. Both downloads are larger.
-- **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. This needs COOP and COEP headers on the site, which chat hosts may not allow in the embedded panel.
+- **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. The website sends the COOP and COEP headers this needs, and uses up to 4 threads on computers since December 21, 2026. In the page, a 1200 × 900 photo went from 4.4 s to 2.4 s (medians of 6, same PNG bytes). Chat hosts may not isolate the embedded panel, which then runs one thread.
 - **WebGPU.** q8 takes 10.7 s because `ConvInteger` falls back to the CPU. FP32 takes 62–82 ms and FP16 51–57 ms after a first run of about 470 ms. Mask IoU against q8 is 0.998–0.9999, with a maximum alpha difference of 12–22 and 108 on one ambiguous synthetic image.
 - **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Shipping it needs the WebGPU runtime build, a WASM fallback and checks on phones.
+
+**What a desktop GPU path would save after the move to 4 threads.** Measured December 21, 2026 in desktop Chrome 159 on the shared M5 Max, medians of 5 fresh workers per path in alternating order, with a synthetic 1200 × 900 photo and files already saved. The GPU path ran the rebuilt float graph as a prepared file. It is not in the app.
+
+| Step | CPU, 4 threads (shipped) | WebGPU |
+| --- | ---: | ---: |
+| Session | 177 ms (162–232) | 480 ms (425–523) |
+| First photo, PNG included | 2,348 ms (2,203–2,524) | 176 ms (170–193) |
+| Worker start to first PNG | 2,534 ms (2,372–2,741) | 668 ms (604–728) |
+| Next photo | 2,314 ms (2,215–2,468) | 158 ms (152–174) |
+| Compressed runtime download | 2.70 MB | 5.56 MB |
+
+So it would save about 1.9 s on the first photo and 2.2 s on each one after it. The first session in a new browser profile took 1.4 s on the GPU and 0.9 s on the CPU (one run each). Rebuilding the graph in the worker would add about 0.1 s (scaling 44 million weights and checking the result's hash, timed in Node). On this one photo the mask IoU was 0.99997 with a maximum alpha difference of 6. Still needed before shipping: the held-out photos, a CPU fallback and a physical phone. Chat panels, which usually run one thread, would gain the most where the host allows WebGPU.
 
 ## Background Remover model candidates
 

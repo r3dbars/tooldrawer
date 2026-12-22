@@ -1,12 +1,13 @@
 import { cachedKokoroQ8 } from "./kokoro-patch.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 import { packVoice } from "./voice-pcm.js";
+import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
 
 // Keep this function self-contained. Its source is also the module worker's
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
-function createRuntime(files, startTransfer, pack, compact, stats = {}) {
+function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) {
   let model;
   const now = () => performance.now();
   const org = "onnx-community/";
@@ -219,6 +220,10 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       // Download failures leave the library usable, and an offline retry can
       // still load it from the HTTP cache. Only a session failure needs a copy.
       if (stage === "model_session") self[failed] = (self[failed] || 0) + 1;
+      // The library never checks a saved file. Drop one that is damaged. A GPU
+      // failure already falls back to the smaller CPU file.
+      if (!gpu && await repair?.(files, voice ? kokoroId : "moonshine-tiny-ONNX"))
+        throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch" });
       throw error;
     } finally {
       if (startTransfer) startTransfer.progress = null;
@@ -246,10 +251,25 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       if (!pcm) return {};
       return pack(pcm, model.sampleRate || 24000);
     }
+    // Keep concurrent speech assets together. A retry replaces the previous
+    // attempt for that file. Only the aggregate leaves the worker.
+    const streams = new Map();
+    let latest;
+    function count(name, bytes, size, expanded) {
+      streams.set(name, { bytes, size, expanded });
+      let received = 0, total = 0, unpacking = false;
+      for (const file of streams.values()) {
+        received += file.bytes;
+        total += file.size;
+        unpacking ||= file.expanded;
+      }
+      latest = { received, total, unpacking };
+      progress({ phase: "transfer", transfer: latest, gpu });
+    }
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
-        model = await compact(true, note).kitten(input.quick === "kitten08");
+        model = await compact(true, note).kitten(input.quick === "kitten08", count);
         progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
@@ -259,11 +279,19 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       const began = now();
       for (const key in stats) delete stats[key];
       // Overlap the selected weights with the library import on explicit Play.
+      if (startTransfer) startTransfer.onBytes = count;
       const release = kind === "voice" && input?.prepare && startTransfer
         ? startTransfer(kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx"))
         : null;
-      try { await load(kind, gpu, progress, began, note); }
-      finally { release?.(); }
+      try {
+        await load(kind, gpu, event => {
+          if (event.phase === "download" && latest) event.transfer = latest;
+          progress(event);
+        }, began, note);
+      } finally {
+        release?.();
+        if (startTransfer) startTransfer.onBytes = null;
+      }
     }
     if (!current()) return;
     if (input === null || input.prepare) return {};
@@ -328,7 +356,7 @@ export function engineScript(compact) {
   return `const files = ${JSON.stringify(modelFiles)};
     const stats = {};
     const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${decodeKokoroCompact.toString()});
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats,${dropDamaged.toString()}));`;
 }
 
 export function makeWorker(compact) {
@@ -354,5 +382,5 @@ const directStats = {};
 
 export function directRuntime(compact) {
   directTransfer ??= installDelivery(modelFiles, self, directStats, cachedKokoroQ8, decodeKokoroCompact);
-  return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats);
+  return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats, dropDamaged);
 }
