@@ -1355,10 +1355,14 @@ export function createVoiceTool({
   // Play, so an unfinished draft costs them nothing.
   const expected = () => chatDraft !== undefined || typeof __SITE_BUILD__ === "undefined" ? chatDraft
     : engine.backend === "WebGPU" && !cpuPolicyReason() ? curText : undefined;
-  // Wait for a pause in typing or in stepping through voices.
+  // Wait for a pause in typing or in stepping through voices. While this timer
+  // runs, neither a finished load nor a finished render starts another.
   function lookAheadSoon() {
     clearTimeout(aheadTimer);
-    if (typeof __SITE_BUILD__ !== "undefined") aheadTimer = setTimeout(lookAhead, 400);
+    if (typeof __SITE_BUILD__ !== "undefined") aheadTimer = setTimeout(() => {
+      aheadTimer = null;
+      lookAhead();
+    }, 400);
   }
   // Once the model is ready and idle, render the start of the expected
   // script exactly as Play would, with no visible change.
@@ -1368,7 +1372,9 @@ export function createVoiceTool({
   // uses each rendered sentence that still matches its script.
   const LOOKAHEAD_S = 30;
   function lookAhead() {
-    if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
+    if (aheadTimer) return;
+    // A sample plays its recording. Keep the draft's speech for Undo.
+    if (ahead?.settled && !scriptId() && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
         ahead.texts[0] !== voiceParts(curText)[0])) ahead = null;
     if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || curText !== expected() || scriptId()) return;
@@ -2784,7 +2790,7 @@ export function createVoiceTool({
     onDeactivate() {
       routeSettled = true;
       clearTimeout(warmTimer);
-      clearTimeout(aheadTimer);
+      aheadTimer = clearTimeout(aheadTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
