@@ -184,12 +184,22 @@ test("Choose before the line's own start is one load with one progress line", as
   const { asked, panel } = await line("upscale");
   loadModel();
   loadModel();
-  assert.deepEqual([asked.length, panel.hidden], [1, false]);
+  assert.deepEqual([asked.length, panel.hidden], [1, true]);
+  await until(() => !panel.hidden);
   await new Promise((r) => setTimeout(r, 260));
   assert.equal(asked.length, 1);
   asked[0].resolve(true);
   await tick();
   assert.equal(panel.hidden, true);
+});
+
+test("a load that ends at once never moves the controls for its progress line", async (t) => {
+  dom(t);
+  const { asked, panel } = await line("upscale");
+  loadModel();
+  asked[0].resolve(true);
+  await new Promise((r) => setTimeout(r, 260));
+  assert.deepEqual([asked.length, panel.hidden], [1, true]);
 });
 
 test("Choose tries again after a failed load, with the same progress line and Cancel", async (t) => {
@@ -201,7 +211,8 @@ test("Choose tries again after a failed load, with the same progress line and Ca
   await new Promise((r) => setTimeout(r, 260));
   assert.equal(asked.length, 1, "the page does not try again by itself");
   loadModel();
-  assert.deepEqual([asked.length, panel.hidden], [2, false]);
+  assert.equal(asked.length, 2);
+  await until(() => !panel.hidden);
   cancel();
   assert.deepEqual([asked[1].signal.aborted, panel.hidden], [true, true]);
   // Cancel is remembered until the person gives a file.
