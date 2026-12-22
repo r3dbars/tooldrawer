@@ -65,12 +65,11 @@ async function wavChunks(file, size) {
   }
   const pcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
   const float = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
-  if (!pcm && !float) {
-    throw unsupportedError(
-      `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
-      "Convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
-    );
-  }
+  // Phone and voicemail systems save WAV files in other encodings, which ffmpeg reads.
+  if (!pcm && !float) return { unsupported: unsupportedError(
+    `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
+    "Install ffmpeg, or convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
+  ) };
   const sampleBytes = fmt.bits / 8;
   const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels);
   return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames: Math.floor(data.bytes / frameBytes) };
@@ -176,7 +175,7 @@ export async function* resample(blocks, from, to) {
 // Decode any other format with ffmpeg, reading its output as it arrives. The
 // channels are averaged here, as the website and the WAV reader do: ffmpeg's own
 // stereo to mono mix is 3 dB louder and can clip.
-async function* ffmpegBlocks(audio, path, rate, signal) {
+async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
   // Each log line carries its level, so the length and any error can be told apart.
   const child = spawn("ffmpeg", [
     "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info",
@@ -235,6 +234,7 @@ async function* ffmpegBlocks(audio, path, rate, signal) {
   }
   failure = (await ended) ?? failure;
   signal?.throwIfAborted();
+  if (failure && unsupported) throw unsupported;
   if (failure?.code === "ENOENT") {
     throw unsupportedError("Non-WAV audio requires ffmpeg on PATH.", "Convert to WAV or install ffmpeg.");
   }
@@ -269,9 +269,11 @@ export async function openAudio(inputPath, rate, { signal } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
   const wav = await wavFormat(path);
-  const audio = { seconds: wav ? wav.frames / wav.sampleRate : null };
+  const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
   audio.blocks = limited(
-    wav ? resample(wavBlocks(path, wav), wav.sampleRate, rate) : ffmpegBlocks(audio, path, rate, signal),
+    wav?.frames !== undefined
+      ? resample(wavBlocks(path, wav), wav.sampleRate, rate)
+      : ffmpegBlocks(audio, path, rate, signal, wav?.unsupported),
     rate, signal,
   );
   return audio;

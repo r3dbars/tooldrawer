@@ -108,6 +108,26 @@ test("a file that is not audio fails as bad input and says why", { skip: noFfmpe
   await assert.rejects(decodeAudioToMono(path), (error) => error.exitCode === 2 && /^Failed to decode audio file: ./.test(error.message));
 });
 
+test("a phone recording's WAV encodings are read through ffmpeg", { skip: noFfmpeg }, async (t) => {
+  const path = join(await folder(t), "voicemail.wav");
+  for (const codec of ["pcm_mulaw", "pcm_alaw", "adpcm_ms"]) {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=1", "-c:a", codec, path);
+    const { samples } = await decodeAudioToMono(path, 16000);
+    assert.ok(samples.length >= 15000 && rms(samples) > 0.05, `${codec}: ${samples.length}`);
+  }
+});
+
+test("a WAV encoding nothing here reads is named", { skip: process.platform === "win32" && "PATH lookup differs" }, async (t) => {
+  const path = join(await folder(t), "odd.wav"), wav = await wavOf(sine(440, 8000, 1), 8000);
+  wav.writeUInt16LE(7, 20);
+  wav.writeUInt16LE(8, 34);
+  await writeFile(path, wav);
+  const PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = "";
+  await assert.rejects(decodeAudioToMono(path), (err) => err.code === "unsupported" && /format=7/.test(err.message) && /Install ffmpeg/.test(err.hint));
+});
+
 test("stopping early ends ffmpeg", { skip: noFfmpeg }, async (t) => {
   const path = join(await folder(t), "tone.mp3");
   ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "600", "-b:a", "16k", path);

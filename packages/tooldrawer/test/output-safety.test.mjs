@@ -7,12 +7,12 @@ import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "n
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fetchWithAllowedRedirects } from "../src/core/assets.mjs";
 import { ToolError } from "../src/core/errors.mjs";
-import { assertOutputPathAllowed, writeOutputFile } from "../src/core/io.mjs";
+import { assertOutputPathAllowed, localPath, resolveOutputPath, writeOutputFile } from "../src/core/io.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const ENV = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" };
@@ -26,9 +26,9 @@ function tinyWav() {
 }
 const WAV_BYTES = tinyWav();
 
-function runCli(args) {
+function runCli(args, { cwd, env = ENV } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [BIN_PATH, ...args, "--json"], { timeout: 30_000, env: ENV }, (error, stdout) => {
+    execFile(process.execPath, [BIN_PATH, ...args, "--json"], { timeout: 30_000, cwd, env }, (error, stdout) => {
       if (error?.killed) return reject(new Error(`timed out: ${args.join(" ")}`));
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, json: JSON.parse(stdout.trim()) });
     });
@@ -47,6 +47,50 @@ describe("output path safety", () => {
 
   after(async () => {
     if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("reads ~/ and file:// paths", () => {
+    assert.equal(localPath("~/a b.wav"), path.join(os.homedir(), "a b.wav"));
+    assert.equal(localPath(pathToFileURL(clip).href), clip);
+    assert.equal(localPath("clip.wav"), path.resolve("clip.wav"));
+    assert.equal(localPath("~other/clip.wav"), path.resolve("~other/clip.wav"));
+    assert.throws(() => localPath("file://elsewhere.example/clip.wav"), { code: "invalid_input" });
+  });
+
+  it("saves under the file type a tool makes", async () => {
+    const at = (name) => resolveOutputPath(clip, name && path.join(dir, name), "wav", "-clean");
+    assert.equal(at(), path.join(dir, "clip-clean.wav"));
+    assert.equal(at("done.WAV"), path.join(dir, "done.WAV"));
+    assert.equal(at("done"), path.join(dir, "done.wav"));
+    assert.equal(at("take v1.2"), path.join(dir, "take v1.2.wav"));
+    assert.throws(() => at("done.mp3"), (err) =>
+      err.code === "invalid_input" && /saves WAV files, not MP3/.test(err.message) && err.hint.includes(path.join(dir, "done.wav")));
+    assert.throws(() => resolveOutputPath(clip, dir, "wav"), /is a directory/);
+    assert.throws(() => resolveOutputPath(clip, "new-folder/", "wav"), /is a directory/);
+    // Before any work: the model is not there, and that is not what is reported.
+    const env = process.env.TOOLDRAWER_CACHE_DIR;
+    process.env.TOOLDRAWER_CACHE_DIR = path.join(dir, "no-models");
+    try {
+      for (const run of [
+        async () => (await import("../src/tools/speak.mjs")).speak({ text: "Hi.", offline: true, outputPath: "x.mp3" }),
+        async () => (await import("../src/tools/cutout.mjs")).cutout({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
+        async () => (await import("../src/tools/upscale.mjs")).upscale({ inputPath: clip, offline: true, outputPath: "x.jpg" }),
+        async () => (await import("../src/tools/clean-audio.mjs")).cleanAudio({ inputPath: clip, outputPath: "x.mp3" }),
+      ]) await assert.rejects(run, /This tool saves/);
+    } finally {
+      if (env === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
+      else process.env.TOOLDRAWER_CACHE_DIR = env;
+    }
+  });
+
+  it("speak without a path checks the current folder first", {
+    skip: (process.getuid?.() === 0 || process.platform === "win32") && "needs a folder this user cannot write to",
+  }, async () => {
+    const locked = path.join(dir, "locked-cwd");
+    await mkdir(locked);
+    await chmod(locked, 0o500);
+    const { json } = await runCli(["speak", "Hi.", "--offline"], { cwd: locked, env: { ...ENV, TOOLDRAWER_CACHE_DIR: path.join(dir, "no-models") } });
+    assert.match(json.error.message, /Cannot save in this folder/);
   });
 
   it("refuses a folder it cannot write to before any slow work", async () => {

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
+import { resolveOutputPath } from "./core/io.mjs";
 import { LOCAL_TOOLS } from "./catalog.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
 import { VOICE_LIST } from "./tools/voices.mjs";
@@ -336,7 +337,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       const voice = resolveVoice(args.voice ?? prev?.voice);
       const speed = args.speed ?? prev?.speed ?? 1;
       const compact = args.compact ?? prev?.compact ?? true;
-      const explicitOut = args.outputPath ? resolve(args.outputPath) : null;
+      const explicitOut = args.outputPath ? resolveOutputPath(null, args.outputPath, "wav") : null;
 
       return await enqueueInference(async () => {
         signal?.throwIfAborted();

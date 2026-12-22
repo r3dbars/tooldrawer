@@ -17,13 +17,13 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function runCliJson(args, { timeoutMs = 180_000, env } = {}) {
+function runCliJson(args, { timeoutMs = 180_000, env, cwd = REPO_ROOT } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
       [BIN_PATH, ...args],
       {
-        cwd: REPO_ROOT,
+        cwd,
         env: { ...process.env, ...env, TOOLDRAWER_DIAGNOSTICS: "0" },
         timeout: timeoutMs,
         maxBuffer: 32 * 1024 * 1024,
@@ -273,6 +273,13 @@ describe("tooldrawer end-to-end verification", () => {
       Math.abs(res.durationSec - kiteWavParsed.durationSec) < 0.05,
       `Reported duration ${res.durationSec}s diverged from WAV ${kiteWavParsed.durationSec}s`,
     );
+  });
+
+  it("1b. speak twice without a path keeps the one file", async () => {
+    const first = await runCliJson(["speak", "Same words.", "--json"], { cwd: tmpDir });
+    const again = await runCliJson(["--json", "speak", "Same words."], { cwd: tmpDir });
+    assert.equal(again.path, first.path);
+    assert.equal(sha256Hex(await readFile(first.path)), again.sha256);
   });
 
   it("2. transcribe (Moonshine Tiny): round-trips the Kokoro WAV to text, segments, SRT, and VTT", async () => {

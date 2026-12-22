@@ -2,7 +2,9 @@ import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
-import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
 import { splitSentences } from "../shared/voice-sentences.js";
@@ -278,15 +280,18 @@ export async function speak(opts = {}) {
   if (outputPath !== undefined && outputPath !== null && typeof outputPath !== "string") {
     throw inputError("outputPath must be a string.", "Provide a file path such as ./speech.wav.");
   }
-  const trimmedOutput = typeof outputPath === "string" ? outputPath.trim() : "";
+  const chosen = outputPath?.trim() ? resolveOutputPath(null, outputPath, "wav") : null;
 
-  if (trimmedOutput) await assertOutputPathAllowed(trimmedOutput, { overwrite });
+  if (chosen) await assertOutputPathAllowed(chosen, { overwrite });
+  else await assertOutputFolder(process.cwd());
   const result = await speakToBuffer(synthesisOpts);
   synthesisOpts.signal?.throwIfAborted();
 
-  const defaultName = `${result.voice.slice(3)}-${result.sha256.slice(0, 8)}.wav`;
-  const outPath = resolveOutputPath(null, trimmedOutput || defaultName, "wav", "");
-  await writeOutputFile(outPath, result.buffer, { overwrite });
+  const outPath = chosen ?? resolve(`${result.voice.slice(3)}-${result.sha256.slice(0, 8)}.wav`);
+  // Without a chosen path the name comes from the sound, so saying the same words
+  // again finds the file already there.
+  const saved = !chosen && await readFile(outPath).then(sha256, () => null) === result.sha256;
+  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite });
 
   return {
     tool: "speak",
