@@ -1,4 +1,5 @@
 export const examples = {
+  "add-captions": "Add word-by-word captions to an English video and save the result for review.",
   voice: "Paste the welcome script for the Maple Street Art Fair and save the narration as a WAV file for the opening slideshow.",
   transcribe: "Turn a voice memo about repairs to the theater roof into a TXT transcript you can search for the contractor’s estimate.",
   "clean-audio": "Compare a kitchen interview before and after reducing the hum of the fridge, then save the cleaned speech as a mono WAV file.",

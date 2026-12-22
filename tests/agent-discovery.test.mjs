@@ -30,7 +30,7 @@ const HOSTED = LIVE.filter((tool) => !hostedMcpOmits.includes(tool.id));
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 8, "/mcp/claude": 8, local: 6 };
+const COUNTS = { "/mcp": 9, "/mcp/claude": 9, local: 6 };
 const VIDEO_SKILL = "talking-head-video";
 const skillPath = (name) => `/.well-known/agent-skills/${name}/SKILL.md`;
 function namesCall(text, tool) {

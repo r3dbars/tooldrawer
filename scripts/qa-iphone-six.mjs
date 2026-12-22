@@ -43,6 +43,7 @@ export const MUTATIONS = {
   "cutout-blank-png": { tool: "cutout", kind: "image", describe: "Background Remover encodes a blank canvas instead of the cutout" },
   "upscale-blank-png": { tool: "upscale", kind: "image", describe: "Image Upscaler encodes blank canvases instead of the picture" },
   "transcribe-truncated-text": { tool: "transcribe", kind: "text", describe: "Speech to Text keeps only the first word of each result from its model" },
+  "add-captions-original-save": { tool: "add-captions", kind: "video", describe: "Add Captions saves the original video with no text on the picture" },
   "edit-video-unedited-save": { tool: "edit-video", kind: "video", describe: "Edit Video saves the original video under the edited name, with every um and pause still in it" },
 };
 
@@ -571,6 +572,40 @@ export const FLOWS = {
     row.file = keep(outDir, "upscale", file);
     row.image = { name_3x: /3x\.png$/.test(file.name),
       ...upscaleStats(decodePng(file.bytes), { width: ref.width, height: ref.height, rgba: Buffer.from(ref.rgba, "base64") }) };
+  },
+
+  async "add-captions"({ s, row, qaRun, outDir, hook }) {
+    const id = "add-captions";
+    await openTool(s, id, qaRun, hook);
+    const t = performance.now();
+    row.step = "sample";
+    await tapButton(s, id, "Try a sample");
+    await s.until('document.querySelector(".cc-grid") && !document.querySelector(".cc").closest(".output").inert', VIDEO_COLD, 1000);
+    row.ready_ms = ms(t);
+    await tapButton(s, id, "Highlight");
+    row.step = "save video";
+    await tapButton(s, id, "Save video");
+    const file = await takeSave(s, 0, VIDEO_SAVE);
+    row.ms = ms(t);
+    row.backend = await backend(s);
+    row.file = keep(outDir, id, file);
+    row.video = { name_ok: /-captioned\.mp4$/.test(file.name), ...await videoTracks(file.bytes) };
+    row.step = "reopen";
+    row.gold = await s.jsAsync(`const v = document.createElement("video"), url = URL.createObjectURL(window.__six.saves[0].blob);
+      v.playsInline = v.muted = true;
+      v.onerror = () => { URL.revokeObjectURL(url); done(0); };
+      v.onloadedmetadata = () => { v.currentTime = 1.12; };
+      v.onseeked = () => {
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = 270; c.height = 480;
+        g.drawImage(v, 0, 0, 270, 480);
+        const p = g.getImageData(0, 270, 270, 150).data;
+        let n = 0;
+        for (let i = 0; i < p.length; i += 4) if (p[i] > 210 && p[i+1] > 190 && p[i+2] < 125) n++;
+        URL.revokeObjectURL(url);
+        done(n);
+      };
+      v.src = url;`);
   },
 
   async "edit-video"({ s, row, qaRun, outDir, hook }) {

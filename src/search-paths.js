@@ -8,6 +8,7 @@ export const SEARCH_PATHS = Object.freeze({
   "/remove-background": ["cutout", "Remove a background without uploading"],
   "/remove-background-noise": ["clean-audio", "Remove background noise from a recording"],
   "/upscale-small-image": ["upscale", "Enlarge a small image up to 4×"],
+  "/word-by-word-captions": ["add-captions", "Show each word as it’s spoken"],
   "/remove-filler-words": ["edit-video", "Remove ums and pauses from a video"],
   "/podcast-intro": ["clean-audio", "Clean a podcast and make a spoken intro"],
   "/video-dialogue": ["clean-audio", "Clean dialogue without losing video sync"],

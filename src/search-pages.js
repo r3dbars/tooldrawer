@@ -352,7 +352,7 @@ export const SEARCH_PAGES = [
           `The models download once, about ${DOWNLOAD_SIZE["edit-video"]}. Use Wi-Fi. Your browser keeps them for next time.`,
           "The words are read on your processor. A long video takes a while, so keep the tab open and the computer plugged in.",
           "Use Chrome on a computer. We have not tested it on phones yet, so don’t start the download on one. A browser without video encoding cannot save the result.",
-          "It only removes parts. Captions, music, zooms and transitions need a video editor.",
+          "It only removes parts. For captions, open the saved copy in [Add Captions](/add-captions).",
         ],
       },
     ],
@@ -363,6 +363,31 @@ export const SEARCH_PAGES = [
       { q: "Can I only clean up the sound?", a: "Yes. [Clean Up Audio](/clean-audio) reduces steady noise and saves a WAV without changing the picture." },
     ],
     related: ["/remove-background-noise", "/video-dialogue"],
+  },
+  {
+    path: "/word-by-word-captions",
+    tool: "add-captions",
+    title: "Add Word-by-Word Captions to a Video | ToolDrawer",
+    description: "Make a video readable with the sound off. Highlight the current word or show one word at a time. Save a copy with the captions on the picture.",
+    h1: "Show each word as it’s spoken",
+    lede: "Choose a video with English speech in Chrome on a computer. Your browser finds each word and when it starts. Pick a style while the clip plays.",
+    sections: [
+      { h: "Check a line in the sample", steps: [
+        "Choose Try a sample and press Play to hear [the podcast clip](/examples/podcast.mp3). Watch for the word “podcast” and the pause after “closet.”",
+        "Switch from One word to Highlight. Read the sentence with the sound off. If it goes by too quickly, try Classic to keep a phrase in view.",
+        "Open Edit text and type directly in a line. Press its timestamp to hear the line again. Check names and numbers before saving.",
+      ] },
+      { h: "Keep a copy with captions", steps: [
+        "Press Save video. The browser writes the text onto the picture and keeps the sound. This can take a while for a long recording.",
+        "Open the saved MP4 or WebM in another player. Look at the last line and check that the words still match the voice.",
+        "For subtitles viewers can switch off, make a [separate SRT file](/local-subtitles) instead.",
+      ] },
+    ],
+    faq: [
+      { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
+      { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Edit Video](/edit-video) and caption that copy so the words follow the new timing." },
+    ],
+    related: ["/remove-filler-words", "/local-subtitles"],
   },
   ...workflowPages(),
 ];

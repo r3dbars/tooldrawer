@@ -182,7 +182,7 @@ export async function measure(tool, version, client, offline, run) {
   const steps = {};
   try {
     const result = await active.run(row, () => trackStages(steps, run));
-    row.ok = typeof result === "number" ? result === 0 : !result?.isError;
+    row.ok = typeof result === "number" ? result === 0 : !result?.isError && result?.structuredContent?.ok !== false;
     return result;
   } catch (err) {
     row.err_code ??= errorCode(err);
@@ -196,6 +196,14 @@ export async function measure(tool, version, client, offline, run) {
     else {
       row.err_code ??= "unknown";
       row.stage = steps.stage ?? STAGE_OF_CODE[row.err_code] ?? "run";
+    }
+    // A batch can load thousands of assets. Keep the collector's existing bounds.
+    if (tool === "batch") {
+      row.hits = Math.min(row.hits, 1000);
+      row.attempts = Math.min(row.attempts, 1000);
+      row.bytes = Math.min(row.bytes, 2 ** 32);
+      row.download_ms = Math.min(row.download_ms, 86400000);
+      row.ms = Math.min(row.ms, 86400000);
     }
     try {
       row.return_band = await returnBand().catch(() => "unknown");

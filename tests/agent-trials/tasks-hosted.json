@@ -146,6 +146,11 @@
       "prompt": "I have a small low resolution photo I want to print bigger. Can you enlarge it without it looking blurry?"
     },
     {
+      "id": "h-video-captions",
+      "tool": ["add_captions"],
+      "prompt": "Can you put the words on screen as I say them and save a captioned copy of my tutorial video?"
+    },
+    {
       "id": "h-video-ums",
       "tool": [
         "edit_video"

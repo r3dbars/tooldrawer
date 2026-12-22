@@ -13,6 +13,9 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "show word by word captions on my video": "add-captions",
+  "put the words on my video as I talk": "add-captions",
+  "make subtitles for my mp4": "transcribe",
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
   "make this photo bigger": "upscale",
@@ -60,6 +63,8 @@ const unsupported = {
 
 // More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
 const unsupportedFindTool = {
+  "burn my SRT into an MP4": ["import-subtitles", ["add-captions"]],
+  "remove the existing captions from this video": ["remove-captions", []],
   "Back up my receipts to the cloud": ["external-action", []],
   "Get the creation date of this screenshot": ["metadata", []],
   "Count the words in this contract": ["document-statistics", []],
@@ -115,7 +120,6 @@ const unsupportedFindTool = {
   "remove a stranger from my beach photo": ["object-removal", []],
   "make an ai version of my grandfather's voice": ["make-audio", []],
   "make it sound like a famous actor is talking": ["make-audio", []],
-  "burn the captions into my video": ["captions-in-video", ["transcribe"]],
   "make this video hd": ["video-upscale", ["upscale"]],
   "remove the background from a talking head video": ["video-background", ["cutout"]],
   "image to text": ["image-text", []],
@@ -188,6 +192,7 @@ const supported = {
   "jpg to png with a transparent background": "cutout",
   "shrink the long pauses in my lecture": "clean-audio",
   "make this image 3x larger": "upscale",
+  "burn the captions into my video": "add-captions",
   "cut the first two ums from my video": "edit-video",
   "remove the hesitations from the last 5 minutes of my mp4": "edit-video",
   // Near the rules for video, web links, object removal and voice imitation.

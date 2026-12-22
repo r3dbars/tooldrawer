@@ -19,6 +19,7 @@ const LICENSES = {
   "clean-audio": "BSD 3-Clause",
   cutout: "Apache 2.0",
   upscale: "BSD 3-Clause",
+  "add-captions": "Apache 2.0",
   "edit-video": "Apache 2.0",
 };
 const names = voices => voices.map(v => v.name).join(", ");
@@ -28,6 +29,26 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "add-captions": {
+    summary: "Add captions to a video for free in your browser. Follow the speech one word at a time or highlight words in a phrase. Your video stays on this device.",
+    input: "One MP4, MOV or WebM video with English speech",
+    output: "A new video with permanent captions. MP4 where available, otherwise WebM",
+    extra: [["Language", "English"], ["Browser", "Chrome on a computer"]],
+    limit: `Up to ${MAX_VIDEO_MINUTES} minutes. Check names, numbers and timing. The saved captions are always visible. Large videos may save at a lower resolution.`,
+    downloadNote: ". Both video tools share this speech model. Selecting a matching timed words JSON file alongside the video skips transcription",
+    linkText: "Add captions to a video",
+    title: "Add Captions to a Video | Free Word-by-Word Captions",
+    description: "Add word-by-word captions to an English video on your device. Choose a style, check the words and save a copy without a watermark.",
+    heading: "How to add captions to a video",
+    steps: [
+      "Choose a video or try the sample. Your browser listens for the words.",
+      "Play the preview. Pick a style and color. In Edit text, correct a line and press its timestamp to hear it again.",
+      "Select Save video. Your original stays unchanged.",
+    ],
+    question: "Can I change the style without transcribing again?",
+    answer: "Yes. Try all six styles while the video plays. Save a new copy for each style you want to keep.",
+    related: ["edit-video"],
+  },
   "edit-video": {
     summary: `Free video editing by transcript, in your browser. Cut words, ums and long pauses from an English video up to ${MAX_VIDEO_MINUTES} minutes, preview the cuts and save a new video. No account, and the video stays on your device.`,
     input: "One MP4, MOV or WebM video with English speech",
@@ -47,7 +68,7 @@ export const guides = {
     ],
     question: "Does this change my original video?",
     answer: "No. Save video makes a new file and leaves the original alone. Keep the original until you have watched the new one through.",
-    related: ["clean-audio", "transcribe"],
+    related: ["add-captions"],
   },
   upscale: {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",

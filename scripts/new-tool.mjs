@@ -188,18 +188,20 @@ Next steps
   1. Fill every ${marker(o.id)} above (search: grep -rn "${marker(o.id)}" src tests art public scripts).
   2. Add the model: npm run add-model, then set model, size and keywords in the declaration
      and add the tool to the warm table in src/tools/studio.js if it keeps a worker warm.
-  3. npm run build:ui
-  4. Check the MCP change, then refresh the snapshot for this intended change only:
+  3. Add the CLI command and local MCP tool (docs/agent-cli.md).
+     Check docs/app-design.md#agent-first-product-rules and prove a handoff without a UI.
+  4. npm run build:ui
+  5. Check the MCP change, then refresh the snapshot for this intended change only:
        node --test tests/catalog.test.mjs tests/perf-build-bundle.test.mjs tests/mcp-snapshot.test.mjs
        UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
-  5. Draw the icon in art/tools/${o.id}.svgfrag and public/art/flat/${o.id}.svg, then:
+  6. Draw the icon in art/tools/${o.id}.svgfrag and public/art/flat/${o.id}.svg, then:
        node scripts/render-tool-icons.mjs ${o.id}
-  6. Give it a quality metric: scripts/bench/references/${o.id}.json, a bench task, then its
+  7. Give it a quality metric: scripts/bench/references/${o.id}.json, a bench task, then its
      TOOL_METRICS entry in scripts/bench/tool-metrics.mjs (tests/tool-quality.test.mjs fails until then).
-  7. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
-  8. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
+  8. npm test, then QA_PORT=8979 npm run qa -- --grep "${o.id}"
+  9. Work through docs/tool-quality.md on phone and desktop widths, light and dark, keyboard only.
   Optional: directoryIds in src/edition.js, an intentFor rule in src/tools/intent.js,
-  websiteApps in src/website.js, and the CLI (docs/agent-cli.md).
+  and websiteApps in src/website.js.
   Undo everything: node scripts/new-tool.mjs ${o.id} --remove`;
 }
 

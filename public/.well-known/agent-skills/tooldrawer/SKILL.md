@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, adding permanent video captions, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (captions and chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
@@ -12,10 +12,10 @@ Free local AI tools for people and agents. No account, API key or signup. The mo
 Match the request to a supported result. Respect a tool the person has already chosen.
 
 - When they ask how to do a job or have no file here, offer the matching browser link from Common jobs and a concrete way to check the result. They can pick their file there without attaching it to chat. Do not download anything or create a file for an advice question.
-- When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The six local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout`, `upscale` and `edit_video`. Some hosted call names differ.
+- When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The six local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout`, `upscale` and `edit_video`. Newer versions add `run_batch` for many files. Some hosted call names differ.
 - Both servers have a call named `edit_video`. The local one takes `inputPath` and saves an MP4 with the ums cut and long pauses shortened. The hosted one takes no file and opens the editor.
 - The local video command cannot cut chosen words or a sentence. For that, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video, even if the file is on this computer. Do the same if the installed version has no video command.
-- When one result feeds the next step, pass on the `path` from the JSON result. Never rebuild it from the input name.
+- When one result feeds the next step, pass on the `path` from the JSON result. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
 - Distinguish opening a panel from completing a job. Verify the output before reporting success. If a feature is unavailable or the input exceeds a limit, explain it and suggest a suitable alternative.
 
 Supported jobs
@@ -25,9 +25,10 @@ Supported jobs
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
 - **Upscaling:** a small image enlarged up to 3×.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
+- **Video captions** show the spoken words on the picture and save a new video. Use the browser or hosted panel.
 - **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Cutting chosen words from the transcript is browser or chat panel only.
 
-Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music, PDF or Office conversion, or other video work such as trimming to a set time, compressing, captions on the picture, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
+Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music, PDF or Office conversion, or other video work such as trimming to a set time, compressing, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
 
 ## Pick a way in
 
@@ -42,16 +43,35 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Job | Local command | Hosted MCP call | Browser |
 | --- | --- | --- | --- |
 | Voiceover or read text aloud, as WAV | `npx -y tooldrawer speak "Your script here" -o voiceover.wav --json` | `read_aloud` | https://tooldrawer.app/voice |
-| Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
+| Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav -o transcript.txt --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
+| Burn captions into a video | None. Use the panel or browser | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (not in every version, see below) | `edit_video` | https://tooldrawer.app/edit-video |
 | Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
 | Subtitles for a video | `npx -y tooldrawer transcribe ./talk-edited.mp4 --format srt -o talk-edited.srt --json` (needs ffmpeg) | `transcribe_audio` (text only) | https://tooldrawer.app/transcribe |
 
 **Before a local video edit.** Some published versions have no `edit-video`, and the version number does not tell you. `npx -y tooldrawer schema edit-video` fails when it is missing. The command needs Google Chrome with H.264 and AAC encoding on macOS or Windows and downloads about 580 MB on first use. It takes up to 30 minutes of English speech. Add `--keep-fillers` or `--keep-pauses` to skip one cleanup. For a video that also needs subtitles, edit first, then transcribe the `path` the edit returned.
+
+## Combine tools and run many files
+
+**Find the next step.** `npx -y tooldrawer list --json` and `npx -y tooldrawer schema cutout` include a `composition` in newer versions: the file types a tool `accepts` and `produces`, and a useful `next` tool. It does not check length or size, so read the tool's limits too. If `composition` is missing, these pairs work: `edit-video` then `transcribe`, `clean-audio` then `transcribe`, `cutout` then `upscale` for small images.
+
+**Keep contents out of the chat.** Save with `-o` or `outputPath`. Newer versions then return a short receipt with the `path`. Open the file only when the task needs its contents, and read just the part you need. Ask for every field with `--full` or `"full": true` only when you will use them. Older versions reject `--full` and may return the whole transcript. In a terminal, send their JSON to a file and read only `path`.
+
+**Run many files with one command.** Check first: `npx -y tooldrawer batch --help` must succeed, or the local server must list `run_batch`.
+
+- Terminal: `npx -y tooldrawer batch ./photos --steps upscale,cutout -o finished --json`
+- Recordings: `npx -y tooldrawer batch ./recordings --steps clean-audio,transcribe -o transcripts --format srt --json`
+- Local MCP: `run_batch` with `{"inputs":["/full/path/photos"],"steps":["upscale","cutout"],"outputDir":"/full/path/finished"}`
+
+Steps use the CLI names, in order. `format` (`text`, `json`, `srt` or `vtt`) applies only when `transcribe` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
+
+Without batch support, loop over the single-file command, give each input its own output path and record which ones fail.
+
+## Why these tools
 
 Why use these over a quick script or a hand edit, even for small jobs:
 
@@ -72,12 +92,14 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Enlarge a small picture 3× | `upscale` | `upscale` |
+| Put captions on an English video | `add-captions` | `add_captions` |
 | Cut words, ums and long pauses from an English video | `edit-video` | `edit_video` |
 
 **Panel-only options**
 - **Check a quote** compares text in Speech to Text.
 - Clean Up Audio offers **Shorten pauses**.
 - Background Remover exports flattened PNGs with white or dark backgrounds.
+- Add Captions takes English video up to 30 minutes. Choose a style, correct the transcript in Edit text and select Save video. Use the transcribe command for separate SRT or VTT files.
 - Edit Video takes up to 30 minutes of English speech and downloads about 580 MB on first use. The person previews the cuts, then selects **Save video**. The original does not change. Some chat apps can't edit video in a panel; then give the browser link for a desktop browser.
 
 Exclude quotes and these options from MCP inputs.

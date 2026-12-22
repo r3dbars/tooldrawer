@@ -48,6 +48,7 @@ export const SHARED = {
   upscale: [P("src/tools/photo-detail.js", "src/tools/photos.js", "tests/tool-quality.test.mjs")],
   voice: [P("src/tools/engine-runtime.js", "src/tools/engine.js", LEGACY), P("src/tools/voice-sentences.js", "src/tools/voice.js", LEGACY)],
   transcribe: [P("src/tools/engine-runtime.js", "src/tools/engine.js", LEGACY), P("src/tools/transcribe-chunks.js", "src/tools/transcribe.js", LEGACY)],
+  "add-captions": [P("src/tools/edit-video/analyze.js", "src/tools/edit-video/captions.js", "tests/add-captions.test.mjs")],
   "edit-video": [P("src/tools/edit-video/analyze.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/cuts.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs"),
     P("src/tools/edit-video/edits.js", "src/tools/edit-video.js", "tests/edit-video-quality.test.mjs")],

@@ -1,14 +1,37 @@
 // What a client hears during a call and when it asks for a tool that is not here.
 // In-process server, fake downloads, no models.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
 import { createMcpServer } from "../src/mcp-server.mjs";
+
+// Quiet mono noise: enough for clean-audio, whose model ships with the package.
+function noiseWav(seconds, seed = 1) {
+  const rate = 48000, bytes = Math.round(seconds * rate) * 2, wav = Buffer.alloc(44 + bytes);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + bytes, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(bytes, 40);
+  for (let at = 44; at < wav.length; at += 2) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    wav.writeInt16LE((seed >>> 22) - 512, at);
+  }
+  return wav;
+}
+async function readBack(file) {
+  const wav = await readFile(file);
+  assert.equal(wav.toString("latin1", 0, 4) + wav.toString("latin1", 8, 12), "RIFFWAVE");
+  return { hz: wav.readUInt32LE(24), samples: wav.readUInt32LE(40) / 2 };
+}
+// A WAV that ends before it says what it holds. Fails with or without ffmpeg.
+const BROKEN_WAV = Buffer.from("RIFF\x04\x00\x00\x00WAVE", "latin1");
 
 describe("MCP calls", () => {
   let dir, client;
@@ -43,11 +66,138 @@ describe("MCP calls", () => {
     assert.match(await errorText("clean-audio"), /Call clean_audio\.$/);
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video\.$/);
+    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, run_batch\.$/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {
     assert.match(await errorText("clean_audio", { inputPath: path.join(dir, "gone.wav"), offline: true }), /File not found/);
+  });
+
+  it("every tool accepts full as a boolean and nothing else", async () => {
+    for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video"]) {
+      const inputPath = path.join(dir, "gone.file");
+      assert.match(await errorText(name, { inputPath, full: true }), /File not found/, name);
+      assert.match(await errorText(name, { inputPath, full: "yes" }), /full/, name);
+    }
+    assert.match(await errorText("speak", { text: "Hello.", full: "yes" }), /full/);
+  });
+
+  describe("run_batch", () => {
+    let count = 0;
+    // A fresh input folder holding `files`, and an output folder that does not exist yet.
+    const job = async (files) => {
+      const inputs = path.join(dir, `batch-${++count}`), outputDir = path.join(dir, `batch-${count}-out`);
+      await mkdir(inputs);
+      for (const [name, bytes] of Object.entries(files)) await writeFile(path.join(inputs, name), bytes);
+      return { inputs, outputDir, args: { inputs: [inputs], steps: ["clean-audio"], outputDir } };
+    };
+    const wavs = async (folder) => (await readdir(folder)).filter((name) => name.endsWith(".wav")).sort();
+    const stamps = async (folder) => Object.fromEntries(await Promise.all((await wavs(folder)).map(async (name) => {
+      const { mtimeMs, size, ino } = await stat(path.join(folder, name));
+      return [name, `${mtimeMs} ${size} ${ino}`];
+    })));
+    // skipped counts the successes that needed no work this time, so it is part of succeeded.
+    const counts = ({ structuredContent: s }) => [s.total, s.succeeded, s.failed, s.skipped];
+
+    it("refuses a plan it cannot run before writing anything", async () => {
+      const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
+      for (const [change, message] of [
+        [{ inputs: [] }, /inputs/],
+        [{ inputs: inputs }, /inputs/],
+        [{ steps: [] }, /steps/],
+        [{ steps: ["clean_audio"] }, /steps/],
+        [{ steps: ["run_batch"] }, /steps/],
+        [{ steps: ["batch"] }, /steps/],
+        [{ outputDir: " " }, /outputDir/],
+        [{ format: "docx" }, /format/],
+        [{ overwrite: true }, /overwrite/],
+        [{ format: "srt" }, /transcribe as the last step/],
+        [{ steps: ["transcribe", "clean-audio"] }, /clean-audio cannot open the \.txt file from transcribe/],
+        [{ steps: ["cutout"] }, /No supported files in this folder/],
+        [{ inputs: [inputs, path.join(dir, "gone.wav")] }, /File not found/],
+      ]) {
+        const reply = await call("run_batch", { ...args, ...change });
+        assert.equal(reply.isError, true, JSON.stringify(change));
+        assert.match(reply.content[0].text, message);
+        assert.equal(reply.structuredContent, undefined);
+      }
+      assert.match(await errorText("run_batch", { ...args, outputDir: inputs }), /output folder is also an input folder/);
+      assert.equal(existsSync(outputDir), false, "no output folder");
+      assert.deepEqual(await readdir(inputs), ["a.wav"], "nothing beside the inputs");
+    });
+
+    it("finishes 99 of 100 files, names the bad one and retries only that", async () => {
+      const files = Object.fromEntries(Array.from({ length: 100 }, (_, i) =>
+        [`memo-${String(i).padStart(3, "0")}.wav`, i === 41 ? BROKEN_WAV : noiseWav(0.1, i + 1)]));
+      const { inputs, outputDir, args } = await job(files);
+
+      const first = await call("run_batch", args, { timeout: 120_000 });
+      assert.ok(!first.isError, "some files worked, so the call did too");
+      assert.deepEqual(counts(first), [100, 99, 1, 0]);
+      const { tool, ok, manifestPath, ...rest } = first.structuredContent;
+      assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
+      assert.deepEqual(Object.keys(rest).sort(), ["failed", "outputDir", "skipped", "succeeded", "total"], "counts and paths only");
+      assert.equal(rest.outputDir, outputDir);
+      assert.deepEqual(JSON.parse(first.content[0].text), first.structuredContent);
+      assert.ok(first.content[0].text.length < 1000, "100 files still make a short reply");
+      const link = first.content.find((item) => item.type === "resource_link");
+      assert.deepEqual([link.uri, link.mimeType], [pathToFileURL(manifestPath).href, "application/json"]);
+
+      const manifest = await readFile(manifestPath, "utf8");
+      assert.doesNotThrow(() => JSON.parse(manifest));
+      assert.match(manifest, /memo-041\.wav/);
+      assert.match(manifest, /missing fmt chunk/, "the manifest gives the reason");
+      const before = await stamps(outputDir);
+      assert.equal(Object.keys(before).length, 99);
+      assert.ok(!Object.keys(before).some((name) => name.startsWith("memo-041")), "no file for the failure");
+      const { hz, samples } = await readBack(path.join(outputDir, Object.keys(before)[0]));
+      assert.deepEqual([hz, samples], [48000, 4800]);
+
+      await writeFile(path.join(inputs, "memo-041.wav"), noiseWav(0.1, 42));
+      const second = await call("run_batch", args, { timeout: 120_000 });
+      assert.deepEqual(counts(second), [100, 100, 0, 99]);
+      assert.equal(second.structuredContent.ok, true);
+      const after = await stamps(outputDir);
+      assert.equal(Object.keys(after).length, 100);
+      for (const [name, stamp] of Object.entries(before)) assert.equal(after[name], stamp, `${name} was rewritten`);
+
+      const third = await call("run_batch", args, { timeout: 120_000 });
+      assert.deepEqual(counts(third), [100, 100, 0, 100]);
+      assert.equal(third.structuredContent.ok, true);
+      assert.ok(!third.isError, "nothing left to do is not a failure");
+    });
+
+    it("fails the call when no file worked, and still points to the reasons", async () => {
+      const { args } = await job({ "a.wav": BROKEN_WAV, "b.wav": BROKEN_WAV });
+      const reply = await call("run_batch", args);
+      assert.equal(reply.isError, true);
+      assert.deepEqual(counts(reply), [2, 0, 2, 0]);
+      assert.equal(reply.structuredContent.ok, false);
+      assert.match(await readFile(reply.structuredContent.manifestPath, "utf8"), /missing fmt chunk/);
+    });
+
+    it("resumes after the client cancels, without redoing finished files", async () => {
+      const { outputDir, args } = await job(Object.fromEntries([1, 2, 3, 4].map((n) => [`long-${n}.wav`, noiseWav(15, n)])));
+      const controller = new AbortController();
+      const stopped = assert.rejects(call("run_batch", args, { signal: controller.signal, timeout: 120_000 }));
+      const deadline = Date.now() + 60_000;
+      while (!(existsSync(outputDir) && (await wavs(outputDir)).length)) {
+        assert.ok(Date.now() < deadline, "no file finished");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      const [done] = Object.entries(await stamps(outputDir));
+      controller.abort();
+      await stopped;
+
+      const reply = await call("run_batch", args, { timeout: 120_000 });
+      const [total, succeeded, failed, skipped] = counts(reply);
+      assert.deepEqual([total, succeeded, failed], [4, 4, 0]);
+      assert.ok(skipped >= 1, "the finished file was skipped");
+      assert.ok(skipped < 4, "the cancel stopped the first run early");
+      const after = await stamps(outputDir);
+      assert.equal(Object.keys(after).length, 4);
+      assert.equal(after[done[0]], done[1], "the finished file was rewritten");
+    });
   });
 
   it("a missing model offline reads right over MCP", async () => {
