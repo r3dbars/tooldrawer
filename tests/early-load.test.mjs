@@ -1,20 +1,25 @@
-// Pressing Choose starts the model load while the person finds their file.
-// Opening a tool still reads only what the device has saved, and phones and
-// slow or metered connections wait for the file.
+// One load per model, whichever started first: opening the tool, pressing
+// Choose, a sample or a file. The model line (model-note.js) owns the early
+// ones, studio.js lets a job join them and the image workers keep the result.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { loadsEarly } from "../src/tools/capabilities.js";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { fetchModel, infer, prepareModel } from "../src/tools/inference.js";
-import { release } from "../src/tools/warm.js";
-import { onDiagnostic } from "../src/ui/metrics.js";
+import { infer, preload } from "../src/tools/inference.js";
+import { deferModel } from "../src/tools/model-storage.js";
+import { webUpscaler } from "../src/tools/real-upscale.js";
+import { mountDrawer } from "../src/tools/studio.js";
+import { hold, release } from "../src/tools/warm.js";
+import { onDiagnostic, startMetrics } from "../src/ui/metrics.js";
+import { loadModel, showModelNote, stopModelDownloads } from "../src/ui/model-note.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(check()); };
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
 
-test("only computers on an ordinary connection load before a file is chosen", () => {
+test("only computers on an ordinary connection load on Choose", () => {
   assert.equal(loadsEarly(MAC), true);
   assert.equal(loadsEarly({ ...MAC, connection: { effectiveType: "4g" } }), true);
   assert.equal(loadsEarly({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32", maxTouchPoints: 10 }), true);
@@ -48,122 +53,199 @@ function page(t) {
     release("upscale");
     [globalThis.Worker, URL.createObjectURL, URL.revokeObjectURL] = saved;
   });
-  return { made, loads: () => entries.filter((e) => e.event === "model_load") };
+  return { made, entries, loads: () => entries.filter((e) => e.event === "model_load") };
 }
-const OPEN = { type: "upscale", prepare: true }, CHOOSE = { ...OPEN, fetch: true };
-
-test("opening a tool never asks for a download, and Choose asks the same worker once it may", async (t) => {
-  const { made } = page(t);
-  prepareModel("upscale", "upscale");
-  await tick();
-  assert.deepEqual(made[0].sent, [OPEN]);
-  fetchModel("upscale", "upscale");
-  await tick();
-  assert.equal(made.length, 1);
-  assert.deepEqual(made[0].sent, [OPEN, CHOOSE]);
-});
-
-test("Choose before the tool's worker exists still loads, once, and the request does not outlive it", async (t) => {
-  const { made } = page(t);
-  prepareModel("upscale", "upscale");
-  fetchModel("upscale", "upscale");
-  await tick();
-  assert.deepEqual(made.map((w) => w.sent), [[CHOOSE]]);
-  release("upscale");
-  prepareModel("upscale", "upscale");
-  await tick();
-  assert.deepEqual(made[1].sent, [OPEN]);
-});
+const early = () => ({ signal: new AbortController().signal, status() {}, tool: { id: "upscale" }, preloadOnly: true });
+const later = () => ({ signal: new AbortController().signal, status() {}, tool: { id: "upscale" } });
 
 test("a load that finished before the file is one download, and the job is warm", async (t) => {
   const { made, loads } = page(t);
-  fetchModel("upscale", "upscale");
+  hold("upscale");
+  const loading = preload(early(), "upscale");
   await tick();
-  made[0].reply({ prepare: true, fetching: true });
-  made[0].reply({ prepare: true, loaded: true, cache: false });
-  assert.deepEqual(loads().map((e) => e.action), ["start", "cache_miss", "session_created", "ready"]);
-  const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
-  const job = infer(ctx, "upscale", new Uint8Array(4));
+  assert.deepEqual(made[0].sent, [{ type: "upscale", preload: true }]);
+  made[0].reply({ status: "Loading the local model…" });
+  made[0].reply({ loaded: true, cache: false });
+  await loading;
+  const ctx = later(), job = infer(ctx, "upscale", new Uint8Array(4));
   await tick();
   assert.equal(made.length, 1);
   made[0].reply({ result: "done" });
   assert.equal(await job, "done");
   assert.equal(ctx.warm, true);
-  assert.equal(loads().filter((e) => e.action === "start").length, 1);
-  assert.equal(loads().at(-1).action, "first_infer");
+  assert.deepEqual(loads().map((e) => e.action),
+    ["start", "fetch_start", "cache_miss", "fetch_done", "session_created", "ready", "first_infer"]);
+  assert.equal(new Set(loads().map((e) => e.fields.load)).size, 1);
+  assert.ok(loads()[0].fields.load);
 });
 
-test("a job that joins a load in progress shows it and times it once", async (t) => {
-  const { made, loads } = page(t);
-  fetchModel("upscale", "upscale");
+test("an early load that fails is a recovery, and the job starts a fresh one", async (t) => {
+  const { made, entries } = page(t);
+  hold("upscale");
+  const loading = assert.rejects(preload(early(), "upscale"));
   await tick();
-  made[0].reply({ prepare: true, fetching: true });
-  const said = [], ctx = { signal: new AbortController().signal, status: (s) => said.push(s), tool: { id: "upscale" } };
-  const job = infer(ctx, "upscale", new Uint8Array(4));
+  made[0].reply({ error: "Failed to fetch", errorName: "TypeError", errorStage: "model_fetch" });
+  await loading;
+  const failed = entries.filter((e) => e.event === "error");
+  assert.deepEqual(failed.map((e) => [e.action, e.fields.fallback]), [["model_fetch", true]]);
+  assert.equal(made[0].terminated, true);
+  const job = infer(later(), "upscale", new Uint8Array(4));
   await tick();
-  assert.equal(made.length, 1);
-  made[0].reply({ status: "Loading the local model…" });
-  made[0].reply({ prepare: true, loaded: true, cache: false });
-  made[0].reply({ loaded: true, cache: false });
-  made[0].reply({ result: "done" });
+  assert.equal(made.length, 2);
+  made[1].reply({ result: "done" });
   assert.equal(await job, "done");
-  assert.deepEqual(said, ["Loading the local model…"]);
-  assert.equal(ctx.warm, false);
-  const actions = loads().map((e) => e.action);
-  for (const once of ["start", "ready", "first_infer"]) assert.equal(actions.filter((a) => a === once).length, 1, once);
-  assert.ok(actions.includes("cache_miss") && !actions.includes("cache_hit"), actions.join());
+});
+
+// Just enough page for the model line and a drawer.
+class Node extends EventTarget {
+  constructor() { super(); Object.assign(this, { children: [], className: "", textContent: "", hidden: false, isConnected: true, dataset: {}, style: { removeProperty() {} } }); }
+  get classList() { return { toggle() {}, add() {}, remove() {}, contains: () => false }; }
+  get firstChild() { return this.children[0]; }
+  get firstElementChild() { return this.children[0]; }
+  append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  before(node) { this.above = node; }
+  replaceChildren(...nodes) { this.children = nodes; }
+  querySelector(name) { return this.querySelectorAll(name)[0] ?? null; }
+  querySelectorAll(name) {
+    return this.children.flatMap((c) => c instanceof Node
+      ? [...(c.className.split(" ").includes(name.slice(1)) ? [c] : []), ...c.querySelectorAll(name)] : []);
+  }
+  cloneNode() { return new Node(); } replaceWith() {}
+  setAttribute() {} getAttribute() { return null; } removeAttribute() {} remove() {} focus() {} click() {}
+}
+function dom(t) {
+  const names = ["document", "window", "localStorage", "sessionStorage", "caches", "location", "MutationObserver", "navigator", "self", "innerWidth", "__SITE_BUILD__"];
+  const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const kept = new Map(), saved = [];
+  const set = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  set("document", Object.assign(new EventTarget(), { hidden: false, body: new Node(), createElement: () => new Node(),
+    createElementNS: () => new Node(), getElementById: () => null, querySelector: () => null, hasFocus: () => false }));
+  set("window", new EventTarget());
+  set("localStorage", { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) });
+  set("sessionStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+  set("caches", { has: async () => true, open: async () => ({ keys: async () => saved.map((url) => ({ url })) }) });
+  set("location", { origin: "https://tooldrawer.app", protocol: "https:", hash: "", search: "" });
+  set("MutationObserver", class { observe() {} disconnect() {} });
+  set("navigator", { ...MAC, onLine: true, hardwareConcurrency: 8 });
+  set("self", globalThis);
+  set("innerWidth", 1000);
+  set("__SITE_BUILD__", true);
+  t.after(() => {
+    showModelNote("none", new Node());
+    for (const [name, was] of before) was ? Object.defineProperty(globalThis, name, was) : delete globalThis[name];
+  });
+  return saved;
+}
+// The model line above a tool whose loads the test ends itself.
+async function line(id) {
+  const bar = new Node(), asked = [];
+  const tool = { preloadModel: (report, signal, savedOnly) =>
+    new Promise((resolve, reject) => asked.push({ report, signal, savedOnly, resolve, reject })) };
+  showModelNote(id, bar, () => tool);
+  await tick();
+  return { asked, panel: bar.above, cancel: () => bar.above.children[1].onclick() };
+}
+
+test("Choose before the line's own start is one load with one progress line", async (t) => {
+  dom(t);
+  const { asked, panel } = await line("upscale");
+  loadModel();
+  loadModel();
+  assert.deepEqual([asked.length, panel.hidden], [1, false]);
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(asked.length, 1);
+  asked[0].resolve(true);
+  await tick();
+  assert.equal(panel.hidden, true);
+});
+
+test("Choose tries again after a failed load, with the same progress line and Cancel", async (t) => {
+  dom(t);
+  const { asked, panel, cancel } = await line("clean-audio");
+  await until(() => asked.length === 1);
+  asked[0].reject(Error("offline"));
+  await until(() => panel.hidden);
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(asked.length, 1, "the page does not try again by itself");
+  loadModel();
+  assert.deepEqual([asked.length, panel.hidden], [2, false]);
+  cancel();
+  assert.deepEqual([asked[1].signal.aborted, panel.hidden], [true, true]);
+  // Cancel is remembered until the person gives a file.
+  loadModel();
+  assert.equal(asked.length, 2);
+});
+
+test("after a remembered Cancel, Choose still reads a saved copy, and shows no download", async (t) => {
+  const saved = dom(t);
+  saved.push(webUpscaler.url);
+  deferModel("upscale");
+  const { asked, panel } = await line("upscale");
+  loadModel();
+  assert.deepEqual([asked.length, panel.hidden], [1, true]);
+  // Clearing the saved models stops it too.
+  stopModelDownloads();
+  assert.equal(asked[0].signal.aborted, true);
+});
+
+test("a job that joins an early load is not warm, and clearing models does not restart it", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { window.dispatchEvent(new Event("pagehide")); globalThis.fetch = real; });
+  dom(t);
+  const { made, entries } = page(t);
+  // Runs are recorded only on a page that reports. Nothing leaves this one.
+  globalThis.fetch = async () => new Response(null, { status: 202 });
+  startMetrics("app", false);
+  const drawer = mountDrawer({ id: "upscale", name: "Image Upscaler", pick: "Choose a photo", accept: "image/*", formats: "JPG" },
+    { container: new Node(), onStatus() {}, isStandalone: () => true, isConnected: () => false, browserLink: () => new Node() });
+  const line = new AbortController();
+  void drawer.preloadModel(() => {}, line.signal);
+  await until(() => made.length === 1);
+  drawer.acceptFiles([new File([new Uint8Array(13e6)], "photo.png", { type: "image/png" })]);
+  line.abort();
+  await tick();
+  assert.equal(made[0].terminated, undefined);
+  made[0].reply({ loaded: true, cache: false });
+  // The photo is too large, so the run stops there. The model stays.
+  const end = () => entries.find((e) => e.event === "run_finished");
+  await until(end);
+  assert.equal(end().fields.warm, false);
+  assert.deepEqual([made.length, made[0].terminated], [1, undefined]);
+  drawer.onDeactivate();
+  assert.equal(made[0].terminated, true);
 });
 
 // The image worker itself, with a stand-in runtime, cache and network.
 const SAVED = new Uint8Array([1, 2, 3]);
-const MODEL = { url: "https://example.test/model.onnx", bytes: SAVED.length,
+const MODEL = { url: "https://example.test/model.onnx", bytes: SAVED.length, runtimeBytes: SAVED.length,
   integrity: "sha256-" + createHash("sha256").update(SAVED).digest("base64") };
-function worker(t) {
-  const posted = [], store = new Map(), self = { postMessage: (m) => posted.push(m) }, before = globalThis.caches;
+function worker(t, store = new Map()) {
+  const posted = [], self = { postMessage: (m) => posted.push(m) }, before = globalThis.caches;
   globalThis.caches = { open: async () => ({
     match: async (url) => store.get(String(url?.url ?? url))?.clone(),
     put: async (url, response) => void store.set(String(url?.url ?? url), response),
     delete: async (url) => store.delete(String(url?.url ?? url)),
   }) };
   t.after(() => { globalThis.caches = before; });
-  let sessions = 0, asked = 0, answer;
-  const network = new Promise((resolve) => { answer = () => resolve(new Response(SAVED)); });
+  const asked = [];
+  let sessions = 0;
   const ort = { env: { wasm: {} }, InferenceSession: { create: async () => { sessions++; return {}; } } };
   const source = compactWorker.toString().replace(/await import\([^)]+\)/g, "await __import()");
   new Function("__import", "self", "fetch", "model", "cachedModel", "enlarge", `(${source})(model, cachedModel, enlarge)`)(
-    async () => ort, self, async () => { asked++; return (await network).clone(); }, MODEL, cachedModel,
+    async () => ort, self, async (url) => { asked.push(url.split("/").pop()); return new Response(SAVED); }, MODEL, cachedModel,
     async () => new Uint8ClampedArray(16));
-  return { posted, answer, send: (data) => self.onmessage({ data }), get sessions() { return sessions; }, get asked() { return asked; } };
+  return { posted, asked, store, send: (data) => self.onmessage({ data }), get sessions() { return sessions; } };
 }
 
-test("the image worker downloads only when told to, and a waiting job joins that download", async (t) => {
-  const w = worker(t);
-  await w.send(OPEN);
-  assert.deepEqual([w.posted, w.asked], [[], 0]);
-  const load = w.send(CHOOSE);
-  await tick();
-  assert.deepEqual(w.posted, [{ prepare: true, fetching: true }]);
-  const job = w.send({ type: "upscale", input: {} });
-  await tick();
-  assert.equal(w.posted.at(-1).status, "Loading the local model…");
-  w.answer();
-  await Promise.all([load, job]);
-  assert.deepEqual([w.asked, w.sessions], [1, 1]);
-  assert.ok(w.posted.some((m) => m.prepare && m.loaded && m.cache === false));
-  assert.ok(w.posted.some((m) => !m.prepare && m.loaded && m.cache === false));
-  assert.equal(w.posted.filter((m) => m.result).length, 1);
-  // Choosing the next file finds the model ready.
-  w.posted.length = 0;
-  await w.send(CHOOSE);
-  assert.deepEqual([w.posted, w.asked, w.sessions], [[], 1, 1]);
-});
-
-test("the image worker answers a preload even when its model is ready", async (t) => {
+test("an early load and its job download the weights and the runtime once each", async (t) => {
   const w = worker(t), preload = { type: "upscale", preload: true };
-  w.answer();
   await w.send(preload);
   await w.send(preload);
+  // A preload waits for this answer, even from a worker that is ready.
   assert.deepEqual(w.posted.filter((m) => m.loaded).map((m) => m.cache), [false, false]);
-  assert.deepEqual([w.asked, w.sessions], [1, 1]);
   assert.equal(w.posted.some((m) => m.result), false);
+  await w.send({ type: "upscale", input: { width: 2, height: 2 } });
+  assert.equal(w.posted.filter((m) => m.result).length, 1);
+  assert.deepEqual([w.asked, w.sessions], [["model.onnx", "ort-wasm-simd-threaded.wasm"], 1]);
 });

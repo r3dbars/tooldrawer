@@ -74,7 +74,12 @@ function modelLink() {
   return a;
 }
 
-let stop, refresh, cancelOpen, noiseReady = false;
+let stop, refresh, cancelOpen, load, noiseReady = false;
+// Choose starts the model here too. Whichever comes first, opening or Choose,
+// there is one load, one progress line and one Cancel, and the job joins it.
+export function loadModel() {
+  load?.(true);
+}
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
@@ -112,7 +117,7 @@ export function showModelNote(id, bar, instance) {
   panel.hidden = true;
   bar.before(panel);
   let current, selected, deleting = false, revision = 0;
-  let timer, running, attempted = false, prepared = false;
+  let timer, running, attempted = false, prepared = false, saved = false;
   function end() {
     clearTimeout(timer);
     const controller = running;
@@ -131,15 +136,18 @@ export function showModelNote(id, bar, instance) {
     cancelOpen();
     title.focus({ preventScroll: true });
   };
-  async function start() {
+  // Choose may try again after a failed load. It may also read a saved copy
+  // after a remembered Cancel, because that downloads nothing.
+  async function start(chosen) {
     const tool = instance();
-    if (attempted || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
-        tool.modelBusy || tool.modelReady || !automatic(selected, navigator.connection, navigator.onLine)) return;
+    if (running || (attempted && !chosen) || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
+        tool.modelBusy || tool.modelReady ||
+        (!(chosen && saved) && !automatic(selected, navigator.connection, navigator.onLine))) return;
     attempted = true;
     const controller = running = new AbortController();
     remove.hidden = true;
     meter.textContent = "Preparing model…";
-    panel.hidden = false;
+    panel.hidden = saved;
     try {
       const ready = await tool.preloadModel(transfer => {
         if (running === controller) showTransfer(meter, transfer);
@@ -201,7 +209,7 @@ export function showModelNote(id, bar, instance) {
     const initial = "· " + size + " " + when;
     if (model !== current) {
       end();
-      attempted = prepared = false;
+      attempted = prepared = saved = false;
       current = model;
       selected = key;
       remove.hidden = true;
@@ -216,6 +224,7 @@ export function showModelNote(id, bar, instance) {
     }
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;
+    saved = !!files.ready;
     const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || !!files.ready;
     remove.hidden = !!running || (!ready && !files.any);
     status.classList.toggle("ready", ready);
@@ -224,6 +233,7 @@ export function showModelNote(id, bar, instance) {
     clearTimeout(timer);
     if (!ready && !deferred && !attempted && !document.hidden) timer = setTimeout(start, 200);
   };
+  load = start;
   refresh();
   const observer = new MutationObserver(refresh);
   if (voice) observer.observe(bar.parentElement, { subtree: true, attributes: true, attributeFilter: ["data-engine"] });
@@ -241,6 +251,6 @@ export function showModelNote(id, bar, instance) {
     window.removeEventListener("focus", refresh);
     note.remove();
     remove.remove();
-    refresh = stop = undefined;
+    refresh = stop = load = undefined;
   };
 }

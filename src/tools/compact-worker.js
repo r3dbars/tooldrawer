@@ -20,16 +20,15 @@ export function compactScript(threads = 1) {
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // The worker keeps its session for later jobs of its tool, and a prepare
-// message loads only weights already in Cache Storage, unless it says fetch.
+// message loads only weights already in Cache Storage, never downloading.
 // loadCached is cachedModel and enlargeTiles is upscaleTiles, passed in because
 // a serialized function cannot import them.
 export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
-  // Whether the model came over the network, for load telemetry, and whether a
-  // load that may download is still running.
-  let loaded, fetched = false, fetching = false;
+  // Whether the model came over the network, for load telemetry.
+  let loaded, fetched = false;
   self.onmessage = async ({ data }) => {
     if (!data) return;
-    const { type, input, prepare, preload } = data, cachedOnly = prepare && !data.fetch;
+    const { type, input, prepare, preload } = data;
     const tell = (status, fraction, singlePassUnits) => self.postMessage({ status, fraction, singlePassUnits });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
@@ -56,7 +55,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         return bytes;
       }
       async function download() {
-        if (cachedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
+        if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         for (let again = false; ; again = true) {
           // Website progress needs a streaming response. Verify it before caching.
@@ -107,21 +106,17 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         stage = "model_fetch";
         return { ort, session };
       }
-      const joined = !prepare && fetching;
-      if (joined) tell("Loading the local model…");
       let ready = loaded && (await loaded.catch(() => null));
       if (!ready) {
         if (!prepare) tell("Loading the local model…");
-        else if (!cachedOnly) self.postMessage({ prepare: true, fetching: true });
         fetched = false;
-        fetching = !cachedOnly;
         ready = await (loaded = load()).catch((e) => {
           loaded = null;
           throw e;
-        }).finally(() => { fetching = false; });
+        });
         self.postMessage({ prepare, loaded: true, cache: !fetched });
         // A preload waits for this answer, even from a worker that is ready.
-      } else if (joined || preload) self.postMessage({ loaded: true, cache: !fetched });
+      } else if (preload) self.postMessage({ loaded: true, cache: !fetched });
       if (prepare || preload) return;
       stage = "model_infer";
       const { ort, session } = ready;

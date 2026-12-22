@@ -1,4 +1,4 @@
-import { allowDownload, automatic } from "./model-storage.js";
+import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
@@ -56,7 +56,9 @@ export function mountDrawer(tool, options) {
     // Some chat hosts silently ignore the native chooser.
     try {
       pick.click();
-      loadEarly();
+      // The website loads a model on open only when this device has no copy.
+      // Get a saved one ready while the person finds their file.
+      if (loadsEarly()) options.loadModel?.();
       if (clean) metric("audio_control", "pick_file", {tool: tool.id});
       if (!options.isStandalone()) {
         clearTimeout(pickerTimer);
@@ -69,19 +71,16 @@ export function mountDrawer(tool, options) {
       unavailable();
     }
   }
-  // The website loads a model on open only when this device has no copy. Get a
-  // saved one ready while the person finds their file. The job joins that load,
-  // and closing the tool stops it. A cancelled or deleted model waits for a file.
-  function loadEarly() {
-    if (options.isStandalone() && loadsEarly() && automatic(tool.id, navigator.connection, navigator.onLine)) preloadModel();
-  }
-  async function preloadModel(report = () => {}, signal) {
+  // Load this tool's model before there is a file, for the website's model
+  // line (model-note.js). A job joins this load, and closing the tool stops it.
+  async function preloadModel(report, signal) {
     const key = warm[tool.id];
     if (job || preparation || (!clean && !key) || !canCompile()) return;
     const controller = new AbortController();
     const pending = preparation = { controller, report };
-    const cancel = () => controller.abort();
-    signal?.addEventListener("abort", cancel, { once: true });
+    // A job that joined still needs this load. It has a Cancel of its own.
+    const cancel = () => job || controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
     const ctx = {
       tool, signal: controller.signal, preloadOnly: true,
       status(_message, _fraction, transfer) {
@@ -103,7 +102,7 @@ export function mountDrawer(tool, options) {
     })().catch(() => false);
     try { return await pending.task; }
     finally {
-      signal?.removeEventListener("abort", cancel);
+      signal.removeEventListener("abort", cancel);
       if (preparation === pending) preparation = null;
     }
   }
@@ -401,6 +400,7 @@ export function mountDrawer(tool, options) {
         try { await pending.task; }
         finally { ctx.signal.removeEventListener("abort", stop); }
         ctx.signal.throwIfAborted();
+        ctx.warm = false;
       }
       const file = files[0];
       switch (tool.id) {

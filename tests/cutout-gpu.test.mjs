@@ -138,10 +138,10 @@ function worker({ alphas = figure(), saved = true, create } = {}) {
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
-test("a prepared worker proves the GPU first, then answers photos without loading again", async () => {
+test("a preloaded worker proves the GPU first, then answers photos without loading again", async () => {
   const w = worker();
-  await w.send({ prepare: true });
-  assert.deepEqual(w.posted, [{ prepare: true, loaded: true, cache: true }]);
+  await w.send({ preload: true });
+  assert.deepEqual(w.posted.splice(0), [{ status: "Loading model…" }, { loaded: true, cache: true }]);
   assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
   const input = photo();
   await w.send({ input });
@@ -163,16 +163,14 @@ test("a preload answers once the GPU is ready, and again when it already was", a
 test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   const alphas = figure();
   const w = worker({ alphas });
-  await w.send({ prepare: true });
+  await w.send({ preload: true });
   alphas.set([0, 4.9 / 255, 5 / 255, 128.9 / 255, 250.5 / 255, 251 / 255 + 1e-6, 1]);
   await w.send({ input: photo() });
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => w.self.mask[i * 4 + 3]), [0, 0, 5, 128, 250, 255, 255]);
 });
 
-test("preparing with nothing saved is silent and the first photo downloads", async () => {
+test("the first photo downloads when nothing is saved", async () => {
   const w = worker({ saved: false });
-  await w.send({ prepare: true });
-  assert.deepEqual(w.posted, []);
   await w.send({ input: photo() });
   assert.deepEqual(w.posted.map(m => m.status ?? Object.keys(m)[0]), ["Loading model…", "loaded", "Separating subject…", "result"]);
   assert.equal(w.posted[1].cache, false);
@@ -186,8 +184,8 @@ test("wrong numbers, a missing device and NaN all stop before a photo is cut", a
   ];
   for (const [options, code] of cases) {
     const w = worker(options);
-    await w.send({ prepare: true });
-    assert.deepEqual([w.posted[0].prepare, w.posted[0].errorStage, w.posted[0].errorCode], [true, "model_session", code]);
+    await w.send({ preload: true });
+    assert.deepEqual([w.posted[1].errorStage, w.posted[1].errorCode], ["model_session", code]);
     await w.send({ input: photo() });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);

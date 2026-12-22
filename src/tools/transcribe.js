@@ -1,4 +1,4 @@
-import { allowDownload, automatic } from "./model-storage.js";
+import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
@@ -66,6 +66,7 @@ export function createTranscribeTool({
   onSendToHost,
   browserLink,
   isStandalone,
+  loadModel,
   onOpenInVoice,
   onResult,
   isConnected,
@@ -958,7 +959,7 @@ export function createTranscribeTool({
       fileInput.click();
       // The website loads a model on open only when this device has no copy.
       // Get a saved one ready while the person finds their file.
-      if (isStandalone() && loadsEarly() && automatic("transcribe", navigator.connection, navigator.onLine)) engine.preload();
+      if (loadsEarly()) loadModel?.();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();
