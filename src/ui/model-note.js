@@ -75,6 +75,8 @@ function modelLink() {
 }
 
 let stop, refresh, cancelOpen, load, noiseReady = false;
+// The open tool's model did not start, so a saved copy is not a ready one.
+let failed = false;
 // Opening a tool loads its model: quietly from a saved copy, or as a download
 // with progress and Cancel. Choose starts it here too, if opening did not. So
 // there is one load, whichever comes first, and the job joins it.
@@ -87,6 +89,7 @@ export function stopModelDownloads() {
 }
 
 export function refreshModelNote(loadedTool) {
+  if (loadedTool) failed = false;
   if (loadedTool === "clean-audio") noiseReady = true;
   if (loadedTool === "cleared") noiseReady = false;
   refresh?.();
@@ -118,6 +121,7 @@ export function showModelNote(id, bar, instance) {
   panel.hidden = true;
   bar.before(panel);
   let current, selected, deleting = false, revision = 0;
+  failed = false;
   let timer, running, attempted = false, prepared = false, saved = false;
   function end() {
     clearTimeout(timer);
@@ -152,9 +156,13 @@ export function showModelNote(id, bar, instance) {
       const ready = await tool.preloadModel(transfer => {
         if (running === controller) showTransfer(meter, transfer);
       }, controller.signal, saved && !(chosen && download));
-      if (running === controller) prepared = !!ready;
+      if (running === controller) {
+        prepared = !!ready;
+        failed = ready === false;
+      }
     } catch {
       // A speculative failure must leave the normal file, recording or Play path usable.
+      if (running === controller) failed = true;
     } finally {
       if (running === controller) {
         running = null;
@@ -210,7 +218,7 @@ export function showModelNote(id, bar, instance) {
     const initial = "· " + size + " " + when;
     if (model !== current) {
       end();
-      attempted = prepared = saved = false;
+      attempted = prepared = saved = failed = false;
       current = model;
       selected = key;
       remove.hidden = true;
@@ -226,10 +234,10 @@ export function showModelNote(id, bar, instance) {
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;
     saved = !!files.ready;
-    const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || !!files.ready;
+    const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || (saved && !failed);
     remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
-    const text = ready ? "Ready on this device" : initial;
+    const text = ready ? "Ready on this device" : saved ? "Saved on this device" : initial;
     if (status.textContent !== text) status.textContent = text;
     clearTimeout(timer);
     if ((saved || (!ready && !deferred)) && !attempted && !document.hidden) timer = setTimeout(start, 200);

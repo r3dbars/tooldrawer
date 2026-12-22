@@ -393,6 +393,10 @@ export function prepareModel(type, tool) {
     { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
 }
 
+// When each worker got its latest job. A model can be ready long before there
+// is a file, and that wait is not part of the first result.
+const sentAt = new WeakMap();
+
 // The model_load timeline of a preparation, from the worker's {prepare: true}
 // note. A preparation reads only cached weights, so a ready one is a cache hit
 // and its time is the session's. One that found nothing cached sends nothing.
@@ -402,7 +406,7 @@ export function prepareModel(type, tool) {
 // from the prepared worker marks first_infer. Never throws.
 function preparedLoad(type, tool) {
   return (worker, discard) => {
-    let clock, state = "open";
+    let clock, state = "open", readyAt;
     const began = performance.now();
     const safe = f => { try { f(); } catch {} };
     safe(() => { clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] }); });
@@ -419,10 +423,11 @@ function preparedLoad(type, tool) {
         clock.mark("cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
         clock.done({ tool, ...variantOf(data.compact) });
+        readyAt = performance.now();
         state = "ready";
       } else if (state === "ready" && !data.prepare && data.result !== undefined) {
         state = "closed";
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ms: performance.now() - Math.max(readyAt, sentAt.get(worker) ?? 0) });
       }
     }));
   };
@@ -506,11 +511,11 @@ function loadClock(ctx, type) {
         state = "ready";
       });
     },
-    result() {
+    result(since) {
       api.loaded();
       safe(() => {
         if (state !== "ready") return;
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ...(since && { ms: performance.now() - since }) });
         state = "closed";
       });
     },
@@ -628,7 +633,7 @@ export async function infer(ctx, type, input) {
             const first = ({ data }) => {
               if (data?.result === undefined) return;
               main.removeEventListener("message", first);
-              cold?.result();
+              cold?.result(sentAt.get(main));
             };
             main.addEventListener("message", first);
             return resolve();
@@ -646,6 +651,7 @@ export async function infer(ctx, type, input) {
         }
       };
       if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }) });
+      sentAt.set(main, performance.now());
       // Pixels move to the worker without a copy.
       return main.postMessage({ type, input }, backendOf(type) === "webgpu" ? [input] : []);
     }

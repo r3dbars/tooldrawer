@@ -958,7 +958,7 @@ export function createTranscribeTool({
       }
       fileInput.click();
       // Load the model while the person finds their file, if opening did not.
-      if (loadsEarly()) loadModel?.();
+      if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) loadModel?.();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();
@@ -1106,14 +1106,15 @@ export function createTranscribeTool({
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
-    // savedOnly: read the copy on this device and download nothing.
-    async preloadModel(report, signal, savedOnly) {
+    // For the website's model line. savedOnly: read the copy on this device and
+    // download nothing. Resolves true, false when the model did not start, or
+    // undefined when there was nothing to do.
+    preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       if (busy || recorder || engine.ready || !canTranscribeHere()) return;
       const cancel = () => { if (!busy && !recorder) engine.clear(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        await (savedOnly ? engine.warm() : engine.preload(true, event => { if (event.transfer) report(event.transfer); }));
-        return engine.ready;
+        return await (savedOnly ? engine.warm() : engine.preload(true, event => { if (event.transfer) report(event.transfer); }));
       } finally {
         signal.removeEventListener("abort", cancel);
       }

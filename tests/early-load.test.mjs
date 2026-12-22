@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { loadsEarly } from "../src/tools/capabilities.js";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { infer, preload } from "../src/tools/inference.js";
+import { infer, preload, prepareModel } from "../src/tools/inference.js";
 import { deferModel } from "../src/tools/model-storage.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 import { mountDrawer } from "../src/tools/studio.js";
@@ -96,6 +96,37 @@ test("an early load that fails is a recovery, and the job starts a fresh one", a
   assert.equal(await job, "done");
 });
 
+test("the first result is timed from its job, not from when the model was ready", async (t) => {
+  const { made, loads } = page(t);
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const first = () => loads().find((e) => e.action === "first_infer").fields.first_infer_ms;
+  hold("upscale");
+  const loading = preload(early(), "upscale");
+  await tick();
+  made[0].reply({ status: "Loading the local model…" });
+  made[0].reply({ loaded: true, cache: false });
+  await loading;
+  await pause(300);
+  const job = infer(later(), "upscale", new Uint8Array(4));
+  await tick();
+  made[0].reply({ result: "done" });
+  await job;
+  assert.ok(first() < 200, first() + " ms");
+  // A chat prepares its saved model another way, with the same rule.
+  release("upscale");
+  prepareModel("upscale", "upscale");
+  await tick();
+  made[1].reply({ prepare: true, loaded: true });
+  await pause(300);
+  const chat = infer(later(), "upscale", new Uint8Array(4));
+  await tick();
+  made[1].reply({ result: "done" });
+  await chat;
+  const second = loads().filter((e) => e.action === "first_infer").at(-1).fields.first_infer_ms;
+  assert.equal(loads().filter((e) => e.action === "first_infer").length, 2);
+  assert.ok(second < 200, second + " ms");
+});
+
 // Just enough page for the model line and a drawer.
 class Node extends EventTarget {
   constructor() { super(); Object.assign(this, { children: [], className: "", textContent: "", hidden: false, isConnected: true, dataset: {}, style: { removeProperty() {} } }); }
@@ -144,7 +175,8 @@ async function line(id) {
     new Promise((resolve, reject) => asked.push({ report, signal, savedOnly, resolve, reject })) };
   showModelNote(id, bar, () => tool);
   await tick();
-  return { asked, panel: bar.above, cancel: () => bar.above.children[1].onclick() };
+  const note = bar.children[0];
+  return { asked, says: () => note.children.at(-1).textContent, panel: bar.above, cancel: () => bar.above.children[1].onclick() };
 }
 
 test("Choose before the line's own start is one load with one progress line", async (t) => {
@@ -193,6 +225,19 @@ test("opening a tool whose model is saved loads it quietly, from this device onl
   // A cancelled job took the loaded model with it. Choose gets it back.
   loadModel();
   assert.deepEqual([asked.length, asked[1].savedOnly, panel.hidden], [2, true, true]);
+});
+
+test("a saved model that did not start is not called ready", async (t) => {
+  const saved = dom(t);
+  saved.push(webUpscaler.url);
+  const { asked, says } = await line("upscale");
+  await until(() => asked.length === 1);
+  assert.equal(says(), "Ready on this device");
+  asked[0].resolve(false);
+  await until(() => says() === "Saved on this device");
+  loadModel();
+  asked[1].resolve(true);
+  await until(() => says() === "Ready on this device");
 });
 
 test("Data Saver and a hidden page leave a saved model alone", async (t) => {

@@ -57,7 +57,7 @@ export function mountDrawer(tool, options) {
     try {
       pick.click();
       // Load the model while the person finds their file, if opening did not.
-      if (loadsEarly()) options.loadModel?.();
+      if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) options.loadModel?.();
       if (clean) metric("audio_control", "pick_file", {tool: tool.id});
       if (!options.isStandalone()) {
         clearTimeout(pickerTimer);
@@ -72,8 +72,9 @@ export function mountDrawer(tool, options) {
   }
   // Load this tool's model before there is a file, for the website's model
   // line (model-note.js). A job joins this load, and closing the tool stops it.
-  // savedOnly: read the copy on this device and download nothing.
-  async function preloadModel(report, signal, savedOnly) {
+  // savedOnly: read the copy on this device and download nothing. Resolves true,
+  // false when the model did not start, or undefined when it was not tried.
+  const preloadModel = typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
     const key = warm[tool.id];
     if (job || preparation || (!clean && !key) || !canCompile()) return;
     const controller = new AbortController();
@@ -98,14 +99,14 @@ export function mountDrawer(tool, options) {
         hold(key);
         await preload(ctx, key);
       }
-      return !ctx.signal.aborted;
-    })().catch(() => false);
+      return !controller.signal.aborted || undefined;
+    })().catch(() => controller.signal.aborted ? undefined : false);
     try { return await pending.task; }
     finally {
       signal.removeEventListener("abort", cancel);
       if (preparation === pending) preparation = null;
     }
-  }
+  };
   const studio = el("div", "studio"),
     hero = clean ? actionKey(tool.pick, { primary: true }) : button("", choose),
     face = el("div", clean ? "intake clean-intake" : "intake"),
@@ -388,7 +389,7 @@ export function mountDrawer(tool, options) {
         fileName.textContent = files[0].name;
       }
       // A file chosen mid-download takes over the same worker and progress.
-      const pending = preparation;
+      const pending = typeof __SITE_BUILD__ !== "undefined" && preparation;
       if (pending) {
         ctx.warm = false;
         const stop = () => pending.controller.abort();
