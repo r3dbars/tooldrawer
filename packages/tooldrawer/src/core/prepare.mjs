@@ -1,7 +1,6 @@
 import { join } from "node:path";
-import { fetchAsset, getCacheDir } from "./assets.mjs";
+import { fetchAsset, getCacheDir, saveModel } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
-import { atomicWriteFile } from "./io.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
 
 // Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
@@ -31,8 +30,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   for (const file of files) {
     const asset = await fetchAsset(key, file, { ...options, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();
-    const path = join(cacheDir, asset.sha256 + ".bin");
-    if (asset.path !== path) await atomicWriteFile(path, asset.bytes);
+    if (asset.path !== join(cacheDir, asset.sha256 + ".bin")) await saveModel(cacheDir, asset.sha256, asset.bytes);
     hashes.push(asset.sha256);
   }
   return { tool, cacheDir, hashes, voice: voiceId };

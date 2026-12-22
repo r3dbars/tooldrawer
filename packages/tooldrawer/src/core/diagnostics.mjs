@@ -110,9 +110,9 @@ export async function download(fn, args) {
   const start = performance.now();
   stats.attempts++;
   try {
-    const bytes = await fn(...args);
-    stats.bytes += bytes.length;
-    return bytes;
+    const result = await fn(...args);
+    stats.bytes += result.bytes.length;
+    return result;
   } finally {
     stats.download_ms += Math.round(performance.now() - start);
   }

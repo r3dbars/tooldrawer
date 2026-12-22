@@ -108,7 +108,9 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       signal,
       onProgress:
         typeof onProgress === "function"
-          ? ({ loaded, total }) => {
+          ? (event) => {
+              const { loaded, total } = event;
+              if (loaded === undefined) return onProgress(event);
               const frac = total > 0 ? Math.min(1, loaded / total) : 0;
               onProgress({
                 stage: "model",
@@ -126,7 +128,7 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       message: "Initializing background removal model",
       progress: 0.4,
     });
-    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path, {
+    const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.path ?? asset.bytes, {
       executionProviders: ["cpu"],
       logSeverityLevel: 3,
     }));
