@@ -106,6 +106,20 @@ test("@transcribe @error a damaged saved model is dropped, so trying again works
   await expect(page.locator("#tx-output")).toContainText(/ask not what your country can do for you/i, { timeout: 90_000 });
 });
 
+test("@transcribe @error a tap-length recording is no speech, not a crash, and needs no model", async ({ page }) => {
+  await page.goto("/transcribe");
+  for (const seconds of [0.01, 0.05]) {
+    const pcm = Int16Array.from({ length: 16000 * seconds }, (_, i) => 9000 * Math.sin(i / 5));
+    await page.locator("#tx-file").setInputFiles({ name: "tap.wav", mimeType: "audio/wav", buffer: wavFile(pcm, 16000) });
+    await expect(page.locator("#tx-output")).toHaveText("No speech detected. Try another file or recording.");
+    await expect(page.locator("#tx-err")).toBeHidden();
+  }
+  expect(await savedBytes(page, "transformers-cache", LIBRARY + "moonshine-tiny-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx")).toBe(undefined);
+  // The next recording still loads the model and reads the words.
+  await page.locator("#tx-file").setInputFiles({ name: "sample.wav", mimeType: "audio/wav", buffer: await readFile("public/examples/jfk.wav") });
+  await expect(page.locator("#tx-output")).toContainText(/ask not what your country can do for you/i, { timeout: 90_000 });
+});
+
 test("@embedded @cutout @upscale @error a card whose code hosts are blocked says so without an address", async ({ page, context, request }) => {
   await block(context, /^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\//);
   const { resources } = await rpc(request, "resources/list");
