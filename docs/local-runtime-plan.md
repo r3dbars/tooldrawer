@@ -65,6 +65,10 @@ Transcription never asks for the GPU. `canAccelerate()` returns false for every 
 - A failed weights download is an ordinary error with Retry, because the CPU needs the same file.
 - If a worker that was already loaded fails, for example because the laptop slept, a new GPU session gets one try first.
 
+**Restarts and errors.** The runtime can miss a GPU error and answer with zeros. Each run collects the errors it caused and stops waiting when the device is lost, and an all-clear or all-solid mask has to pass the self-check again. A restart also clears every canvas on the page without an error, so the cutout draws itself again from its PNG or the file. If the GPU restarts before the first PNG is ready, about 0.3 s after the picture shows, the page asks for the photo again. It never saves a blank file.
+
+**Runtime size.** Where WebAssembly can wait for the GPU by itself (JSPI), `canPause()` picks the runtime's smaller build: 3.1 MB to download instead of 5.5 MB, with the same output.
+
 The GPU mask is close to the CPU mask, not identical. Compare pictures, not hashes.
 
 **Untested.** The recorded runs are desktop Chrome on an Apple M5 Max. There is no recorded run on a physical phone, on Windows, in another browser, or of the 32-bit weights on a real GPU. Phones stay on the CPU. Windows and other browsers with a hardware adapter do get the GPU, with only the self-check and the CPU fallback behind them.
