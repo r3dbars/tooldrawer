@@ -170,9 +170,11 @@ export function mountDrawer(tool, options) {
   let activation = 0;
   let job,
     urls = [],
-    disposers = [];
+    disposers = [],
+    brief;
   const view = () => {
     const busy = !!job;
+    if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
@@ -185,7 +187,7 @@ export function mountDrawer(tool, options) {
       face.setAttribute("aria-busy", busy);
     }
     info.hidden = !busy && !notice.textContent;
-    activity.hidden = info.hidden && retry.hidden;
+    activity.hidden = !!brief || (info.hidden && retry.hidden);
     // Plain text: the shell builds the status line with textContent.
     onStatus(busy ? "Working on this device" : privacyLine(tool));
   };
@@ -292,6 +294,13 @@ export function mountDrawer(tool, options) {
     };
     if (!reporting()) ctx.measure = undefined;
     ctx.status("Opening locally…");
+    // On the website a GPU can finish a photo in a tenth of a second. Progress
+    // that comes and goes that fast only flashes and moves the page twice, so
+    // give a job a moment first. A message or a download already on screen stays.
+    if (meter && activity.hidden && !preparation) brief = setTimeout(() => {
+      brief = 0;
+      view();
+    }, 300);
     view();
     try {
       await work(ctx);
