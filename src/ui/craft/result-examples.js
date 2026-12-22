@@ -12,9 +12,9 @@ const results = {
     photo("studio-cutout", "Background removed", "The same headphones on a transparent background", ' loading="lazy"'),
   upscale: photo("dial", "Original", "Close-up of a low-resolution dial") +
     photo("dial-3x", "3× larger", "The same dial after upscaling", ' loading="lazy"'),
-  transcribe: clip("podcast", "Sample recording", "0:05") +
+  transcribe: clip("podcast", "Sample recording", "0:04") +
     "<p>“We started this podcast in a closet. Now we have a studio.”</p>",
-  "clean-audio": clip("original", "Original", "0:05") + clip("clean", "Noise reduced", "0:05"),
+  "clean-audio": clip("original", "Original", "0:04") + clip("clean", "Noise reduced", "0:04"),
 };
 
 // The server sends the first tool's example with the page (src/worker/pages.js),
@@ -26,9 +26,10 @@ export const resultExample = (id) => Object.hasOwn(results, id)
 let example;
 export function showResultExample(id) {
   if (!example) {
-    if (!Object.hasOwn(results, id)) return;
+    // Adopt the server's example even when a link opens another tool, so it is swapped out.
     example = document.querySelector(".result-example");
     if (!example) {
+      if (!Object.hasOwn(results, id)) return;
       document.getElementById("saveNotice").insertAdjacentHTML("afterend", resultExample(id));
       example = document.querySelector(".result-example");
     }
@@ -36,6 +37,12 @@ export function showResultExample(id) {
     const fetchClip = ({ target }) => { if (target.preload === "none") target.preload = "auto"; };
     example.addEventListener("pointerover", fetchClip);
     example.addEventListener("focusin", fetchClip);
+    // A clip that failed to download goes back to its first state, so Play can try again.
+    example.addEventListener("error", ({ target }) => {
+      if (target.localName !== "audio") return;
+      target.preload = "none";
+      target.load();
+    }, true);
     // Don't play over a recording or another clip.
     const pause = event => {
       for (const audio of example.querySelectorAll("audio")) {

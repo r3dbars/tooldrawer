@@ -110,6 +110,7 @@ function pauseRotation() {
   stopped = true;
   syncRotation();
 }
+const unavailable = "Open the tool to listen to this sample.";
 function shortTime(s) {
   const tenths = Math.round(s * 10);
   return formatTime(tenths / 10) + "." + (tenths % 10);
@@ -141,7 +142,11 @@ function reflectTime() {
       });
     }
   }
-  const caption = index === 0 && (pos > 0 || !track.paused) ? demo.lines[Number(pos >= demo.split)] : "";
+  const caption = track.error
+    ? unavailable
+    : index === 0 && (pos > 0 || !track.paused)
+      ? demo.lines[Number(pos >= demo.split)]
+      : "";
   if (text.textContent !== caption) text.textContent = caption;
 }
 function progressPlayback() {
@@ -160,10 +165,12 @@ function reflectSound() {
 function runAudio() {
   const audio = track;
   text.textContent = "";
+  // A failed download would otherwise stay failed after the connection returns.
+  if (audio.error) audio.load();
   audio.play().catch((err) => {
     if (audio !== track || err.name === "AbortError") return;
     reflectSound();
-    text.textContent = "Open the tool to listen to this sample.";
+    text.textContent = unavailable;
   });
 }
 function useTrack(id) {

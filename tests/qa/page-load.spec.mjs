@@ -46,3 +46,40 @@ for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823
     }
   });
 }
+
+test("@site a link that opens another tool does not keep the first page's example", async ({ page }) => {
+  for (const [path, tool] of [["/cutout?tab=voice", "voice"], ["/clean-audio?tab=transcribe", "transcribe"]]) {
+    await page.goto(path);
+    await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
+    await expect(page.locator(`main[data-panel="${tool}"]`)).toBeVisible();
+    if (tool === "voice") await expect(page.locator(".result-example")).toBeHidden();
+    else await expect(page.locator(".result-example")).toHaveAttribute("data-example", tool);
+  }
+});
+
+test("@site a recording that fails to download can be played once the connection is back", async ({ page }) => {
+  const recording = /\/examples\/.*\.mp3/;
+  await page.route(recording, route => route.abort());
+  await page.goto("/");
+  const play = page.locator(".listen"), subtitle = page.locator(".subtitle");
+  await play.click();
+  await expect(subtitle).toHaveText("Open the tool to listen to this sample.");
+  await page.waitForTimeout(300);
+  await expect(subtitle).toHaveText("Open the tool to listen to this sample.");
+  await expect(play).toHaveAccessibleName(/^Play /);
+  await page.unroute(recording);
+  await play.click();
+  await expect.poll(() => page.locator("#voice").evaluate(audio => audio.currentTime)).toBeGreaterThan(0.1);
+
+  await page.route(recording, route => route.abort());
+  await page.goto("/transcribe");
+  await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
+  const clip = page.locator(".result-example audio");
+  const failed = page.waitForEvent("requestfailed", request => recording.test(request.url()));
+  await clip.evaluate(audio => audio.play().catch(() => {}));
+  await failed;
+  await expect.poll(() => clip.evaluate(audio => [audio.error, audio.paused, audio.preload])).toEqual([null, true, "none"]);
+  await page.unroute(recording);
+  await clip.evaluate(audio => audio.play());
+  await expect.poll(() => clip.evaluate(audio => audio.currentTime)).toBeGreaterThan(0.1);
+});
