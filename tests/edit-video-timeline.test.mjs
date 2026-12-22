@@ -54,15 +54,18 @@ test("deleting words around a pause leaves no flashes and preserves the introduc
   }
 });
 
+const pause = (start, end) => ({ pause: true, text: "", start, end });
+const um = (start, end) => ({ ...word("Um,", start, end), filler: true });
+// "before", two pieces in the middle, "after" and "keep".
+const phrases = () => [
+  [pause(1.13, 3.37), um(3.485, 3.9)],
+  [um(1.1, 1.45), pause(1.565, 3.87)],
+  [pause(1.32, 1.72), word("also", 2.04, 3.9)],
+].map(middle => precisePieces([word("before", 0.25, 1), ...middle, word("after", 4, 4.4), word("keep", 5, 5.5)], 6));
+const groups = edits => edits.pieces.map(piece => piece.cut || 0);
+
 test("one selection removes the margins around a pause beside an um or a noisy gap", () => {
-  const pause = (start, end) => ({ pause: true, text: "", start, end });
-  const um = (start, end) => ({ ...word("Um,", start, end), filler: true });
-  for (const middle of [
-    [pause(1.13, 3.37), um(3.485, 3.9)],
-    [um(1.1, 1.45), pause(1.565, 3.87)],
-    [pause(1.32, 1.72), word("also", 2.04, 3.9)],
-  ]) {
-    const pieces = precisePieces([word("before", 0.25, 1), ...middle, word("after", 4, 4.4), word("keep", 5, 5.5)], 6);
+  for (const pieces of phrases()) {
     const edits = createEdits(pieces, 6);
     edits.cut(0, 3);
     assert.deepEqual(edits.kept, [[0, pieces[0].cutStart], [pieces[3].cutEnd, 6]]);
@@ -71,6 +74,68 @@ test("one selection removes the margins around a pause beside an um or a noisy g
     edits.redo();
     assert.equal(edits.kept.length, 2);
   }
+});
+
+test("a selection over fillers and pauses already removed leaves nothing of itself behind", () => {
+  for (const pieces of phrases()) {
+    const edits = createEdits(pieces, 6), fillers = edits.fillers().length;
+    edits.removeFillers();
+    edits.shortenPauses();
+    const cleaned = { kept: edits.kept, groups: groups(edits) };
+    // Only what this selection newly removed is counted.
+    assert.deepEqual(edits.cut(0, 3), { words: 3 - fillers, pauses: 0 });
+    const whole = [[0, pieces[0].cutStart], [pieces[3].cutEnd, 6]], cut = groups(edits);
+    assert.deepEqual(edits.kept, whole);
+    edits.undo();
+    assert.deepEqual({ kept: edits.kept, groups: groups(edits) }, cleaned);
+    edits.redo();
+    assert.deepEqual({ kept: edits.kept, groups: groups(edits) }, { kept: whole, groups: cut });
+    // Deleting it again changes nothing and adds no undo step.
+    assert.equal(edits.cut(0, 3), null);
+    assert.deepEqual(groups(edits), cut);
+    // A click restores the phrase. Undo brings the cut back as it was.
+    assert.deepEqual(edits.putBackRun(1), { words: 4 - edits.pauses().length, pauses: 1 });
+    assert.deepEqual(edits.kept, [[0, 6]]);
+    edits.undo();
+    assert.deepEqual(groups(edits), cut);
+  }
+});
+
+test("cleanup and single words cut on their own keep the beat beside a pause", () => {
+  const [pieces] = phrases(), edits = createEdits(pieces, 6);
+  edits.removeFillers();
+  edits.shortenPauses();
+  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+  edits.cut(3);
+  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [pieces[3].cutEnd, 6]]);
+  assert.deepEqual(edits.putBackRun(3), { words: 1, pauses: 0 });
+  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+});
+
+test("a selection over an earlier one never brings its pause margin back", () => {
+  // [first selection, second selection], overlapping at either end.
+  for (const [one, two] of [[[0, 1], [1, 3]], [[1, 3], [0, 1]], [[1, 2], [2, 3]], [[2, 3], [0, 2]]]) {
+    for (const pieces of phrases()) {
+      const edits = createEdits(pieces, 6);
+      edits.cut(...one);
+      const before = { kept: edits.kept, groups: groups(edits) };
+      edits.cut(...two);
+      const start = pieces[Math.min(one[0], two[0])].cutStart;
+      assert.deepEqual(edits.kept, [[0, start], [pieces[3].cutEnd, 6]]);
+      edits.undo();
+      assert.deepEqual({ kept: edits.kept, groups: groups(edits) }, before);
+    }
+  }
+});
+
+test("a selection over removed cleanup still keeps a long stretch nobody transcribed", () => {
+  // Four seconds of laughter between the pause and "anyway".
+  const pieces = precisePieces([word("joke", 1, 1.4), um(1.6, 1.9), pause(2, 3), word("anyway", 7, 7.5)], 9);
+  const edits = createEdits(pieces, 9);
+  edits.removeFillers();
+  edits.shortenPauses();
+  edits.cut(0, 3);
+  assert.deepEqual(edits.kept, [[0, 0.9], [3, 6.9], [pieces[3].cutEnd, 9]]);
 });
 
 test("the quietest moment wins only when it is close", () => {

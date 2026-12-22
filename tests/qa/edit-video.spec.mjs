@@ -193,6 +193,40 @@ test("@edit-video @keyboard deletes, restores, undoes and redoes words chosen by
   await expect(button("Save video")).toBeEnabled();
 });
 
+test("@edit-video @keyboard holding Backspace makes one cut, and a new press or a moved caret makes another", async ({ page }) => {
+  const { button, cut, word } = await open(page);
+  const hold = () => page.keyboard.down("Backspace"); // Again before up() is a repeat.
+  await button("Remove fillers").click();
+  // Held across a filler that was already cut. One click puts the whole phrase back.
+  await word("back").click();
+  await hold();
+  await hold();
+  await page.keyboard.up("Backspace");
+  await expect(cut).toHaveText(["Welcome", "um,", "back"]);
+  await word("um,").click();
+  await expect(cut).toHaveCount(0);
+
+  // Two presses are two cuts.
+  await word("today.").click();
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await expect(cut).toHaveText(["everybody", "today."]);
+  await page.waitForTimeout(600); // Longer than a double click, so this is a click of its own.
+  await word("today.").click();
+  await expect(cut).toHaveText(["everybody"]);
+
+  // Moving the caret with the key still down starts again, and leaves the filler's cut alone.
+  await button("Remove fillers").click();
+  await word("back").click();
+  await hold();
+  await word("Welcome").click();
+  await hold();
+  await page.keyboard.up("Backspace");
+  await expect(cut).toHaveText(["Welcome", "um,", "back", "everybody"]);
+  await word("um,").click();
+  await expect(cut).toHaveText(["Welcome", "back", "everybody"]);
+});
+
 test("@edit-video the preview plays past the cuts", async ({ page }) => {
   const { panel, button } = await open(page);
   await button("Remove fillers").click();

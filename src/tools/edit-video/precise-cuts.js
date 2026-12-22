@@ -147,6 +147,20 @@ function longPause(from, to, [silero, marble, fire]) {
   return pauseCut(s, e);
 }
 
+// True when a cut starts within 100 ms of 200 ms or more of clear speech that
+// the transcript left out, and one detector still hears speech in every frame
+// of the cut. A false start can fade out this way, too quietly for the others.
+function trailsSpeech(from, cut, tracks) {
+  const start = frame(cut.start), end = frame(cut.end);
+  if (!tracks.some((track) => track.subarray(start, end).every((v) => v >= 0.5))) return false;
+  let run = 0, stop = -Infinity;
+  for (let i = frame(from); i < start; i++) {
+    run = (tracks[0][i] + tracks[1][i] + tracks[2][i]) / 3 >= 0.63 ? run + 1 : 0;
+    if (run >= 20) stop = i + 1;
+  }
+  return start - stop <= 10;
+}
+
 function pauseBetween(pcm, prev, next, tracks) {
   const from = prev.end, to = next.start, gap = ms(to - from);
   if (gap >= LONG_GAP) {
@@ -224,7 +238,11 @@ export async function detectCuts(pcm, words, { acoustic, voice, laughter, overla
     const tracks = await voice();
     for (const [prev, next] of gaps) {
       const cut = pauseBetween(pcm, prev, next, tracks) ?? quietInterior(pcm, prev, next, tracks);
-      if (cut && !await laughter(prev.end, next.start)) events.push(cut);
+      if (!cut || await laughter(prev.end, next.start)) continue;
+      // A second voice here also protects a neighbouring edit, even if this pause stays.
+      if (trailsSpeech(prev.end, cut, tracks)) {
+        if (await overlap(cut.start, cut.end)) blocked.push(cut);
+      } else events.push(cut);
     }
   }
   events.sort((a, b) => a.start - b.start);

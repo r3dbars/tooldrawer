@@ -36,7 +36,7 @@ export function pieceAt(pieces, time) {
 
 export function createTranscript(node, pieces, { onCut, onRestore, onSeek, onPlay, onUndo, onRedo, onSelect }) {
   const life = new AbortController(), { signal } = life;
-  let spans = [], current = null, touch = false, press = null;
+  let spans = [], current = null, touch = false, press = null, held = null;
   node.contentEditable = "true";
   node.spellcheck = false;
   // No on-screen keyboard. There is nothing to type.
@@ -111,21 +111,29 @@ export function createTranscript(node, pieces, { onCut, onRestore, onSeek, onPla
     const at = selected();
     return at && !at.empty && at.last >= at.first ? [at.first, at.last] : null;
   }
-  function remove(back) {
-    const picked = range();
-    if (picked) {
-      onCut(picked[0], picked[1]);
-      caret(back ? picked[0] : picked[1], !back);
-      return;
-    }
-    // With only a caret, take the nearest word still in the video.
-    const at = selected();
+  // Each repeat of a held key widens the cut that key is making, so a phrase goes
+  // without flashes between words. Undo steps back one word at a time. A new press, a moved caret or a
+  // word put back meanwhile starts a new cut.
+  function remove(back, repeat = false) {
+    const selection = getSelection(), picked = range(), at = selected();
+    const run = repeat && held?.node === selection.anchorNode && held.offset === selection.anchorOffset ? held : null;
+    held = null;
     if (!at) return;
-    let i = back ? at.last : at.first;
-    while (pieces[i]?.cut) i += back ? -1 : 1;
-    if (!pieces[i]) return;
-    onCut(i, i);
-    caret(i, !back);
+    let [first, last] = picked ?? [];
+    if (!picked) {
+      // With only a caret, take the nearest word still in the video.
+      let i = back ? at.last : at.first;
+      while (pieces[i]?.cut) i += back ? -1 : 1;
+      if (!pieces[i]) return;
+      first = last = i;
+      if (run) {
+        const from = Math.min(i, run.first), to = Math.max(i, run.last);
+        if (pieces.slice(from, to + 1).every((piece, n) => piece.cut || from + n === i)) [first, last] = [from, to];
+      }
+    }
+    onCut(first, last);
+    caret(back ? first : last, !back);
+    held = { first, last, node: selection.anchorNode, offset: selection.anchorOffset };
   }
   const open = i => pieces[i].cut ? onRestore(i) : onSeek(i);
 
@@ -142,8 +150,8 @@ export function createTranscript(node, pieces, { onCut, onRestore, onSeek, onPla
   on(node, "keydown", event => {
     if (event.isComposing) return;
     const act = {
-      Backspace: () => remove(true),
-      Delete: () => remove(false),
+      Backspace: () => remove(true, event.repeat),
+      Delete: () => remove(false, event.repeat),
       " ": onPlay,
       Escape: () => getSelection().collapseToStart(),
       Enter() {

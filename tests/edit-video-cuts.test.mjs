@@ -162,6 +162,43 @@ test("steady speech through a long gap keeps the pause", async () => {
   assert.deepEqual((await run(pair(1), { extra: [[1.5, 2.5, 0.6]] })).pauses, []);
 });
 
+test("speech that may fade into a pause keeps it", async () => {
+  // The transcript missed a false start. Two detectors then hear silence, but
+  // one stays unsure all the way to the next word.
+  const cuts = async (gap, from, to, { value = 0.6, until = 1.5 + gap } = {}) => {
+    const words = pair(gap, "but", "to");
+    const spoken = [...words.map((w) => [w.start, w.end]), [from, to]];
+    const clear = curve(4, spoken), unsure = curve(4, [[1.5, until, value], ...spoken]);
+    const pcm = sound(4, spoken);
+    const results = [];
+    for (const tracks of [[unsure, clear, clear], [clear, unsure, clear], [clear, clear, unsure]]) {
+      results.push((await run(words, { tracks, pcm })).pauses.length);
+    }
+    return results;
+  };
+  assert.deepEqual(await cuts(1.36, 1.9, 2.2), [0, 0, 0]);
+  // The quiet interior rule must not take the same sound back out.
+  assert.deepEqual(await cuts(1, 1.55, 1.8), [0, 0, 0]);
+  // Any one of these missing, and the pause is cut as before.
+  assert.deepEqual(await cuts(1.36, 1.9, 2.2, { value: 0.45 }), [1, 1, 1], "no detector is unsure enough");
+  assert.deepEqual(await cuts(1.36, 1.9, 2.2, { until: 2.5 }), [1, 1, 1], "the detector settles during the pause");
+  assert.deepEqual(await cuts(1.36, 1.9, 2.05), [1, 1, 1], "only a short sound");
+  assert.deepEqual(await cuts(1.36, 2.6, 2.86), [1, 1, 1], "the speech comes after the cut");
+});
+
+test("a protected false start still warns a nearby hesitation about overlapping voices", async () => {
+  const words = [word("but", 1, 1.5), word("um", 2.86, 3.2)];
+  const spoken = [[1, 1.5], [1.9, 2.2], [2.86, 3.2]];
+  const clear = curve(4, spoken), unsure = curve(4, [[1.5, 2.86, 0.6], ...spoken]);
+  const options = { tracks: [clear, unsure, clear], pcm: sound(4, spoken), hum: [[2.86, 3.2]] };
+  const free = await run(words, options);
+  assert.equal(free.fillers.length, 1);
+  assert.deepEqual(free.pauses, []);
+  const guarded = await run(words, { ...options, overlap: (start) => start < 2.5 });
+  assert.equal(guarded.fillers.length, 0);
+  assert.deepEqual(guarded.pauses, []);
+});
+
 test("laughter keeps the pause, checked over the whole gap", async () => {
   for (const gap of [0.56, 0.66, 1]) {
     const { pauses, held, calls } = await run(pair(gap, gap === 0.56 ? "done." : "maybe"), { laughter: () => true });

@@ -8,7 +8,8 @@ export function createEdits(pieces, length) {
 
   // Returns how many words and pauses changed, or null when nothing did. Pieces
   // cut together share a number, so one click can put the whole run back.
-  function change(test, value) {
+  // Pieces already cut keep theirs unless `joins` picks them.
+  function change(test, value, joins) {
     const before = snapshot();
     let words = 0, pauses = 0;
     pieces.forEach((piece, i) => {
@@ -18,6 +19,7 @@ export function createEdits(pieces, length) {
       else words++;
     });
     if (!words && !pauses) return null;
+    if (joins) pieces.forEach((piece, i) => { if (piece.cut && joins(piece, i)) piece.cut = value; });
     done.push(before);
     undone.length = 0;
     kept = keptRanges(pieces, length);
@@ -31,6 +33,16 @@ export function createEdits(pieces, length) {
     return true;
   }
   const between = (first, last) => (_, i) => i >= first && i <= last;
+  // The neighbours cut together with piece `i`, as [first, last].
+  function run(i) {
+    const { cut } = pieces[i];
+    let first = i, last = i;
+    while (pieces[first - 1]?.cut === cut) first--;
+    while (pieces[last + 1]?.cut === cut) last++;
+    return [first, last];
+  }
+  // Pieces `i` and `i + 1` went together, and so did the margin of a pause between them.
+  const tied = i => !!pieces[i]?.cut && pieces[i].cut === pieces[i + 1]?.cut && !!(pieces[i].pause || pieces[i + 1].pause);
 
   return {
     pieces, length,
@@ -45,16 +57,16 @@ export function createEdits(pieces, length) {
     // A pause where the picture changes waits for a person to decide.
     pauses: () => pieces.filter(piece => piece.pause && !piece.manual),
     isCut: (first, last = first) => pieces.slice(first, last + 1).every(piece => piece.cut),
-    cut: (first, last = first) => change(between(first, last), ++group),
+    // One selection is one cut, including any fillers and pauses in it that were
+    // already gone. Otherwise their margins would stay behind as flashes. An earlier
+    // cut that reaches past the selection joins whole, so its own margins stay gone.
+    cut(first, last = first) {
+      const from = tied(first - 1) ? run(first)[0] : first, to = tied(last) ? run(last)[1] : last;
+      return change(between(first, last), ++group, between(from, to));
+    },
     putBack: (first, last = first) => change(between(first, last), 0),
     // Put back everything that was cut together around piece `i`.
-    putBackRun(i) {
-      const { cut } = pieces[i];
-      let first = i, last = i;
-      while (pieces[first - 1]?.cut === cut) first--;
-      while (pieces[last + 1]?.cut === cut) last++;
-      return change(between(first, last), 0);
-    },
+    putBackRun: i => change(between(...run(i)), 0),
     removeFillers: () => change(piece => piece.filler, ++group),
     shortenPauses: () => change(piece => piece.pause && !piece.manual, ++group),
     undo: () => travel(done, undone),
