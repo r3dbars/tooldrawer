@@ -19,13 +19,13 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.1 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
 | Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
 | Whisper, cutout | `src/tools/inference.js` | Transformers 4.3.1 | `wasm`, `q8` | `whisper-tiny.en`, `ormbg-ONNX` |
-| Cluster, compare, upscale, trace, erase, fit-thread, client-check | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision |
+| Upscale | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision, SHA-256 checked on download and on every read from Cache Storage |
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
 | Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
 | OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |
 | CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU | Q8, from `models.tooldrawer.app` |
 
-Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library import once on `fastly.jsdelivr.net` and moves the WASM paths with it. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
+Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
 ## How the voice picks GPU or CPU (Exists)
 
@@ -135,7 +135,7 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 2. **Prove startup on phones.** On one device per host, run a fixed short sentence, a new sentence in that card, a fresh card in the same chat, a different chat and a fresh card after restarting the host. Record the build, bytes actually transferred, verified cache hits, tap to playback, errors and audible output. Keep missing byte counts unknown. A desktop stdio process cannot provide a storage partition for a mobile chat. Where the host denies storage, benchmark smaller verified assets and in-card reuse separately. Preserve the user's chosen voice.
 3. **Test the six workflows.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
 4. **Make extension repeatable.** Start with one new first-party workflow using the public JavaScript API. Declare it in the catalog, map CLI and MCP arguments, and require the same validation, cancellation, privacy and output checks. Test a second independently authored workflow before freezing an external API. Review permissions and packaging before enabling third-party code.
-5. **Close runtime gaps.** Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
+5. **Close runtime gaps.** Give Upscale a second model host (see [model delivery](model-delivery.md)).
 
 | Workflow | Evidence of a useful output |
 | --- | --- |

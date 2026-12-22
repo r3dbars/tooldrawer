@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { registerHooks } from "node:module";
-import { compactScript, compactWorker } from "../src/tools/compact-worker.js";
+import { createHash } from "node:crypto";
+import { compactScript, compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { checkQuote } from "../src/tools/quote.js";
 
 test("compactWorker serializes via toString() with zero external references", () => {
@@ -95,10 +96,13 @@ async function invokeSerializedWorker(type, input) {
       };
     },
   };
-  globalThis.fetch = async () => new Response(new TextEncoder().encode("upscale"), { status: 200 });
+  const bytes = new TextEncoder().encode("upscale");
+  globalThis.fetch = async () => new Response(bytes, { status: 200 });
 
   try {
-    (0, eval)(compactScript(type));
+    // The real program, pinned to the stand-in model above.
+    (0, eval)(compactScript().replace(UPSCALE_MODEL.integrity, "sha256-" + createHash("sha256").update(bytes).digest("base64"))
+      .replace(`"bytes":${UPSCALE_MODEL.bytes}`, `"bytes":${bytes.length}`));
     await globalThis.self.onmessage({ data: { type, input } });
     if (finalMsg?.error) throw new Error(finalMsg.error);
     return { result: finalMsg?.result, transfer: finalTransfer };

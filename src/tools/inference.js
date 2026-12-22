@@ -1,4 +1,5 @@
 import { compactScript } from "./compact-worker.js";
+import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
@@ -144,7 +145,7 @@ export function trimPauses(words, pcm, rate = 16000) {
   return words;
 }
 
-export function inference(model, photo, align, chunkWords) {
+export function inference(model, photo, align, chunkWords, repair) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
@@ -174,15 +175,23 @@ export function inference(model, photo, align, chunkWords) {
     };
   } catch {}
   const load = () => (async () => {
-    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
-    const lib = await import(url), { env, pipeline } = lib;
+    const cdn = "https://cdn.jsdelivr.net/", library = "npm/@huggingface/transformers@4.3.2";
+    let host = cdn, lib;
+    try {
+      lib = await import(host + library);
+    } catch {
+      // Take the library and its WASM from the same backup host.
+      host = "https://fastly.jsdelivr.net/";
+      lib = await import(host + library);
+    }
+    const { env, pipeline } = lib;
     imported = true;
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
     const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
     wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
     // CPU only: use the smaller, faster-starting build without WebGPU support.
-    for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
+    for (const k in paths) paths[k] = paths[k].replace(cdn, host).replace(".asyncify.", ".");
     const sizes = new Map();
     const pipe = await pipeline(
       photo ? "background-removal" : "automatic-speech-recognition",
@@ -206,8 +215,11 @@ export function inference(model, photo, align, chunkWords) {
     // Speech: give each word the time of its own row (alignTokenTimes).
     if (!photo) align?.(pipe.model);
     return pipe;
-  })().catch((e) => {
+  })().catch(async (e) => {
     loading = null;
+    // The library never checks a saved file. Drop one that is damaged.
+    if (imported && await repair?.())
+      throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch" });
     throw e;
   });
   self.onmessage = async ({ data: { input, first, length, cached, prepare } }) => {
@@ -277,14 +289,15 @@ export function inference(model, photo, align, chunkWords) {
         self.postMessage({ result: chunkWords(chunks, first, length) });
       }
     } catch (e) {
-      self.postMessage({ errorName: e.name, errorStage: stage, error: e.message || "The local model stopped." });
+      self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
+        errorStatus: e.status, error: e.message || "The local model stopped." });
     }
   };
 }
 const scripts = new Map();
 function workerScript(type, models) {
   if (type !== "cutout") {
-    return new Blob([compactScript(type, models)], { type: "text/javascript" });
+    return new Blob([compactScript()], { type: "text/javascript" });
   }
   const key = "ormbg-ONNX";
   if (!scripts.has(key)) scripts.set(key, new Blob([pipelineScript(type, models)], { type: "text/javascript" }));
@@ -295,8 +308,10 @@ export function pipelineScript(type, models) {
   const key = "ormbg-ONNX";
   const entry = models[key];
   const model = entry.repo || "onnx-community/" + key;
-  return `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()});`;
+  return `const files = ${JSON.stringify({ [key]: entry })};
+      (${installDelivery.toString()})(files, self, self.tdDelivery = {});
+      (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()},
+        () => (${dropDamaged.toString()})(files, ${JSON.stringify(key)}));`;
 }
 
 export function executionBlocked(error) {
@@ -484,6 +499,19 @@ function loadClock(ctx, type) {
   return api;
 }
 
+// A model that could not load, already reported, in the words the speech tools
+// use instead of the browser's or the runtime's own. studio.js reads the raw
+// words of a blocked runtime, and of missing code on the website.
+async function wordLoadFailure(error) {
+  try {
+    const { failureCode, modelError } = await import("./engine.js");
+    const code = failureCode(error), site = typeof __SITE_BUILD__ !== "undefined";
+    if (executionBlocked(error) || (site && code === "module_load_failed")) return;
+    error.message = modelError(error, site);
+    error.code ??= code;
+  } catch {}
+}
+
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   const models = await manifest(type);
@@ -525,9 +553,10 @@ export async function infer(ctx, type, input) {
       if (!cold?.fail(info, "worker")) report("worker", info, tags);
       reject(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" }));
     };
-    const failed = data => {
+    const failed = async data => {
       const error = workerError(data);
       cold?.fail(error);
+      if (/^model_(fetch|session)$/.test(error.stage)) await wordLoadFailure(error);
       reject(error);
     };
     // A reply that cannot be cloned would otherwise wait out the stall timer.
