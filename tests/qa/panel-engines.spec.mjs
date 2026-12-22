@@ -1,16 +1,17 @@
 // What the tools run on inside a chat app: a sandboxed frame with a strict
 // policy, no cross-origin isolation, and sometimes no blob workers, no
-// WebAssembly or no storage. Results must match the website's, and work meant
-// for the website alone (GPU cutout, early downloads, speech before Play) must
-// never start. The host is simulated; models and results are real.
+// WebAssembly or no storage. Every host must get the same result, and work meant
+// for the website alone (GPU cutout, downloads before a file, the 4x upscaler,
+// speech before Play) must never start. The host is simulated; models and
+// results are real.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
+import { test, expect, rpc, wav, localMedia } from "./fixture.mjs";
 import { RNNOISE_URLS } from "./rnnoise-stand-in.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 const RNNOISE = "dist/qa-models/" + RNNOISE_URLS[1].split("/").pop();
-const WEIGHTS = /models\.tooldrawer\.app|huggingface\.co|\.hf\.co|rnnoise|super-resolution/;
+const WEIGHTS = /models\.tooldrawer\.app|huggingface\.co|\.hf\.co|rnnoise/;
 
 // Content policies a host may apply. `declared` allows only the domains the
 // resource asks for, as docs/mcp-tools.md describes.
@@ -76,13 +77,15 @@ async function openPanel(page, request, name, { policy = "none", opaque = false,
   };
 }
 
-test("@mcp @embedded neither chat resource carries the GPU cutout program", async ({ request }) => {
+test("@mcp @embedded neither chat resource carries code only the website runs", async ({ request }) => {
   for (const path of ["/mcp", "/mcp/claude"]) {
     const call = async (method, params) => (await (await request.post(path, { data: { jsonrpc: "2.0", id: 1, method, params } })).json()).result;
     const { resources: [{ uri }] } = await call("resources/list", {});
     const { contents: [{ text }] } = await call("resources/read", { uri });
-    for (const only of ["ConvInteger", "ort.webgpu.min.mjs"]) expect(text.includes(only), path + " " + only).toBe(false);
-    expect(text.includes("onnxruntime-web@"), path + " keeps the CPU runtime").toBe(true);
+    // GPU cutout, drag-to-compare view, processing meter and model note.
+    for (const only of ["ConvInteger", "ort.webgpu.min.mjs", "compare-divider", "td-meter", "remove-model"])
+      expect(text.includes(only), path + " " + only).toBe(false);
+    expect(text.includes("super-resolution-10.onnx"), path + " keeps the 3x upscaler").toBe(true);
   }
 });
 
@@ -161,23 +164,21 @@ async function threads(page) {
   }
 }
 
-test("@mcp @embedded @upscale panels enlarge on one thread, to the website's pixels", async ({ page, request, modelOrigin }) => {
+test("@mcp @embedded @upscale panels enlarge three times on one thread, to the same pixels", async ({ page, request, modelOrigin }) => {
   await countThreads(page);
-  await page.goto("/upscale");
-  const site = page.locator('main[data-panel="upscale"]');
-  await site.getByRole("button", { name: "Try a sample", exact: true }).click();
-  await expect(site.getByRole("button", { name: "Save PNG", exact: true })).toBeVisible({ timeout: 150_000 });
-  const web = await threads(page);
-  expect(web.isolated).toBe(true);
-  const file = sha(await download(page, site.getByRole("button", { name: "Save PNG", exact: true }), /\.png$/));
-  const seen = { web: { ...web, file } };
+  const models = new Set(), seen = {};
+  page.context().on("request", r => { const m = r.url().match(/[\w.-]+\.onnx$/); if (m) models.add(m[0]); });
   for (const [label, host] of [["declared", { policy: "declared" }], ["sandbox", { opaque: true }]]) {
     const t = await openPanel(page, request, "upscale", { ...host, modelOrigin });
     await t.sample();
-    seen[label] = { ...await threads(page), file: sha(await t.save("Save PNG")) };
+    const bytes = await t.save("Save PNG");
+    // The sample is 256 px wide.
+    expect(bytes.readUInt32BE(16), label).toBe(768);
+    seen[label] = { ...await threads(page), file: sha(bytes) };
   }
   await test.info().attach("result.json", { body: JSON.stringify(seen), contentType: "application/json" });
-  for (const label of ["declared", "sandbox"]) expect(seen[label], label).toEqual({ threads: 0, isolated: false, file });
+  for (const label of ["declared", "sandbox"]) expect(seen[label], label).toEqual({ threads: 0, isolated: false, file: seen.declared.file });
+  expect([...models]).toEqual(["super-resolution-10.onnx"]);
 });
 
 test("@mcp @embedded @cutout panels never ask for a GPU, and cut out the photo on the CPU", async ({ page, request, modelOrigin }) => {
@@ -210,7 +211,7 @@ for (const [name, id] of [["cutout", "cutout"], ["upscale", "upscale"]])
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
   });
 
-test("@mcp @embedded pressing Choose in a panel downloads no model", async ({ page, request }) => {
+test("@mcp @embedded opening a panel and pressing Choose download no model", async ({ page, request }) => {
   const asked = [];
   page.context().on("request", r => { if (WEIGHTS.test(r.url())) asked.push(r.url()); });
   for (const [name, choose] of [["clean_audio", ".pick"], ["cutout", ".pick"], ["upscale", ".pick"], ["transcribe_audio", "#tx-pickBtn"]]) {
