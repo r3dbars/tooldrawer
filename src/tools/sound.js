@@ -772,17 +772,18 @@ async function longDecoder() {
 }
 
 // Probe without decoding the whole recording. A chat sandbox can block
-// media metadata even for a short file. Inspect the container in that case.
+// media metadata even for a short file, and a hidden tab does not load media
+// at all. Inspect the container in both cases.
 async function needsStreaming(file, signal) {
   if (file.size > MAX_AUDIO_FILE_BYTES) return true;
   const media = document.createElement("audio");
   const url = URL.createObjectURL(file);
   try {
-    const duration = await new Promise(resolve => {
+    const duration = document.hidden ? null : await new Promise(resolve => {
       const done = () => {
         clearTimeout(timeout);
         signal.removeEventListener("abort", done);
-        resolve(media.error ? null : media.duration);
+        resolve(media.error || media.readyState < 1 ? null : media.duration);
       };
       const timeout = setTimeout(done, 5000);
       signal.addEventListener("abort", done, { once: true });
