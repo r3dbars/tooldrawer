@@ -13,14 +13,18 @@ const RESULTS = {
   "clean-audio": "WAV with less noise",
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
-  "edit-video": "Video without the cut words",
+  "edit-video": "Video without the ums and long pauses",
 };
+// In the source but not in the npm package these pages install. Empty this once npm has the command,
+// and update the table and note in public/install.html with it.
+export const NOT_ON_NPM = ["edit-video"];
 export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
   const tool = TOOLS_CATALOG.find(t => t.id === id);
-  return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: localRecipes[id]?.call.name ?? null };
+  return { name: tool.name, path: tool.path, result, hosted: tool.mcpToolName, local: NOT_ON_NPM.includes(id) ? null : localRecipes[id]?.call.name ?? null };
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
+export const VIDEO_NOTE = "Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");
@@ -38,6 +42,8 @@ ${INSTALL_LEDE}
 | Tool | Result | Hosted call | Local call |
 | --- | --- | --- | --- |
 ${INSTALL_TOOLS.map(t => `| [${t.name}](${site}${t.path}) | ${t.result} | \`${t.hosted}\` | ${t.local ? "`" + t.local + "`" : NO_LOCAL} |`).join("\n")}
+
+${VIDEO_NOTE}
 
 ## Coding agents: local server
 

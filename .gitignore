@@ -10,6 +10,7 @@ src/worker/html.generated.js
 public/static/
 # Edit Video worker and libraries from scripts/edit-video-runtime.mjs.
 public/edit-video-runtime/
+packages/tooldrawer/src/video-runtime/
 public/chunk-*.js
 public/panel-*.js
 public/voice-engine-*.js

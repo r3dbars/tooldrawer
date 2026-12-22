@@ -2,13 +2,15 @@
 
 You have a recorded interview. You want it without the ums, the long silences and the answer that went nowhere. [Edit Video](https://tooldrawer.app/edit-video) turns the speech into a transcript. Delete words there and the picture and sound go with them. You check the cuts by playing them and leave with a new video file.
 
+If you only want the ums and long pauses gone, **Clean up video** does that in one press. A local agent can [do the same to a file](#clean-up-a-file-from-an-agent-or-terminal).
+
 Use Chrome on a computer. Choose an English MP4, MOV or WebM up to 30 minutes long. The first use downloads about 580 MB of model files. The models run on the processor, so a long video takes a while. Keep the tab open.
 
 ## Edit a video
 
 1. Choose a video or try the sample. Wait for the transcript.
-2. Select words and press **Delete**. Click a crossed-out word to put it back.
-3. **Remove fillers** cuts the ums and uhs it found. **Shorten pauses** trims the long gaps and leaves a short breath. **Undo** reverses either one in a single step.
+2. Press **Clean up video** to cut the ums and uhs it found and trim the long gaps, leaving a short breath. To do only one, use **Remove fillers** or **Shorten pauses**. **Undo** reverses any of these in a single step.
+3. To cut anything else, select the words and press **Delete**. Click a crossed-out word to put it back.
 4. Play the edit. Listen across each cut for a clipped word and watch for a jump in the picture.
 5. Press **Save video**. You get a new MP4, or a WebM if the browser can't make an MP4. The original file does not change.
 
@@ -20,11 +22,19 @@ The sample says “Quick update before Friday. The launch is still on track, um,
 - Some ums stay in. The tool leaves a sound alone if cutting it could damage a word, or if two people talk at once.
 - It checks pauses for laughter. Shorten pauses skips gaps marked **review** when it detects a picture change or cannot check the picture. Delete it yourself if you don't need it.
 - Saving encodes the picture and sound again. Compare fine detail with the original.
-- It only removes parts. It does not add captions, music or new footage.
+- It only removes parts. It does not add captions, music or new footage. For subtitles, save the video first and [make an SRT file](https://tooldrawer.app/local-subtitles) from it, so the times match the edit.
+
+## Clean up a file from an agent or terminal
+
+`edit-video` makes the same two cuts as **Clean up video** and saves an MP4. A local agent calls it as `edit_video` and can pass the result to `transcribe` for a separate SRT file. It never draws captions on the picture. There is no transcript to edit here, so use the browser when you want to choose the words.
+
+It is not in the published npm package yet. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) on a Mac or Windows computer with Google Chrome and H.264 and AAC encoding. The editor re-encodes the MP4, so large or HDR videos can change size or color range.
+
+The hosted `edit_video` call in Claude and ChatGPT is different. It opens the editor described above, and the person chooses the video there.
 
 ## What stays on your device
 
-The browser reads the video, runs the models and writes the new file. The video, sound and transcript are not uploaded. The browser may keep a temporary copy of an export in private storage while it downloads. If you close the tab, the editor checks for leftover copies the next time you open it. Model and code downloads need a connection. Hugging Face and PyPI can see those requests, as with any download, but not your video. [Telemetry rules](telemetry.md#rules) cover what usage reports can contain.
+The browser reads the video, runs the models and writes the new file. The video, sound and transcript are not uploaded. The browser may keep a temporary copy of an export in private storage while it downloads. If you close the tab, the editor checks for leftover copies the next time you open it. The local command also keeps the video on your computer. An agent that calls it sees the file paths and the numbers in the result. Model and code downloads need a connection. Hugging Face and PyPI can see those requests, as with any download, but not your video. [Telemetry rules](telemetry.md#rules) cover what usage reports can contain.
 
 ## How it finds a cut
 
@@ -68,4 +78,6 @@ ToolDrawer serves the libraries itself, in addition to the 580 MB:
 
 ## Before you call it working
 
-Follow the [sample check](sample-checks.md) in desktop Chrome, then try a longer recording of your own. Record the browser, computer and video length. Phones, Safari and Firefox need their own checks. There is no terminal command for this tool.
+Follow the [sample check](sample-checks.md) in desktop Chrome, then try a longer recording of your own. Record the browser, computer and video length. Phones, Safari and Firefox need their own checks.
+
+Check the local command separately. Run it on the same video, open the MP4 and listen across each cut. Then transcribe that MP4 and compare a few subtitle times near the end with the sound.

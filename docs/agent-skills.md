@@ -14,10 +14,19 @@ From a checkout, list skills with `npx skills add . --list`. To install only one
 | [Product photography](../public/.well-known/agent-skills/product-photography/SKILL.md) | Two transparent PNG sizes |
 | [Audio cleanup](../public/.well-known/agent-skills/audio-cleanup/SKILL.md) | Clean WAV with optional shorter edit |
 | [Subtitle generator](../public/.well-known/agent-skills/subtitle-generator/SKILL.md) | SRT and WebVTT |
+| [Talking-head video](../public/.well-known/agent-skills/talking-head-video/SKILL.md) | A new MP4 without the ums and long pauses, and SRT that matches it if asked |
 | [Batch image processing](../public/.well-known/agent-skills/batch-image-processing/SKILL.md) | A folder of cutouts |
 | [ToolDrawer](../public/.well-known/agent-skills/tooldrawer/SKILL.md) | Pick a tool when the job spans categories |
 
-Edit Video has no workflow skill of its own. It runs in the browser and hosted panels, with no terminal command. The ToolDrawer skill sends video jobs there.
+## Clean up a talking-head video, then use the result
+
+Try “Take the ums and dead air out of talk.mp4, then make subtitles for the new video.” The agent needs three things from the [talking-head video skill](../public/.well-known/agent-skills/talking-head-video/SKILL.md):
+
+1. **Check that this copy can do it.** Published versions may not have the video command, and this checkout can carry the same version number as one that doesn't. `tooldrawer schema edit-video` fails when it is missing. The command also needs desktop Chrome and downloads about 580 MB the first time. [Set it up from a source checkout](agent-cli.md#edit-video-from-a-source-checkout) until a release has it.
+2. **Pass on the returned path.** The result's `path` is the saved MP4. It goes straight into `transcribe` as the input. Transcribing an MP4 needs ffmpeg.
+3. **Send word-by-word edits to the editor.** The local command cuts fillers and long pauses only. Cutting a chosen sentence happens in the browser or the hosted panel. The hosted `edit_video` call opens that panel and returns no file.
+
+The subtitles are a separate SRT made from the edited video. Nothing is added to the picture.
 
 ## Protocol walkthrough
 

@@ -10,11 +10,16 @@
 //   offlineMiss(ctx) returns CLI args that must fail with exit 3 on an empty cache
 //   cli(ctx)         runs after downloads, network blocked, with --offline
 //   mcp(ctx)         runs over a real stdio MCP connection, network blocked
+// A tool that needs more than Node also has:
+//   blocker()        null when this computer can run it, otherwise { reason, ... }
+//   refusal(ctx, blocker)  replaces the phases above on a computer that cannot:
+//                    checks that the tool says what is missing
 // Set dependsOnModels when the cli/mcp phases need another tool's model even
 // though this tool downloads nothing; --skip-models then skips them.
 //
-// ctx: { dir, speechDir, state, sharp, cli(args, opts), mcp(name, args, opts), measure(key, value) }
+// ctx: { dir, speechDir, state, sharp, cli(args, opts), mcp(name, args, opts), measure(key, value), warn(message) }
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +36,8 @@ import {
   trimActive,
   upsample2x,
 } from "./checks.mjs";
+import { makeEditVideo } from "./make-edit-video.mjs";
+import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, videoBlocker } from "./video.mjs";
 
 // The tools every release must keep. More may be added.
 export const REQUIRED_TOOLS = Object.freeze([
@@ -39,6 +46,7 @@ export const REQUIRED_TOOLS = Object.freeze([
   "cutout",
   "upscale",
   "clean_audio",
+  "edit_video",
 ]);
 
 const KITE = "The red kite sailed over the dunes.";
@@ -131,6 +139,25 @@ async function noisySpeechWav(ctx, name) {
   return { file, samples, quiet, speech, speechLength: speech.length, kiteSha256: sha256Hex(await readFile(ctx.state.kite.path)) };
 }
 
+// A copy, so a tool that writes over its input cannot touch the repository's file.
+function updateMp4(ctx) {
+  return writeOnce(ctx, "updateMp4", path.join(ctx.dir, "update.mp4"), async file => {
+    makeEditVideo(file);
+    const input = await readFile(file);
+    const { tracks, durationSec } = parseMp4(input);
+    assert.ok(Math.abs(durationSec - VIDEO.durationSec) < 0.05);
+    assert.deepEqual(tracks.map(t => t.codec), ["avc1", "mp4a"]);
+    assert.deepEqual([tracks[0].width, tracks[0].height, tracks[0].samples], [VIDEO.width, VIDEO.height, VIDEO.frames]);
+    ctx.state.originalHash = sha256Hex(input);
+  });
+}
+
+async function assertInputKept(ctx) {
+  assert.equal(sha256Hex(await readFile(await updateMp4(ctx))), ctx.state.originalHash, "The original video was changed");
+}
+
+// Each run starts Chrome and loads every model again.
+const VIDEO_TIMEOUT_MS = 900_000;
 
 // --------------------------------------------------------------- fixtures
 
@@ -331,6 +358,71 @@ export const FIXTURES = Object.freeze([
       const reply = await ctx.mcp("cutout", { inputPath: await mugPng(ctx), outputPath: out, offline: true });
       await assertCutout(ctx, await readWritten(reply.data, out));
       assertResourceLink(reply, "image/png");
+    },
+  },
+  {
+    cliName: "edit-video",
+    mcpName: "edit_video",
+    dependsOnModels: true,
+    blocker: videoBlocker,
+    async refusal(ctx, { says }) {
+      const out = path.join(ctx.dir, "refused.mp4");
+      const { json } = await ctx.cli(["edit-video", await updateMp4(ctx), "-o", out, "--offline", "--json"], { expectExit: 4 });
+      assert.equal(json.error.code, "unsupported");
+      assert.match(`${json.error.message} ${json.error.hint}`, says, "The error does not say what is missing");
+      assert.ok(!existsSync(out), "A refused edit left an output file");
+    },
+    // Opens Chrome and reads the video before it needs a model.
+    offlineMiss: async (ctx) => ["edit-video", await updateMp4(ctx), "-o", path.join(ctx.dir, "never.mp4"), "--offline", "--json"],
+    // Refused before Chrome opens, so this runs everywhere.
+    async offline(ctx) {
+      const input = await updateMp4(ctx);
+      const refuse = async (args, message) => {
+        const { json } = await ctx.cli(["edit-video", ...args, "--offline", "--json"], { expectExit: 2 });
+        assert.equal(json.error.code, "invalid_input");
+        assert.match(json.error.message, message);
+      };
+      await refuse([input, "--keep-fillers", "--keep-pauses"], /nothing to edit/i);
+      await refuse([input, "-o", input, "--overwrite"], /./);
+      await refuse([path.join(ctx.dir, "no-such-video.mp4")], /./);
+      const taken = path.join(ctx.dir, "taken.mp4");
+      await writeFile(taken, "keep me");
+      await refuse([input, "-o", taken], /exists/i);
+      assert.equal(await readFile(taken, "utf8"), "keep me", "An existing file was replaced without --overwrite");
+      assert.ok(!existsSync(path.join(ctx.dir, "never.mp4")), "A failed edit left an output file");
+      await assertInputKept(ctx);
+    },
+    async cli(ctx) {
+      const input = await updateMp4(ctx), run = { timeoutMs: VIDEO_TIMEOUT_MS };
+      const out = path.join(ctx.dir, "update-clean.mp4");
+      const { json } = await ctx.cli(["edit-video", input, "-o", out, "--offline", "--json"], { ...run, budget: "edit-video.cli" });
+      const both = checkEditedVideo(json, await readWritten(json, out));
+
+      const talk = path.join(ctx.dir, "update-keep-fillers.mp4");
+      const kept = await ctx.cli(["edit-video", input, "--keep-fillers", "-o", talk, "--offline", "--json"], run);
+      const pausesOnly = checkEditedVideo(kept.json, await readWritten(kept.json, talk), { fillers: false });
+      assert.ok(both.durationSec < pausesOnly.durationSec, "Cutting fillers as well should give a shorter video");
+      await assertInputKept(ctx);
+
+      // The next tool reads the saved file, as an agent would chain them.
+      const { json: heard } = await ctx.cli(["transcribe", json.path, "--offline", "--json"]);
+      checkEditedWords(heard.text, json);
+      return { both, pausesOnly, transcribed: true };
+    },
+    async mcp(ctx) {
+      const input = await updateMp4(ctx);
+      const options = { timeoutMs: VIDEO_TIMEOUT_MS };
+      // No outputPath and no switches: both edits, saved beside the input.
+      const first = await ctx.mcp("edit_video", { inputPath: input, offline: true }, options);
+      const both = checkEditedVideo(first.data, await readWritten(first.data, path.join(ctx.dir, "update-edited.mp4")));
+      assertResourceLink(first, "video/mp4");
+
+      const out = path.join(ctx.dir, "mcp-keep-pauses.mp4");
+      const second = await ctx.mcp("edit_video", { inputPath: input, outputPath: out, shortenPauses: false, offline: true }, options);
+      const fillersOnly = checkEditedVideo(second.data, await readWritten(second.data, out), { pauses: false });
+      assertResourceLink(second, "video/mp4");
+      await assertInputKept(ctx);
+      return { both, fillersOnly };
     },
   },
 ]);

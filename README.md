@@ -40,7 +40,7 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 
 ## Cut words out of a video
 
-Open [Edit Video](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Delete words in the transcript, or use **Remove fillers** and **Shorten pauses**. Play the preview before you choose **Save video**. Your original file doesn't change.
+Open [Edit Video](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
 
 The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [What to check and where the models come from](docs/edit-video.md)
 
@@ -102,7 +102,9 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools, and it has no command for Edit Video. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
+
+The `edit-video` command isn’t on npm yet. From a source checkout, it cuts the ums and long pauses out of an English video and saves an MP4. Your agent can pass that file to `transcribe` for a separate subtitle file. [Set up `edit-video`](docs/agent-cli.md#edit-video-from-a-source-checkout).
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 

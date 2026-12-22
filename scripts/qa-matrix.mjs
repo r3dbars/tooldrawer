@@ -103,6 +103,7 @@ export function stdioMatrix(log) {
   const checks={
     speak:"runs speak and supports takeId revision",transcribe:"runs transcribe on the generated WAV",
     clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
+    edit_video:"runs edit_video and transcribes its saved MP4",
     upscale:"upscales a transparent image with the requested width and detail",
   };
   const lines=log.split("\n").map(line=>line.trim());

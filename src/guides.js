@@ -42,7 +42,7 @@ export const guides = {
     heading: "How to cut words out of a video",
     steps: [
       `Open this page in Chrome on a computer and choose an English video up to ${MAX_VIDEO_MINUTES} minutes long. Keep the tab open while the transcript is made.`,
-      "Select words and press Delete, or use Remove fillers and Shorten pauses. Undo reverses the last change. Click a crossed-out word to put it back.",
+      "Choose Clean up video to remove fillers and shorten pauses together. You can also use either fix separately or select words and press Delete. Undo reverses the last change. Click a crossed-out word to put it back.",
       "Press Play to preview the edit. Listen to each cut and watch for jumps in the picture. Then choose Save video.",
     ],
     question: "Does this change my original video?",

@@ -7,7 +7,7 @@ import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { CLIENT_SETUP, clientSetup } from "../src/client-setup.js";
 import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { shareImageAlt } from "../src/brand.js";
-import { INSTALL_LEDE, INSTALL_TOOLS, installMarkdown } from "../src/worker/install-md.js";
+import { INSTALL_LEDE, INSTALL_TOOLS, NOT_ON_NPM, installMarkdown } from "../src/worker/install-md.js";
 import worker from "../src/worker/index.js";
 import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO, SETUP } from "../src/connectors.js";
 import { read } from "./helpers.mjs";
@@ -155,10 +155,6 @@ test("the terminal and agent examples produce the same recording", () => {
   }
   assert.match(html, /Play <code>hello\.wav/);
   for (const id of Object.keys(websiteApps)) {
-    if (id === "edit-video") {
-      assert.equal(LOCAL_TOOLS.some(t => /video/.test(t.cliName + t.mcpName)), false);
-      continue;
-    }
     const cli = id === "voice" ? "speak" : id;
     assert.equal(LOCAL_TOOLS.find(t => t.cliName === cli)?.mcpName, cli.replaceAll("-", "_"));
   }
@@ -238,9 +234,9 @@ test("the tool table matches both servers' catalogs", () => {
     .map(([, path, name, result, hosted, local = null]) => ({ name, path, result, hosted, local }));
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
-  // Edit Video needs the browser's own video codecs, so the npm package has no command for it.
+  // The install page only lists commands available in the published package.
   assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/edit-video"]);
-  assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.map((tool) => tool.mcpName).sort());
+  assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 
 test("Cursor and VS Code get one button, and every local setup warns about the first download", () => {

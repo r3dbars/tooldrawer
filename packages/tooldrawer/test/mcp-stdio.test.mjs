@@ -19,6 +19,7 @@ const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const EXPECTED_TOOLS = [
   "clean_audio",
   "cutout",
+  "edit_video",
   "speak",
   "transcribe",
   "upscale",
@@ -217,7 +218,7 @@ describe("tooldrawer stdio MCP server", () => {
     const { createHash } = await import("node:crypto");
     assert.deepEqual(client.getServerCapabilities().extensions["io.modelcontextprotocol/skills"], {});
     const { skills } = await client.request({ method: "skills/list", params: {} }, z.object({ skills: z.array(z.any()) }));
-    assert.equal(skills.length, 8);
+    assert.equal(skills.length, 9);
     for (const skill of skills) {
       const params = { uri: skill.uri };
       const entry = await client.request({ method: "skills/get", params }, z.object({ skill: z.any() }));
@@ -228,7 +229,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 5 expected MCP tools with valid input schemas", async () => {
+  it("lists all 6 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
     const names = tools.map((t) => t.name).sort();
@@ -239,9 +240,9 @@ describe("tooldrawer stdio MCP server", () => {
       const expected = entry.jsonSchema.input;
       const actual = tool.inputSchema;
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
-      // These four stdio tools accept {} for browser guidance. The CLI still
+      // These five stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale"].includes(tool.name);
+      const browserOnly = ["transcribe", "cutout", "clean_audio", "upscale", "edit_video"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),
@@ -363,6 +364,32 @@ describe("tooldrawer stdio MCP server", () => {
     const { info, data: rgba } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
     assert.deepEqual([info.width, info.height, data.detail], [150, 100, 75]);
     assert.equal(rgba[3], 128);
+  });
+
+  it("runs edit_video and transcribes its saved MP4", async t => {
+    const { videoBlocker, checkEditedVideo, checkEditedWords } = await import("../../../tests/local-package/video.mjs");
+    const { checkVideoSupport } = await import("../src/core/video-support.mjs");
+    const blocker = videoBlocker((await checkVideoSupport()).chrome);
+    if (blocker) return t.skip(blocker.reason);
+    const { existsSync } = await import("node:fs");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    const { spawnSync } = await import("node:child_process");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
+    const inputPath = path.join(tmpDir, "Team update.mp4");
+    makeEditVideo(inputPath);
+    const original = sha256Hex(await readFile(inputPath));
+    const { data, result } = await callToolOk(client, "edit_video", { inputPath });
+    assert.equal(data.path, path.join(tmpDir, "Team update-edited.mp4"));
+    assert.equal(result.content.find(item => item.type === "resource_link")?.mimeType, "video/mp4");
+    const bytes = await readFile(data.path);
+    assert.equal(sha256Hex(bytes), data.sha256);
+    checkEditedVideo(data, bytes);
+    assert.equal(sha256Hex(await readFile(inputPath)), original);
+    const outputPath = path.join(tmpDir, "Team update-edited.srt");
+    const subtitles = await callToolOk(client, "transcribe", { inputPath: data.path, outputPath });
+    assert.equal(await readFile(outputPath, "utf8"), subtitles.data.srt);
+    checkEditedWords(subtitles.data.text, data);
   });
 
   it("runs cutout on a synthetic PNG", async () => {

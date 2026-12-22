@@ -41,8 +41,9 @@ describe("MCP calls", () => {
     assert.equal(await errorText("read_aloud"), 'This server has no tool named "read_aloud". Call speak.');
     assert.match(await errorText("transcribe_audio"), /Call transcribe\.$/);
     assert.match(await errorText("clean-audio"), /Call clean_audio\.$/);
+    assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale\.$/);
+    assert.match(await errorText("open_tool"), /Its tools are speak, transcribe, cutout, clean_audio, upscale, edit_video\.$/);
   });
 
   it("clean_audio accepts offline like the other tools", async () => {

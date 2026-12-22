@@ -39,6 +39,8 @@
   box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
+/* The drawer stretches every button beside a primary one. These keep their own width. */
+.studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
 .studio .ev-helpers .ev-size {
   margin-left: auto;
   font: 500 13px var(--sans);
@@ -105,8 +107,11 @@
 }
 @media (max-width: 480px) {
   .studio .ev { --stage: min(calc(var(--panel-height) * .27), 230px) }
-  .studio .ev-text { max-height: max(200px, calc(var(--panel-height) * .73 - 250px)); font-size: 17px }
-  .studio .ev-helpers > .studio-btn { flex: 1 1 0; margin: 0; padding-inline: 6px }
+  .studio .ev-text { max-height: max(200px, calc(var(--panel-height) * .73 - 302px)); font-size: 17px }
+  /* Clean up video gets a row to itself, with its two halves side by side below. */
+  .studio .ev .rail.ev-helpers { gap: 8px }
+  .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
+  .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
   /* The line below says the new length. */
   .studio .ev-helpers .ev-size { display: none }
   .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }

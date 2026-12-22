@@ -327,7 +327,7 @@ export const SEARCH_PAGES = [
         h: "Try it on a clip with two ums",
         steps: [
           "Open [Edit Video with the sample](/edit-video#example) and choose the sample. Your browser builds it from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) by adding two ums and a two-second pause.",
-          "Choose Remove fillers, then Shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
+          "Choose Clean up video to remove fillers and shorten pauses. The removed parts are crossed out and the new length appears above the transcript.",
           "Press Play. Check that “but I need two more days” still starts cleanly after the cut. Then choose Save video.",
         ],
       },

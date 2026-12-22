@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const require = createRequire(new URL("../../packages/tooldrawer/package.json", import.meta.url));
@@ -137,4 +137,41 @@ export function videoProblems(edited, original, { gone, kept, short }) {
     else if (Math.abs(offset) > 0.06) out.push(`the sound of ${span.name} is ${Math.round(offset * 1000)} ms off the picture`);
   }
   return out;
+}
+
+// The spans videoProblems needs for one case's `edit`, from where the input's parts were placed
+// (edit-video.json). The pause to shorten is the one between "days" and the last "um".
+export function editSpans(marks, { gone, kept }) {
+  const named = names => marks.filter(m => names.includes(m.name));
+  return { gone: named(gone), kept: named(kept),
+    short: { start: marks.find(m => m.name === "days").end, end: marks.findLast(m => m.name === "um").start } };
+}
+
+// What is wrong with the result a command or MCP call reports for its edited video: the paths it was
+// given, the file it saved, both lengths and the number of cuts the case expects.
+export function reportProblems(json, { input, out, bytes, edited, original, cuts }) {
+  const problems = [], near = (a, b, by) => Number.isFinite(a) && Math.abs(a - b) <= by;
+  const expect = (ok, field) => { if (!ok) problems.push(`the result's ${field} is wrong (${JSON.stringify(json[field])})`); };
+  expect(json.tool === "edit-video", "tool");
+  expect(typeof json.inputPath === "string" && resolve(json.inputPath) === resolve(input), "inputPath");
+  expect(typeof json.path === "string" && resolve(json.path) === resolve(out), "path");
+  expect(json.bytes === bytes.length, "bytes");
+  expect(json.sha256 === sha256(bytes), "sha256");
+  // AAC pads the end of a file by up to two blocks, so the decoded length can run slightly over.
+  expect(near(json.originalDurationSec, original.duration, 0.1), "originalDurationSec");
+  expect(near(json.durationSec, edited.duration, 0.1), "durationSec");
+  expect(near(json.removedSec, json.originalDurationSec - json.durationSec, 0.02), "removedSec");
+  expect(json.fillerCuts === cuts.fillers, "fillerCuts");
+  expect(json.pauseCuts === cuts.pauses, "pauseCuts");
+  expect(Number.isInteger(json.held) && json.held >= 0, "held");
+  return problems;
+}
+
+// Both checks on one saved video. `inputs` is the folder that holds the input and its marks. `json`
+// is what a command or MCP call returned; a page returns only the file.
+export async function editedProblems(c, file, inputs, json) {
+  const input = join(inputs, c.input.file), [edited, original] = [await readVideo(file), await readVideo(input)];
+  const marks = JSON.parse(await readFile(input.replace(/mp4$/, "json"), "utf8"));
+  return [...videoProblems(edited, original, editSpans(marks, c.edit)),
+    ...(json ? reportProblems(json, { input, out: file, bytes: await readFile(file), edited, original, cuts: c.edit.cuts }) : [])];
 }

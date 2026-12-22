@@ -57,3 +57,15 @@ test("an edit reports how many pieces changed, never the pieces", () => {
   assert.deepEqual(calls, ['"edit_video." + name, { tool: "edit-video", ...(count && { count }) }']);
   assert.match(panel, /edited\(name, result\.words \+ result\.pauses\)/);
 });
+
+test("the command can report every code the editor's page gives, and never its words", async () => {
+  const { ERROR_CODES } = await import("../src/telemetry/vocab.js");
+  const { CLI_ERROR_CODES } = await import("../packages/tooldrawer/src/core/reasons.mjs");
+  const files = ["agent", "failure", "assets", "clarity", "precise"].map(name => `edit-video/${name}.js`);
+  const given = new Set([...files, "cached-model.js"].flatMap(file => [...read(file).matchAll(/"([a-z]+(?:_[a-z0-9]+)+)"/g)].map(m => m[1]))
+    .filter(code => ERROR_CODES.includes(code)));
+  assert.ok(given.size >= 10, [...given].join(" "));
+  for (const code of given) assert.ok(CLI_ERROR_CODES.includes(code), code);
+  // The page runs in Chrome with nothing else reachable, and has no reports of its own.
+  assert.doesNotMatch(read("edit-video/agent.js"), /loads\.js"|analyze\.js"/);
+});

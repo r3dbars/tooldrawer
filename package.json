@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "verify:local-package": "node scripts/verify-local-package.mjs",
-    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs && node scripts/edit-video-runtime.mjs",
+    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs && node scripts/edit-video-runtime.mjs && npm run build:video-cli",
+    "build:video-cli": "node scripts/build-video-cli.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
 import originModels from "./origin-models.json" with { type: "json" };
+import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
+import videoOrigins from "../shared/edit-video-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -14,7 +16,17 @@ import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, formatBytes, sha256, stderrLog } from "./io.mjs";
 
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
-const modelFor = key => originModels[key] ?? manifest[key];
+const videoModels = { ...videoOrigins, ...clarityOrigin };
+const upstreamModel = key => originModels[key] ?? videoModels[key];
+const modelFor = key => upstreamModel(key) ?? manifest[key];
+
+// Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.
+export function originUrl(modelKey, fileName) {
+  const { base, repo = `onnx-community/${modelKey}`, revision } = modelFor(modelKey);
+  if (base) return base + fileName;
+  return revision ? `https://huggingface.co/${repo}/resolve/${revision}/${fileName}` : null;
+}
+
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 
 const INACTIVITY_TIMEOUT_MS = 30_000;
@@ -375,8 +387,10 @@ async function lookupCached(file, preferCompact, searchDirs) {
 }
 
 // Read-only check for `tooldrawer doctor`: is a verified copy of this file in
-// the cache or a fallback cache? Never downloads, copies or writes.
-export async function findCachedAsset(modelKey, fileName, { preferCompact = false } = {}) {
+// the cache or a fallback cache? Never downloads, copies or writes. `sizeOnly`
+// compares the file size and skips the hash, for models too large to read just
+// to report on them. Loading a file always checks its hash.
+export async function findCachedAsset(modelKey, fileName, { preferCompact = false, sizeOnly = false } = {}) {
   const file = modelFor(modelKey)?.files?.[fileName];
   if (!file) {
     throw inputError(
@@ -384,6 +398,14 @@ export async function findCachedAsset(modelKey, fileName, { preferCompact = fals
       "Verify the model key and file path in the asset manifest.",
       { modelKey, fileName },
     );
+  }
+  if (sizeOnly) {
+    for (const dir of getSearchDirs()) {
+      const path = join(dir, `${file.sha256}.bin`);
+      const info = await stat(path).catch(() => null);
+      if (info?.isFile() && info.size === file.bytes) return { path, sha256: file.sha256, source: "cache" };
+    }
+    return null;
   }
   const found = await lookupCached(file, preferCompact, getSearchDirs());
   return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
@@ -416,7 +438,7 @@ async function fetchAssetImpl(
   if (offline) {
     throw coded(networkError(
       "This tool's model is not on this computer yet, and offline mode is on.",
-      "Run it once with offline mode off, or prepare the model first with `tooldrawer cache prepare <tool>`.",
+      `Run it once with offline mode off, or prepare the model first with \`tooldrawer cache prepare ${videoModels[modelKey] ? "edit-video" : "<tool>"}\`.`,
       { modelKey, fileName, sha256: file.sha256 },
     ), "offline");
   }
@@ -445,13 +467,14 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
   const fallbacks = [];
   const options = { modelKey, fileName, onProgress, signal };
   const mirror = `${MODEL_ORIGIN}/v1/`;
-  const { repo = `onnx-community/${modelKey}`, revision } = modelFor(modelKey);
+  const mirrored = !upstreamModel(modelKey);
+  const origin = originUrl(modelKey, fileName);
   // An interrupted download left the start of the raw file: continue that one.
   const started = cacheDir && await stat(join(cacheDir, partialName(file.sha256))).then(() => true, () => false);
   const candidates = [
-    file.gzip && !started && { from: "mirror_gzip", url: `${mirror}${file.sha256}.bin.gz`, gzip: true },
-    !originModels[modelKey] && { from: "mirror", url: `${mirror}${file.sha256}.bin` },
-    revision && { from: "origin", url: `https://huggingface.co/${repo}/resolve/${revision}/${fileName}` },
+    mirrored && file.gzip && !started && { from: "mirror_gzip", url: `${mirror}${file.sha256}.bin.gz`, gzip: true },
+    mirrored && { from: "mirror", url: `${mirror}${file.sha256}.bin` },
+    origin && { from: "origin", url: origin },
   ].filter(Boolean);
   if (preferCompact && file.compact) {
     try {
@@ -528,7 +551,7 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
 // Inventory and remove only the precise model names in this release.
 async function modelFiles(cacheDir, { partial = false } = {}) {
   const names = new Set();
-  for (const model of [...Object.values(manifest), ...Object.values(originModels)]) {
+  for (const model of [manifest, originModels, videoModels].flatMap(Object.values)) {
     for (const file of Object.values(model.files)) {
       names.add(file.sha256 + ".bin");
       if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");

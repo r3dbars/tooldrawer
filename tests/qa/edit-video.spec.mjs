@@ -152,6 +152,59 @@ test("@edit-video cuts the filler and the still pause, and the saved file holds 
   expect(again.equals(bytes)).toBe(true);
 });
 
+test("@edit-video @keyboard Clean up video does both cleanups in one step at 320 px, and the saved file matches", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { panel, button, note, cut, word } = await open(page);
+  await expect(note).toHaveText("Found 1 filler and 1 long pause.");
+  const names = ["Clean up video", "Remove fillers", "Shorten pauses"];
+  const [clean, fillers, pauses] = await Promise.all(names.map(async (name) => {
+    await expect(button(name)).toBeEnabled();
+    const box = await button(name).boundingBox();
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+    expect(await button(name).evaluate((node) => node.scrollWidth <= node.clientWidth), `${name} fits its button`).toBe(true);
+    return box;
+  }));
+  // The one action leads on its own row. Its two halves share the next one.
+  expect(clean.width).toBeGreaterThan(fillers.width + pauses.width);
+  expect(fillers.y).toBeGreaterThanOrEqual(clean.y + clean.height);
+  expect(Math.abs(fillers.y - pauses.y)).toBeLessThan(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  // An edit made first survives the single Undo.
+  await word("everybody").dblclick();
+  await button("Delete").click();
+  await button("Clean up video").click();
+  await expect(cut).toHaveText(["um,", "1.7s", "everybody"]);
+  await expect(note).toHaveText("Cleaned up 1 filler and 1 pause. Your video is now 0:07.");
+  for (const name of names) await expect(button(name)).toBeDisabled();
+  await button("Undo").click();
+  await expect(cut).toHaveText(["everybody"]);
+  for (const name of names) await expect(button(name)).toBeEnabled();
+  await button("Undo").click();
+  await expect(cut).toHaveCount(0);
+
+  // From the keyboard, focus moves on to Play and the shortcuts still work.
+  await button("Clean up video").focus();
+  await page.keyboard.press("Enter");
+  await expect(cut).toHaveText(["um,", "1.7s"]);
+  await expect(button("Play")).toBeFocused();
+  // Double-clicking everybody sought to that word. Redo should keep that position.
+  const clock = panel.locator(".timecode");
+  await expect(clock).toHaveText("0:02 / 0:08");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cut).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(cut).toHaveText(["um,", "1.7s"]);
+  await expect(clock).toHaveText("0:02 / 0:08");
+
+  // The same moments as Remove fillers and Shorten pauses: 0 to 1, 1.6 to 3.15 and 4.85 to 11.
+  const bytes = await download(page, button("Save video"), SAVED_NAME);
+  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08 long\.$/);
+  const saved = await inspect(page, bytes, []);
+  expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
+  expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
+});
+
 test("@edit-video @keyboard deletes, restores, undoes and redoes words chosen by hand", async ({ page }) => {
   const { panel, button, note, cut, word } = await open(page);
   await expect(button("Undo")).toBeDisabled();

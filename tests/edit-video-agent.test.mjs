@@ -1,0 +1,246 @@
+// Edit Video for commands and agents: one File in, one finished MP4 out. The
+// files are real MP4s with stand-in codecs, and the worker's answer is scripted.
+// Every picture carries its frame number, so a saved file shows what it kept.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  AudioSample, BlobSource, BufferTarget, CustomAudioDecoder, CustomAudioEncoder, CustomVideoDecoder, CustomVideoEncoder, EncodedAudioPacketSource,
+  EncodedPacket, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, VideoSample, registerDecoder, registerEncoder,
+} from "mediabunny";
+import { build } from "esbuild";
+import { run } from "../src/tools/edit-video/agent.js";
+import { ERROR_CODES } from "../src/telemetry/vocab.js";
+
+const RATE = 48000, FPS = 25, BLOCK = 1024;
+const VIDEO = { codec: "avc1.42c00a", codedWidth: 32, codedHeight: 32, description: Uint8Array.from(Buffer.from("0142c00affe100156742c00ad9096c0440000003004000000c83c4899201000568cb83cb20", "hex")) };
+const AUDIO = { codec: "mp4a.40.2", numberOfChannels: 1, sampleRate: RATE, description: Uint8Array.of(0x11, 0x88) };
+const nal = (id, key, pad = 0) => {
+  const data = new Uint8Array(8 + pad).fill(128);
+  new DataView(data.buffer).setUint32(0, 4 + pad);
+  data.set([key ? 0x65 : 0x41, id >> 8, id & 255], 4);
+  return data;
+};
+const idOf = data => data[5] * 256 + data[6];
+
+let mode = {}, workers = [], script;
+registerDecoder(class extends CustomVideoDecoder {
+  static supports(codec) { return codec === "avc"; }
+  init() {}
+  decode(packet) {
+    const id = idOf(packet.data), pixels = new Uint8Array(32 * 32 * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([id >> 8, id & 255, 0, 255], i);
+    this.onSample(new VideoSample(pixels, { format: "RGBA", codedWidth: 32, codedHeight: 32, timestamp: packet.timestamp, duration: packet.duration }));
+  }
+  flush() {}
+  close() {}
+});
+registerDecoder(class extends CustomAudioDecoder {
+  static supports(codec) { return codec === "aac"; }
+  init() {}
+  decode(packet) {
+    if (mode.brokenSound) throw new Error("secret decoder detail");
+    this.onSample(new AudioSample({ data: new Float32Array(BLOCK).fill(0.1), format: "f32-planar", numberOfChannels: 1, sampleRate: RATE, timestamp: packet.timestamp }));
+  }
+  flush() {}
+  close() {}
+});
+registerEncoder(class extends CustomVideoEncoder {
+  // A picture of 5 Mbit/s or more can only be saved as WebM here.
+  static supports(codec, { bitrate }) { return codec === "vp9" || codec === "avc" && bitrate < 5e6; }
+  init() {}
+  async encode(sample, { keyFrame }) {
+    if (mode.brokenSave) throw new Error("secret encoder detail");
+    const pixels = new Uint8Array(sample.allocationSize({ format: "RGBA" }));
+    await sample.copyTo(pixels, { format: "RGBA" });
+    this.onPacket(new EncodedPacket(nal(pixels[0] * 256 + pixels[1], keyFrame), keyFrame ? "key" : "delta", sample.timestamp, sample.duration), { decoderConfig: VIDEO });
+  }
+  flush() {}
+  close() {}
+});
+registerEncoder(class extends CustomAudioEncoder {
+  static supports(codec) { return codec === "aac" || codec === "opus"; }
+  init() { this.waiting = 0; this.sent = 0; }
+  encode(sample) {
+    this.waiting += sample.numberOfFrames;
+    while (this.waiting >= BLOCK) this.send();
+  }
+  send() {
+    this.waiting = Math.max(0, this.waiting - BLOCK);
+    this.onPacket(new EncodedPacket(new Uint8Array(8), "key", this.sent / RATE, BLOCK / RATE), { decoderConfig: AUDIO });
+    this.sent += BLOCK;
+  }
+  flush() { if (this.waiting) this.send(); }
+  close() {}
+});
+
+async function video({ seconds = 8, fps = FPS, heard = seconds, pad = 0 } = {}) {
+  const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+  const pictures = new EncodedVideoPacketSource("avc"), sounds = new EncodedAudioPacketSource("aac");
+  output.addVideoTrack(pictures);
+  output.addAudioTrack(sounds);
+  await output.start();
+  for (let i = 0; i < seconds * fps; i++) await pictures.add(new EncodedPacket(nal(i, i % FPS === 0, pad), i % FPS ? "delta" : "key", i / fps, 1 / fps), { decoderConfig: VIDEO });
+  for (let n = 0; n * BLOCK / RATE < heard; n++) await sounds.add(new EncodedPacket(new Uint8Array(8), "key", n * BLOCK / RATE, BLOCK / RATE), { decoderConfig: AUDIO });
+  await output.finalize();
+  return new File([output.target.buffer], "talk.mp4", { type: "video/mp4" });
+}
+async function read(blob) {
+  const input = new Input({ source: new BlobSource(blob), formats: [MP4] });
+  const picture = await input.getPrimaryVideoTrack(), sound = await input.getPrimaryAudioTrack(), frames = new Set();
+  for await (const packet of new EncodedPacketSink(picture).packets()) frames.add(idOf(packet.data));
+  const out = { codecs: [await picture.getCodec(), await sound.getCodec()], lengths: [await picture.computeDuration(), await sound.computeDuration()], frames };
+  input.dispose();
+  return out;
+}
+const near = (actual, expected, slack = 0.05) => assert.ok(Math.abs(actual - expected) <= slack, `${actual} is not within ${slack} of ${expected}`);
+
+// Hello, [um] there [short pause] again [long pause] friends.
+const word = (text, start, end, more) => ({ text, start, end, ...more });
+const pause = (start, end) => ({ text: "", start, end, pause: true });
+const talk = () => [
+  word("Hello,", 0.2, 0.8), word("um", 1, 1.4, { filler: true }), word("there.", 1.5, 2.4), pause(2.5, 3.3),
+  word("Again,", 3.4, 4), pause(4.2, 5.6), word("friends.", 5.8, 7),
+];
+const answer = (pieces, held = 0) => worker => worker.onmessage({ data: { result: { pieces, held } } });
+
+// Pictures during a pause: a small, steady movement, or a new shot from 5 s on.
+let newShot = false;
+const { draw } = VideoSample.prototype, { Worker: before } = globalThis;
+test.before(() => {
+  let shade = 0;
+  VideoSample.prototype.draw = function() { shade = newShot && this.timestamp >= 5 ? 200 : 40 + Math.round(this.timestamp * FPS) % 23; };
+  globalThis.OffscreenCanvas = class { getContext() { return { getImageData: () => ({ data: new Uint8ClampedArray(48 * 27 * 4).fill(shade) }) }; } };
+  globalThis.Worker = class {
+    constructor(url, options) { Object.assign(this, { url, options, ended: 0 }); workers.push(this); }
+    postMessage(message) { this.sent = message; queueMicrotask(() => script(this)); }
+    terminate() { this.ended++; }
+  };
+});
+test.after(() => {
+  VideoSample.prototype.draw = draw;
+  delete globalThis.OffscreenCanvas;
+  globalThis.Worker = before;
+});
+test.beforeEach(() => { mode = {}; workers = []; newShot = false; script = answer(talk()); });
+
+test("fillers and pauses come out in one go, as a playable MP4", async () => {
+  const file = await video(), told = [];
+  script = worker => {
+    worker.onmessage({ data: { load: { model: "speech", stage: "ready" } } });
+    worker.onmessage({ data: { message: { type: "progress", fraction: 0.05, label: "x" } } });
+    worker.onmessage({ data: { message: { type: "words", words: [], fraction: 0.6 } } });
+    worker.onmessage({ data: { message: { type: "progress", fraction: 0.2, label: "x" } } });
+    answer(talk(), 2)(worker);
+  };
+  const result = await run(file, { removeFillers: true, shortenPauses: true }, fraction => told.push(fraction));
+  assert.deepEqual([result.fillerCuts, result.pauseCuts, result.held], [1, 2, 2]);
+  near(result.originalDurationSec, 8);
+  near(result.removedSec, 0.4 + 0.8 + 1.4);
+  near(result.durationSec + result.removedSec, result.originalDurationSec, 1e-6);
+
+  assert.ok(result.blob instanceof Blob);
+  assert.equal(result.blob.type, "video/mp4");
+  const { codecs, lengths, frames } = await read(result.blob);
+  assert.deepEqual(codecs, ["avc", "aac"]);
+  lengths.forEach(length => near(length, result.durationSec));
+  // The middle of each cut is gone, and the words beside it are not.
+  for (const gone of [1.2, 2.9, 4.9]) assert.ok(!frames.has(gone * FPS), gone + " s is still there");
+  for (const kept of [0, 0.4, 2, 3.6, 6.4, 7.6]) assert.ok(frames.has(Math.round(kept * FPS)), kept + " s is missing");
+
+  assert.deepEqual(told, told.toSorted((a, b) => a - b), "progress never goes back");
+  assert.ok(told[0] >= 0 && told.at(-1) === 1 && told.filter(fraction => fraction === 1).length === 1);
+
+  const [worker, ...more] = workers;
+  assert.equal(more.length, 0);
+  assert.ok(worker.url.href.endsWith("/edit-video/worker.js"), "the worker is the file next door");
+  assert.equal(worker.options.type, "module");
+  near(worker.sent.pcm.length / 16000, 8);
+  assert.equal(worker.ended, 1);
+});
+
+test("each cleanup can be left out", async () => {
+  const file = await video();
+  const fillers = await run(file, { removeFillers: true, shortenPauses: false });
+  assert.deepEqual([fillers.fillerCuts, fillers.pauseCuts], [1, 0]);
+  near(fillers.removedSec, 0.4);
+  const pauses = await run(file, { removeFillers: false, shortenPauses: true });
+  assert.deepEqual([pauses.fillerCuts, pauses.pauseCuts], [0, 2]);
+  near(pauses.removedSec, 2.2);
+});
+
+test("a pause that shows something stays in and is counted as held", async () => {
+  newShot = true;
+  const result = await run(await video(), { removeFillers: false, shortenPauses: true });
+  assert.deepEqual([result.pauseCuts, result.held], [1, 1]);
+  near(result.removedSec, 0.8);
+  assert.ok((await read(result.blob)).frames.has(4.88 * FPS));
+});
+
+test("a video with nothing to cut still comes back as a whole MP4", async () => {
+  script = answer([word("Hello", 0.2, 0.8), word("there.", 1, 2)]);
+  const result = await run(await video(), { removeFillers: true, shortenPauses: true });
+  assert.deepEqual([result.fillerCuts, result.pauseCuts, result.held, result.removedSec], [0, 0, 0, 0]);
+  assert.equal(result.durationSec, result.originalDurationSec);
+  assert.equal((await read(result.blob)).frames.size, 8 * FPS);
+});
+
+const fails = async (file, code, message) => {
+  await assert.rejects(run(file, { removeFillers: true, shortenPauses: true }), error => {
+    assert.equal(error.plain, true);
+    assert.equal(error.code, code);
+    assert.ok(ERROR_CODES.includes(code));
+    assert.match(error.message, message);
+    assert.doesNotMatch(error.message, /secret|talk\.mp4/);
+    return true;
+  });
+  assert.ok(workers.every(worker => worker.ended === 1), "no worker is left running");
+};
+
+test("a video that can never be saved is refused before the analysis", async () => {
+  await fails(new File(["not a video"], "talk.mp4"), "unsupported_format", /could not be opened/);
+  await fails(await video({ seconds: 1860, fps: 0.1, heard: 1 }), "too_large", /30 minutes/);
+  await fails(await video({ seconds: 1, pad: 30000 }), "not_supported", /cannot save an MP4/);
+  mode = { brokenSound: true };
+  await fails(await video({ seconds: 1 }), "decode_failed", /MP4 copy/);
+  assert.equal(workers.length, 0);
+});
+
+test("no speech, or nothing but fillers, says so instead of saving", async () => {
+  const file = await video({ seconds: 2 });
+  script = answer([]);
+  await fails(file, "empty_input", /No speech/);
+  script = answer([word("um", 0.5, 0.9, { filler: true })]);
+  await fails(file, "empty_input", /only filler words/);
+});
+
+test("a failed analysis or save gives a message that can be shown", async () => {
+  const file = await video({ seconds: 2 });
+  const failure = more => worker => worker.onmessage({ data: { failure: { name: "Error", stage: "model_fetch", detail: "secret", ...more } } });
+  script = failure({ code: "fetch_failed", message: "Could not download the speech model." });
+  await fails(file, "fetch_failed", /download the speech model/);
+  script = failure({ code: "session_failed", message: "Reload the page." });
+  await fails(file, "session_failed", /^Could not start the speech model\. Try again\.$/);
+  script = worker => worker.onerror({ message: "secret" });
+  await fails(file, "worker_failed", /Could not load/);
+  script = worker => {
+    worker.onmessage({ data: { message: { type: "progress", fraction: 0.1 } } });
+    worker.onerror({ message: "secret" });
+  };
+  await fails(file, "worker_crashed", /stopped early/);
+  script = answer([word("Hello", 0.2, 0.8)]);
+  mode = { brokenSave: true };
+  await fails(file, "encode_failed", /save the new video/);
+});
+
+test("the bundle is one browser module without the page, its reports or Node", async () => {
+  const { outputFiles: [{ text }], metafile } = await build({
+    entryPoints: ["src/tools/edit-video/agent.js"], absWorkingDir: new URL("..", import.meta.url).pathname,
+    bundle: true, minify: true, write: false, metafile: true, platform: "browser", format: "esm", target: "es2022", logLevel: "error",
+  });
+  assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
+  const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
+  assert.deepEqual(own, ["agent", "cuts", "edits", "media"].map(name => `src/tools/edit-video/${name}.js`));
+  const [bundle] = Object.values(metafile.outputs);
+  assert.deepEqual(bundle.exports, ["run"]);
+  assert.deepEqual(bundle.imports, []);
+});

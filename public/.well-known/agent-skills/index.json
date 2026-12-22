@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting words, ums or pauses out of an English video by its transcript. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (video in the browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting ums and long pauses, or chosen words, out of an English video. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (chosen words in a video: browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:536cf06cb6a09acff867d9b0ee392d34e782b8cece8f720ff46d90a6f549523f"
+      "digest": "sha256:9c02211030726264acd389f931e3ed95ad7dc818cbef66d1b26ea7e33db2ccbf"
     },
     {
       "name": "audio-cleanup",
@@ -55,7 +55,14 @@
       "description": "Generate local SRT and WebVTT caption files from the final English speech track and check the cue timing.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/subtitle-generator/SKILL.md",
-      "digest": "sha256:96e43f8e91d2bad930ace6293bbe299011c82547791f1f533c95fd87b0f34e15"
+      "digest": "sha256:be2a5ccbe8e2738261cdf10d733aa54197226dc877c27fafde4e6c62ce3b5bcf"
+    },
+    {
+      "name": "talking-head-video",
+      "description": "Cut the ums and long pauses out of one English talking-head video on this computer, save a new MP4, and pass the saved file to the next step, such as matching SRT subtitles. Use for updates, lessons and interviews up to 30 minutes.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
+      "digest": "sha256:7d5770b56b188f405578b1dcb39ee67e7841030a684fa250daae6f8c598e5bc6"
     }
   ]
 }

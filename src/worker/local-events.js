@@ -4,7 +4,7 @@ import { validQaRun } from "../telemetry/qa-run.js";
 
 // Fixed labels a local run row may carry. The diagnostics aggregate reads them too.
 export const LOCAL_EVENT_LABELS = Object.freeze({
-  tool: ["speak","transcribe","upscale","cutout","clean-audio"],
+  tool: ["speak","transcribe","upscale","cutout","clean-audio","edit-video"],
   os: ["linux","darwin","win32","other"],
   surface: ["cli","stdio"],
   agent: ["terminal","claude-code","claude","codex","cursor","gemini","vscode","windsurf","openclaw","t3","other"],

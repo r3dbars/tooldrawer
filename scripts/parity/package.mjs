@@ -7,15 +7,17 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { editedProblems } from "./media.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = ROOT + "packages/tooldrawer/bin/tooldrawer.mjs";
 const require = createRequire(ROOT + "packages/tooldrawer/package.json");
-const ext = { wav: ".wav", png: ".png", text: ".txt" };
+const ext = { wav: ".wav", png: ".png", text: ".txt", video: ".mp4" };
 
-function cli(args, env) {
+// A case with a `timeout` drives a browser, which can hang. SIGTERM lets the command close it.
+function cli(args, env, timeout) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [BIN, ...args, "--json", "--offline", "--quiet"], { cwd: ROOT, env });
+    const child = spawn(process.execPath, [BIN, ...args, "--json", "--offline", "--quiet"], { cwd: ROOT, env, timeout });
     let out = "", err = "";
     child.stdout.on("data", d => (out += d));
     child.stderr.on("data", d => (err += d));
@@ -38,9 +40,9 @@ export async function stdioClient(env) {
   const client = new Client({ name: "parity", version: "1.0.0" });
   await client.connect(transport);
   return {
-    async call(name, args) {
+    async call(name, args, timeout = 600_000) {
       const res = await client.callTool({ name, arguments: { ...args, ...(name === "clean_audio" ? {} : { offline: true }) } },
-        undefined, { timeout: 600_000 });
+        undefined, { timeout });
       if (res.isError) throw Error(`MCP ${name} returned an error`);
       return res.structuredContent ?? JSON.parse(res.content.find(c => c.type === "text").text);
     },
@@ -49,15 +51,16 @@ export async function stdioClient(env) {
 }
 
 // Runs one case on one package surface. Writes the result to <dir>/<surface><ext> and returns
-// { file, ms }. Text results are written as the text itself.
-export async function runPackage(c, surface, { inputs, dir, env, mcp }) {
+// { file, ms, problems }. Text results are written as the text itself. `problems` says what is wrong
+// with a saved video on its own, as the browser run checks its videos. The file stays for the comparison.
+export async function runPackage(c, surface, { inputs, dir, env, mcp, check = editedProblems }) {
   await mkdir(dir, { recursive: true });
   const input = c.input.file ? join(inputs, c.input.file) : null;
   const file = join(dir, surface + ext[c.output]);
   // Audio and pictures go next to the result; text is read from the reply.
   const out = c.output === "text" ? undefined : file;
   const started = performance.now();
-  const json = surface === "cli" ? await cli(c.cli({ input, out }), env) : await mcp.call(...c.mcp({ input, out }));
+  const json = surface === "cli" ? await cli(c.cli({ input, out }), env, c.timeout) : await mcp.call(...c.mcp({ input, out }), c.timeout);
   const ms = performance.now() - started;
   if (c.output === "text") {
     const text = c.pick(json);
@@ -66,5 +69,7 @@ export async function runPackage(c, surface, { inputs, dir, env, mcp }) {
   }
   // A file result must be the one the tool reported.
   if (out && json.path && json.path !== out) await copyFile(json.path, out);
-  return { file, ms };
+  // A check that cannot run proves nothing about the file, so it counts as a problem too.
+  const problems = c.output === "video" ? await check(c, file, inputs, json).catch(e => ["it could not be checked: " + e.message]) : [];
+  return { file, ms, problems };
 }

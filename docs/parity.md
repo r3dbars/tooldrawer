@@ -15,7 +15,7 @@ npm run parity -- --port 9371 --variants second        # only the second cases
 
 It exits 0 when every pair matches, 1 when a pair differs or a surface saved nothing, and 2 on bad arguments or when they select no case. The report is `dist/parity-<port>/report.json`. Inputs and saved results are deleted at the end unless you pass `--keep`; `--compare-only` then compares a kept run again without running the surfaces, for example after changing a tolerance. `--no-scores` compares without writing records.
 
-The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the browser also uses (`QA_MODEL_CACHE=1` is set when that folder exists).
+The CLI and local MCP use the package's model cache with `--offline`, so a missing model fails instead of downloading. Fill it with `npx tooldrawer cache prepare <tool>`, or `npm run models -- --cache` for `dist/qa-models`, which the package and the browser both read (`QA_MODEL_CACHE=1` is set when that folder exists). Edit Video also needs Google Chrome, and its models are about 580 MB.
 
 ## Which tools, on which surfaces
 
@@ -31,7 +31,7 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-Five tools run on all five surfaces. Edit Video runs on the website and both hosted panels. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+All six tools run on all five surfaces. Edit Video's command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
@@ -39,8 +39,8 @@ Each surface gets the same input. On the website it is chosen or typed, and the 
 
 There are two sets of cases:
 
-- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video removes the opening sentence, both fillers and part of the pause. Each export must preserve the remaining speech and keep the sound in sync with the picture.
-- **Second cases**, for the three audio tools: a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay.
+- **Second cases**, for the three audio tools and Edit Video. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Edit Video gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case is marked `pageOnly` and leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
 
@@ -53,7 +53,9 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 | PNG and other images | `size_equal`, `pixel_mae` (mean absolute RGBA difference over 255), `alpha_iou` and `alpha_mae` when a result has transparency |
 | Text | `text_equal`, `wer`, `cer` over the words. The website's TXT starts each part of a recording over 25 seconds with its time (`[00:24]`) in a new paragraph. The CLI and local MCP return the words alone, so times and line breaks are left out of the comparison |
 
-`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`).
+Surfaces that agree can still agree on a wrong video, so each saved video is also checked on its own (`editedProblems` in `scripts/parity/media.mjs`). The clock in each frame and the sound say which moments of the original are left. The check fails when a filler or a deleted sentence is still there, a sentence that should stay is missing, the pause is too long or gone entirely, or the sound is more than 60 ms off the picture. For the CLI and local MCP, the reported paths, lengths, cut counts, bytes and SHA-256 must match the saved file. A video that fails is kept for the comparison, but the run exits 1 and its totals go under `parity.partial`.
+
+`match` is 1 when every field is within its limit. Pairs on the same runtime (`web`, `panel` and `directory` with each other; `cli:local-mcp`) run the same code and must agree exactly. Pairs that cross from the browser to Node get the case's measured tolerance in `TOLERANCES` (`scripts/parity/compare.mjs`). Edit Video has no tolerance: the package runs the page's own code in Chrome, so all ten pairs must agree exactly in tracks, length, frames, picture, sound and words. Only the bytes may differ.
 
 ## Score records
 
@@ -80,7 +82,9 @@ On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in 
 | `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
 | `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014) |
 
-Why four of the five tools are not exact between the browser and Node:
+Edit Video is not in this table. Its cleanup case has not been measured on the CLI and local MCP yet. If a pair differs there, find out why before adding a limit.
+
+Why four of the tools are not exact between the browser and Node:
 
 - **Text to Speech.** The website's CPU voice runs Kokoro in the app's own graph engine (`src/tools/kokoro-js`); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.

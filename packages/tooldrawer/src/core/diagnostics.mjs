@@ -7,7 +7,7 @@ import { getCacheDir } from "./assets.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
 import { modelIdentity } from "./model-identity.mjs";
-import { noteStage, step, trackStages } from "./stage.mjs";
+import { failedStage, noteStage, step, trackStages } from "./stage.mjs";
 
 // Cohort labels for every row: CPU architecture, Node major, OS major (the
 // kernel's major version, e.g. 24 on macOS 15) and one random ID made fresh
@@ -98,11 +98,19 @@ export function deliveryFields({ failed = false } = {}) {
   return largest ? { source: largest.source, fallbacks } : { fallbacks };
 }
 
-// A command failed: keep its fixed code for the diagnostics row.
+// A command failed: keep its fixed code and step for the diagnostics row.
 export function noteFailure(err) {
   const row = active.getStore();
   if (row && !row.err_code) row.err_code = errorCode(err);
+  noteStage(failedStage(err));
 }
+
+// Edit Video works inside a browser page, where no step here can follow it. Its
+// page reports a fixed code, and these codes each belong to one step.
+const STAGE_OF_CODE = {
+  too_large: "input_read", decode_failed: "input_read", encode_failed: "output", inference_failed: "model_infer",
+  session_failed: "model_session", wasm_compile: "model_session", wasm_unsupported: "model_session",
+};
 
 // The MCP server's tools run in a child process. The child collects what a
 // report needs without sending anything, and the server adds it to the one
@@ -113,7 +121,7 @@ export async function collect(run) {
     return {result:await active.run(row, () => trackStages(steps, run)), notes:{row}};
   } catch (err) {
     const {name, message, stack, ...rest} = err ?? {};
-    return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row:{...row, err_code:errorCode(err)}, stage:steps.stage}};
+    return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row:{...row, err_code:errorCode(err)}, stage:failedStage(err) ?? steps.stage}};
   }
 }
 export function absorb({row, stage}) {
@@ -178,6 +186,7 @@ export async function measure(tool, version, client, offline, run) {
     return result;
   } catch (err) {
     row.err_code ??= errorCode(err);
+    steps.stage = failedStage(err) ?? steps.stage;
     throw err;
   } finally {
     row.ms = Math.round(performance.now() - start);
@@ -186,7 +195,7 @@ export async function measure(tool, version, client, offline, run) {
     if (row.ok) delete row.err_code;
     else {
       row.err_code ??= "unknown";
-      row.stage = steps.stage ?? "run";
+      row.stage = steps.stage ?? STAGE_OF_CODE[row.err_code] ?? "run";
     }
     try {
       row.return_band = await returnBand().catch(() => "unknown");

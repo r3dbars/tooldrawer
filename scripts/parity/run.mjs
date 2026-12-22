@@ -41,7 +41,8 @@ export async function plan({ tools, surfaces, variants = Object.keys(VARIANTS) }
   for (const row of matrix) for (const variant of variants) {
     const c = VARIANTS[variant][row.tool];
     if (!c || (tools && !tools.includes(row.tool))) continue;
-    const on = surfacesOf(row).filter(s => !surfaces || surfaces.includes(s));
+    // A pageOnly case leaves out surfaces its tool has.
+    const on = surfacesOf(row).filter(s => c.surfaces.includes(s) && (!surfaces || surfaces.includes(s)));
     if (on.length) cases.push({ ...c, surfaces: on });
   }
   const mcp = Object.fromEntries(matrix.filter(r => r.surfaces.panel || r.surfaces.directory).map(r => [r.tool, r.surfaces.panel ?? r.surfaces.directory]));
@@ -84,10 +85,10 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   if (again && !existsSync(join(dir, "out"))) { log(`No kept results in ${dir}. Run with --keep first.\n`); return 2; }
   // A final assertion can fail after a surface has saved its file.
   // Preserve diagnostics but never qualify such a run as release evidence.
-  const browserFailed = !again && await run(p, { dir, port, tools, run_id, log });
+  const runFailed = !again && await run(p, { dir, port, tools, run_id, log });
 
   // 4. Compare and score.
-  const report = { partial: !!(tools || surfaces || variants || again || browserFailed), commit: git.commit, dirty: git.dirty, at, run_id, port, cases: [] };
+  const report = { partial: !!(tools || surfaces || variants || again || runFailed), commit: git.commit, dirty: git.dirty, at, run_id, port, cases: [] };
   const hear = await listener(join(dir, "heard"));
   for (const c of p.cases) report.cases.push(await compareCase(c, join(dir, "out", c.id), { hear }));
   await writeFile(join(dir, "report.json"), JSON.stringify(report, null, 1));
@@ -104,7 +105,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   log(`parity: report in ${join(dir, "report.json")}\n`);
   const bad = report.cases.flatMap(c => c.pairs).filter(pr => pr.match !== 1).length;
   log(`parity: ${bad ? bad + " pair(s) differ or failed" : "every pair matches"}\n`);
-  return bad || browserFailed ? 1 : 0;
+  return bad || runFailed ? 1 : 0;
 }
 
 // Words heard in a WAV, with the package's Speech to Text (offline, from the model cache).
@@ -120,6 +121,7 @@ async function listener(dir) {
 }
 
 // Runs every case on its surfaces and leaves each saved result in <dir>/out/<case id>/<surface>.<ext>.
+// Returns true when the browser run failed or a package surface saved a wrong video.
 async function runSurfaces(p, { dir, port, tools, run_id, log }) {
   await rm(dir, { recursive: true, force: true });
   await mkdir(join(dir, "in"), { recursive: true });
@@ -131,12 +133,12 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
 
   // 2. Website and chat panel.
   const browserCases = p.cases.filter(c => c.surfaces.some(s => BROWSER.includes(s)));
-  let browserFailed = false;
+  let failed = false;
   if (browserCases.length) {
     const grep = tools ? tools.map(t => `@${t} `).join("|") : null; // the plan already holds only the variants asked for
     const code = await playwright(dir, port, grep, run_id, log);
-    browserFailed = code !== 0;
-    if (browserFailed) log(`parity: the browser run exited ${code}; surfaces that saved nothing count as failed\n`);
+    failed = code !== 0;
+    if (failed) log(`parity: the browser run exited ${code}; surfaces that saved nothing count as failed\n`);
   }
 
   // 3. CLI and local stdio MCP, on the same input files.
@@ -147,12 +149,14 @@ async function runSurfaces(p, { dir, port, tools, run_id, log }) {
     try {
       for (const c of packageCases) for (const s of c.surfaces.filter(x => PACKAGE.includes(x))) {
         try {
-          await runPackage(c, s, { inputs: join(dir, "in"), dir: join(dir, "out", c.id), env, mcp });
+          const { problems } = await runPackage(c, s, { inputs: join(dir, "in"), dir: join(dir, "out", c.id), env, mcp });
+          for (const problem of problems) log(`parity: ${c.id} ${s} saved a wrong result: ${problem}\n`);
+          failed ||= problems.length > 0;
         } catch (e) { log(`parity: ${c.id} ${s} failed: ${e.message}\n`); }
       }
     } finally { await mcp?.close(); }
   }
-  return browserFailed;
+  return failed;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(await main());
