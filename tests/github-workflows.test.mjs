@@ -5,20 +5,38 @@ import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 
 const read = name => readFile(new URL(`../.github/${name}`, import.meta.url), "utf8");
 
-test("npm publish runs only from main or a cli-v tag on main, behind a protected environment", async () => {
+test("npm publication requires a manual request for the exact public main commit", async () => {
   const yml = await read("workflows/publish-cli.yml");
-  const jobIf = yml.match(/^ {4}if: (.+)$/m)?.[1] ?? "";
-  assert.match(jobIf, /refs\/heads\/main/);
-  assert.match(jobIf, /refs\/tags\/cli-v/);
-  assert.doesNotMatch(jobIf, /refs\/heads\/dev/, "dev must not publish to npm");
+  assert.match(yml, /^  workflow_dispatch:/m);
+  assert.doesNotMatch(yml, /^  (push|pull_request|workflow_run|schedule):/m);
+  assert.match(yml, /publish:\n +description: [^\n]+\n +type: boolean\n +default: false/);
+  const guard = "github.repository == 'r3dbars/tooldrawer' && github.ref == 'refs/heads/main'";
+  assert.ok(yml.includes("if: " + guard));
+  assert.ok(yml.includes("if: inputs.publish && " + guard));
+  assert.ok(yml.includes('test "$COMMIT" = "$GITHUB_SHA"'));
+  assert.ok(yml.includes('repos/$GITHUB_REPOSITORY/commits/main'));
   assert.match(yml, /^ {4}environment: npm-publish$/m);
-  assert.match(yml, /fetch-depth: 0/);
-  assert.match(yml, /git merge-base --is-ancestor "\$GITHUB_SHA" refs\/remotes\/origin\/main/);
-  assert.match(yml, /npm test --prefix packages\/tooldrawer/);
-  assert.ok(
-    yml.indexOf("npm test --prefix packages/tooldrawer") < yml.indexOf("npm publish"),
-    "the full package suite runs before publish",
-  );
+});
+
+test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
+  const yml = await read("workflows/publish-cli.yml");
+  const [verify, publish] = yml.split("\n  publish:\n");
+  assert.doesNotMatch(verify, /id-token: write/);
+  assert.match(verify, /npm test --prefix packages\/tooldrawer/);
+  assert.match(verify, /npm pack --json/);
+  assert.match(verify, /npm publish .*--dry-run/);
+  assert.match(verify, /actions\/upload-artifact@/);
+  assert.match(publish, /needs: verify/);
+  assert.match(publish, /id-token: write/);
+  assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
+  assert.match(publish, /actions\/download-artifact@/);
+  const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
+  for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
+    assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
+  }
+  assert.ok(publish.indexOf(".dist.integrity == $hash") > send);
+  assert.ok(publish.indexOf('."dist-tags"[$tag] == $v') > send);
+  assert.match(publish, /exit 1\s*$/);
 });
 
 test("workflows pin every action to a full commit SHA", async () => {
