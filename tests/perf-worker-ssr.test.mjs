@@ -73,7 +73,7 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
     assert.deepEqual(list.itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
-      [origin + "/upscale", "Image Upscaler"],
+      [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Edit Video"],
     ]);
   }
   const hostile = landingHead('https://a"><script>x');

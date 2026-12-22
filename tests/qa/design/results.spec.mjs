@@ -1,5 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
+import { cleanUp, EDIT_VIDEO_READY } from "../helpers/video.mjs";
 
 // Only use the built-in examples here. Reports can include the full editor contents.
 if (process.env.QA_DESIGN === "1") {
@@ -17,6 +18,14 @@ if (process.env.QA_DESIGN === "1") {
         await main.locator("#v-playBtn").click();
         await page.waitForFunction(() => window.player?.currentTime > 0.25, null, { timeout: 120_000 });
         await main.getByRole("button", { name: "Pause", exact: true }).click();
+      } else if (tool.id === "edit-video") {
+        test.setTimeout(EDIT_VIDEO_READY + 120_000);
+        await main.locator(".example").click();
+        await expect(main.locator(".ev-text")).toContainText(/\w{4,}/, { timeout: EDIT_VIDEO_READY });
+        await expect(main.locator("progress")).toBeHidden();
+        await expect(main.locator(".readout")).toHaveText("");
+        // Show crossed-out words, the new length and live Undo in the screenshots.
+        await cleanUp(main);
       } else {
         await main.locator(".example").click();
         await expect(main.locator(".output")).toBeVisible({ timeout: 120_000 });

@@ -60,6 +60,14 @@ The CLI hint corrects a mistyped command. It reads one or two words, so it says 
 
 `tests/search-surfaces.test.mjs` runs both sets in `npm test` with a floor just under each score.
 
+### Adding Edit Video
+
+Edit Video joined on December 22, 2026 with ten requests in each of the 16 training sets. Hosted `find_tool` ranks all 160 first, but the word model trained on them. With each set left out of the model in turn, it ranks 157 of 160 first. The website and panel search box, which has no word model, ranks 133 of 160 first. Its phrase rules were tuned on these requests.
+
+The `sealed` set has no Edit Video requests, so it shows only what the sixth tool cost the other five: nothing on either surface (176/180 and 162/180 first, 3/60 and 8/60 wrong offers, as before). It was run several times during this work and its misses were never read. On `fresh`, hosted top-1 went from 137 to 136 of 140. An independent score for Edit Video needs a new sealed set.
+
+A video named as the input is not a sign of Edit Video's job. The ranker needs a request to cut what was said, and the word model may not offer the tool unless a video or a spoken filler is named. Cutting words from sound alone gets `audio-words`, which points to Clean Up Audio for pauses.
+
 ### Homepage tool regressions
 
 Run `node --test tests/launch-discovery.test.mjs` to check each tool in `websiteApps` separately. The test pools that tool’s requests across the word model’s training sets and ranks them against the full catalog. Each homepage tool must rank first at least 98% of the time and in the first three at least 99%. This check runs in `npm run check` alongside the per-set checks. Training results measure regressions. Report independent evaluation results separately.

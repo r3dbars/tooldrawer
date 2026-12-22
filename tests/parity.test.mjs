@@ -11,8 +11,8 @@ import { PARITY_CASES, SECOND_CASES, VARIANTS, VOICE_SCRIPT, SAME_RUNTIME, pairs
 import { main, plan } from "../scripts/parity/run.mjs";
 import { directoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { compareCase, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
-import { wavBytes } from "../scripts/parity/media.mjs";
+import { compareCase, fieldDiff, parityScores, limitFor, TOLERANCES } from "../scripts/parity/compare.mjs";
+import { CLOCK, videoProblems, wavBytes } from "../scripts/parity/media.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { GATES } from "../scripts/loop/gate-scores.mjs";
 
@@ -25,7 +25,7 @@ test("every tool on two or more surfaces has a parity case covering exactly its 
   assert.deepEqual(parityGaps(matrix, PARITY_CASES), []);
   // A second case runs on the same surfaces as its tool's first.
   for (const [tool, c] of Object.entries(SECOND_CASES)) assert.deepEqual(c.surfaces, PARITY_CASES[tool].surfaces, tool);
-  assert.equal(multiSurface(matrix).length, 5, "the matrix reads the whole catalog");
+  assert.equal(multiSurface(matrix).length, 6, "the matrix reads the whole catalog");
 });
 
 test("the matrix comes from the surfaces' own code", () => {
@@ -38,6 +38,8 @@ test("the matrix comes from the surfaces' own code", () => {
   assert.equal(cliForWebTool().cutout, "cutout");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "voice")), ["web", "panel", "directory", "cli", "local-mcp"]);
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "upscale")), ["web", "panel", "directory", "cli", "local-mcp"]);
+  // Edit Video needs a browser, so the package has no command for it.
+  assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "edit-video")), ["web", "panel", "directory"]);
   // The hosted lists, when the UI build exists, are each edition's real tools/list.
   if (hosted) for (const r of matrix) {
     if (r.surfaces.panel) assert.ok(hosted.panel.includes(r.surfaces.panel), r.tool);
@@ -58,7 +60,7 @@ test("every hosted MCP edition the Worker serves is a surface, and the directory
   const inDirectory = matrix.filter(r => r.surfaces.directory).map(r => r.tool).sort();
   const want = TOOLS_CATALOG.filter(t => t.status === "live" && directoryIds.includes(t.id)).map(t => t.id).sort();
   assert.deepEqual(inDirectory, want);
-  assert.equal(inDirectory.length, 5, "the directory edition's tools");
+  assert.equal(inDirectory.length, 6, "the directory edition's tools");
   assert.deepEqual(surfacesOf(matrix.find(r => r.tool === "cutout")), ["web", "panel", "directory", "cli", "local-mcp"]);
 });
 
@@ -153,6 +155,53 @@ test("compare: images by size, pixels and alpha", async () => {
   assert.equal(r.pairs[0].match, 1);
   const off = await compareCase(c, results({ "web.png": await png(0), "panel.png": await png(255) }));
   assert.deepEqual(off.pairs[0].failing, ["pixel_mae", "alpha_iou", "alpha_mae"]);
+});
+
+// A decoded video as readVideo returns it, made from stretches of a 6-second original whose picture
+// shows its clock and whose sound is noise, so every moment is its own. No ffmpeg needed.
+const NOISE = Float32Array.from({ length: 6 * 16000 }, (_, i) => Math.sin(i * i * 0.0137) * 9000);
+function video(kept = [[0, 6]], { late = 0 } = {}) {
+  const at = kept.flatMap(([a, b]) => Array.from({ length: Math.round((b - a) * 30) }, (_, i) => a + i / 30));
+  const frames = Buffer.concat(at.map(t => {
+    const row = Buffer.alloc(160 * 3), edge = 160 * (CLOCK[0] + CLOCK[1] * t / 6);
+    for (let x = 0; x < 160; x++) row.fill(80 + 95 * Math.max(0, Math.min(1, edge - x)), 3 * x, 3 * x + 3);
+    return Buffer.concat(Array(9).fill(row));
+  }));
+  const sound = kept.flatMap(([a, b]) => [...NOISE.subarray(Math.round(a * 16000), Math.round(b * 16000))]);
+  const samples = Int16Array.from([...Array(late).fill(0), ...sound].slice(0, sound.length));
+  return { tracks: "2 h264 640 360 aac 48000 2", duration: at.length / 30, times: at.map((_, i) => i / 30), frames, samples };
+}
+const PARTS = { gone: [{ name: "um", start: 2, end: 2.5 }], kept: [{ name: "one", start: 0.5, end: 1.8 }, { name: "two", start: 4.5, end: 5.5 }],
+  short: { start: 2.6, end: 4.4 } };
+
+test("an edited video is checked for its cuts, its words and its sync, not only against other surfaces", () => {
+  const good = [[0, 2], [2.5, 2.8], [4.2, 6]], check = (kept, how) => videoProblems(video(kept, how), video(), PARTS).join("; ");
+  assert.equal(check(good), "");
+  assert.match(check([[0, 6]]), /um is still in the video; the pause still lasts 1\.\d+ s/);
+  assert.match(check([[0, 2], [2.5, 2.8], [4.2, 5]]), /part of two is missing/);
+  assert.match(check([[0, 2], [2.5, 2.6], [4.4, 6]]), /no beat/);
+  assert.match(check([[2.5, 2.8], [4.2, 6], [0, 2]]), /out of order/);
+  assert.match(check(good, { late: 1600 }), /the sound of one is 100 ms off the picture/);
+  const swapped = { ...video(good), samples: video().samples.slice(0, video(good).samples.length) };
+  assert.match(videoProblems(swapped, video(), PARTS).join("; "), /the sound of two does not match/);
+  assert.match(videoProblems({ ...video(good), samples: new Int16Array(16000) }, video(), PARTS).join("; "), /do not cover the same time/);
+});
+
+test("compare: videos by tracks, frames, picture and sound, and only the saved bytes may differ", async () => {
+  const hear = async r => r.words, result = (sha, v, words = "The launch is on track") => ({ type: "video", sha, bytes: words, video: v, words });
+  const a = result("a", video([[0, 2]])), diff = b => fieldDiff(a, b, { hear });
+  const same = { hash_equal: 0, tracks_equal: 1, duration_diff_ms: 0, frames_diff: 0, pixel_mae: 0, pcm_mae: 0, heard_wer: 0 };
+  assert.deepEqual(await diff(result("b", video([[0, 2]]))), same);
+  const other = await diff(result("b", { ...video([[0, 1.5]]), tracks: "2 vp9 640 360 opus 48000 2" }, "The launch is on"));
+  assert.deepEqual([other.tracks_equal, other.duration_diff_ms, other.frames_diff], [0, 500, 15]);
+  assert.ok(other.heard_wer > 0);
+  assert.ok((await diff(result("b", video([[2, 4]])))).pixel_mae > 0);
+  // Its surfaces share one runtime, so each of these fields is held to exact.
+  for (const pair of pairsOf(PARITY_CASES["edit-video"].surfaces)) for (const [field, value] of Object.entries(same))
+    assert.equal(limitFor("edit-video", pair, field), field === "hash_equal" ? null : value, pair + " " + field);
+  // A file that does not open is a missing result, never a match.
+  const broken = await compareCase({ tool: "edit-video", surfaces: ["web", "panel"] }, results({ "web.mp4": "not a video", "panel.mp4": "not a video" }));
+  assert.deepEqual(broken.pairs.map(p => [p.match, p.missing.length]), [[null, 2]]);
 });
 
 test("the second cases bring what the short ones cannot show", async () => {

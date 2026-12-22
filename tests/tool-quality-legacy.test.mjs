@@ -42,9 +42,11 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
 });
 
 test("Transcribe: the bench runs the panel's cuts and the same engine worker for Moonshine", () => {
-  has("src/tools/transcribe.js", 'from "./transcribe-chunks.js"', 'createEngine("transcribe"', "const cuts = speechCuts(pcm, TARGET_SR);",
+  has("src/tools/transcribe.js", 'from "./transcribe-chunks.js"', 'createEngine("transcribe"', "const all = await cutsInSteps(whole, TARGET_SR, breathe);",
     "texts[i] = res.text.trim()");
   assert.match(read("src/tools/transcribe.js"), /const TARGET_SR = 16000;/);
+  // tests/transcribe-chunks.test.mjs holds cutsInSteps to the cuts of speechCuts.
+  has("src/tools/transcribe-chunks.js", "speechCuts(pcm.subarray(at, at + window), rate)[1]");
   has("src/tools/engine-runtime.js", 'lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options)',
     "const output = await model(input);", 'return { text: output.text || "" };');
   has(run, 'import { speechCuts } from "../../src/tools/transcribe-chunks.js";', "speechCuts: speechCuts.toString()");

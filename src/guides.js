@@ -1,6 +1,6 @@
 import { websiteApps } from "./website.js";
 import { examples } from "./examples.js";
-import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./tools/drawers.js";
+import { DOWNLOAD_SIZE, DRAWERS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/drawers.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -19,6 +19,7 @@ const LICENSES = {
   "clean-audio": "BSD 3-Clause",
   cutout: "Apache 2.0",
   upscale: "BSD 3-Clause",
+  "edit-video": "Apache 2.0",
 };
 const names = voices => voices.map(v => v.name).join(", ");
 const accent = reg => names(KOKORO_VOICES.filter(v => v.reg === reg));
@@ -27,6 +28,27 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "edit-video": {
+    summary: `Free video editing by transcript, in your browser. Cut words, ums and long pauses from an English video up to ${MAX_VIDEO_MINUTES} minutes, preview the cuts and save a new video. No account, and the video stays on your device.`,
+    input: "One MP4, MOV or WebM video with English speech",
+    output: "A new video without the parts you removed. MP4 where the browser can make one, otherwise WebM",
+    extra: [["Language", "English"], ["Browser", "Chrome on a computer. Phones and other browsers are not tested yet"]],
+    limit: `Videos up to ${MAX_VIDEO_MINUTES} minutes. It only removes parts. It does not add captions, music, effects or new footage. The transcript can miss or mishear words, and a cut can show as a jump in the picture.`,
+    modelNote: ". Six smaller sound models help find ums, pauses and overlapping voices: FireRedVAD and CED-Tiny (Apache 2.0), Silero VAD, pyannote segmentation 3.0 and Clarity Filler Detector (MIT), and NVIDIA MarbleNet (NVIDIA Open Model License). Full notices are at /licenses/edit-video.txt",
+    downloadNote: ". Use Wi-Fi. It runs on your processor, so a long video can take a while",
+    linkText: "Edit a video by its transcript",
+    title: "Edit Video by Transcript | Cut Ums and Pauses",
+    description: "Delete words, ums and long pauses from the transcript of an English video. Preview the cuts, undo any of them and save a new video. It stays on your device.",
+    heading: "How to cut words out of a video",
+    steps: [
+      `Open this page in Chrome on a computer and choose an English video up to ${MAX_VIDEO_MINUTES} minutes long. Keep the tab open while the transcript is made.`,
+      "Select words and press Delete, or use Remove fillers and Shorten pauses. Undo reverses the last change. Click a crossed-out word to put it back.",
+      "Press Play to preview the edit. Listen to each cut and watch for jumps in the picture. Then choose Save video.",
+    ],
+    question: "Does this change my original video?",
+    answer: "No. Save video makes a new file and leaves the original alone. Keep the original until you have watched the new one through.",
+    related: ["clean-audio", "transcribe"],
+  },
   upscale: {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",

@@ -20,6 +20,7 @@ export const toolResults = {
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
   upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
 };
 
 // One frame of a video is an image, and the image tools take those.
@@ -91,6 +92,32 @@ export const moreBoundaryRules = [
       /\b(?:captions?|subtitles?|subs)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|permanently|overlay)\b/.test(q),
   },
   {
+    id: "video-record",
+    message: "ToolDrawer can't record video or your screen.",
+    test: (q) => /^ (?:(?:please|can you|could you|help me|how do i|i want to) ){0,2}(?:record|film|capture) (?:(?:a|my|the|short|quick|new) ){0,3}(?:videos?|screen|webcam)\b/.test(q) &&
+      !/\b(?:transcri\w*|text|words)\b/.test(q),
+  },
+  {
+    id: "video-overlay",
+    message: "ToolDrawer can't add titles, text or logos to a video.",
+    test: (q) =>
+      boundaryVideo.test(q) &&
+      /\b(?:add|adding|put|insert|overlay) (?:\w+ ){0,3}(?:titles?|title card|text|logos?|watermarks?|lower thirds?|emojis?)\b/.test(q),
+  },
+  {
+    id: "video-object",
+    message: "ToolDrawer can't erase a person or object from a video.",
+    test: (q) =>
+      /\b(?:remove|erase|delete|blur|hide|paint out|get rid of) (?:\w+ ){0,3}(?:strangers?|people|persons?|man|woman|faces?|crowds?|cars?|watermarks?|logos?|objects?) (?:\w+ ){0,2}(?:from|in|out of) (?:\w+ ){0,3}(?:videos?|mp4|mov|footage|film|movie|reels?|vlogs?)\b/.test(q),
+  },
+  {
+    id: "document-edit",
+    message: "ToolDrawer can't edit documents or text.",
+    test: (q) =>
+      /\b(?:cut|delete|remove|take out|strike|edit) (?:\w+ ){0,3}(?:words?|sentences?|phrases?|lines?|paragraphs?) (?:\w+ ){0,2}(?:from|in|out of|of) (?:\w+ ){0,2}(?:word doc\w*|documents?|docx?|essays?|emails?|letters?|pdfs?|articles?|resume)\b/.test(q) &&
+      !/\b(?:videos?|mp4|mov|footage|audio|recordings?|aloud|narrat\w*|read)\b/.test(q),
+  },
+  {
     id: "duplicate-files",
     message: "ToolDrawer can't find or delete duplicate files or photos.",
     test: (q) => /\b(?:find|delete|remove|clean up) (?:\w+ ){0,3}duplicate (?:photos|pictures|images|files|songs|videos)\b/.test(q),
@@ -129,8 +156,8 @@ export const moreBoundaryRules = [
     id: "media-edit",
     message: "ToolDrawer can't add effects to video or audio, such as speed changes, transitions, music or stabilizing.",
     test: (q) =>
-      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a )?(?:video|clip)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
-      /\b(?:videos?|clips?|mp4|mov|footage|film|movie|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
+      /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|(?:every|each|all|individual) frames?|frames? (?:from|of)|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a |my |this )?(?:video|clip)|play\w* (?:\w+ ){0,3}(?:backwards?|in reverse)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q) &&
+      /\b(?:videos?|clips?|mp4|mov|footage|film|movie|vlogs?|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
       (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
         /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
       !/\b(?:dumpling|selfie|face|expressions?|sticker)\b/.test(q),
@@ -194,12 +221,14 @@ export const moreBoundaryRules = [
   },
   {
     id: "video-trim",
-    message: "ToolDrawer can't trim, cut or export video files.",
+    // Cutting by what was said is Edit Video's job. Cutting by the clock is not.
+    message: "ToolDrawer can't trim a video to exact times.",
+    instead: ["edit-video"],
     test: (q) =>
       boundaryVideo.test(q) &&
       /\b(?:trim|cut|chop|shave|shorten|remove|drop) (?:\w+ ){0,9}(?:seconds?|secs?|minutes?|mins?|intro|outro|ending|beginning|start|end)\b/.test(q) &&
-      /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
-      !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|sentences?|fillers?|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
+      /\b(?:(?:first|last|opening|final|initial) (?:\d+|few|couple|two|three|five|ten|half|seconds?|minutes?)|\d+ (?:seconds?|secs?|minutes?|mins?)|(?:export|save|keep|render) (?:\w+ ){0,3}(?:video|mp4|mov|clip))\b/.test(q) &&
+      !/\b(?:quote|audio file|sound file|wav|mp3|transcripts?|words?|phrases?|sentences?|fillers?|ums?|uhs?|hesitations?|stumbles?|dead air|silences?|pauses?|takes|thumbs?|captions?|subtitles?|noise)\b/.test(q),
   },
   {
     id: "media-format",

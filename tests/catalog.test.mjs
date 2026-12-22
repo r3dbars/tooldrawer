@@ -9,6 +9,7 @@ const calls = {
   clean_audio: "clean-audio",
   cutout: "cutout",
   upscale: "upscale",
+  edit_video: "edit-video",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {

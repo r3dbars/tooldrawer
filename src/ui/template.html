@@ -956,6 +956,9 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .standalone main[data-panel=upscale]:empty{min-height:211px}
   .standalone main[data-panel=voice]:empty{min-height:430px}
 }
+/* Their text takes one more line on narrow phones. */
+@media(max-width:403px){.standalone main[data-panel=edit-video]:empty{min-height:210px}}
+@media(max-width:379px){.standalone main[data-panel=clean-audio]:empty{min-height:224px}}
 @media(max-height:740px){.standalone main[data-panel=voice]:empty{min-height:390px}}
 .standalone .status:has(#statusText:empty){visibility:hidden}
 #tool-panels:has(> .td-boot-recovery) > main:empty{display:none}

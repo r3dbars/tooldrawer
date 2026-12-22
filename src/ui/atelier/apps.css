@@ -509,6 +509,13 @@
   font: 500 14px/1.4 var(--sans);
 }
 .standalone .open-download > div { flex: 1; min-width: 0 }
+/* On phones only some of its wording fits on one line. Keep two lines throughout,
+   so the panel and the links below it hold still while the model loads. */
+@media (max-width: 480px) {
+  .standalone .open-download { min-height: 54px }
+  .standalone .open-download > div { align-self: flex-start }
+  .standalone .open-download .td-meter > :first-child { flex: 0 0 100% }
+}
 .standalone .open-download button {
   min-height: 44px;
   padding-inline: 10px;

@@ -61,6 +61,8 @@ function mug(pattern) {
 
 // guard: build the task's guard set (scripts/bench/guards.mjs) instead of its tuning cases.
 export async function fixtures(task, { guard = false } = {}) {
+  // First, so a run does not load the other tools' fixtures.
+  if (task === "edit-video") return (await import("./tasks/edit-video.mjs")).editVideoCases();
   const tool = await toolFixtures(task, { guard });
   if (tool) return tool;
   // The first fixed cases stay, so their scores continue; seeded tiers follow (tasks/legacy.mjs).

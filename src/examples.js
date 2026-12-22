@@ -4,4 +4,5 @@ export const examples = {
   "clean-audio": "Compare a kitchen interview before and after reducing the hum of the fridge, then save the cleaned speech as a mono WAV file.",
   cutout: "Remove the workbench behind a handmade mug and save a transparent PNG for the pottery club’s catalog.",
   upscale: "Enlarge a tiny product photo for a craft fair flyer. Inspect the stitching at full size and save the PNG.",
+  "edit-video": "Take the ums and a repeated sentence out of a two-minute welcome video for a pottery class, preview the cuts and save the new video.",
 };

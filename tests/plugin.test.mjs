@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 import { read, readJson } from "./helpers.mjs";
 
@@ -117,4 +120,42 @@ test("the Claude screenshot set covers exactly the tools the directory build ope
   assert.deepEqual(prompts.toSorted(), [...directoryIds].sort());
   const steps = read("scripts/capture-claude-review.mjs").match(/const STEPS = \{([\s\S]*?)\n\};/)[1];
   for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
+});
+
+test("the Claude review ZIP holds 3 to 5 chosen screenshots and only their prompts", t => {
+  const script = fileURLToPath(new URL("../scripts/package-claude-review.mjs", import.meta.url));
+  const source = read("plugin/claude-review/prompts.md");
+  const all = [...source.matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
+  const cwd = mkdtempSync(join(tmpdir(), "claude-review-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  cpSync(new URL("../plugin", import.meta.url), join(cwd, "plugin"), { recursive: true });
+  mkdirSync(join(cwd, "dist/claude-review"), { recursive: true });
+  // Placeholder PNG headers, 1360 px wide. No real capture is needed to test packaging.
+  const png = Buffer.alloc(24);
+  png.write("89504e470d0a1a0a0000000d49484452", "hex");
+  png.writeUInt32BE(1360, 16);
+  png.writeUInt32BE(900, 20);
+  for (const id of all) writeFileSync(join(cwd, "dist/claude-review", id + ".png"), png);
+
+  const pack = (...ids) => execFileSync(process.execPath, [script, ...ids], { cwd, stdio: "pipe" });
+  const zip = join(cwd, "dist/tooldrawer-claude-review.zip");
+  const check = ids => {
+    const files = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n");
+    assert.deepEqual(files.sort(), [...ids.map(id => id + ".png"), "prompts.md", "tooldrawer.png"].sort());
+    const packed = execFileSync("unzip", ["-p", zip, "prompts.md"], { encoding: "utf8" });
+    const expected = source.split("\n").filter(line => !/^- [a-z-]+\.png/.test(line) || ids.some(id => line.startsWith(`- ${id}.png`)));
+    assert.equal(packed, expected.join("\n"));
+  };
+
+  pack();
+  check(["voice", "transcribe", "clean-audio", "cutout", "edit-video"]);
+  pack("edit-video", "upscale", "voice");
+  check(["voice", "upscale", "edit-video"]);
+
+  const fails = (ids, message) => assert.throws(() => pack(...ids), e => message.test(String(e.stderr)));
+  fails(["voice", "edit-video"], /3 to 5 screenshots/);
+  fails(all, /3 to 5 screenshots/);
+  fails(["voice", "voice", "edit-video"], /Name each tool once/);
+  fails(["voice", "cutout", "missing"], /missing is not in prompts\.md/);
+  assert.equal(readFileSync(join(cwd, "plugin/claude-review/prompts.md"), "utf8"), source);
 });

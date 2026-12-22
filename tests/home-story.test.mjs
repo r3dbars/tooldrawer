@@ -13,7 +13,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.equal(lede, "Your files stay on your device. No account or installation needed.");
   assert.equal(h1, "Free AI tools that run on your device.");
   assert.ok(html.includes(`<title>ToolDrawer | ${h1.slice(0, -1)}</title>`));
-  assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup and image upscaling. No account needed.");
+  assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(DESCRIPTION)), "JSON-LD description");
@@ -31,7 +31,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
     ["mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback", "Feedback"],
   ]);
   assert.deepEqual([...html.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
-    ["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
 });
 
@@ -40,7 +40,7 @@ test("addresses of the retired homepages show today's homepage or a useful page"
   for (const query of ["?tour=1", "?classic=1", "?atelier=1", "?demo=1"])
     assert.equal(await (await get("/" + query)).text(), home, query);
   // Old chapter bookmarks open the tool they named.
-  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
+  assert.ok(home.includes('["#m-voice","#m-transcribe","#m-cutout","#m-clean-audio","#m-upscale","#m-edit-video"].includes(location.hash)) location.replace("/" + location.hash.slice(3))'));
   const compare = await get("/compare-apps?tool=cutout", { redirect: "manual" });
   assert.equal(compare.status, 308);
   assert.equal(compare.headers.get("location"), "https://tooldrawer.app/install");

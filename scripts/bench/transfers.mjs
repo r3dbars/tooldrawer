@@ -48,7 +48,7 @@ export function trackTransfers(context) {
 
 // A partial total is only a lower bound. It can prove a budget violation,
 // but can never certify that a transfer stayed within budget.
-export function checkTransferBudget(row) {
+export function checkTransferBudget(row, limit = 120e6) {
   const known = row.coldBytes ?? row.transferGaps?.measuredBytes;
-  if (known > 120e6) throw Error("Unexpected cold transfer over 120 MB");
+  if (known > limit) throw Error("Unexpected cold transfer over " + limit / 1e6 + " MB");
 }

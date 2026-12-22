@@ -127,6 +127,14 @@ const facts = {
 // Writing a person may want read to them. "Voice notes" are already audio.
 const written = String.raw`(?<!voice )(?:notes|articles?|blog ?posts?|blog|essays?|stor(?:y|ies)|chapters?|books?|poems?|letters?|emails?|newsletters?|handouts?|documents?|scripts?|drafts?|speech|flash ?cards?|study guide|homework|paragraphs?|recipe)`;
 
+// Cutting what someone says out of a picture. The same cut to sound alone is
+// Clean Up Audio's job, so a video has to be named on one side or the other.
+const footage = String.raw`(?:videos?|mp4|mov|webm|mkv|m4v|footage|films?|vlogs?|reels?|talking head|screen recordings?)`;
+const cutVerb = String.raw`(?:cut|cuts|cutting|delete|deleting|remove|removing|removed|trim|trimming|edit|editing|strip|drop|lose|shorten|shrink|tighten|take|taking|get rid of|chop|snip|disappear|vanish)`;
+const spokenPart = String.raw`(?:words?|sentences?|phrases?|lines?|ums?|umms?|uhs?|ers?|fillers?|hesitations?|stumbles?|flubs?|mistakes?|retakes?|pauses?|silences?|silent (?:parts?|bits?)|gaps?|dead air|awkward (?:bits?|parts?))`;
+const cutSpeech = String.raw`(?:${cutVerb} (?:\w+ ){0,6}${spokenPart}|${spokenPart} (?:\w+ ){0,8}${cutVerb})`;
+const cutFootage = String.raw`${cutSpeech} (?:\w+ ){0,8}${footage}|${footage} (?:\w+ ){0,8}${cutSpeech}`;
+
 // Scores: how strongly each fact or phrase points at one tool.
 // [pattern, weight]. A pattern is a regular expression source or a
 // fact name. Negative weights only reorder tools that already match.
@@ -154,9 +162,11 @@ const terms = {
     [String.raw`read (?:\w+ ){0,4}instead of (?:playing|listening|hearing)`, 20],
     [String.raw`transcribe|transcript|transcription|transcribed|speech to text|stt|(?:audio|recording|speech|voice|memo) (?:\w+ ){0,2}(?:in)?to words|(?:speak|say|talk|dictate) (?:\w+ ){0,4}(?:get (?:it|them) )?(?:as|into|to) text|speech recognition|asr|dictat\w*|talk to type|voice typing|record (?:myself|me) (?:talking|speaking)|(?:talk|speak|talking|speaking) into the mic`, 10],
     [String.raw`(?:write|type|jot) (?:\w+ ){0,3}(?:down|up|out)|written (?:down|out|up)|typed (?:up|out)|written (?:notes|record|version|copy)|(?:whole|entire|full) (?:conversation|call|meeting|discussion|thing) (?:as|in|into) (?:text|writing)|(?:text|written|typed) version|timestamped (?:text|notes|version)|meeting notes|minutes|verbatim|word for word|every word|into (?:\w+ )?(?:text|words|writing|paragraphs|document)|to text|as text|what (?:was|is|they|he|she|we|i) (?:said|say|says)|what (?:exactly )?(?:does|did|do) (?:he|she|they|i|we|you|it) say|everything (?:that was )?said|read (?:\w+ ){0,3}(?:voicemail|recording|memo|audio)|instead of (?:playing|listening)`, 6],
+    [String.raw`(?:get|copy|extract|pull) (?:\w+ ){0,2}(?:words|text) (?:\w+ ){1,3}(?:videos?|mp4|webm|mov|footage)`, 14],
     [String.raw`(?:make|get|give me|need|want) (?:\w+ ){0,3}transcript|transcript of|readable transcript`, 4],
     [String.raw`picture|photo|image|screenshot|scan\w*|label|printed|menu|box|sign`, -6],
     [String.raw`shorter (?:audio|file|recording|version)|cross(?:ing)? out|strike (?:out|through)`, -8],
+    [cutFootage, -14],
     [String.raw`(?:make|cut|save) a clip|clip (?:from|of)|trim\w*|snip\w*|excerpt|sound ?bites?|listen to (?:it|that|the part)|(?:save|keep|export) (?:\w+ ){0,4}(?:audio|wav|mp3)|as (?:its own|an) audio`, -6],
   ],
   "clean-audio": [
@@ -165,6 +175,14 @@ const terms = {
     [String.raw`(?:in|from) the background (?:of|in|on|during) (?:\w+ ){0,2}(?:audio|recordings?|voice ?overs?|podcast|interview|memo|narration|call|lecture|episode)|background (?:\w+ ){0,3}(?:audio|recording|voice ?over|podcast)`, 14],
     [String.raw`clean(?:er)? (?:up )?(?:the )?(?:audio|sound|recording|voice|speech|dialogue)|clearer|make (?:the )?(?:speech|voice) clear\w*|enhance (?:the )?(?:audio|voice|speech)|hard to hear|less (?:noisy|fuzzy)|(?:shorten|tighten|trim|cut|remove) (?:\w+ ){0,3}(?:pauses|silences?|gaps|dead air)`, 8],
     ["wantText", -3], [String.raw`write down|type (?:up|out)|transcri\w*|every word`, -8],
+    [cutFootage, -14],
+  ],
+  "edit-video": [
+    [cutFootage, 18],
+    [String.raw`filler words?`, 10],
+    [String.raw`${footage} edit\w*|edit (?:\w+ ){0,3}${footage}|(?:text|transcript|word) based (?:\w+ )?edit\w*|edit (?:\w+ ){0,4}(?:by|from|using|with|through) (?:\w+ ){0,3}transcript`, 12],
+    [String.raw`(?:tighten|shorten) (?:up )?(?:\w+ ){0,3}${footage}|jump cuts?`, 8],
+    [String.raw`noise|noisy|hiss\w*|hum|echo\w*|background|captions?|subtitles?|srt|vtt`, -8],
   ],
   cutout: [
     [String.raw`(?:remove|erase|delete|drop|lose|cut|take out|strip|get rid of|clear) (?:\w+ ){0,4}(?:background|backdrop|bg|scenery|scene|room|sky)|background (?:remov|eras)\w*|bg (?:remov|eras)\w*|no background|transparent|see through|alpha|knockout|knock out|clipping (?:mask|path)|clip path|cut ?out|isolate (?:the )?(?:main )?subject|main subject|on (?:a |an )?(?:plain|solid|clean|blank|pure|simple) (?:white |black |grey |gray |colou?red )?background|(?:put|place) (?:\w+ ){0,4}(?:on|onto) (?:a )?(?:plain|white|dark|black|new|different|solid)|(?:everything|whatever|what s|stuff|all|anything) behind|subject isolation|foreground matte|(?:from|off|out of) (?:the|its|their|a) (?:background|backdrop)|white (?:box|square|background|border|backdrop|edges?)`, 10],
@@ -185,6 +203,7 @@ const media = {
   voice: ["textIn"],
   transcribe: ["audio", "video"],
   "clean-audio": ["audio", "video"],
+  "edit-video": ["video"],
   cutout: ["image"],
   upscale: ["image", "screenshot"],
 };
@@ -202,6 +221,10 @@ const EVIDENCE = 6;
 const STRONG = 9;
 // How much less a term counts at the end of a request than at its start.
 const LATE = 0.2;
+
+const videoSign = re(String.raw`${footage}|vids?|clips?|film\w*|movies?|camera|webcam|youtube|ums?|uhs?|filler\w*`);
+/** True when a request names a video or a spoken filler. The word model may not offer Edit Video without one. */
+export const namesVideo = (query) => videoSign.test(normalizeRequest(query));
 
 /** True when a request asks for timed text. Only the CLI and local server save SRT or VTT. */
 export const wantsSubtitles = (query) => facts.wantTimed.test(normalizeRequest(query));

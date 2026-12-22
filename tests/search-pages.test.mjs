@@ -261,13 +261,14 @@ test("audio and image guides describe the checks and exports available in the br
   }
 });
 
-test("the five free tools have a worked example in the initial HTML with a direct sample link", async () => {
+test("the six free tools have a worked example in the initial HTML with a direct sample link", async () => {
   for (const [path, tool, check] of [
     ["/remove-background-noise", "clean-audio", "Save clean WAV"],
     ["/remove-background", "cutout", "Save transparent PNG"],
     ["/free-transcription", "transcribe", "TXT file"],
     ["/free-text-to-speech", "voice", "red radio"],
     ["/upscale-small-image", "upscale", "960 × 640 pixels"],
+    ["/remove-filler-words", "edit-video", "Save video"],
   ]) {
     const article = (await (await get(path)).text()).split('<article id="search-page"')[1].split("</article>")[0];
     const example = article.match(/<ol>([\s\S]*?)<\/ol>/)?.[1];
@@ -377,7 +378,7 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();
