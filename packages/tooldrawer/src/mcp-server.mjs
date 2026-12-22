@@ -8,9 +8,11 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
+import { createJobs } from "./core/jobs.mjs";
+import { transcriptFormat } from "./core/transcript-format.mjs";
 import { LOCAL_TOOLS } from "./catalog.mjs";
 import { retiredCommand, suggestCommand } from "./suggest.mjs";
-import { VOICE_LIST } from "./tools/voices.mjs";
+import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
@@ -194,7 +196,7 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
   "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout and upscale. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. Respect a requested alternative and explain unsupported tasks.",
+  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If a long script or recording times out, repeat the same call to continue it. Respect a requested alternative and explain unsupported tasks.",
   "Speech and audio",
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
   "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
@@ -205,10 +207,13 @@ export const LOCAL_INSTRUCTIONS = [
   "These tools cannot generate music, edit video, convert office documents or write new content.",
 ].join("\n");
 
-export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
+export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, repeatMs } = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
     instructions: LOCAL_INSTRUCTIONS,
   });
+  // Models live in a child process that ends when it has been idle for a while.
+  const jobs = createJobs({ idleMs, repeatMs });
+  server.server.onclose = jobs.stop;
   // The SDK answers an unknown name with this message and nothing else.
   const createToolError = server.createToolError.bind(server);
   server.createToolError = (message) => {
@@ -327,7 +332,6 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
     measured("speak", async (args, { signal, onProgress }) => {
-      const { speak, resolveVoice } = await import("./tools/speak.mjs");
       const prev = args.takeId ? lookupTake(args.takeId) : null;
       const text = args.text ?? prev?.text;
       if (!text) {
@@ -365,7 +369,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const voiceSlug = voice.includes("_") ? voice.slice(voice.indexOf("_") + 1) : voice;
         const targetPath = explicitOut ?? join(defaultSpeechDir, `${voiceSlug}-${takeId}.wav`);
 
-        const raw = await speak({
+        const raw = await jobs.run("speak", {
           text,
           voice,
           speed,
@@ -373,9 +377,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           overwrite: Boolean(explicitOut && args.overwrite),
           compact,
           offline: args.offline,
-          signal,
-          onProgress,
-        });
+        }, { signal, onProgress });
         signal?.throwIfAborted();
 
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
@@ -458,18 +460,15 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("transcribe", async (args, { signal, onProgress }) => {
-      const { transcribe, transcriptFormat } = await import("./tools/transcribe.mjs");
       return await enqueueInference(async () => {
-        const result = await transcribe({
+        const result = await jobs.run("transcribe", {
           inputPath: args.inputPath,
           outputPath: args.outputPath,
           overwrite: args.overwrite,
           format: args.format,
           chunkSec: args.chunkSec,
           offline: args.offline,
-          signal,
-          onProgress,
-        });
+        }, { signal, onProgress });
         return await toolReply(result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)));
       }, signal);
     }),
@@ -529,9 +528,8 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("cutout", async (args, { signal, onProgress }) => {
-      const { cutout } = await import("./tools/cutout.mjs");
       return await enqueueInference(async () => {
-        const result = await cutout({
+        const result = await jobs.run("cutout", {
           inputPath: args.inputPath,
           outputPath: args.outputPath,
           overwrite: args.overwrite,
@@ -539,9 +537,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           trim: args.trim,
           square: args.square,
           offline: args.offline,
-          signal,
-          onProgress,
-        });
+        }, { signal, onProgress });
         return await toolReply(result, "image/png");
       }, signal);
     }),
@@ -601,18 +597,15 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("clean-audio", async (args, { signal, onProgress }) => {
-      const { cleanAudio } = await import("./tools/clean-audio.mjs");
       return await enqueueInference(async () => {
-        const result = await cleanAudio({
+        const result = await jobs.run("clean-audio", {
           inputPath: args.inputPath,
           outputPath: args.outputPath,
           overwrite: args.overwrite,
           shortenPauses: args.shortenPauses,
           keepPauseMs: args.keepPauseMs,
           minPauseMs: args.minPauseMs,
-          signal,
-          onProgress,
-        });
+        }, { signal, onProgress });
         return await toolReply(result, "audio/wav");
       }, signal);
     }),
@@ -641,8 +634,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("upscale", async (args, { signal, onProgress }) => {
-      const { upscale } = await import("./tools/upscale.mjs");
-      return enqueueInference(async () => toolReply(await upscale({ ...args, signal, onProgress }), "image/png"), signal);
+      return enqueueInference(async () => toolReply(await jobs.run("upscale", args, { signal, onProgress }), "image/png"), signal);
     }),
   );
 

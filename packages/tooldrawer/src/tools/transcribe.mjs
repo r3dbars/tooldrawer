@@ -5,6 +5,8 @@ import { fetchAsset } from "../core/assets.mjs";
 import { openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
+import { finishedPieces } from "../core/finished.mjs";
+import { transcriptFormat } from "../core/transcript-format.mjs";
 import { subtitles } from "../shared/formats.js";
 import { speechCuts } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
@@ -28,11 +30,14 @@ const SILENCE_TRIM_PAD_SAMPLES = Math.round(0.15 * SAMPLE_RATE);
 const MIN_ENCODER_SAMPLES = 1600;
 const MAX_DECODE_TOKENS = 448;
 const MAX_CONSECUTIVE_REPEATS = 8;
-const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 const USE_CACHE_FALSE = new ort.Tensor("bool", [false], [1]);
 const USE_CACHE_TRUE = new ort.Tensor("bool", [true], [1]);
+
+// Text already heard in this process, by a hash of the exact samples. A 12-hour
+// recording is under 2 MB of text.
+const heard = finishedPieces(8 * 1024 * 1024);
 
 let cachedRuntimeKey = null;
 let cachedRuntimePromise = null;
@@ -45,31 +50,6 @@ function enqueueInference(fn) {
     () => {},
   );
   return task;
-}
-
-// The format asked for, else the one the output file's name says, else text.
-export function transcriptFormat(format, outputPath) {
-  const named = /\.(srt|vtt|json)\s*$/i.exec(outputPath ?? "")?.[1].toLowerCase();
-  return normalizeFormat(format ?? named ?? "text");
-}
-
-function normalizeFormat(format) {
-  if (typeof format !== "string") {
-    throw inputError(
-      `Unsupported output format: ${String(format)}`,
-      "Use one of: json, text, srt, vtt.",
-      { format },
-    );
-  }
-  const normalized = format.trim().toLowerCase();
-  if (!VALID_FORMATS.has(normalized)) {
-    throw inputError(
-      `Unsupported output format: ${format}`,
-      "Use one of: json, text, srt, vtt.",
-      { format },
-    );
-  }
-  return normalized;
 }
 
 function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
@@ -483,6 +463,12 @@ function renderTranscript(format, { text, segments, durationSec, srt, vtt }) {
   }
 }
 
+const clock = (seconds) => {
+  const whole = Math.floor(seconds), two = (n) => String(n).padStart(2, "0");
+  const minutes = Math.floor(whole / 60) % 60, hours = Math.floor(whole / 3600);
+  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+};
+
 // Read the recording chunk by chunk, so its length does not decide how much
 // memory this needs. Yields each chunk that holds sound, and where it starts.
 async function* speechChunks(queue, chunkSec) {
@@ -540,15 +526,21 @@ export async function transcribe({
     let runtime;
     try {
       for await (const chunk of speechChunks(queue, clampedChunkSec)) {
-        runtime ??= await loadMoonshine({ offline, signal, onProgress });
+        signal?.throwIfAborted();
         const done = chunk.at / SAMPLE_RATE;
         onProgress({
           stage: "transcribe",
-          message: "Transcribing audio",
+          message: audio.seconds ? `Transcribing: ${clock(done)} of ${clock(audio.seconds)}` : `Transcribing: ${clock(done)}`,
           // A file that does not state its length has no percentage.
           ...(audio.seconds && { progress: Math.min(0.95, done / audio.seconds) }),
         });
-        const text = await decodeChunk(runtime, chunk.samples, { signal });
+        const key = sha256(new Uint8Array(chunk.samples.buffer, chunk.samples.byteOffset, chunk.samples.byteLength));
+        let text = heard.get(key);
+        if (text === undefined) {
+          runtime ??= await loadMoonshine({ offline, signal, onProgress });
+          text = await decodeChunk(runtime, chunk.samples, { signal });
+          heard.add(key, text, 2 * text.length + key.length);
+        }
         if (!text) continue;
         texts.push(text);
         for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {

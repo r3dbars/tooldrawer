@@ -29,3 +29,9 @@ export async function step(stage, fn) {
   holder.stage = before;
   return out;
 }
+
+// Record a step that ran in the MCP server's child process.
+export function noteStage(stage) {
+  const holder = scope.getStore();
+  if (holder && LOCAL_STAGES.includes(stage)) holder.stage = stage;
+}

@@ -2,6 +2,7 @@ import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
+import { finishedPieces } from "../core/finished.mjs";
 import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
@@ -25,6 +26,10 @@ const MAX_SPEED = 2.0;
 const MAX_TEXT_LENGTH = 30_000;
 
 const textDecoder = new TextDecoder();
+
+// Speech already voiced in this process, by exactly what the model was given.
+// 128 MB holds about 45 minutes, more than the longest script makes.
+const voiced = finishedPieces(128 * 1024 * 1024);
 
 const getSession = voiceSessionCache(loadSession);
 let inferenceQueue = Promise.resolve();
@@ -116,6 +121,7 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   return {
     session,
     vocab,
+    modelHash: modelAsset.sha256,
     initialCached: Boolean(modelAsset.cached),
   };
 }
@@ -154,6 +160,28 @@ export function speechGroups(text, voiceId, vocab) {
     .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b")), vocab));
 }
 
+// Voice one group of tokens as 16-bit audio.
+async function voiceGroup(session, ids, style, speed) {
+  const styleIndex = Math.max(0, Math.min(ids.length - 2, Math.floor(style.length / STYLE_DIM) - 1));
+  const offset = styleIndex * STYLE_DIM;
+  const { waveform } = await stageStep("model_infer", () => session.run({
+    input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
+    style: new ort.Tensor("float32", style.subarray(offset, offset + STYLE_DIM), [1, STYLE_DIM]),
+    speed: new ort.Tensor("float32", Float32Array.of(speed), [1]),
+  }));
+  // Keep occasional peaks above full scale from clipping during PCM conversion.
+  const pcm = waveform.data;
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+  if (peak > PEAK_LIMIT) {
+    const scale = PEAK_LIMIT / peak;
+    for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
+  }
+  const { audio } = packVoice(pcm, SAMPLE_RATE);
+  waveform.dispose();
+  return audio;
+}
+
 export async function speakToBuffer(opts = {}) {
   if (!opts || typeof opts !== "object") {
     throw inputError("Options must be an object with a non-empty text field.");
@@ -172,7 +200,7 @@ export async function speakToBuffer(opts = {}) {
   signal?.throwIfAborted();
   const validated = validateSpeakOptions({ text, voice, speed });
 
-  const [{ session, vocab, cachedModel }, voiceAsset] = await Promise.all([
+  const [{ session, vocab, modelHash, cachedModel }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal }),
     fetchAsset(MODEL_KEY, `voices/${validated.voiceId}.bin`, {
       offline: Boolean(offline),
@@ -196,51 +224,17 @@ export async function speakToBuffer(opts = {}) {
   const warning = unreadableNote(validated.text);
   const chunks = await enqueueInference(async () => {
     const encodedChunks = [];
-    const maxStyleIndex = Math.floor(style.length / STYLE_DIM) - 1;
-    const speedTensor = new ort.Tensor("float32", Float32Array.of(validated.speed), [1]);
-
-    try {
-      for (const ids of lines) {
-        signal?.throwIfAborted();
-        const styleIndex = Math.max(0, Math.min(ids.length - 2, maxStyleIndex));
-        const offset = styleIndex * STYLE_DIM;
-        const inputIdsTensor = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]);
-        const styleTensor = new ort.Tensor(
-          "float32",
-          style.subarray(offset, offset + STYLE_DIM),
-          [1, STYLE_DIM],
-        );
-
-        let waveform;
-        try {
-          ({ waveform } = await stageStep("model_infer", () => session.run({
-            input_ids: inputIdsTensor,
-            style: styleTensor,
-            speed: speedTensor,
-          })));
-          // Keep occasional peaks above full scale from clipping during PCM conversion.
-          const pcm = waveform.data;
-          let peak = 0;
-          for (let i = 0; i < pcm.length; i++) {
-            peak = Math.max(peak, Math.abs(pcm[i]));
-          }
-          if (peak > PEAK_LIMIT) {
-            const scale = PEAK_LIMIT / peak;
-            for (let i = 0; i < pcm.length; i++) {
-              pcm[i] *= scale;
-            }
-          }
-          encodedChunks.push(packVoice(pcm, SAMPLE_RATE).audio);
-        } finally {
-          waveform?.dispose?.();
-          inputIdsTensor.dispose?.();
-          styleTensor.dispose?.();
-        }
+    for (const [i, ids] of lines.entries()) {
+      signal?.throwIfAborted();
+      onProgress?.({ stage: "speech", message: `Preparing audio: ${i + 1} of ${lines.length}`, progress: i / lines.length });
+      const key = [modelHash, validated.voiceId, validated.speed, ...ids].join();
+      let audio = voiced.get(key);
+      if (!audio) {
+        audio = await voiceGroup(session, ids, style, validated.speed);
+        voiced.add(key, audio, audio.byteLength);
       }
-    } finally {
-      speedTensor.dispose?.();
+      encodedChunks.push(audio);
     }
-
     return encodedChunks;
   });
 

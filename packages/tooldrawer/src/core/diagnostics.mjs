@@ -7,7 +7,7 @@ import { getCacheDir } from "./assets.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
 import { modelIdentity } from "./model-identity.mjs";
-import { step, trackStages } from "./stage.mjs";
+import { noteStage, step, trackStages } from "./stage.mjs";
 
 // Cohort labels for every row: CPU architecture, Node major, OS major (the
 // kernel's major version, e.g. 24 on macOS 15) and one random ID made fresh
@@ -57,7 +57,7 @@ export async function assetLookup(fn, args, asset) {
   return result;
 }
 
-function noteFallbacks(list) {
+export function noteFallbacks(list) {
   if (!Array.isArray(list) || !list.length) return;
   const assets = delivery.getStore();
   if (assets) assets.fallbacks.push(...list);
@@ -102,6 +102,23 @@ export function deliveryFields({ failed = false } = {}) {
 export function noteFailure(err) {
   const row = active.getStore();
   if (row && !row.err_code) row.err_code = errorCode(err);
+}
+
+// The MCP server's tools run in a child process. The child collects what a
+// report needs without sending anything, and the server adds it to the one
+// report it sends for the call.
+export async function collect(run) {
+  const row = {hits:0, attempts:0, bytes:0, download_ms:0}, steps = {};
+  try {
+    return {result:await active.run(row, () => trackStages(steps, run)), notes:{row}};
+  } catch (err) {
+    const {name, message, stack, ...rest} = err ?? {};
+    return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row:{...row, err_code:errorCode(err)}, stage:steps.stage}};
+  }
+}
+export function absorb({row, stage}) {
+  if (active.getStore()) Object.assign(active.getStore(), row);
+  noteStage(stage);
 }
 
 export async function download(fn, args) {

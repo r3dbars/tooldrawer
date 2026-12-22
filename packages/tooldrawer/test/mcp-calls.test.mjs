@@ -11,20 +11,22 @@ import sharp from "sharp";
 import { createMcpServer } from "../src/mcp-server.mjs";
 
 describe("MCP calls", () => {
-  let dir, client, server;
-  const saved = { fetch: globalThis.fetch, env: { ...process.env } };
+  let dir, client;
+  const saved = { ...process.env };
+  const reconnect = async () => {
+    await client?.close();
+    client = new Client({ name: "calls-test", version: "1.0.0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([createMcpServer({ speechDir: dir }).connect(a), client.connect(b)]);
+  };
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), "td-mcp-calls-"));
     Object.assign(process.env, { TOOLDRAWER_CACHE_DIR: path.join(dir, "cache"), QA_MODEL_DIR: path.join(dir, "none"), TOOLDRAWER_DIAGNOSTICS: "0" });
-    server = createMcpServer({ speechDir: dir });
-    client = new Client({ name: "calls-test", version: "1.0.0" });
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(a), client.connect(b)]);
+    await reconnect();
   });
   after(async () => {
-    globalThis.fetch = saved.fetch;
-    process.env = saved.env;
+    process.env = saved;
     await client.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -56,7 +58,8 @@ describe("MCP calls", () => {
   });
 
   it("reports a slow model download about once a second", async () => {
-    globalThis.fetch = async () => new Response(new ReadableStream({
+    // The tools run in a child process, so the slow download is faked in there.
+    const slowFetch = async () => new Response(new ReadableStream({
       async start(controller) {
         for (let i = 0; i < 24; i++) {
           controller.enqueue(new Uint8Array(5000));
@@ -65,6 +68,8 @@ describe("MCP calls", () => {
         controller.close();
       },
     }));
+    process.env.NODE_OPTIONS = `--import="data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${slowFetch}`)}"`;
+    await reconnect();
     const heard = [];
     const args = { inputPath: path.join(dir, "small.png"), outputPath: path.join(dir, "big.png") };
     const reply = await call("upscale", args, { onprogress: (progress) => heard.push(progress) });
