@@ -44,6 +44,9 @@ export function createEdits(pieces, length) {
   // Pieces `i` and `i + 1` went together, and so did the margin of a pause between them.
   const tied = i => !!pieces[i]?.cut && pieces[i].cut === pieces[i + 1]?.cut && !!(pieces[i].pause || pieces[i + 1].pause);
 
+  const removeFillers = () => change(piece => piece.filler, ++group);
+  const shortenPauses = () => change(piece => piece.pause && !piece.manual, ++group);
+
   return {
     pieces, length,
     get kept() { return kept; },
@@ -67,8 +70,14 @@ export function createEdits(pieces, length) {
     putBack: (first, last = first) => change(between(first, last), 0),
     // Put back everything that was cut together around piece `i`.
     putBackRun: i => change(between(...run(i)), 0),
-    removeFillers: () => change(piece => piece.filler, ++group),
-    shortenPauses: () => change(piece => piece.pause && !piece.manual, ++group),
+    removeFillers, shortenPauses,
+    // Both cleanups as one undo step. They stay two cuts, so the beat between an um
+    // and the pause beside it survives, exactly as when they are made one by one.
+    cleanUp() {
+      const fillers = removeFillers(), pauses = shortenPauses();
+      if (fillers && pauses) done.pop();
+      return fillers && pauses ? { words: fillers.words + pauses.words, pauses: fillers.pauses + pauses.pauses } : fillers ?? pauses;
+    },
     undo: () => travel(done, undone),
     redo: () => travel(undone, done),
   };

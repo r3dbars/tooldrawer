@@ -4,6 +4,7 @@
 // how many words and pauses changed, never which. Playback uses the player area, picking a file
 // and Cancel the studio area, and a saved video is td_export.
 export default [
+  "edit_video.clean_up",
   "edit_video.cut",
   "edit_video.put_back",
   "edit_video.redo",

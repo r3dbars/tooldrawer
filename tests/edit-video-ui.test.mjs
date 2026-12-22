@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEdits } from "../src/tools/edit-video/edits.js";
+import { precisePieces } from "../src/tools/edit-video/cuts.js";
 import { paragraphs, pieceAt } from "../src/tools/edit-video/transcript.js";
 import { changeLine, foundLine, readSound } from "../src/tools/edit-video.js";
 
@@ -32,6 +33,67 @@ test("shortening pauses leaves one marked for review, which can still be cut by 
   assert.deepEqual(struck(edits), [3]);
   assert.deepEqual(edits.cut(5), { words: 0, pauses: 1 });
   assert.deepEqual(struck(edits), [3, 5]);
+});
+
+const state = edits => ({ cuts: edits.pieces.map(piece => piece.cut || 0), kept: edits.kept });
+
+test("cleaning up matches removing fillers and then shortening pauses, in one undo step", () => {
+  // The um touches the pause but for a short beat, which only separate cuts keep.
+  const beside = () => precisePieces([
+    { text: "before", start: 0.25, end: 1 }, { text: "", pause: true, start: 1.13, end: 3.37 },
+    { text: "Um,", filler: true, start: 3.485, end: 3.9 }, { text: "after", start: 4, end: 4.4 },
+  ], 6);
+  for (const [pieces, length] of [[sample, 10], [beside, 6]]) {
+    const one = createEdits(pieces(), length), two = createEdits(pieces(), length), before = state(one);
+    two.removeFillers();
+    two.shortenPauses();
+    const fillers = one.fillers().length;
+    assert.deepEqual(one.cleanUp(), { words: fillers, pauses: 1 });
+    assert.deepEqual(state(one), state(two));
+    const cleaned = state(one);
+    assert.equal(one.cleanUp(), null, "a second press changes nothing");
+    assert.equal(one.undo(), true);
+    assert.deepEqual(state(one), before);
+    assert.equal(one.canUndo, false, "one step, not two");
+    one.redo();
+    assert.deepEqual(state(one), cleaned);
+  }
+  const edits = createEdits(beside(), 6);
+  edits.cleanUp();
+  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+});
+
+test("cleaning up keeps earlier edits, counts only what is new and leaves review pauses", () => {
+  const edits = createEdits(sample(), 10);
+  edits.cut(2);
+  edits.cut(6);
+  const before = state(edits);
+  assert.deepEqual(edits.cleanUp(), { words: 1, pauses: 1 });
+  assert.deepEqual(struck(edits), [0, 2, 3, 6]);
+  assert.equal(edits.isCut(5), false);
+  edits.undo();
+  assert.deepEqual(state(edits), before);
+  edits.cut(1);
+  assert.equal(edits.canRedo, false);
+});
+
+test("cleaning up works with only fillers, only pauses or neither", () => {
+  for (const [drop, result] of [["pause", { words: 2, pauses: 0 }], ["filler", { words: 0, pauses: 1 }]]) {
+    const edits = createEdits(sample().filter(piece => !piece[drop]), 10), before = state(edits);
+    assert.deepEqual(edits.cleanUp(), result);
+    edits.undo();
+    assert.deepEqual(state(edits), before);
+    assert.equal(edits.canUndo, false);
+  }
+  const plain = createEdits(sample().filter(piece => !piece.filler && !piece.pause), 10);
+  assert.equal(plain.cleanUp(), null);
+  assert.equal(plain.canUndo, false);
+  // One half already done by hand still leaves a single step for the other.
+  const half = createEdits(sample(), 10);
+  half.removeFillers();
+  assert.deepEqual(half.cleanUp(), { words: 0, pauses: 1 });
+  half.undo();
+  assert.deepEqual(struck(half), [0, 6]);
 });
 
 test("undo and redo step through whole actions, and a new cut clears redo", () => {
@@ -105,6 +167,7 @@ test("status lines count in plain words", () => {
   assert.equal(foundLine(0, 1), "Found 1 long pause.");
   assert.equal(foundLine(0, 0), "No fillers or long pauses found.");
   assert.equal(changeLine("Removed", { words: 2, pauses: 0 }, 61, "filler"), "Removed 2 fillers. Your video is now 1:01.");
+  assert.equal(changeLine("Cleaned up", { words: 2, pauses: 1 }, 8, "filler"), "Cleaned up 2 fillers and 1 pause. Your video is now 0:08.");
   assert.equal(changeLine("Cut", { words: 1, pauses: 1 }, 8), "Cut 1 word and 1 pause. Your video is now 0:08.");
 });
 

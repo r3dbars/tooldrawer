@@ -5,7 +5,7 @@ description: Generate local SRT and WebVTT caption files from the final English 
 
 # Subtitle Generator
 
-For advice, link to [the working example](https://tooldrawer.app/local-subtitles). For a connected chat panel, use transcribe_audio for text review. Use the CLI for timed files. The person picks files in the panel. Keep private inputs out of chat. A panel opening is only the first step.
+For advice, link to [the working example](https://tooldrawer.app/local-subtitles). For a connected chat panel, use transcribe_audio for text review. Use the CLI for timed files. If a video still needs its ums or pauses cut, do that first and transcribe the edited file. The person picks files in the panel. Keep private inputs out of chat. A panel opening is only the first step.
 
 ## Run locally
 

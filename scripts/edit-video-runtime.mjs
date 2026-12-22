@@ -121,10 +121,15 @@ export function writeRuntime(files, out = OUT) {
   }
 }
 
-export async function buildRuntime(out = OUT) {
+export async function runtimeFiles() {
   const [worker, library] = await Promise.all([bundleWorker(), transformers()]);
   const files = { "worker.js": worker, "transformers.min.js": library };
   for (const name of ORT_FILES) files[name] = readFileSync(path.join(ORT, name));
+  return files;
+}
+
+export async function buildRuntime(out = OUT) {
+  const files = await runtimeFiles();
   writeRuntime(files, out);
   return files;
 }

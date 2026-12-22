@@ -11,6 +11,7 @@ import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
+  ["edit_video", "edit-video"],
 ]);
 
 function unknownCommandError(name) {
@@ -171,6 +172,25 @@ function createProgressLogger(logErr, quiet) {
   };
 }
 
+// Stopping a video edit also has to close its browser, so the first Ctrl-C or
+// SIGTERM cancels the job and lets it clean up. A later one ends the process.
+async function cancelOnSignal(run) {
+  const controller = new AbortController();
+  let first = 0;
+  const stop = (_name, number) => {
+    // bin/tooldrawer.mjs sends the first signal a second time, at once.
+    if (first && performance.now() - first > 500) process.exit(128 + number);
+    first ||= performance.now();
+    controller.abort();
+  };
+  for (const name of ["SIGINT", "SIGTERM"]) process.on(name, stop);
+  try {
+    return await run(controller.signal);
+  } finally {
+    for (const name of ["SIGINT", "SIGTERM"]) process.off(name, stop);
+  }
+}
+
 function mainHelpText() {
   const rows = LOCAL_TOOLS.map(
     (t) => `  ${t.cliName.padEnd(13)} ${t.summary}`,
@@ -206,6 +226,7 @@ function mainHelpText() {
     "  tooldrawer upscale photo.jpg -o enlarged.png --json",
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -300,6 +321,38 @@ const COMMAND_HELP = {
     "  -h, --help           Show this help",
   ].join("\n"),
 
+  "edit-video": [
+    "Usage: tooldrawer edit-video <file> [options]",
+    "",
+    "Cut filler words and shorten long pauses in an English talking-head video up to",
+    "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "",
+    "Needs desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
+    "command stops before downloading. Chrome runs in the background and opens no window.",
+    "Check yours with `tooldrawer doctor`.",
+    "The first run downloads about 580 MB of model files. The video is never uploaded.",
+    "",
+    "The whole video is re-encoded, even with nothing to cut. A picture too large for",
+    "Chrome's encoder is made smaller, and HDR becomes standard color (SDR).",
+    "Doubtful cuts, such as a pause where the picture changes, stay in the video and are",
+    "counted in `held`.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output MP4 path (default: <name>-edited.mp4)",
+    "  --overwrite          Replace the output file if it already exists",
+    "  --keep-fillers       Only shorten pauses",
+    "  --keep-pauses        Only cut filler words",
+    "  --offline            Fail instead of downloading missing model files",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+    "",
+    "The saved MP4 works as input for the next command (transcribe needs ffmpeg for MP4):",
+    "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
+    "  tooldrawer transcribe update-edited.mp4 -o update.srt --json",
+  ].join("\n"),
+
   install: [
     "Usage: tooldrawer install [client] [options]",
     "",
@@ -337,8 +390,11 @@ const COMMAND_HELP = {
 
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
-    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, upscale or clean-audio.",
+    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--skip-check] [--offline] [--json]",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio or edit-video.",
+    "edit-video downloads about 580 MB, so it first checks that Chrome here can save an",
+    "MP4 and stops if not. --skip-check saves the files anyway, for example to copy the",
+    "cache to another computer.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -350,6 +406,7 @@ const COMMAND_HELP = {
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, verified model files per tool, the model",
     "host, and whether the site's /api/status pins the same models as this CLI.",
+    "For edit-video it opens Chrome in the background and asks if it can save an MP4.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -560,6 +617,7 @@ async function executeCli(args, io) {
           options: {
             voice: { type: "string" },
             "no-compact": { type: "boolean" },
+            "skip-check": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -577,15 +635,17 @@ async function executeCli(args, io) {
           const target = findTool(positionals[1]);
           if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
+          const { checkVideoSupport } = await import("./core/video-support.mjs");
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+            checkVideo: values["skip-check"] ? undefined : io.checkVideo ?? checkVideoSupport,
             onProgress: createProgressLogger(writeErr, Boolean(values.quiet)),
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
           return EXIT_CODES.OK;
         }
-        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values.offline) {
+        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values["skip-check"] || values.offline) {
           throw inputError(COMMAND_HELP.cache);
         }
         if (action === "status" || action === "list") {
@@ -662,8 +722,9 @@ async function executeCli(args, io) {
         }
         jsonMode = Boolean(values.json);
         const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
+        const { checkVideoSupport } = await import("./core/video-support.mjs");
         const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
-        const report = await runDoctor({ ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        const report = await runDoctor({ checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
         if (jsonMode) {
           const failed = report.problems.find((p) => p.status === "fail");
           const error = failed
@@ -1068,6 +1129,75 @@ async function executeCli(args, io) {
             const meta = [dur, cuts, size].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "edit-video": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            overwrite: { type: "boolean" },
+            "keep-fillers": { type: "boolean" },
+            "keep-pauses": { type: "boolean" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["edit-video"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing video file path.", "Usage: tooldrawer edit-video <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+        }
+        if (values["keep-fillers"] && values["keep-pauses"]) {
+          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, or neither.");
+        }
+
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+        const edit = async (cancelled) => {
+          const { editVideo } = await import("./tools/edit-video.mjs");
+          return editVideo({
+            inputPath: positionals[0],
+            outputPath: values.out,
+            overwrite: Boolean(values.overwrite),
+            removeFillers: !values["keep-fillers"],
+            shortenPauses: !values["keep-pauses"],
+            offline: Boolean(values.offline),
+            signal: cancelled,
+            onProgress,
+          });
+        };
+        const cleaned = sanitizeJson(await (signal ? edit(signal) : cancelOnSignal(edit)));
+
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const { fillerCuts, pauseCuts, held } = cleaned;
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+          const meta = [
+            `${cleaned.durationSec.toFixed(2)}s`,
+            fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
+            pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
+            fillerCuts + pauseCuts > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
+            held > 0 && `${count(held, "possible cut")} left in`,
+            formatBytes(cleaned.bytes),
+          ];
+          writeOut(`${cleaned.path}\n${meta.filter(Boolean).join(" · ")}`);
         }
         return EXIT_CODES.OK;
       }

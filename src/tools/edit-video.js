@@ -212,6 +212,17 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   function changed(verb, name, result, noun) {
     if (!result) return;
     edited(name, result.words + result.pauses);
+    show(verb, result, noun);
+  }
+  function cleanUp() {
+    const result = edits.cleanUp(), focused = document.activeElement === clean;
+    if (!result) return;
+    edited("clean_up", result.words + result.pauses);
+    show("Cleaned up", result, "filler");
+    // The button is now disabled and would drop the keyboard. Checking the cut comes next.
+    if (focused) play.focus({ preventScroll: true });
+  }
+  function show(verb, result, noun) {
     apply();
     say(edits.empty ? "Nothing left to save. Put some words back." : changeLine(verb, result, edits.now, noun));
   }
@@ -232,7 +243,8 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     refresh();
   }
 
-  const fillers = button("Remove fillers", () => changed("Removed", "remove_fillers", edits.removeFillers(), "filler")),
+  const clean = button("Clean up video", cleanUp, true),
+    fillers = button("Remove fillers", () => changed("Removed", "remove_fillers", edits.removeFillers(), "filler")),
     pauses = button("Shorten pauses", () => changed("Shortened", "shorten_pauses", edits.shortenPauses()));
   const label = el("span", "", "Delete"), remove = button("", () => {
     const range = text.range();
@@ -264,7 +276,8 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     choice(text.range());
     back.disabled = !edits.canUndo;
     again.disabled = !edits.canRedo;
-    for (const [node, list] of [[fillers, edits.fillers()], [pauses, edits.pauses()]]) {
+    const ums = edits.fillers(), gaps = edits.pauses();
+    for (const [node, list] of [[clean, [...ums, ...gaps]], [fillers, ums], [pauses, gaps]]) {
       node.hidden = !list.length;
       node.disabled = list.every(piece => piece.cut);
     }
@@ -337,7 +350,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   }, { signal: life.signal });
 
   // ---- Putting it together ----
-  const deck = el("div", "playback ev-player"), helpers = line(fillers, pauses, size), tools = el("div", "ev-tools");
+  const deck = el("div", "playback ev-player"), helpers = line(clean, fillers, pauses, size), tools = el("div", "ev-tools");
   deck.append(line(play, seek, clock, speed));
   helpers.classList.add("ev-helpers");
   tools.setAttribute("role", "toolbar");

@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { KOKORO_VOICES } from "../../src/tools/kokoro-voices.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
-import { readVideo, videoProblems } from "../../scripts/parity/media.mjs";
+import { editedProblems } from "../../scripts/parity/media.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
 // page, in the real MCP resource from /mcp inside a simulated host (panel) and, for the tools it
@@ -151,24 +151,28 @@ const RUN = {
     },
   },
   "edit-video": {
-    timeout: 900_000, // about 580 MB of models, on the CPU
     async run({ root, save, input }, { edit }) {
       await root.locator("input[type=file]").setInputFiles(input);
       await expect(root.getByRole("textbox", { name: "Transcript" })).toBeVisible({ timeout: 600_000 });
       await ready(root);
-      const word = text => root.locator("[data-i]").filter({ hasText: text });
-      await word(edit.from).click();
-      await word(edit.to).click({ modifiers: ["Shift"] });
-      await btn(root, "Delete").click();
-      await btn(root, "Remove fillers").click();
-      await btn(root, "Shorten pauses").click();
+      if (edit.from) {
+        // The second case: a sentence chosen by hand, then each cleanup on its own.
+        const word = text => root.locator("[data-i]").filter({ hasText: text });
+        await word(edit.from).click();
+        await word(edit.to).click({ modifiers: ["Shift"] });
+        await btn(root, "Delete").click();
+        await btn(root, "Remove fillers").click();
+        await btn(root, "Shorten pauses").click();
+      } else {
+        // The one press that does what the command and the MCP tool do, with the same cuts.
+        await btn(root, "Clean up video").click();
+        const { fillers, pauses } = edit.cuts, count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+        await expect(root.locator(".ev-note")).toContainText(`Cleaned up ${count(fillers, "filler")} and ${count(pauses, "pause")}.`);
+      }
       return save(btn(root, "Save video"));
     },
-    async check(file, { edit }) {
-      const input = join(DIR, "in", "edit-video.mp4"), marks = JSON.parse(await readFile(join(DIR, "in", "edit-video.json"), "utf8"));
-      const named = names => marks.filter(m => names.includes(m.name));
-      const short = { start: marks.find(m => m.name === "days").end, end: marks.findLast(m => m.name === "um").start };
-      expect(videoProblems(await readVideo(file), await readVideo(input), { gone: named(edit.gone), kept: named(edit.kept), short })).toEqual([]);
+    async check(file, c) {
+      expect(await editedProblems(c, file, join(DIR, "in"))).toEqual([]);
     },
   },
 };
@@ -178,7 +182,7 @@ for (const pc of plan.cases) {
   for (const surface of surfaces.filter(s => PAGE.includes(s))) {
     const tags = `@parity @${tool}${surface === "web" ? "" : " @embedded"}${surface === "directory" ? " @directory" : ""}`;
     test(`${tags} ${surface}${variant === "first" ? "" : " " + variant}: saves the result for the parity comparison`, async ({ page, request }) => {
-      test.setTimeout(RUN[tool].timeout ?? 600_000);
+      test.setTimeout(c.timeout ?? 600_000);
       await capture(page);
       await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
       const { run, args, check } = RUN[tool];

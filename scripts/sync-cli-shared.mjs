@@ -15,6 +15,8 @@ const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
 
 export const SHARED_FILES = Object.freeze([
   ["src/tools/model-files.json", "packages/tooldrawer/src/shared/model-files.json"],
+  ["src/tools/edit-video/origins.json", "packages/tooldrawer/src/shared/edit-video-origins.json"],
+  ["src/tools/edit-video/clarity-origin.json", "packages/tooldrawer/src/shared/edit-video-clarity-origin.json"],
   ["src/tools/kokoro-js/english.js", "packages/tooldrawer/src/shared/english.js"],
   ["src/tools/kokoro-compact.js", "packages/tooldrawer/src/shared/kokoro-compact.js"],
   ["src/tools/upscale-tiles.js", "packages/tooldrawer/src/shared/upscale-tiles.js"],

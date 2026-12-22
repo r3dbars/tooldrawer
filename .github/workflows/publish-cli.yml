@@ -107,6 +107,7 @@ jobs:
       - name: Run the full package suite
         run: |
           set -eu
+          npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix packages/tooldrawer --no-audit --no-fund
           npm test --prefix packages/tooldrawer
           node --test tests/server-manifest.test.mjs

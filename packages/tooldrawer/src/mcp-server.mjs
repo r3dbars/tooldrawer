@@ -198,8 +198,8 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
-  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout and upscale. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio starts over, so split a very long recording if it keeps timing out. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
+  "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout, upscale and edit_video. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
+  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio and edit_video start over. If edit_video times out, run `tooldrawer edit-video <file>` in a terminal, away from the client's time limit. If clean_audio keeps timing out, split a very long recording. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
   "Speech and audio",
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
   "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",
@@ -207,7 +207,9 @@ export const LOCAL_INSTRUCTIONS = [
   "Images",
   "- cutout isolates the main subject of a photo as a transparent or solid-background PNG. https://tooldrawer.app/cutout",
   "- upscale adds detail when enlarging a small image up to 3x. https://tooldrawer.app/upscale",
-  "For cutting words, fillers or pauses from English video, share https://tooldrawer.app/edit-video for use in desktop Chrome. Video editing has no local command.",
+  "Video",
+  "- edit_video cuts filler words and shortens long pauses in a local English video up to 30 minutes and saves a re-encoded H.264/AAC MP4. It needs Google Chrome on a Mac or Windows computer, because Chrome on Linux usually cannot make AAC sound. It downloads about 580 MB once. To choose which words to cut, use https://tooldrawer.app/edit-video in desktop Chrome.",
+  "A result's path can be the inputPath of another tool. For example, pass the MP4 from edit_video to transcribe for subtitles that match the edit.",
   "These tools cannot generate music, convert office documents or write new content.",
 ].join("\n");
 
@@ -251,6 +253,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
     "clean-audio": ["clean-audio", "Choose your speech recording, compare Original and Cleaned, then save the WAV."],
     cutout: ["cutout", "Choose a photo, inspect the subject edges and save the transparent PNG."],
     upscale: ["upscale", "Choose a small image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check fine edges at 100% and save the enlarged PNG."],
+    "edit-video": ["edit-video", "Use desktop Chrome. Choose an English video up to 30 minutes, cut words, fillers or pauses in the transcript, play the edit and save the video. The first use downloads about 580 MB."],
   };
   const measured = (tool, fn) => wrapHandler((args, extra) => {
     if (browser[tool]) {
@@ -571,10 +574,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for podcasts, interviews and voice memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to preserve timing. " +
-        "Not for music, separating speakers or transcription (use transcribe). " +
+        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to preserve timing. " +
+        "Not for music, separating speakers or transcription (use transcribe). For video pauses use edit_video. " +
         "RNNoise always denoises first. Pause cuts crossfade room tone and leave leading and trailing silence in place. " +
-        "Downloads nothing and makes no network requests. WAV works directly; other formats need ffmpeg on PATH. " +
+        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg on PATH. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, durationSec, originalDurationSec, pauseCuts, removedSec, inputRmsDb, outputRmsDb, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -655,6 +658,61 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
     },
     measured("upscale", async (args, { signal, onProgress }) => {
       return enqueueInference(async () => toolReply(await jobs.run("upscale", args, { signal, onProgress }), "image/png"), signal);
+    }),
+  );
+
+  // edit_video (filler and pause cuts in a headless Chrome)
+  server.registerTool(
+    "edit_video",
+    {
+      title: "Edit Video",
+      description:
+        "Cut filler words and shorten long pauses in a local English talking-head video and save a new, re-encoded H.264/AAC MP4. " +
+        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
+        "Use it for updates, interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For an audio recording use clean_audio. " +
+        "Made for Mac and Windows; Chrome on Linux usually cannot make AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; the video is never uploaded. " +
+        "If a long video times out, run `tooldrawer edit-video` in a terminal: a repeated call starts over. Very large pictures may shrink; HDR becomes SDR. " +
+        "Writes <name>-edited.mp4 beside the input, or outputPath, replacing a file only when overwrite is true, and returns path, durations, cut counts, held (cuts left in), bytes and sha256.",
+      inputSchema: z.strictObject({
+        inputPath: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Path to a local English video up to 30 minutes long, e.g. update.mp4 (MP4, MOV or WebM)."),
+        outputPath: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Optional destination MP4 path, e.g. update-edited.mp4. Default: <name>-edited.mp4 beside the input. Refuses an existing file unless overwrite is true."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
+        removeFillers: z
+          .boolean()
+          .optional()
+          .describe("Cut filler words such as um and uh (default true). Cannot be false together with shortenPauses."),
+        shortenPauses: z
+          .boolean()
+          .optional()
+          .describe("Shorten long pauses between words (default true). Cannot be false together with removeFillers."),
+        offline: z
+          .boolean()
+          .optional()
+          .describe("Fail instead of downloading missing model assets (default false)."),
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("edit-video", async (args, { signal, onProgress }) => {
+      if (args.removeFillers === false && args.shortenPauses === false) {
+        throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true, or omit both.");
+      }
+      return await enqueueInference(async () => {
+        const result = await jobs.run("edit-video", args, { signal, onProgress });
+        return await toolReply(result, "video/mp4");
+      }, signal);
     }),
   );
 

@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 // The telemetry coverage judge (scripts/qa/telemetry-coverage.mjs): what counts as a complete
 // basic event set for one tool run, and for one CLI command. The browser run itself is
 // tests/qa/telemetry-coverage.spec.mjs; this checks the rules it applies.
@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { validEvent } from "../src/worker/observability.js";
+import { validLocalEvent } from "../src/worker/local-events.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import * as coverage from "../scripts/qa/telemetry-coverage.mjs";
@@ -148,13 +149,11 @@ test("there is no allowlist: a missing identity label is a gap for every model t
     for (const v of Object.values(verdicts.items)) assert.ok(["ok", "missing", "invalid", "exempt"].includes(v), v);
 });
 
-// Edit Video runs a model on the website and in a card. Saving encodes in a second run, and there
-// is no command for it, so the CLI half must not expect a row.
-test("Edit Video is judged on the website and in a card, saves included, and has no CLI half", () => {
+// Edit Video runs a model on the website and in a card. Saving encodes in a second run.
+test("Edit Video is judged on the website and in a card, saves included", () => {
   const [tool] = pickTools("edit-video");
   assert.equal(usesModel(tool), true);
   assert.deepEqual(pickTools("edit-video", coverage.cardTools()), [tool]);
-  assert.deepEqual(LOCAL_TOOLS.filter(t => /video/.test(t.cliName)), []);
   const run = randomUUID();
   const save = [ev("run_started", "step", { run }), ev("export", "requested", { run, format: "video", bytes_mb: 2 }),
     ev("run_finished", "step_complete", { run, ms: 2100, backend: "wasm" })];
@@ -170,6 +169,25 @@ test("Edit Video is judged on the website and in a card, saves included, and has
   // An editor that loads its models without saying so fails every model item.
   const silent = events.filter(e => e.event !== "model_load");
   assert.deepEqual(judgeWeb(tool, silent).gaps, MODEL_ITEMS.filter(i => i !== "run_backend"));
+});
+
+test("the CLI half runs every local command, and Edit Video must name its model like the rest", () => {
+  // The runner starts its work when imported, so read it instead.
+  const source = readFileSync(new URL("../scripts/qa/telemetry-coverage-cli.mjs", import.meta.url), "utf8");
+  for (const { cliName } of LOCAL_TOOLS) assert.ok(source.includes(`case "${cliName}": return ["${cliName}", `), cliName);
+  for (const [, name] of source.matchAll(/example\("([^"]+)"\)/g)) assert.ok(existsSync(new URL("../public/examples/" + name, import.meta.url)), name);
+  assert.match(source, /MODEL_COMMANDS = new Set\(\[.*"edit-video"\]\)/);
+
+  const row = { tool: "edit-video", version: "0.8.0", surface: "cli", agent: "terminal", os: "darwin", hits: 22, attempts: 0, bytes: 0,
+    download_ms: 0, ok: true, ms: 41000, return_band: "first", model_rev: "cohere-transcribe-2-0-nano-onnx-772ddbc", model_variant: "q4",
+    runtime: "transformers-4-4-0-next-1", arch: "arm64", node_major: 24, os_major: 27, process: randomUUID() };
+  const judge = sent => judgeCli("edit-video", { rows: [sent], valid: validLocalEvent(sent), status: 204, exit: 0, model: true });
+  assert.deepEqual(judge(row).gaps, []);
+  for (const item of IDENTITY) {
+    const { [item]: _, ...unnamed } = row;
+    assert.deepEqual(judge(unnamed).gaps, [item]);
+  }
+  assert.deepEqual(judge({ ...row, fillerCuts: 3 }).gaps, ["valid"], "what was cut is not telemetry");
 });
 
 test("--tools picks live tools and refuses unknown ids", () => {

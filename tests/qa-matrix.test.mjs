@@ -28,7 +28,7 @@ test("QA keeps skipped and flaky cases separate and only credits controls from a
 test("QA never infers tool coverage from an empty, partial or skipped report",()=>{
   assert.equal(protocolMatrix("").rows.length,TOOLS_CATALOG.filter(t=>!hostedMcpOmits.includes(t.id)).length*2+1);
   assert(protocolMatrix("").rows.every(r=>r.qa_status==="blocked"));
-  assert.equal(stdioMatrix("").rows.length,5);
+  assert.equal(stdioMatrix("").rows.length,LOCAL_TOOLS.length);
   assert.equal(stdioMatrix("ok 1 - runs cutout on a synthetic PNG # SKIP").rows.find(r=>r.tool==="cutout").qa_status,"skipped");
   assert(hourlyMatrix({}).rows.every(r=>r.qa_status==="blocked"));
   assert.throws(()=>eventsFor(browserMatrix({}),"browser","0.5.2","mac_arm64"));
@@ -95,6 +95,7 @@ test("stdio receipts track the current package tests and reject duplicate result
     "upscales a transparent image with the requested width and detail",
     "runs cutout on a synthetic PNG",
     "runs clean_audio on a synthetic noisy WAV with pause shortening",
+    "runs edit_video and transcribes its saved MP4",
   ].map((name, i) => `    ok ${i + 1} - ${name}`);
   const rows = stdioMatrix(tap.join("\n")).rows;
   assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());

@@ -135,14 +135,13 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // The CLI's hint knows the same names. A tool with no command, such as Edit Video, gets no hint there.
+  // Local hints include commands in development. Hosted examples cover the published package.
   assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["edit-video"]);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
     for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
       const hint = suggestCommand(known, { toolsOnly: true });
-      if (LOCAL_CLI_EXAMPLES[id]) assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
-      else assert.equal(hint, null, `CLI: ${known} has no command, so no hint may name another tool's`);
+      assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
     }
   }
 });
