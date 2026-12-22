@@ -596,10 +596,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     get compact() { return ready ? servedBy : undefined; },
     get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
-    // Only load fully cached weights. Neither voice nor speech needs threads,
-    // and chat frames are rarely cross-origin isolated. A helper engine skips
-    // the page checks because the caller already chose to split a job across
-    // workers. Resolves true, false when the model did not start, or undefined
+    // Only load fully cached weights. A helper engine skips the page checks
+    // because the caller already chose to split a job across workers. Resolves true, false when the model did not start, or undefined
     // when there was nothing to do.
     async warm(helper = false) {
       const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);

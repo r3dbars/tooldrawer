@@ -444,6 +444,7 @@
   width: 34px;
   box-shadow: 0 1px 6px #0005;
 }
+.compare-divider:focus-visible { outline: 0 }
 .compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
 .compare-tools { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:10px }
 .compare-tools output { font:550 14px var(--sans); min-width:44px; text-align:center }
