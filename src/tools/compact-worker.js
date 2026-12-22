@@ -1,4 +1,4 @@
-import { realUpscale, webUpscaler } from "./real-upscale.js";
+import { realUpscale, tilePlan, webUpscaler } from "./real-upscale.js";
 import { cachedModel } from "./cached-model.js";
 import { upscaleTiles } from "./upscale-tiles.js";
 
@@ -29,7 +29,7 @@ export function resizeUpscaler(graph, width, height) {
 // The worker program for upscale. `threads` applies on an isolated page only.
 export function compactScript(threads = 1) {
   if (typeof __SITE_BUILD__ !== "undefined") {
-    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, ${realUpscale.toString()}, ${threads});`;
+    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads});`;
   }
   return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads}, ${resizeUpscaler.toString()});`;
 }
