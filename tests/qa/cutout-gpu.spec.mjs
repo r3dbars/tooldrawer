@@ -208,3 +208,26 @@ test("@cutout a photo with nothing in it says so", async ({ page }) => {
   await cutOut(page);
   await expect(note).toHaveCount(0);
 });
+
+test("@cutout @error blocked code hosts stay quiet on open, then the job says what to do", async ({ page, context }) => {
+  const runtime = [], library = [];
+  await context.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\/npm\//, route => {
+    (RUNTIME.test(route.request().url()) ? runtime : library).push(route.request().url());
+    return route.abort("internetdisconnected");
+  });
+  await page.goto("/cutout");
+  test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+  const studio = page.locator('main[data-panel="cutout"] .studio');
+  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  // Opening the page tries the GPU, then the CPU, each from both hosts.
+  await expect.poll(() => [runtime.length, library.length], { timeout: 90_000 }).toEqual([2, 2]);
+  await expect(page.locator(".open-download")).toBeHidden();
+  await expect(retry).toBeHidden();
+  await expect(studio).not.toContainText("Could not load");
+
+  await studio.locator('input[type="file"]').setInputFiles(await photo(page));
+  await expect(studio.getByRole("status")).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(retry).toBeVisible();
+  expect(library.length, "the job requests the library again").toBeGreaterThan(2);
+  expect(runtime.length, "the job goes straight to the CPU").toBe(2);
+});

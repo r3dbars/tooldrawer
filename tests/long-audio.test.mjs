@@ -134,12 +134,21 @@ test("Clean Audio builds the interleaved comparison only when Original is first 
     const player = findAudio(shown());
     assert.equal(player.src, "blob:1");
 
-    before.onclick();
+    // The buttons answer at once. Changing back before the comparison is built leaves the player alone.
+    const early = before.onclick();
+    assert.equal(before.ariaPressed, "true");
+    assert.equal(contexts, 1, "the audio device starts inside the tap");
+    after.onclick();
+    await early;
+    assert.equal(after.ariaPressed, "true");
+    assert.equal(player.src, "blob:1", "still playing the cleaned recording");
+
+    await before.onclick();
     assert.equal(contexts, 1);
     assert.equal(urls.length, 2, "one interleaved preview");
     assert.equal(player.src, "blob:2", "the player moves to the comparison");
-    after.onclick();
-    before.onclick();
+    await after.onclick();
+    await before.onclick();
     assert.equal(contexts, 1, "the comparison is built once");
     assert.equal(urls.length, 2);
     assert.equal(player.src, "blob:2", "later switches only change the mix");
