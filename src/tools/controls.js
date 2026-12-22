@@ -34,6 +34,17 @@ export function line(...children) {
   return node;
 }
 
+// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
+// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
+// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
+export function nextTask() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
+
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {

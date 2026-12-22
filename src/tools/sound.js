@@ -2,7 +2,7 @@ import { mixMono } from "./mono.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { el, line, button, outputName, save } from "./controls.js";
+import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
 import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
@@ -491,16 +491,6 @@ async function loadNoiseModel() {
     timer.fail(error, stage, { tool: CLEAN });
     throw error;
   }
-}
-// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
-// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
-// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
-function nextTask() {
-  return new Promise((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => { port1.close(); resolve(); };
-    port2.postMessage(null);
-  });
 }
 // Load the denoiser, or join a load in progress. studio.js starts it when the
 // person presses Choose. A failure there is reported by loadNoiseModel, and

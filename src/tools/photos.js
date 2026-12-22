@@ -1,4 +1,4 @@
-import { el, button, line, outputName, save, scrollSafe } from "./controls.js";
+import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { infer } from "./inference.js";
@@ -6,6 +6,8 @@ import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "./photo-detail.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
+// Pixels redrawn before checking the clock: well under a millisecond on a computer.
+const SLICE = 1 << 17;
 
 function canvas(w, h) {
   const c = el("canvas", "photo-preview");
@@ -160,6 +162,9 @@ async function enlarge(ctx, file, step) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
         job.status?.("Saving PNG...");
+        // Save the detail the slider shows, not the redraw before it.
+        await redrawing;
+        job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
         let result;
         if (w === photo.width) result = await png(photo);
@@ -189,20 +194,42 @@ async function enlarge(ctx, file, step) {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
-    function show(original) {
+    let original = false, drawn, redrawing;
+    function show(next) {
+      original = next;
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
       widthField.disabled = detail.field.disabled = original;
       widthField.oninput();
-      g.putImageData(original ? base : adjusted, 0, 0);
+      // A redraw in progress paints the enhanced photo when it is whole.
+      if (original || !redrawing) g.putImageData(original ? base : adjusted, 0, 0);
+    }
+    // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
+    // A full photo takes longer than a frame on a phone, so work in slices of a few milliseconds
+    // and let the thumb move between them. Positions passed meanwhile are skipped.
+    async function redraw() {
+      baseDiff ??= lumaDiff(p, luma);
+      while (!disposed && drawn !== detail.field.value) {
+        drawn = detail.field.value;
+        let slice = performance.now();
+        for (let i = 0; i < baseDiff.length; i += SLICE) {
+          const end = i + SLICE;
+          applyDetail(p.subarray(4 * i, 4 * end), baseDiff.subarray(i, end), Number(drawn) / 100, q.subarray(4 * i, 4 * end));
+          if (performance.now() - slice > 6) {
+            await nextTask();
+            if (disposed) return;
+            slice = performance.now();
+          }
+        }
+        if (!original) g.putImageData(adjusted, 0, 0);
+      }
     }
     function draw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      baseDiff ??= lumaDiff(p, luma);
-      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
-      show(false);
+      return redrawing ??= redraw().finally(() => { redrawing = undefined; });
     }
-    draw();
+    await draw();
+    ctx.signal.throwIfAborted();
+    show(false);
     ctx.show(line(before, after), viewport, detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
