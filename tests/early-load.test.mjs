@@ -157,3 +157,13 @@ test("the image worker downloads only when told to, and a waiting job joins that
   await w.send(CHOOSE);
   assert.deepEqual([w.posted, w.asked, w.sessions], [[], 1, 1]);
 });
+
+test("the image worker answers a preload even when its model is ready", async (t) => {
+  const w = worker(t), preload = { type: "upscale", preload: true };
+  w.answer();
+  await w.send(preload);
+  await w.send(preload);
+  assert.deepEqual(w.posted.filter((m) => m.loaded).map((m) => m.cache), [false, false]);
+  assert.deepEqual([w.asked, w.sessions], [1, 1]);
+  assert.equal(w.posted.some((m) => m.result), false);
+});
