@@ -45,10 +45,9 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
   await press("Tab");
   await expect(page.locator("#topbar .tb-brand")).toBeFocused();
   await press("Tab");
-  await expect(page.locator("#td-actions")).toBeFocused();
+  await expect(page.locator("#topbar .github")).toBeFocused();
   await press("Tab");
-  await expect(page.locator("#topbar .tb-link")).toHaveText("Docs");
-  await expect(page.locator("#topbar .tb-link")).toBeFocused();
+  await expect(page.locator("#topbar .feedback-link")).toBeFocused();
   await press("Tab");
   await expect(add).toBeFocused();
 

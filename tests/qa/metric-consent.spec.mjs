@@ -28,7 +28,7 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
 }) => {
   const events = await capture(context);
   const privacy = await context.newPage();
-  await privacy.goto("/privacy");
+  await privacy.goto("/privacy#usage");
   const choice = privacy.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   await choice.check();

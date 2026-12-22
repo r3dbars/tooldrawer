@@ -48,7 +48,7 @@ async function writeScript(page) {
   await expect(page.locator("#v-reader")).toContainText(SCRIPT);
 }
 
-test("@e2e @mcp detached resource: Add to your AI opens the site's setup dialog", async ({ page, request, baseURL }) => {
+test("@e2e @mcp detached resource: Add to AI opens the site's setup section", async ({ page, request, baseURL }) => {
   const events = await detached(page, request);
   // The browser carries the original #add fragment across the redirect.
   // Keep all subsequent assets and the setup flow on the local Worker.
@@ -60,9 +60,9 @@ test("@e2e @mcp detached resource: Add to your AI opens the site's setup dialog"
   const add = page.locator("[data-open-add]:visible").first();
   await expect(add).not.toHaveAttribute("aria-haspopup", /.+/); // the in-page dialog is not offered here
   await add.click();
-  await page.waitForURL(baseURL + "/#add");
-  await expect(page.locator("#add")).toBeVisible();
-  await expect(page.locator('[data-host="claude"]').first()).toBeVisible();
+  await page.waitForURL(baseURL + "/#add-to-ai");
+  await expect(page.locator("#add-to-ai")).toBeInViewport();
+  await expect(page.locator('a[href="/install#claude"]')).toBeVisible();
   await expect.poll(() => controls(events, "app.add_open").length).toBe(1);
   expect(controls(events, "extras.add_open")).toEqual([]);
   clean(events);
@@ -87,29 +87,6 @@ test("@e2e website: a search with no match keeps every tool listed and ready to 
 
   await expect.poll(() => controls(events, "app.drawer_tool").map(e => e.tool)).toEqual(["cutout"]);
   clean(events, "qzxvkj", "plover", "collage");
-});
-
-test("@e2e website: a related-tool link in the guide switches in place and Back keeps the draft", async ({ page }) => {
-  const events = await website(page, "/voice");
-  await writeScript(page);
-  await page.evaluate(() => { window.sameDocument = true; });
-  await page.locator("#tool-guide > details > summary").click();
-  const link = page.locator('#tool-guide nav[aria-label="Related tools"] a[href="/transcribe"]');
-  await expect(link).toBeVisible();
-  await link.click();
-  await expect(page).toHaveURL(/\/transcribe$/);
-  await expect(page.locator('main[data-panel="transcribe"]')).toBeVisible();
-  await expect(page.locator("#toolSwitchName")).toHaveText("Speech to Text");
-  await expect(page.locator("#tool-guide")).toHaveAttribute("data-tool", "transcribe");
-  await expect(page.locator("#toolSwitch")).toBeFocused();
-  expect(await page.evaluate(() => window.sameDocument)).toBe(true); // no reload, nothing lost
-
-  await page.goBack();
-  await expect(page).toHaveURL(/\/voice$/);
-  await expect(page.locator("#v-reader")).toContainText(SCRIPT);
-
-  await expect.poll(() => controls(events, "app.guide_link").map(e => e.tool)).toEqual(["transcribe"]);
-  clean(events, "lighthouse");
 });
 
 test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and the models", async ({ page }) => {

@@ -157,9 +157,8 @@ test("@voice export before play, all twelve voices from Kokoro and Kitten, cache
   const allKeys = page.locator("#v-keys .key");
   await expect(page.locator("#v-voiceMeta")).toContainText("Bella");
   await page.locator(".voices summary").click();
-  await expect(allKeys).toHaveCount(54);
-  const rows = await allKeys.all();
-  const keys = [...rows.slice(0, 8), ...rows.slice(-4)];
+  await expect(allKeys).toHaveCount(12);
+  const keys = await allKeys.all();
   await keys[1].press("ArrowLeft");
   await fits(page);
   const urls = new Set();
@@ -179,7 +178,7 @@ test("@voice export before play, all twelve voices from Kokoro and Kitten, cache
   expect((await media(page)).src).toBe([...urls][10]);
   await play(page);
   await playing(page);
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn");
   const clearWith = async accept => {
     let message;
