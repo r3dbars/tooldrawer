@@ -297,6 +297,16 @@ async function playAll(page, texts, voice) {
   await expect(page.locator("#v-err")).toBeHidden();
   expect(await saved(page)).toEqual(heard(texts, voice));
 }
+// Every report the page sends, basic ones included.
+async function reports(page) {
+  const events = [];
+  page.on("request", r => {
+    if (r.method() !== "POST" || !/\/api\/(panel-)?events$/.test(r.url())) return;
+    const body = JSON.parse(r.postData());
+    events.push(...(body.events ?? body));
+  });
+  return events;
+}
 const [first, ...rest] = sentences;
 
 // Real key presses, about eight a second.
@@ -493,32 +503,52 @@ test("@voice a hidden tab renders nothing early", async ({ page }) => {
   expect(await asked(page)).toEqual([...sentences, "The end."]);
 });
 
-test("@voice losing the GPU during an early render moves to the CPU, stops early renders and plays each word once", async ({ page }) => {
+test("@voice losing the GPU during an early render moves to the CPU, and Play keeps what the CPU read", async ({ page }) => {
   await openSite(page, 0.4, true);
   await page.evaluate(() => { window.loseGPU = true; });
   await write(page, script);
   await expect.poll(() => backends(page)).toEqual([true, false]);
   await idle(page, 2000);
   await expect(page.locator("#v-err")).toBeHidden();
+  await playAll(page, sentences);
+  expect(await asked(page)).toEqual([first, ...sentences]);
+  // The voice is on the CPU now, so nothing else renders early.
   const opening = "Two gulls sat on the rail.";
   await write(page, [opening, ...rest].join(" "));
   await idle(page, 1500);
-  expect(await asked(page)).toEqual([first, first]);
+  expect(await asked(page)).toEqual([first, ...sentences]);
   await playAll(page, [opening, ...rest]);
-  expect(await asked(page)).toEqual([first, first, opening, ...rest]);
+  expect(await asked(page)).toEqual([first, ...sentences, opening]);
   expect((await backends(page)).filter(Boolean)).toHaveLength(1);
 });
 
-test("@voice Play while the early render loses the GPU plays each word once", async ({ page }) => {
+test("@voice Play while the early render loses the GPU plays each word once, all from the CPU", async ({ page }) => {
+  const events = await reports(page);
   await openSite(page, 0.6, true);
   await page.evaluate(() => { window.loseGPU = true; });
   await write(page, script);
   await starts(page, 1);
   await playAll(page, sentences);
-  // The CPU repeats the lost sentence, then Play renders the script itself.
-  expect(await asked(page)).toEqual([first, first, ...sentences]);
+  // The CPU reads the lost sentence once, for Play.
+  expect(await asked(page)).toEqual([first, ...sentences]);
+  expect(await backends(page)).toEqual([true, ...sentences.map(() => false)]);
   const log = await page.evaluate(() => schedule);
   expect(log.map(x => x.seconds)).toEqual(sentences.map(seconds));
+  const finished = () => events.filter(e => e.event === "run_finished");
+  await expect.poll(() => finished().length, { timeout: 30_000 }).toBe(1);
+  expect(finished()[0]).toMatchObject({ action: "ready", backend: "wasm", fallback: true });
+});
+
+test("@voice losing the GPU on a later early sentence starts the script again on the CPU", async ({ page }) => {
+  // Slower than speech, so the early render goes on past the first sentence.
+  await openSite(page, 1.4, true);
+  await write(page, script);
+  await starts(page, 1);
+  await page.evaluate(() => { window.loseGPU = true; });
+  await expect.poll(() => backends(page), { timeout: 20_000 }).toEqual([true, true, false]);
+  await playAll(page, sentences);
+  expect(await asked(page)).toEqual([first, rest[0], rest[0], ...sentences]);
+  expect((await backends(page)).slice(2)).toEqual([false, ...sentences.map(() => false)]);
 });
 
 test("@voice clearing saved models during an early render leaves nothing to play by mistake", async ({ page }) => {
@@ -572,16 +602,6 @@ test("@voice a saved voice is ready on the next visit, so the pause still render
   await expect.poll(() => asked(page), { timeout: 10_000 }).toEqual(sentences.slice(0, 1));
 });
 
-// Every report the page sends, basic ones included.
-async function reports(page) {
-  const events = [];
-  page.on("request", r => {
-    if (r.method() !== "POST" || !/\/api\/(panel-)?events$/.test(r.url())) return;
-    const body = JSON.parse(r.postData());
-    events.push(...(body.events ?? body));
-  });
-  return events;
-}
 for (const detailed of [false, true]) {
   test("@voice @telemetry an early render counts as neither a run nor a play, " + (detailed ? "detailed" : "basic"), async ({ page }) => {
     const events = await reports(page);

@@ -1395,16 +1395,20 @@ export function createVoiceTool({
       let rendered = 0;
       for (let i = 0; i < texts.length; i++) {
         if (i && (!current() || rendered >= LOOKAHEAD_S || plan.canStart(rendered, playSpeed, 0))) return;
-        const started = performance.now();
-        // A GPU failure moves to the CPU model. Play renders with that one.
+        let started = performance.now();
+        // A GPU failure moves to the CPU model. Play renders with that one. On the
+        // website, a first sentence the CPU then reads is Play's to use.
         const result = await (entry.runs[i] = engine.run({ text: readable(texts[i]).text, voice }, event => {
-          if (event.phase === "fallback") fallbackToCPU();
-        }).then(out => modelSelect.value === model ? { out, compute: performance.now() - started } : null,
+          if (event.phase === "ready") started = Math.max(started, performance.now() - (event.overlap_ms || 0));
+          if (event.phase !== "fallback") return;
+          fallbackToCPU();
+          if (typeof __SITE_BUILD__ !== "undefined" && !i) entry.model = modelSelect.value;
+        }).then(out => modelSelect.value === entry.model ? { out, compute: performance.now() - started } : null,
           err => { report(err); return null; }));
         if (!result) return;
         entry.count++;
         const seconds = result.out.audio.byteLength / (2 * result.out.sampling_rate);
-        recordVoiceSpeed(model, result.compute, seconds);
+        recordVoiceSpeed(entry.model, result.compute, seconds);
         plan.record(seconds, result.compute / 1000, false);
         rendered += seconds;
       }
@@ -1719,6 +1723,8 @@ export function createVoiceTool({
         else if (early) {
           out = early.out;
           compute += early.compute;
+          // The GPU failed after Play, and the CPU read this sentence.
+          if (model !== modelSelect.value) stats.fallback = true;
           // A stream can start with this sentence once the audio clock runs.
           await unlocking;
         }
