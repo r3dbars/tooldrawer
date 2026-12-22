@@ -7,7 +7,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await page.goto("/");
     await page.locator(".browse").click();
     const list = page.getByRole("navigation", { name: "Choose a tool" });
-    await expect(list.getByRole("link")).toHaveCount(6);
+    await expect(list.getByRole("link")).toHaveCount(Object.keys(websiteApps).length);
     for (const [id, name] of Object.entries(websiteApps)) {
       const link = list.getByRole("link", { name, exact: true });
       await expect(link).toHaveAttribute("href", "/" + id);
@@ -16,7 +16,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     }
     await page.keyboard.press("Escape");
     await expect(page.locator(".browse")).toBeFocused();
-    await expect(page.locator(".sequence button")).toHaveCount(6);
+    await expect(page.locator(".sequence button")).toHaveCount(Object.keys(websiteApps).length);
     await expect(page.locator("iframe, #chat-story, .card-preview")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const header = page.getByRole("banner");

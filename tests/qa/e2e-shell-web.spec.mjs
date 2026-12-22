@@ -2,6 +2,7 @@ import { intercepted } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
+import { liveTools } from "./live-tools.mjs";
 
 // End to end for the website shell: the homepage, /tools, a tool and
 // /support#usage. Reports are read from the real request
@@ -39,7 +40,7 @@ async function go(page, url) {
 
 async function pressDirectory(page) {
   await go(page, "/tools");
-  await expect(page.locator("#tools a.tool")).toHaveCount(6);
+  await expect(page.locator("#tools a.tool")).toHaveCount(liveTools.length);
   await expect(page.getByRole("searchbox")).toHaveCount(0);
   await settle(page);
 }
