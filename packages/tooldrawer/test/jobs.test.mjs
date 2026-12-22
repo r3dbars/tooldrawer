@@ -22,7 +22,8 @@ const SCRIPT = [
   "Children run home along the wall.", "At dusk the lighthouse turns on.", "Nobody hurries in this town.",
 ];
 
-const LONG = Array(6).fill(SCRIPT.join(" ")).join(" ");
+// No sentence twice: a kept one is free, and a job has to outlast the checks below.
+const LONG = Array.from({ length: 6 }, (_, i) => SCRIPT.map((line) => line.replace(".", ` ${i + 10}.`)).join(" ")).join(" ");
 
 let dir;
 before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), "td-jobs-")); });
