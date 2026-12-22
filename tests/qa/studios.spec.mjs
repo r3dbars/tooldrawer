@@ -110,3 +110,20 @@ test("@cutout @craft only a job that takes a moment shows its progress", async (
   await expect(p.locator(".readout")).toContainText("Stopped");
   await expect(cancel).toBeHidden();
 });
+
+for (const [id, file] of [["cutout", "public/examples/daisy.png"], ["upscale", "public/examples/butterfly.png"]])
+  test(`@${id} the keyboard stays in the tool after a result and Start over`, async ({ page }) => {
+    await page.goto("/" + id);
+    const studio = page.locator(`main[data-panel="${id}"] .studio`);
+    await studio.locator("input[type=file]").setInputFiles(file);
+    await expect(studio.locator("[data-focus-result]")).toBeFocused({ timeout: 90_000 });
+    await studio.getByRole("button", { name: "Start over" }).press("Enter");
+    await expect(studio.locator(".pick")).toBeFocused();
+  });
+
+test("@transcribe the keyboard moves to a finished transcript", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#tx-output")).toBeFocused({ timeout: 90_000 });
+});

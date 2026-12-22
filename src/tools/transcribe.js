@@ -874,6 +874,10 @@ export function createTranscribeTool({
         job = null;
         setBusy(false);
         onStatus?.("Your recording stays on this device");
+        // The pressed button was disabled while this ran, so nothing has the
+        // keyboard. Give it to the transcript, unless the person moved on.
+        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
+          outputEl.focus({ preventScroll: true });
       }
     }
   }
