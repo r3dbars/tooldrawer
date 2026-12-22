@@ -51,7 +51,10 @@ export function cutoutGpuScript(models, half) {
     integrity: "sha256-" + btoa(String.fromCharCode(...sha256.match(/../g).map(x => parseInt(x, 16)))),
     bytes, half, runtime: RUNTIME,
   };
-  return `(${installDelivery.toString()})(${JSON.stringify({ [KEY]: models[KEY] })}, self, self.tdDelivery = {});
+  return `(${installDelivery.toString()})(${JSON.stringify({ [KEY]: models[KEY] })}, self, self.tdDelivery = {}).onBytes = (_, received, total, unpacking) => {
+      self.tdMeasured = true;
+      self.postMessage({ status: "Loading model…", transfer: { received, total, unpacking } });
+    };
     (${cutoutGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${floatCutout.toString()});`;
 }
 
@@ -72,7 +75,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
       bytes.set(value, at);
       at += value.length;
       const mb = Math.ceil(at / 1e6);
-      if (mb !== shown) self.postMessage({ status: "Loading model · " + (shown = mb) + " MB" });
+      if (!self.tdMeasured && mb !== shown) self.postMessage({ status: "Loading model · " + (shown = mb) + " MB" });
     }
   }
 
@@ -175,7 +178,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
     return out.transferToImageBitmap();
   }
 
-  self.onmessage = async ({ data: { input, prepare, fetch: download } }) => {
+  self.onmessage = async ({ data: { input, prepare, preload, fetch: download } }) => {
     const failure = e => ({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
       errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
     if (prepare) {
@@ -209,10 +212,12 @@ export function cutoutGpu(file, loadCached, toFloat) {
       }
       ready = true;
       const net = self.tdDelivery;
-      if (fresh) self.postMessage({ loaded: true, cache: !(net.download_ms > 0 || net.transfer_kb > 0),
+      // A preload waits for this answer, even from a worker that is ready.
+      if (fresh || preload) self.postMessage({ loaded: true, cache: !(net.download_ms > 0 || net.transfer_kb > 0),
         ...(net.mirror_fallback ? { fallback_reason: net.fallback_reason || "other" } : {}) });
+      if (preload) return;
       stage = "model_infer";
-      self.postMessage({ status: "Separating subject…" });
+      self.postMessage({ status: "Separating subject…", singlePassUnits: 1 });
       const result = await cut(run, input);
       self.postMessage({ result }, [result]);
     } catch (e) {

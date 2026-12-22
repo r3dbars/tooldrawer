@@ -23,7 +23,9 @@ export const LABELS_OF = {
   cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
   "cutout-gpu": modelLabels("ormbg-ONNX", "fp16", ORT_GPU),
   "cutout-gpu32": modelLabels("ormbg-ONNX", "fp32", ORT_GPU),
-  upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  upscale: typeof __SITE_BUILD__ !== "undefined"
+    ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
+    : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
 };
 export const TIMED = new Set(["cutout", "cutout-gpu", "cutout-gpu32", "upscale"]);
 // A delivered file's variant, from the worker's `compact` note.
@@ -212,7 +214,7 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
         dtype: "q8",
         progress_callback(p) {
           if (p.status === "done" && /\.onnx$/.test(p.file)) session = true;
-          if (p.status === "progress" && p.loaded) {
+          if (!self.tdMeasured && p.status === "progress" && p.loaded) {
             sizes.set(p.file, p.loaded);
             self.postMessage({
               status:
@@ -235,7 +237,7 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
-  self.onmessage = async ({ data: { input, first, length, cached, prepare, fetch: download } }) => {
+  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload, fetch: download } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
@@ -280,11 +282,13 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       const net = self.tdDelivery;
       // A host switch says why, for photo and speech loads alike.
       const why = net?.mirror_fallback ? { fallback_reason: net.fallback_reason || "other" } : {};
-      if (fresh && (photo || why.fallback_reason))
+      // A preload waits for this answer, even from a worker that is ready.
+      if (preload || (fresh && (photo || why.fallback_reason)))
         self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined, ...why });
+      if (preload) return;
       stage = "model_infer";
       if (photo) {
-        self.postMessage({ status: "Separating subject…" });
+        self.postMessage({ status: "Separating subject…", singlePassUnits: 1 });
         // Decode once: the pipeline reads its input twice.
         const raw = await RawImage.read(input);
         // A PNG that is already transparent keeps its own alpha. Copy it
@@ -340,7 +344,11 @@ export function pipelineScript(type, models) {
   const entry = models[key];
   const model = entry.repo || "onnx-community/" + key;
   return `const files = ${JSON.stringify({ [key]: entry })};
-      (${installDelivery.toString()})(files, self, self.tdDelivery = {});
+      const delivery = (${installDelivery.toString()})(files, self, self.tdDelivery = {});
+      delivery.onBytes = (_, received, total, unpacking) => {
+        self.tdMeasured = true;
+        self.postMessage({ status: "Loading model…", transfer: { received, total, unpacking } });
+      };
       (${inference.toString()})(${JSON.stringify(model)}, true, ${alignTokenTimes.toString()}, ${chunkWords.toString()}, ${cutoutThreads()},
         () => (${dropDamaged.toString()})(files, ${JSON.stringify(key)}));`;
 }
@@ -643,21 +651,31 @@ export async function infer(ctx, type, input) {
         if (data.error) failed(data);
         else if (data.loaded) {
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
+          if (ctx.preloadOnly) {
+            const first = ({ data }) => {
+              if (data?.result === undefined) return;
+              main.removeEventListener("message", first);
+              cold?.result();
+            };
+            main.addEventListener("message", first);
+            return resolve();
+          }
           // A job timed by timeModel (workflow-models.js) reads the reason there.
-          else if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
+          if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
           arm();
         } else if (data.status) {
           if (/^Loading/.test(data.status)) {
             cold?.loading();
             timedByJob.add(main);
           }
-          ctx.status(data.status, data.fraction);
+          ctx.status(data.status, data.fraction, data.transfer, data.singlePassUnits);
           arm();
         } else {
           cold?.result();
           resolve(data.result);
         }
       };
+      if (ctx.preloadOnly) return main.postMessage({ type, preload: true });
       // Pixels move to the worker without a copy.
       return main.postMessage({ type, input }, backendOf(type) === "webgpu" ? [input] : []);
     }
@@ -746,9 +764,19 @@ const reused = new WeakSet();
 // it would need too.
 const gpuRecovers = (type, error) => backendOf(type) === "webgpu" && error?.stage !== "model_fetch";
 
+// Load a photo tool's model before there is a photo (preloadModel in
+// studio.js), in the kind of worker this page's jobs use.
+export async function preload(ctx, type) {
+  if (type === "cutout") {
+    await cutoutOnGpu(ctx);
+    if (await cutoutRunner(ctx.tool?.id) !== type) return;
+  }
+  return infer(ctx, type);
+}
+
 // Remove a background on the GPU. Resolves the finished ImageBitmap, or
 // undefined when this photo should go through the CPU pipeline instead: no
-// suitable GPU, or one that failed. The canvas is only read.
+// suitable GPU, or one that failed. The canvas is only read, and a preload has none.
 export async function cutoutOnGpu(ctx, canvas) {
   const tool = ctx.tool?.id;
   for (;;) {
@@ -756,7 +784,7 @@ export async function cutoutOnGpu(ctx, canvas) {
     ctx.signal.throwIfAborted();
     if (type === "cutout") return;
     try {
-      return await infer(ctx, type, await createImageBitmap(canvas));
+      return await infer(ctx, type, canvas && await createImageBitmap(canvas));
     } catch (error) {
       if (ctx.signal.aborted || !gpuRecovers(type, error)) throw error;
       const stage = ERROR_STAGES.includes(error?.stage) ? error.stage : "model_infer";
