@@ -1,6 +1,6 @@
 # Next `tooldrawer` package release (draft)
 
-Draft notes for the npm release after 0.6.0. The version is not set. Some changes break scripts, so a minor bump fits. Work merged from other branches may need its own lines before publishing.
+Draft notes for the npm release after 0.6.0. The version is not set. Some changes break scripts, so a minor bump fits. It covers the package and speech work. Changes merged from other branches may need their own lines before publishing.
 
 ## Breaking changes
 
@@ -8,15 +8,22 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - **Existing files are safe by default.** 0.6.0 replaced an output file without asking. A command now stops with exit code `2` unless you pass `--overwrite` (MCP: `overwrite: true`). It never writes over its own input.
 - **Node.js 20.12 or newer is required.** Earlier Node 20 releases cannot decode the compact voice model and downloaded a second, larger one. An older Node now gets one line naming the version it needs, with exit code `4`.
 - **`cutout --bg dark` is now `#222222`,** the same as the website. It was `#111216`. Pass `--bg "#111216"` to keep the old color.
+- **Some voice descriptions pick another voice.** `bright` is now Nova (was Sky), `deep` and `low` are Michael (was Adam), `crisp` is Adam (was George) and `clear` is Emma (was Nova). These are the website's labels. Voice IDs and names are unchanged. In Node.js, entries in `VOICES` have `tone` and no longer have `aliases`.
+- **A saved transcript follows its file name.** `.srt`, `.vtt` and `.json` pick that format and anything else is plain text, unless you pass a format. Over MCP and in Node.js the default was JSON whatever the name.
+- **`segments` are now subtitle cues** of at most 84 characters and 7 seconds. Each was a whole chunk of up to 25 seconds.
 
 ## New
 
 - **`tooldrawer install`** adds the local MCP server to Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It shows each change, asks first, keeps your other servers and starts the server once to check it. Use `--dry-run` to only look.
 - **MCP progress.** Clients that ask for progress hear from a running call about once a second, including during the first model download.
 - **`doctor` compares your copy with npm** and says when a global install is holding you on an old release.
+- **Recordings up to 12 hours** work in `transcribe` and `clean-audio`, in any format ffmpeg reads. Compressed files used to fail after about 70 and 23 minutes.
 
 ## Fixed
 
+- **Speech no longer pauses in the middle of a sentence** of up to 220 characters. Each sentence is voiced on its own, as on the website, so a long script runs a little longer.
+- **SRT and WebVTT files have readable cues** instead of one block of text per chunk.
+- **Compressed stereo recordings are no longer 3 dB too loud,** which could clip. WAV files are filtered before their sample rate is lowered, so hiss does not reach the transcript as false speech.
 - **Installs no longer fetch the MCP SDK's dependencies from npm.** The SDK, zod and what they need come inside the package. The download is 3.6 MB, up from about 90 KB, and a new install makes about 90 fewer package lookups.
 - A folder you cannot write to is reported before any model download.
 - Image Upscaler says when a photo is HEIC and names the size of an image that is too large.

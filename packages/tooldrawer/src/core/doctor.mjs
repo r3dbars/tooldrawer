@@ -26,11 +26,12 @@ export function manifestDigest(manifest = manifestFile) {
   return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
 }
 
-// A global install, as opposed to the npx cache, a project's node_modules or a
-// checkout. `npx tooldrawer` runs a global copy without looking for a newer one.
+// A global npm install, as opposed to the npx cache, a project's node_modules, a
+// pnpm store or a checkout. `npx tooldrawer` runs a global copy without looking
+// for a newer one.
 export function isGlobalInstall(file = fileURLToPath(import.meta.url), exists = existsSync) {
   const [, root] = /^(.*)[\\/]node_modules[\\/]tooldrawer[\\/]/.exec(file) ?? [];
-  return Boolean(root) && !/[\\/]_npx[\\/]/.test(file) && !exists(join(root, "package.json"));
+  return Boolean(root) && !/[\\/](?:_npx|\.pnpm)[\\/]/.test(file) && !exists(join(root, "package.json"));
 }
 
 export function diskBand(freeBytes) {

@@ -35,6 +35,18 @@ describe("image input errors", () => {
     }
   });
 
+  it("a damaged AVIF is not called HEIC", async () => {
+    const avif = await sharp({ create: { width: 60, height: 40, channels: 3, background: "#c33" } }).avif().toBuffer();
+    await writeFile(file("damaged.avif"), avif.fill(0xff, avif.length - 20));
+    for (const tool of [cutout, upscale]) {
+      await assert.rejects(tool({ inputPath: file("damaged.avif"), offline: true }), (err) => {
+        assert.equal(err.code, "invalid_input");
+        assert.doesNotMatch(err.message, /HEIC|\n/);
+        return true;
+      });
+    }
+  });
+
   it("upscale names the size it found, as the photo is seen", async () => {
     for (const [name, size] of [["wide.png", "1600 × 900"], ["area.png", "1000 × 900"], ["turned.jpg", "1600 × 900"]]) {
       await assert.rejects(upscale({ inputPath: file(name), offline: true }), (err) => {

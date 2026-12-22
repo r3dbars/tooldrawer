@@ -196,12 +196,14 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
   it("asks in a terminal, takes no for an answer and stops if the file changed while it waited", async () => {
     const saved = process.env.HOME;
     process.env.HOME = home;
+    // No text: the person closes the prompt with Ctrl-C or Ctrl-D.
     const answer = async (text, onPlan = () => {}) => {
       const stdin = new PassThrough();
       const stdout = new PassThrough();
       const said = [];
       const say = (line) => { if (!said.length) onPlan(); said.push(line); };
-      stdin.end(text + "\n");
+      if (text) stdin.end(text + "\n");
+      else stdin.end();
       const result = await install({ client: "cursor", say, terminal: { stdin, stdout } });
       return { result, said, asked: String(stdout.read()) };
     };
@@ -211,6 +213,11 @@ describe("tooldrawer install", { skip: process.platform === "win32" && "uses she
       assert.equal(no.result.ok, true);
       assert.match(no.asked, /Make this change\? \[y\/N\]/);
       assert.equal(no.said.at(-1), "Nothing was changed.");
+      assert.equal(await read(cursorFile), "{}");
+
+      const closed = await answer("");
+      assert.equal(closed.result.ok, true);
+      assert.equal(closed.said.at(-1), "Nothing was changed.");
       assert.equal(await read(cursorFile), "{}");
 
       const raced = await answer("y", () => writeFileSync(cursorFile, '{"new": 1}'));

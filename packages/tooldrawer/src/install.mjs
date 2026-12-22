@@ -3,6 +3,7 @@
 // get one entry in their JSON settings file. Nothing is written before the
 // person has seen the change, and other settings are never touched.
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { copyFile, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -163,7 +164,10 @@ async function checkServer() {
 async function confirm(question, { stdin, stdout }) {
   const prompt = createInterface({ input: stdin, output: stdout });
   try {
-    return /^y(es)?$/i.test((await prompt.question(question)).trim());
+    // Ctrl-C and Ctrl-D close the prompt. Newer Node versions reject the question then, older ones leave it open.
+    const closed = once(prompt, "close").then(() => { stdout.write("\n"); return ""; });
+    const answer = prompt.question(question).catch(() => closed);
+    return /^y(es)?$/i.test((await Promise.race([answer, closed])).trim());
   } finally {
     prompt.close();
   }

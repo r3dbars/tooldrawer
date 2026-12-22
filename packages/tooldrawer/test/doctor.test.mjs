@@ -193,12 +193,13 @@ describe("doctor checks", () => {
     assert.doesNotMatch(JSON.stringify(report.problems), /install -g/);
   });
 
-  it("tells a global install from npx, a project and a checkout", () => {
+  it("tells a global install from npx, a project, pnpm and a checkout", () => {
     const none = () => false;
     assert.equal(isGlobalInstall("/usr/local/lib/node_modules/tooldrawer/src/core/doctor.mjs", none), true);
     assert.equal(isGlobalInstall("C:\\npm\\node_modules\\tooldrawer\\src\\core\\doctor.mjs", none), true);
     assert.equal(isGlobalInstall("/home/a/.npm/_npx/1f/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
     assert.equal(isGlobalInstall("/work/app/node_modules/tooldrawer/src/core/doctor.mjs", () => true), false);
+    assert.equal(isGlobalInstall("/work/app/node_modules/.pnpm/tooldrawer@0.6.0/node_modules/tooldrawer/src/core/doctor.mjs", none), false);
     assert.equal(isGlobalInstall("/work/tooldrawer/packages/tooldrawer/src/core/doctor.mjs", none), false);
   });
 

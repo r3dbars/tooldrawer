@@ -219,7 +219,7 @@ export async function cutout({
     const heic = heicError(err, absInput);
     if (heic) throw heic;
     throw inputError(
-      `Could not decode image: ${err?.message || err}`,
+      `Could not decode image: ${String(err?.message || err).trim().split("\n").at(-1)}`,
       "Provide a valid PNG, JPEG, WebP, AVIF, TIFF, or GIF image.",
       { path: absInput },
     );
