@@ -38,8 +38,9 @@ export function functionBody(wasm, index) {
   }
 }
 
-// The denoiser's module with the SIMD layer, or the same bytes back when this
-// is not the pinned module or the browser has no SIMD.
+// The denoiser's module with the SIMD layer, or the same bytes back when there
+// is no function of that size in that place or the browser has no SIMD. Another
+// module could still pass, so loadDenoiser checks the whole module's hash too.
 export function withSimdLayer(wasm) {
   const found = functionBody(wasm, LAYER.index);
   if (!found || found.end - found.start !== LAYER.bytes) return wasm;
