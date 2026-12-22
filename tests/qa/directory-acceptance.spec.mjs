@@ -204,7 +204,7 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
 
   for (const id of directoryIds) {
     const { name, args } = focusedCall(id);
-    test(`@${id} ${name} sample result and saved file`, async ({ page, request }) => {
+    test(`@${id} ${name} sample result and saved file`, { tag: "@required" }, async ({ page, request }) => {
       const t = await launch(page, request, HOSTS.claude, name, args);
       await REVIEW[name](page, t, args.text);
       await finish(page, t);
@@ -263,7 +263,7 @@ const REVIEW = {
 
 test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
   for (const c of plugin.extensions["com.openai"].review.test_cases.positive) {
-    test(`@${c.tools_triggered} ${c.description}`, async ({ page, request }) => {
+    test(`@${c.tools_triggered} ${c.description}`, { tag: "@required" }, async ({ page, request }) => {
       const script = c.prompt.match(/“([^”]+)”/)?.[1];
       const args = c.tools_triggered === "read_aloud" ? { text: script } : {};
       const t = await launch(page, request, HOSTS.chatgpt, c.tools_triggered, args);

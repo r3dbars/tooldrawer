@@ -33,6 +33,7 @@ const full = (commit, v = {}) => [
   rec(commit, "discovery", "top1_rate", v.top1 ?? 0.98, { threshold: { op: ">=", value: 0.9 } }),
   rec(commit, "discovery", "holdout_top1_rate", 0.95),
   rec(commit, "local-package", "checks_passed", 40, { unit: "count" }),
+  rec(commit, "qa-required", "passed", v.browser ?? 10, { unit: "count", threshold: { op: ">=", value: 10 } }),
   ...(v.parity === false ? [] : parityRecs(commit, v.mismatched)),
   rec(commit, "bench.voice", "roundtrip_wer", v.wer ?? 0.02, { better: "lower", tool: "voice" }),
   rec(commit, "bench.ocr", "cer", 0.01, { better: "lower", tool: "extract" }),
@@ -48,7 +49,7 @@ const fakeGit = (tags = { "live-20261218-bbbbbbb": BASE }) => (...args) => {
 const gate = (byCommit, opts = {}) => scoreGate({ head: HEAD, git: fakeGit(), load: c => byCommit[c] ?? [], metrics: METRICS, ...opts });
 
 test("required checks: check, discovery, local-package and bench quality for each tool with its own metric", () => {
-  assert.deepEqual(requiredChecks(METRICS).map(c => c.id), ["check", "discovery", "discovery-holdout", "local-package", "parity", "bench.voice", "bench.ocr"]);
+  assert.deepEqual(requiredChecks(METRICS).map(c => c.id), ["check", "discovery", "discovery-holdout", "local-package", "qa-required", "parity", "bench.voice", "bench.ocr"]);
   assert.ok(requiredChecks().length > 4, "built from TOOL_METRICS");
   assert.deepEqual(benchTasks(requiredChecks(METRICS)), ["voice", "ocr"]);
 });
@@ -120,6 +121,17 @@ test("parity is required of the candidate; a last release from before parity sho
   const later = gate({ [BASE]: full(BASE), [HEAD]: full(HEAD, { mismatched: 1 }) });
   assert.equal(later.refused, "regressed");
   assert.ok(later.failing.some(x => x.metric === "pairs_mismatched" && x.status === "regressed"));
+});
+
+test("one tool that fails in the browser holds a release, even when the last release has no such record", () => {
+  const before = full(BASE).filter(r => r.check !== "qa-required");
+  const none = gate({ [BASE]: before, [HEAD]: full(HEAD).filter(r => r.check !== "qa-required") });
+  assert.equal(none.refused, "missing-required");
+  assert.deepEqual(none.missingRequired.map(c => c.id), ["qa-required"]);
+  assert.equal(gate({ [BASE]: before, [HEAD]: full(HEAD) }).ok, true, "a first run that passes is new, not a refusal");
+  const bad = gate({ [BASE]: before, [HEAD]: full(HEAD, { browser: 9 }) });
+  assert.equal(bad.refused, "regressed");
+  assert.deepEqual(bad.failing.map(x => x.check + " " + x.metric), ["qa-required passed"]);
 });
 
 test("release passes when nothing gated got worse", () => {
