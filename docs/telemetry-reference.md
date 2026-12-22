@@ -754,7 +754,7 @@ The precision of a file whose name does not state it was read from the file once
 | What Changed? (`compare`) | all-MiniLM-L6-v2 | `q8` | `ort-1-23-2` |
 | Fit This Thread | granite-embedding-30m-english | `q8` | `ort-1-23-2` |
 | Wrong Client Check, Private Copy | ettin-32m-nemotron-pii | `fp16` | `ort-1-23-2` |
-| Upscale on the website | realesr-general-x4v3 | `fp32` | `ort-1-23-2` |
+| Upscale on the website | realesr-general-x4v3 | `fp32` | `ort-1-31-0-dev-20260914` on the GPU, `ort-1-23-2` on the CPU |
 | Upscale in chat panels, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
 | Erase | migan | `fp32`, or `compact` when the worker read the decoded compact file | `ort-1-23-2` |
 | Visual worker: Grab | EdgeTAM; MagicTouch after a `fallback` | `mixed` (FP16 encoder, Q4F16 decoder); MagicTouch `q8` | `ort-1-23-2`; MagicTouch `mediapipe-vision-1-4-0` |
