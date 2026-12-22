@@ -10,7 +10,8 @@
 // --think ms is the pause between opening a tool and starting (default 2500), like a person
 // finding a file. --pause ms is the pause between writing a script and pressing Play (default 0).
 // --input cutout=photo.jpg opens your own file in place of the sample (repeats per tool;
-// use synthetic files). --off webgpu hides the GPU. Results go to dist/web-latency/<label>.json.
+// use synthetic files). --choose ms presses Choose and takes that long to pick the --input file;
+// the wait is timed from the pick. --off webgpu hides the GPU. Results go to dist/web-latency/<label>.json.
 // Timings are medians. Compare labels from the same machine and the same hour only.
 import { chromium } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -35,13 +36,13 @@ const SCRIPTS = [
 ];
 
 export function options(argv) {
-  const out = { base: "http://127.0.0.1:8961", tools: TOOLS, repeats: 3, visits: 3, think: 2500, pause: 0, label: "run", cold: false, off: [], headed: false, inputs: {} };
+  const out = { base: "http://127.0.0.1:8961", tools: TOOLS, repeats: 3, visits: 3, think: 2500, pause: 0, choose: 0, label: "run", cold: false, off: [], headed: false, inputs: {} };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === "--cold" || flag === "--headed") out[flag.slice(2)] = true;
     else if (flag === "--tools" || flag === "--off") out[flag.slice(2)] = argv[++i].split(",");
     else if (flag === "--input") { const [id, path] = argv[++i].split("="); out.inputs[id] = path; }
-    else if (["--repeats", "--visits", "--think", "--pause"].includes(flag)) out[flag.slice(2)] = Number(argv[++i]);
+    else if (["--repeats", "--visits", "--think", "--pause", "--choose"].includes(flag)) out[flag.slice(2)] = Number(argv[++i]);
     else if (["--base", "--label"].includes(flag)) out[flag.slice(2)] = argv[++i];
     else throw Error("Unknown option " + flag);
   }
@@ -85,6 +86,16 @@ const blocked = (page, from, to) => page.evaluate(([from, to]) => {
   return { blocked_ms: Math.round(total), longest_ms: Math.round(longest) };
 }, [from, to ?? 1e12]);
 
+// Give a tool its file: straight to its input, or through Choose and a while in the picker.
+async function open(page, input, button, file, choose) {
+  if (!choose) return input.setInputFiles(file);
+  const picker = page.waitForEvent("filechooser");
+  await button.click();
+  const chooser = await picker;
+  await page.waitForTimeout(choose);
+  await chooser.setFiles(file);
+}
+
 // When each tool can take input, and how one job is started and seen to finish.
 const flows = {
   voice: {
@@ -108,9 +119,9 @@ const flows = {
   },
   transcribe: {
     ready: page => page.locator("#tx-sampleBtn").waitFor(),
-    async job(page, n, file = "public/examples/jfk.wav") {
+    async job(page, n, file = "public/examples/jfk.wav", { choose } = {}) {
       await page.evaluate(() => { document.querySelector("#tx-output").textContent = ""; });
-      await page.locator("#tx-file").setInputFiles(file);
+      await open(page, page.locator("#tx-file"), page.locator("#tx-pickBtn"), file, choose);
       const done = await page.waitForFunction(() => {
         const text = document.querySelector("#tx-output"), wrap = document.querySelector("#tx-result");
         return !wrap.hidden && text.textContent.trim().length > 40 && performance.now();
@@ -125,10 +136,10 @@ for (const id of ["cutout", "clean-audio", "upscale"]) {
   const panel = `main[data-panel="${id}"]`;
   flows[id] = {
     ready: page => page.locator(panel + " .example").waitFor(),
-    async job(page, n, file) {
+    async job(page, n, file, { choose } = {}) {
       const root = page.locator(panel), again = root.getByRole("button", { name: "Start over" });
       if (await again.isVisible()) await again.click();
-      if (file) await root.locator('input[type="file"]').setInputFiles(file);
+      if (file) await open(page, root.locator('input[type="file"]'), root.locator(".pick"), file, choose);
       else await root.locator(".example").click();
       const done = await page.waitForFunction(panel => {
         const root = document.querySelector(panel);

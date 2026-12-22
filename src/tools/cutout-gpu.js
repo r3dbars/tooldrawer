@@ -78,6 +78,8 @@ export function cutoutGpu(file, loadCached, toFloat) {
 
   async function load() {
     stage = "model_fetch";
+    // Read this now. A look in an empty cache ends before the runtime arrives.
+    const cachedOnly = self.onlyCachedModels;
     // The runtime and the weights come from different hosts. Fetch both at once.
     const runtime = (async () => {
       let base = "https://cdn.jsdelivr.net/npm/" + file.runtime + "/dist/", ort;
@@ -94,7 +96,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
       ort.env.logLevel = "error";
       // On a first visit, get the WASM while the weights download. The runtime
       // asks for the same URL later and finds it in the browser's cache.
-      if (!self.onlyCachedModels) fetch(base + "ort-wasm-simd-threaded.asyncify.wasm").then(r => r.arrayBuffer()).catch(() => {});
+      if (!cachedOnly) fetch(base + "ort-wasm-simd-threaded.asyncify.wasm").then(r => r.arrayBuffer()).catch(() => {});
       return ort;
     })();
     runtime.catch(() => {});

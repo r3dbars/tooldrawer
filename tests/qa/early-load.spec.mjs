@@ -11,8 +11,8 @@ const MODEL = {
 for (const [id, model] of Object.entries(MODEL)) {
   test(`@${id} Choose starts the model download before a file is picked`, async ({ page, context }) => {
     const asked = [];
-    // The mirror names files by hash, so read each worker and page request.
-    context.on("request", (r) => { if (model.test(r.url()) || /models\.tooldrawer\.app/.test(r.url())) asked.push(r.url()); });
+    // Model files, which the mirror names by hash, and the runtime's WebAssembly.
+    context.on("request", (r) => { if (model.test(r.url()) || /models\.tooldrawer\.app|\.wasm$/.test(r.url())) asked.push(r.url()); });
     await page.goto("/" + id);
     const choose = id === "transcribe" ? page.locator("#tx-pickBtn") : page.locator(`main[data-panel="${id}"] .pick`);
     await expect(choose).toBeVisible();
