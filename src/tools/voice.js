@@ -937,7 +937,12 @@ export function createVoiceTool({
 
         queue.offset = playT;
         if (queue.offset >= take.total) return;
-        stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report:action && report, start, action, player };
+        // One part per sentence, so the queue decodes a long take as it plays,
+        // not all of it on every play and seek.
+        const parts = take.segs.map(seg => ({
+          bytes: pcm.subarray((seg.byteOffset - 44) / 2, (seg.byteEnd - 44) / 2), start: seg.start, end: seg.end,
+        }));
+        stream = { parts, report:action && report, start, action, player };
         queue.start(stream.parts, playSpeed);
         setPlayingVisual(true);
         return;
