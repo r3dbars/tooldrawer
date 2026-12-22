@@ -1,5 +1,5 @@
 import { imageCompare } from "../ui/components/image-compare.js";
-import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
+import { el, button, encodePng, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
@@ -182,13 +182,14 @@ async function enlarge(ctx, file, step) {
         job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
         let result;
-        if (w === photo.width) result = await png(photo);
+        if (w === photo.width) result = await encodePng(photo) ?? await png(photo);
         else {
           resized = canvas(w, outputHeight());
           const context = context2d(resized);
           context.imageSmoothingQuality = "high";
           context.drawImage(photo, 0, 0, w, resized.height);
-          result = await png(resized, true);
+          result = await encodePng(resized) ?? await png(resized);
+          vision.release(resized);
           resized = null;
         }
         job.signal.throwIfAborted();

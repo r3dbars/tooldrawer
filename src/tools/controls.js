@@ -45,6 +45,34 @@ export function nextTask() {
   });
 }
 
+// Encode a canvas as PNG in a worker, to the same bytes as its own toBlob. In Safari toBlob holds
+// the page: a third of a second for a 12 megapixel photo on a laptop, longer on a phone. Resolves
+// to null where a worker cannot do it (an older browser, a strict chat host), so use toBlob then.
+export async function encodePng(canvas) {
+  let worker;
+  try {
+    const image = await createImageBitmap(canvas);
+    const source = URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
+      try {
+        const canvas = new OffscreenCanvas(data.width, data.height);
+        canvas.getContext("bitmaprenderer").transferFromImageBitmap(data);
+        postMessage(await canvas.convertToBlob({ type: "image/png" }));
+      } catch { postMessage(null); }
+    }`], { type: "text/javascript" }));
+    try { worker = new Worker(source); } finally { URL.revokeObjectURL(source); }
+    const blob = await new Promise((resolve) => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = (event) => { event.preventDefault?.(); resolve(null); };
+      worker.postMessage(image, [image]);
+    });
+    return blob instanceof Blob && blob.size ? blob : null;
+  } catch {
+    return null;
+  } finally {
+    worker?.terminate();
+  }
+}
+
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {
