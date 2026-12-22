@@ -1,8 +1,9 @@
-// Decimal MB, matching the transfer meter. Count the whole initial download,
-// including extra runtime files. Unknown sizes always require permission.
+// Decimal MB sent over the network for the whole first download, including the
+// Upscaler's runtime. The transfer meter counts unpacked bytes, and says so.
+// Unknown sizes always require permission.
 export const downloadMB = {
   kokoro: 35, kitten08: 28, kitten: 24, phonon: 65,
-  transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 17,
+  transcribe: 21, cutout: 30, "clean-audio": 3.2, upscale: 8,
   "edit-video": 580,
 };
 

@@ -68,7 +68,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
           const now = performance.now();
           if (now - last >= 90 || received === total) {
             last = now;
-            transfer(received, total, { runtime: true });
+            transfer(received, total, { runtime: true, unpacking: true });
           }
         }
         if (received !== total) throw Error("Incomplete download. Try again.");

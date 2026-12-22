@@ -245,6 +245,18 @@ test("only computers with a hardware adapter use the GPU", async t => {
   });
 });
 
+test("a slow network keeps only the photos chosen during it on the CPU", async t => {
+  const connection = { effectiveType: "3g" };
+  page(t, { connection });
+  const { upscaleRunner } = await import(gpuModule + "?" + ++fresh);
+  assert.equal(await upscaleRunner("upscale"), "upscale");
+  connection.effectiveType = "4g";
+  assert.equal(await upscaleRunner("upscale"), "upscale-gpu");
+  // Once on the GPU, a slow moment changes nothing.
+  connection.effectiveType = "3g";
+  assert.equal(await upscaleRunner("upscale"), "upscale-gpu");
+});
+
 test("the CPU path uses up to four threads on computers and one on phones", async t => {
   const { upscaleThreads } = await import(inferenceModule);
   const threads = (hardwareConcurrency, more) => upscaleThreads({ userAgent: MAC, platform: "MacIntel", maxTouchPoints: 0, hardwareConcurrency, ...more });
