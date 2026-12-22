@@ -1,4 +1,4 @@
-import { el, line, button, outputName, save, scrollSafe } from "./controls.js";
+import { el, line, button, encodePng, outputName, save, scrollSafe } from "./controls.js";
 import { cutoutOnGpu, infer } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
 
@@ -262,7 +262,10 @@ export async function png(canvas, releaseAfter = false) {
       reportOnce("output", fault("encode_failed"), {}, e);
       throw e;
     }
-    const blob = await (canvas.toBlob ? new Promise((resolve) => canvas.toBlob(resolve, "image/png")) : canvas.convertToBlob());
+    // Safari encodes on the page's own thread and freezes it, so try a worker first.
+    const blob = canvas.toBlob
+      ? await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))
+      : await canvas.convertToBlob();
     if (!blob?.size) {
       const e = new Error("Image too large to export.");
       reportOnce("output", fault("encode_failed"), {}, e);

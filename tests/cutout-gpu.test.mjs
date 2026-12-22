@@ -290,7 +290,13 @@ function workers(t, answers) {
   globalThis.Worker = class {
     constructor() { made.push(this); this.jobs = 0; }
     addEventListener() {}
-    postMessage() { this.jobs++; const data = answers.shift(); queueMicrotask(() => this.onmessage?.({ data })); }
+    postMessage(message) {
+      // A bare image is for the PNG encoder, which falls back to the canvas here.
+      if (message.close) return queueMicrotask(() => this.onerror({}));
+      this.jobs++;
+      const data = answers.shift();
+      queueMicrotask(() => this.onmessage?.({ data }));
+    }
     terminate() { this.dead = true; }
   };
   globalThis.createImageBitmap = async () => ({});
