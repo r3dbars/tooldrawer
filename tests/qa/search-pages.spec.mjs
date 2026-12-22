@@ -46,7 +46,8 @@ test("@site @search-pages benchmark links to each working tool at narrow and des
   const response = await page.goto("/local-model-benchmarks.html?td_probe=audit");
   expect(response.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("local AI models");
-  for (const id of new Set(Object.values(SEARCH_PATHS).map(([id]) => id))) {
+  // The page measures speech and photo models. It has no video results.
+  for (const id of new Set(Object.values(SEARCH_PATHS).map(([id]) => id).filter(id => id !== "edit-video"))) {
     await expect(page.locator('main a[href="/' + id + '"]')).toBeVisible();
   }
   for (const width of [320, 390, 1280]) {
