@@ -503,7 +503,7 @@ async function loadNoiseModel(ctx) {
     return model;
   } catch (error) {
     if (ctx.signal.aborted) timer.mark("cancelled", { tool: CLEAN });
-    else timer.fail(error, stage, { tool: CLEAN });
+    else timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
     throw error;
   }
 }
