@@ -2,9 +2,9 @@ import { mixMono } from "./mono.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { el, line, button, outputName, save } from "./controls.js";
+import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
-import { shortenPauses } from "./pauses.js";
+import { joinPiece, pauseMeter } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
@@ -61,10 +61,40 @@ const since = (start) => Math.round(performance.now() - start);
 function quantize(sample) {
   return Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
 }
-export function wav(samples, rate) {
-  const out = new Int16Array(samples.length);
-  for (let i = 0; i < samples.length; i++) out[i] = quantize(samples[i]);
-  return encodeWav([out], rate);
+// Minutes of audio take longer than a frame to work through, so let the page run every few
+// milliseconds.
+async function inSlices(length, step, work) {
+  let slice = performance.now();
+  for (let from = 0; from < length; from += step) {
+    work(from, Math.min(length, from + step));
+    if (performance.now() - slice > 6) {
+      await nextTask();
+      slice = performance.now();
+    }
+  }
+}
+// 16-bit samples, interleaved when there are two channels.
+async function pcm16(...channels) {
+  const count = channels.length, length = channels[0].length, out = new Int16Array(length * count);
+  await inSlices(length, 1 << 16, (from, to) => channels.forEach((samples, c) => {
+    for (let i = from; i < to; i++) out[i * count + c] = quantize(samples[i]);
+  }));
+  return out;
+}
+// The same edit as shortenPauses in pauses.js.
+async function shorten(pcm, rate) {
+  const meter = pauseMeter(rate);
+  await inSlices(pcm.length, rate, (from, to) => meter.push(pcm.subarray(from, to)));
+  const { pieces, length, cuts } = meter.plan();
+  if (!cuts) return { cuts };
+  const audio = new Float32Array(length);
+  let write = 0;
+  await inSlices(pieces.length, 1, (n) => {
+    const { from, to, into } = pieces[n];
+    audio.set(joinPiece(pieces[n], pcm.subarray(from, to), into && pcm.subarray(into, into + to - from)), write);
+    write += to - from;
+  });
+  return { audio, cuts, removedSeconds: (pcm.length - length) / rate };
 }
 
 // Match Original preview loudness to Cleaned across voiced speech frames so A/B
@@ -377,8 +407,14 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
 
 // Both versions travel through the same decoder and clock. Split the preview
 // into two mono signals so a comparison changes only the mix, even mid-word.
+// The audio device starts at once, inside the tap. `src` resolves when the pair
+// is built, or to nothing on a chat host that allows native playback only.
 function comparison(ctx, player, clean, original, originalGain = 1) {
-  let audio;
+  let audio, gone = false;
+  const failed = (error) => {
+    reportError("playback", error, { tool: CLEAN, fallback: true });
+    audio?.close();
+  };
   try {
     audio = new AudioContext();
     const splitter = audio.createChannelSplitter(2);
@@ -390,26 +426,28 @@ function comparison(ctx, player, clean, original, originalGain = 1) {
       node.connect(audio.destination);
       return node.gain;
     });
-    const pair = new Int16Array(clean.length * 2);
-    for (let i = 0; i < clean.length; i++) {
-      pair[2 * i] = quantize(clean[i]);
-      pair[2 * i + 1] = quantize(original[i]);
-    }
-    const src = ctx.url(encodeWav([pair], 48000, 2));
-    audio.createMediaElementSource(player).connect(splitter);
     // Release the audio device while idle, including when leaving the tool.
     const idle = () => {
       if (player.paused && audio.state !== "closed") audio.suspend().catch(() => {});
     };
     const resume = () => audio.resume().catch(() => {});
-    idle();
+    // Safari needs resume inside the tap, before the asynchronous play event.
+    if (player.paused) idle();
+    else resume();
     player.addEventListener("pause", idle);
     player.addEventListener("play", resume);
     ctx.cleanup?.(() => {
+      gone = true;
       player.removeEventListener("pause", idle);
       player.removeEventListener("play", resume);
       audio.close();
     });
+    const src = pcm16(clean, original).then((pair) => {
+      if (gone) return;
+      const url = ctx.url(encodeWav([pair], 48000, 2));
+      audio.createMediaElementSource(player).connect(splitter);
+      return url;
+    }).catch(failed);
     return {
       src, resume,
       select(channel) {
@@ -423,9 +461,8 @@ function comparison(ctx, player, clean, original, originalGain = 1) {
       },
     };
   } catch (error) {
-    // Some chat hosts allow native playback only.
-    reportError("playback", error, { tool: CLEAN, fallback: true });
-    audio?.close();
+    failed(error);
+    return { src: null, resume() {}, select() {} };
   }
 }
 export const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
@@ -507,16 +544,6 @@ async function loadNoiseModel(ctx) {
     throw error;
   }
 }
-// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
-// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
-// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
-function nextTask() {
-  return new Promise((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => { port1.close(); resolve(); };
-    port2.postMessage(null);
-  });
-}
 async function denoise(ctx, pcm, model, first, source) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
@@ -571,7 +598,7 @@ async function denoise(ctx, pcm, model, first, source) {
   return showClean(ctx, source, out, pcm, originalGain, silent);
 }
 
-function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
+async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
@@ -579,17 +606,20 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     const filename = outputName(source, name + ".wav");
     return {
       name, filename, samples, plot: waveform(samples), label: "Save " + name + " WAV",
-      get file() {
-        if (file) return file;
-        const start = performance.now();
-        try {
-          file = new File([wav(samples, 48000)], filename, { type: "audio/wav" });
-        } catch (error) {
-          reportError("output", error, { tool: CLEAN });
-          throw reported(error);
-        }
-        encodeMs = since(start);
-        return file;
+      // The WAV, encoded on first use and kept.
+      file() {
+        return file ??= (async () => {
+          const start = performance.now();
+          try {
+            const wav = encodeWav([await pcm16(samples)], 48000);
+            encodeMs = since(start);
+            return new File([wav], filename, { type: "audio/wav" });
+          } catch (error) {
+            file = undefined;
+            reportError("output", error, { tool: CLEAN });
+            throw reported(error);
+          }
+        })();
       },
       // The WAV encode time, once, on the first save or transcribe after it.
       timing() {
@@ -607,8 +637,10 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   const fallback = pcmFallback(ctx, player, out, pcm, 48000, originalGain, stored);
   // The stereo comparison would add 1.38 GB at two hours. Switch between
   // the existing mono files at the same position for streamed recordings.
-  let mix, mixed = false;
-  let shortened, selected = clean;
+  let mix;
+  // `selected` is the pressed button, `loaded` the version in the player.
+  let shortened, selected = clean, loaded = clean, gone = false;
+  ctx.cleanup?.(() => { gone = true; });
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
   let pending = null;
@@ -617,10 +649,11 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
   download.title = clean.filename;
-  download.addEventListener("click", () => {
-    const file = selected.file;
-    report("save_" + selected.name, selected.timing());
-    save(file, selected.filename);
+  download.addEventListener("click", async () => {
+    const chosen = selected, file = await chosen.file();
+    if (gone) return;
+    report("save_" + chosen.name, chosen.timing());
+    save(file, chosen.filename);
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -646,37 +679,6 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
-    if (!fallback?.select(next.name, next.samples)) {
-      const playing = selected.src;
-      let staleSrc = null;
-      if (!stored && next === original && !mixed) {
-        mixed = true;
-        mix = comparison(ctx, player, out, pcm, originalGain);
-        if (mix) {
-          if (clean.src && clean.src !== mix.src) staleSrc = clean.src;
-          original.src = clean.src = mix.src;
-          // Safari needs resume inside the tap, before the asynchronous play event.
-          if (!player.paused) mix.resume();
-        }
-      }
-      // Only the shortened edit has a different timeline. Native-only players
-      // also need to change files, so preserve their last known position.
-      if (next.src !== playing) {
-        const from = pending ?? { time: player.currentTime, playing: !player.paused };
-        const time = selected === shortened || next === shortened ? 0 : from.time;
-        const nextSrc = next.src ??= ctx.url(next.file);
-        pending = { time, playing: from.playing };
-        // Attach loadedmetadata before swapping src so readyState from the old
-        // source cannot skip the pending seek.
-        if (time) seekTo(player, time, true);
-        else player.onloadedmetadata = null;
-        if (stored) player.volume = next === original ? Math.min(1, originalGain) : Math.min(1, 1 / originalGain);
-        player.src = nextSrc;
-        if (from.playing) play(player);
-      }
-      if (staleSrc?.startsWith("blob:")) URL.revokeObjectURL?.(staleSrc);
-      mix?.select(next === original ? 1 : 0);
-    }
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
@@ -685,8 +687,42 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
     syncResult(next);
+    if (!fallback?.select(next.name, next.samples)) return follow(next);
   }
-  const edit = button("Shorten pauses", () => {
+  // Move the player to the chosen version. The comparison and a new WAV take
+  // a moment to build, and the person may have chosen again by then.
+  async function follow(next) {
+    if (next === original && !stored) {
+      mix ??= comparison(ctx, player, out, pcm, originalGain);
+      const pair = await mix.src;
+      if (pair) original.src = clean.src = pair;
+    }
+    const file = !next.src && await next.file();
+    if (gone || selected !== next || fallback?.active) return;
+    next.src ??= ctx.url(file);
+    // Only the shortened edit has a different timeline. Native-only players
+    // also need to change files, so preserve their last known position.
+    const held = player.src;
+    if (next.src !== held) {
+      const from = pending ?? { time: player.currentTime, playing: !player.paused };
+      const time = loaded === shortened || next === shortened ? 0 : from.time;
+      pending = { time, playing: from.playing };
+      // Attach loadedmetadata before swapping src so readyState from the old
+      // source cannot skip the pending seek.
+      if (time) seekTo(player, time, true);
+      else player.onloadedmetadata = null;
+      if (stored) player.volume = next === original ? Math.min(1, originalGain) : Math.min(1, 1 / originalGain);
+      player.src = next.src;
+      if (from.playing) play(player);
+      // The comparison replaces the cleaned preview it was built from.
+      if (![clean, original, shortened].some((v) => v?.src === held)) URL.revokeObjectURL(held);
+    }
+    loaded = next;
+    mix?.select(next === original ? 1 : 0);
+  }
+  let editing = false;
+  const edit = button("Shorten pauses", async () => {
+    if (editing) return;
     if (shorter.parentNode) {
       report("undo_shorten");
       choose(clean);
@@ -698,12 +734,16 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     if (!shortened) {
       const start = performance.now();
       let edited;
+      editing = true;
       try {
-        edited = shortenPauses(out, 48000);
+        edited = await shorten(out, 48000);
       } catch (error) {
         reportError("output", error, { tool: CLEAN });
         throw reported(error);
+      } finally {
+        editing = false;
       }
+      if (gone) return;
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
@@ -729,15 +769,16 @@ function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     },
   });
   if (stored) player.volume = Math.min(1, 1 / originalGain);
-  player.src = clean.src = ctx.url(clean.file);
+  player.src = clean.src = ctx.url(await clean.file());
   deck.append(result);
   const more = el("details", "more");
   more.ontoggle = () => { if (more.open) report("more_opened"); };
   more.append(
     el("summary", "", "More options"),
-    line(edit, button("Transcribe", () => {
-      const file = selected.file;
-      report("transcribe_" + selected.name, selected.timing());
+    line(edit, button("Transcribe", async () => {
+      const chosen = selected, file = await chosen.file();
+      if (gone) return;
+      report("transcribe_" + chosen.name, chosen.timing());
       ctx.openLocal("transcribe", file);
     })),
   );

@@ -39,7 +39,7 @@ When delegating product work, include the user outcome and these guide paths in 
 - Functions serialized into workers (`installDelivery`, `decodeKokoroCompact`, `cachedKokoroQ8`, `createRuntime`) must stay self-contained: no imports or outside variables.
 - A smaller model file ships only with a pinned decoded SHA-256, a tested fallback to the original, and a guard for any host not yet tried on a real device. Judge lossy files on held-out inputs, paired per clip against the shipped file.
 - Measure download savings through the app, not `bench:models`; the benchmark bypasses the app's delivery layer.
-- Run new models on CPU first. Add a GPU path only with a benchmark and a test on a physical phone.
+- Run new models on CPU first. Add a GPU path only with a benchmark and a CPU fallback. It may go into `dev` for computers only. Phones and tablets stay on the CPU until a test on a physical phone passes.
 - Never commit model weights, compact files, captured activations or evaluation audio.
 - Mirror objects at `models.tooldrawer.app` are content-addressed. Upload new ones with Justin's OK before the manifest points at them. Never overwrite or delete one.
 

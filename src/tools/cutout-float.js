@@ -15,7 +15,8 @@
 // model throws, and the caller uses the CPU path.
 export function floatCutout(model, half) {
   const unexpected = () => Object.assign(Error("Unexpected model format"), { code: "decode_failed" });
-  const INPUT = "pixel_values", OUTPUT = "alphas", FLOAT = 1, HALF = 10;
+  // The last three are ONNX tensor types.
+  const INPUT = "pixel_values", OUTPUT = "alphas", FLOAT = 1, BYTE = 2, HALF = 10;
 
   // ---- Protobuf, only what this file uses. ----
   const text = b => String.fromCharCode(...b);
@@ -112,6 +113,7 @@ export function floatCutout(model, half) {
       const t = { dims: [], raw: f.raw };
       for (const p of fields(f.body)) {
         if (p.id === 1) t.dims.push(...numbers(p));
+        else if (p.id === 2) t.type = p.n;
         else if (p.id === 8) t.name = text(p.body);
         // raw_data or float_data, then int32_data, which also holds single bytes.
         else if (p.id === 9 || p.id === 4) t.data = p.body;
@@ -129,9 +131,15 @@ export function floatCutout(model, half) {
       nodes.push(n);
     }
   }
+  // A constant of this type.
+  const constant = (name, type) => {
+    const t = tensors.get(name);
+    if (!t?.data || t.type !== type) throw unexpected();
+    return t;
+  };
   const values = name => {
-    const data = tensors.get(name)?.data;
-    if (!data || data.length % 4) throw unexpected();
+    const { data } = constant(name, FLOAT);
+    if (data.length % 4) throw unexpected();
     return new Float32Array(data.slice().buffer);
   };
   const maker = new Map(), users = new Map();
@@ -146,18 +154,25 @@ export function floatCutout(model, half) {
     return next[0];
   };
 
+  // The node that makes this node's other input, which must be an `op`.
+  const other = (n, input, op) => {
+    const from = maker.get(n.inputs.find(i => i !== input));
+    if (n.inputs.length !== 2 || from?.op !== op) throw unexpected();
+    return from;
+  };
+
   const weights = new Map(), dropped = new Set();
   for (const n of nodes) {
     if (n.op !== "ConvInteger") continue;
     const real = then(n, "Cast"), scaled = then(real, "Mul"), sum = then(scaled, "Add");
+    // The input was quantized just before, to bytes with a scale and a zero point.
+    const source = maker.get(n.inputs[0]), [bytes, inputScale, inputZero] = source?.outputs ?? [];
+    if (source?.op !== "DynamicQuantizeLinear" || n.inputs[0] !== bytes || n.inputs[2] !== inputZero) throw unexpected();
     // A bias reaches the Add through a Reshape. The scale is input scale * weight scale.
-    const bias = maker.get(sum.inputs.find(i => i !== scaled.outputs[0]))?.inputs[0];
-    const quantized = tensors.get(n.inputs[1]), zero = tensors.get(n.inputs[3])?.data;
-    const scale = maker.get(scaled.inputs.find(i => i !== real.outputs[0]))?.inputs.filter(i => tensors.has(i));
-    const source = maker.get(n.inputs[0])?.inputs[0];
-    if (!tensors.has(bias) || !quantized?.data || zero?.length !== 1 || scale?.length !== 1 || !source) throw unexpected();
-    const step = values(scale[0]);
-    if (step.length !== 1) throw unexpected();
+    const bias = other(sum, scaled.outputs[0], "Reshape").inputs[0], scales = other(scaled, real.outputs[0], "Mul").inputs;
+    if (scales.length !== 2 || !scales.includes(inputScale)) throw unexpected();
+    const quantized = constant(n.inputs[1], BYTE), zero = constant(n.inputs[3], BYTE).data, step = values(scales.find(i => i !== inputScale));
+    if (zero.length !== 1 || step.length !== 1) throw unexpected();
     const name = n.inputs[1] + "_float";
     if (!weights.has(name)) {
       const table = floats(Array.from({ length: 256 }, (_, q) => (q - zero[0]) * step[0]));
@@ -165,9 +180,9 @@ export function floatCutout(model, half) {
       for (let i = 0; i < data.length; i++) data[i] = table[from[i]];
       weights.set(name, tensor(name, quantized.dims, data));
     }
-    if (!weights.has(bias)) weights.set(bias, tensor(bias, tensors.get(bias).dims, floats(values(bias))));
+    if (!weights.has(bias)) weights.set(bias, tensor(bias, constant(bias, FLOAT).dims, floats(values(bias))));
     // Take the chain's place, reading the input it had before quantizing.
-    Object.assign(n, { op: "Conv", inputs: [source, name, bias], outputs: sum.outputs, changed: true });
+    Object.assign(n, { op: "Conv", inputs: [source.inputs[0], name, bias], outputs: sum.outputs, changed: true });
     for (const old of [real, scaled, sum]) dropped.add(old);
   }
   if (!weights.size) throw unexpected();
