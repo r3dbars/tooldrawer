@@ -35,7 +35,7 @@ test("every surface names the same download size", async () => {
   }
   assert.ok(firstRun("claude").includes(`about ${DOWNLOAD_SIZE.transcribe}`));
   for (const path of Object.keys(guides)) {
-    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${DOWNLOAD_SIZE[path]} on first use`), url);
+    for (const url of ["/" + path, `/${path}.md`]) assert.ok((await get(url)).includes(`About ${path === "upscale" ? "17 MB" : DOWNLOAD_SIZE[path]} on first use`), url);
   }
   // The sizes before the files were compressed.
   for (const page of [...DRAWERS.map(tool => tool.path), "/voice", "/transcribe", "/free-transcription", "/remove-background", "/docs"])

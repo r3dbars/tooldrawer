@@ -38,7 +38,7 @@ export function kittenRuntime(persist = false, report) {
   const valid = async (bytes, digest) =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") === digest;
   // `marks` records the weights' timeline. The voice archive passes none.
-  async function verified(url, digest, marks) {
+  async function verified(url, digest, marks, count) {
     let cache;
     const began = now();
     marks?.("fetch_start");
@@ -60,11 +60,25 @@ export function kittenRuntime(persist = false, report) {
     const path = new URL(url).pathname;
     let response;
     try {
-      response = await fetch(url, { credentials: "omit" });
+      response = await fetch(url, { credentials: "omit", cache: "no-store" });
     } catch (error) {
       throw tag(error, "model_fetch");
     }
     if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
+    const total = Number(response.headers?.get("content-length"));
+    if (count && response.body && total > 0 && !response.headers.get("content-encoding")) {
+      let received = 0, last = -Infinity;
+      response = new Response(response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          received += chunk.byteLength;
+          if (now() - last >= 90 || received === total) {
+            last = now();
+            count(path, received, total, false);
+          }
+          controller.enqueue(chunk);
+        },
+      })));
+    }
     const data = await response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); });
     marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: false });
     const checked = now();
@@ -89,7 +103,7 @@ export function kittenRuntime(persist = false, report) {
   }
 
   // Token order and 24 kHz trim from KittenML/KittenTTS 0.1, kittentts/onnx_model.py (Apache-2.0).
-  async function kitten(nano08 = false) {
+  async function kitten(nano08 = false, count) {
     const began = now();
     let open = true;
     // Stage totals ride on every later record, as in the page's modelTimer.
@@ -104,7 +118,7 @@ export function kittenRuntime(persist = false, report) {
     };
     marks("start", 0);
     try {
-      return await build(nano08, began, marks);
+      return await build(nano08, began, marks, count);
     } catch (error) {
       if (open) {
         open = false;
@@ -118,12 +132,12 @@ export function kittenRuntime(persist = false, report) {
     }
   }
 
-  async function build(nano08, began, marks) {
+  async function build(nano08, began, marks, count) {
     const script = error => { throw tag(coded(error, "module_load_failed"), "script"); };
     const [ort, { phonemize }, weights, voices] = await Promise.all([
       import(cdn + "onnxruntime-web@1.22.0/dist/ort.wasm.min.mjs").catch(script),
       import(cdn + "phonemizer@1.2.1/dist/phonemizer.js").catch(script),
-      ...kittenAssets(nano08).map(([url, digest], i) => verified(url, digest, i ? undefined : marks)),
+      ...kittenAssets(nano08).map(([url, digest], i) => verified(url, digest, i ? undefined : marks, count)),
     ]);
     ort.env.wasm.numThreads = 1;
     const { Tensor } = ort;

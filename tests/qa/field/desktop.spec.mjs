@@ -53,7 +53,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
 
   // Dismissing a shortcut-opened drawer should return to the original control.
   await press("Control+k");
-  await checkWrap(page, search, drawer.locator("#drawerBrowse"));
+  await checkWrap(page, search, drawer.locator(".dr-item[tabindex='0']"));
   await press("Escape");
   await expect(drawer).toBeHidden();
   await expect(add).toBeFocused();

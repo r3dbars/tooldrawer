@@ -7,7 +7,6 @@ import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
 import { websiteApps, websiteArt, websiteIntros } from "../website.js";
-import { resultExample } from "../ui/craft/result-examples.js";
 import { hostedMcpOmits } from "../edition.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -65,7 +64,7 @@ const ORIGIN_TOKEN = "__TOOLDRAWER_ORIGIN__";
 const HEAD_RE = /<title>.*?<\/title>\s*<meta name="description"[^>]*>/;
 const ICON_RE = /<link rel="icon"[^>]*>/;
 
-// Without scripts the page keeps its name, example and guide. The tool itself cannot run.
+// Without scripts the page keeps its name and guide. The tool itself cannot run.
 const NO_JS_STYLE = "<noscript><style>#tool-panels,.tool-info,#sound,.sw-end,#topbar .add-btn,#standaloneBar{display:none!important}#toolSwitch{pointer-events:none}</style></noscript>";
 const toolRouteMetaCache = Object.create(null);
 
@@ -84,9 +83,7 @@ function getToolRouteMeta(tool) {
   const preloads = chunkMap
     ? [...(chunkMap.shared || []), ...(chunkMap[kind] || [])].map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("")
     : "";
-  const example = resultExample(tool.id);
   meta = {
-    example,
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
@@ -102,7 +99,7 @@ function getToolRouteMeta(tool) {
     switchName: `id="toolSwitchName">${escName}<`,
     pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
     panel: `<main data-panel="${tool.id}"></main>`,
-    guideBlock: `${example}<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
+    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
       <section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
   };
@@ -266,7 +263,7 @@ export function renderSearchPage(html, pathname, origin) {
     // Render a single hidden #tool-guide mount for client hydration without
     // duplicating the full tool guide above the task article.
     const end = guide + meta.guideBlock.length;
-    const mount = `${meta.example}<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
+    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
     out = out.slice(0, guide) + mount + article + out.slice(end);
   }
   return out;
@@ -510,7 +507,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     </div>
     </details>
     <details class="topic"><summary>Why the first run takes longer</summary>
-    <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
+    <p>Opening a tool can start its model download. On slow connections or with Data Saver, it waits until you use the tool. Models of 1 GB or more require your permission. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
     <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
