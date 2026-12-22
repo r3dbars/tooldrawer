@@ -309,7 +309,7 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   assert.ok(gains[1].gain.value > 0.5 && gains[1].gain.value < 0.7, `expected matched gain ~0.6, got ${gains[1].gain.value}`);
 
   // Shorten pauses shows "X.X s saved", then clears it on Cleaned/Original and restores on Shortened.
-  editBtn.onclick();
+  await editBtn.onclick();
   assert.match(resultNote.textContent, /\d+\.\d s saved/);
   const savedText = resultNote.textContent;
   const shorterBtn = compare.children[2];
@@ -333,7 +333,7 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentCleanBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
-  silentEditBtn.onclick();
+  await silentEditBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/, "silent warning is preserved when no long pauses found");
   assert.match(silentNote.textContent, /No long pauses found/);
 });

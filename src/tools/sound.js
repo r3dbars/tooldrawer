@@ -4,7 +4,7 @@ import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
-import { shortenPauses } from "./pauses.js";
+import { joinPiece, pauseMeter } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
@@ -61,22 +61,40 @@ const since = (start) => Math.round(performance.now() - start);
 function quantize(sample) {
   return Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
 }
-// 16-bit samples, interleaved when there are two channels. Minutes of audio take longer than a
-// frame, so let the page run every few milliseconds.
-async function pcm16(...channels) {
-  const count = channels.length, length = channels[0].length, out = new Int16Array(length * count);
+// Minutes of audio take longer than a frame to work through, so let the page run every few
+// milliseconds.
+async function inSlices(length, step, work) {
   let slice = performance.now();
-  for (let from = 0; from < length; from += 1 << 16) {
-    const to = Math.min(length, from + (1 << 16));
-    channels.forEach((samples, c) => {
-      for (let i = from; i < to; i++) out[i * count + c] = quantize(samples[i]);
-    });
+  for (let from = 0; from < length; from += step) {
+    work(from, Math.min(length, from + step));
     if (performance.now() - slice > 6) {
       await nextTask();
       slice = performance.now();
     }
   }
+}
+// 16-bit samples, interleaved when there are two channels.
+async function pcm16(...channels) {
+  const count = channels.length, length = channels[0].length, out = new Int16Array(length * count);
+  await inSlices(length, 1 << 16, (from, to) => channels.forEach((samples, c) => {
+    for (let i = from; i < to; i++) out[i * count + c] = quantize(samples[i]);
+  }));
   return out;
+}
+// The same edit as shortenPauses in pauses.js.
+async function shorten(pcm, rate) {
+  const meter = pauseMeter(rate);
+  await inSlices(pcm.length, rate, (from, to) => meter.push(pcm.subarray(from, to)));
+  const { pieces, length, cuts } = meter.plan();
+  if (!cuts) return { cuts };
+  const audio = new Float32Array(length);
+  let write = 0;
+  await inSlices(pieces.length, 1, (n) => {
+    const { from, to, into } = pieces[n];
+    audio.set(joinPiece(pieces[n], pcm.subarray(from, to), into && pcm.subarray(into, into + to - from)), write);
+    write += to - from;
+  });
+  return { audio, cuts, removedSeconds: (pcm.length - length) / rate };
 }
 
 // Match Original preview loudness to Cleaned across voiced speech frames so A/B
@@ -702,7 +720,9 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     loaded = next;
     mix?.select(next === original ? 1 : 0);
   }
-  const edit = button("Shorten pauses", () => {
+  let editing = false;
+  const edit = button("Shorten pauses", async () => {
+    if (editing) return;
     if (shorter.parentNode) {
       report("undo_shorten");
       choose(clean);
@@ -714,12 +734,16 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     if (!shortened) {
       const start = performance.now();
       let edited;
+      editing = true;
       try {
-        edited = shortenPauses(out, 48000);
+        edited = await shorten(out, 48000);
       } catch (error) {
         reportError("output", error, { tool: CLEAN });
         throw reported(error);
+      } finally {
+        editing = false;
       }
+      if (gone) return;
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
