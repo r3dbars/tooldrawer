@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { loadsEarly } from "../src/tools/capabilities.js";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { fetchModel, infer, prepareModel } from "../src/tools/inference.js";
+import { cutoutOnGpu, fetchModel, infer, inference, prepareModel } from "../src/tools/inference.js";
 import { release } from "../src/tools/warm.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 
@@ -22,6 +22,8 @@ test("only computers on an ordinary connection load before a file is chosen", ()
     { ...MAC, connection: { saveData: true } },
     { ...MAC, connection: { effectiveType: "3g" } },
     { ...MAC, connection: { effectiveType: "slow-2g" } },
+    { userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)", platform: "Linux x86_64", maxTouchPoints: 0, connection: { effectiveType: "4g", type: "cellular" } },
+    { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux armv81", maxTouchPoints: 5 }, // an Android tablet asking for desktop pages
     { ...MAC, maxTouchPoints: 5 }, // an iPad asking for desktop pages
     { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", platform: "iPhone", maxTouchPoints: 5 },
     { userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel)", platform: "Linux armv8l", maxTouchPoints: 5 },
@@ -46,6 +48,7 @@ function page(t) {
   t.after(() => {
     stop();
     release("upscale");
+    release("cutout");
     [globalThis.Worker, URL.createObjectURL, URL.revokeObjectURL] = saved;
   });
   return { made, loads: () => entries.filter((e) => e.event === "model_load") };
@@ -114,6 +117,139 @@ test("a job that joins a load in progress shows it and times it once", async (t)
   assert.ok(actions.includes("cache_miss") && !actions.includes("cache_hit"), actions.join());
 });
 
+const context = (id = "upscale", signal = new AbortController().signal) => ({ signal, status() {}, tool: { id } });
+const count = (list, action) => list.filter((e) => e.action === action).length;
+
+test("Choose tries again after a failed load or a cancelled job, and never makes a later visit download", async (t) => {
+  const { made } = page(t);
+  const reopened = async () => {
+    release("upscale");
+    prepareModel("upscale", "upscale");
+    await tick();
+    assert.deepEqual(made.at(-1).sent, [OPEN], "opening the tool again asks for no download");
+  };
+  fetchModel("upscale", "upscale");
+  await tick();
+  made[0].reply({ prepare: true, fetching: true });
+  made[0].reply({ prepare: true, error: "Failed to fetch", errorName: "TypeError", errorStage: "model_fetch" });
+  assert.equal(made[0].terminated, true);
+  fetchModel("upscale", "upscale");
+  await tick();
+  assert.deepEqual(made.map((w) => w.sent), [[CHOOSE], [CHOOSE]]);
+  // A job joins that load and is cancelled. That stops the download.
+  const stop = new AbortController(), job = infer(context("upscale", stop.signal), "upscale", new Uint8Array(4));
+  await tick();
+  stop.abort();
+  await assert.rejects(job);
+  assert.equal(made[1].terminated, true);
+  fetchModel("upscale", "upscale");
+  await tick();
+  assert.deepEqual(made[2]?.sent, [CHOOSE]);
+  await reopened();
+  // Failed again, then closed without another try.
+  fetchModel("upscale", "upscale");
+  made.at(-1).reply({ prepare: true, error: "Failed to fetch", errorName: "TypeError", errorStage: "model_fetch" });
+  await reopened();
+});
+
+test("Choose, then closing the tool before its worker exists, loads nothing now or on the next open", async (t) => {
+  const { made } = page(t);
+  prepareModel("upscale", "upscale");
+  fetchModel("upscale", "upscale");
+  release("upscale");
+  prepareModel("upscale", "upscale");
+  await tick();
+  const live = made.filter((w) => !w.terminated);
+  assert.deepEqual(live.map((w) => w.sent), [[OPEN]]);
+  assert.ok(made.every((w) => w === live[0] || !w.sent.length));
+});
+
+test("a job right after Choose waits for the worker on its way instead of loading a second copy", async (t) => {
+  const { made, loads } = page(t);
+  fetchModel("upscale", "upscale");
+  const job = infer(context(), "upscale", new Uint8Array(4));
+  await tick();
+  assert.equal(made.length, 1);
+  assert.deepEqual(made[0].sent.map((m) => !!m.prepare), [true, false]);
+  made[0].reply({ prepare: true, fetching: true });
+  made[0].reply({ status: "Loading the local model…" });
+  made[0].reply({ prepare: true, loaded: true, cache: false });
+  made[0].reply({ loaded: true, cache: false });
+  made[0].reply({ result: "done" });
+  assert.equal(await job, "done");
+  assert.deepEqual([count(loads(), "start"), count(loads(), "ready")], [1, 1]);
+});
+
+test("a load is timed from Choose, not from opening the tool, and names a switch to the backup host", async (t) => {
+  const { made, loads } = page(t);
+  const real = performance.now.bind(performance);
+  let skipped = 0;
+  t.mock.method(performance, "now", () => real() + skipped);
+  prepareModel("upscale", "upscale");
+  await tick();
+  skipped = 60_000; // The person reads the page for a minute.
+  fetchModel("upscale", "upscale");
+  made[0].reply({ prepare: true, fetching: true });
+  skipped += 2000;
+  made[0].reply({ prepare: true, loaded: true, cache: false, fallback_reason: "mirror_http_5xx" });
+  const ready = loads().find((e) => e.action === "ready").fields;
+  assert.ok(ready.load_ms >= 2000 && ready.load_ms < 10_000, "load_ms " + ready.load_ms);
+  assert.deepEqual([ready.mirror_fallback, ready.fallback_reason], [true, "mirror_http_5xx"]);
+});
+
+test("a job that waited only for the model to start was not warm", async (t) => {
+  const { made, loads } = page(t);
+  fetchModel("upscale", "upscale");
+  await tick();
+  made[0].reply({ prepare: true, fetching: true });
+  const ctx = context(), job = infer(ctx, "upscale", new Uint8Array(4));
+  await tick();
+  // The bytes had arrived, so no "Loading" status reached this job.
+  made[0].reply({ prepare: true, loaded: true, cache: false });
+  made[0].reply({ loaded: true, cache: false });
+  made[0].reply({ result: "done" });
+  await job;
+  assert.equal(ctx.warm, false);
+  assert.deepEqual([count(loads(), "start"), count(loads(), "ready"), count(loads(), "first_infer")], [1, 1, 1]);
+});
+
+// The CPU cutout worker, with a stand-in library that asks for its weights as the real one does.
+test("a photo sent while the cache is still being read joins the Choose download", async (t) => {
+  const posted = [], self = { postMessage: (m) => posted.push(m) }, before = globalThis.self;
+  let downloads = 0, arrive, giveUp;
+  const refused = new Promise((r) => { giveUp = r; }), weights = new Promise((r) => { arrive = r; });
+  const lib = {
+    env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
+    RawImage: { read: async () => ({}) },
+    pipeline: async () => {
+      if (self.onlyCachedModels) {
+        await refused;
+        throw Object.assign(Error("Skipped uncached model download"), { code: "cancelled" });
+      }
+      downloads++;
+      await weights;
+      return async () => [{ toBlob: async () => "cutout" }];
+    },
+  };
+  globalThis.self = self;
+  t.after(() => { globalThis.self = before; });
+  const source = inference.toString().replace(/await import\([^)]+\)/g, "await __import()");
+  new Function("__import", "self", `(${source})("synthetic", true)`)(async () => lib, self);
+  const send = (data) => self.onmessage({ data });
+  self.tdDelivery = { download_ms: 5, mirror_fallback: true, fallback_reason: "mirror_timeout" };
+  // The look in the empty cache has been refused but has not ended. Choose, Choose again and a photo wait on it.
+  const look = send({ prepare: true });
+  await tick();
+  const all = [look, send({ prepare: true, fetch: true }), send({ prepare: true, fetch: true }), send({ input: "photo" })];
+  giveUp();
+  await tick();
+  arrive();
+  await Promise.all(all);
+  assert.equal(downloads, 1);
+  assert.equal(posted.filter((m) => m.result).length, 1);
+  assert.equal(posted.find((m) => m.prepare && m.loaded).fallback_reason, "mirror_timeout");
+});
+
 // The image worker itself, with a stand-in runtime, cache and network.
 const SAVED = new Uint8Array([1, 2, 3]);
 const MODEL = { url: "https://example.test/model.onnx", bytes: SAVED.length,
@@ -156,4 +292,36 @@ test("the image worker downloads only when told to, and a waiting job joins that
   w.posted.length = 0;
   await w.send(CHOOSE);
   assert.deepEqual([w.posted, w.asked, w.sessions], [[], 1, 1]);
+});
+
+// Last: a GPU failure turns the GPU off for the rest of this module's life.
+test("a GPU that fails once the weights arrive is not tried again before the CPU takes the photo", async (t) => {
+  const { made, loads } = page(t);
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator"), bitmap = globalThis.createImageBitmap;
+  const gpu = { requestAdapter: async () => ({ features: new Set(["shader-f16"]), info: { vendor: "apple" } }) };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { ...MAC, deviceMemory: 16, gpu } });
+  globalThis.createImageBitmap = async () => ({});
+  globalThis.__SITE_BUILD__ = true;
+  t.after(() => {
+    Object.defineProperty(globalThis, "navigator", nav);
+    globalThis.createImageBitmap = bitmap;
+    delete globalThis.__SITE_BUILD__;
+  });
+  const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await tick(); };
+  fetchModel("cutout", "cutout");
+  await until(() => made.length);
+  made[0].reply({ prepare: true, fetching: true });
+  const ctx = context("cutout"), job = cutoutOnGpu(ctx, {});
+  await until(() => made[0].sent.length > 1);
+  made[0].reply({ status: "Loading model · 23 MB" });
+  const broken = { error: "No device", errorName: "Error", errorStage: "model_session", errorCode: "webgpu_no_adapter" };
+  made[0].reply({ prepare: true, ...broken });
+  made[0].reply({ status: "Loading model…" });
+  made[0].reply(broken);
+  await until(() => made.length > 1);
+  made[1]?.reply(broken);
+  assert.equal(await job, undefined, "the CPU takes over");
+  assert.equal(made.length, 1, "GPU workers started");
+  assert.equal(ctx.gpuFailed, "gpu_init_failed");
+  assert.deepEqual([count(loads(), "start"), count(loads(), "failed")], [1, 1]);
 });

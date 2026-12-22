@@ -2,7 +2,7 @@ import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
-import { ask, claim, keep, prepare } from "./warm.js";
+import { arrival, ask, claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
 
@@ -254,12 +254,13 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
           await (loading ??= load());
           ready = true;
           const net = self.tdDelivery;
-          self.postMessage({ prepare: true, loaded: true, cache: !(net?.download_ms > 0 || net?.transfer_kb > 0) });
+          self.postMessage({ prepare: true, loaded: true, cache: !(net?.download_ms > 0 || net?.transfer_kb > 0),
+            ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }) });
         } catch (e) {
           // Nothing cached: the first job loads. Report anything else.
           if (!skipped && e?.code !== "cancelled" && !/uncached|not cached/i.test(e?.message))
             self.postMessage({ prepare: true, errorName: e?.name, errorStage: imported ? "model_session" : "model_fetch",
-              errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
+              errorCode: typeof e?.code === "string" ? e.code : undefined, errorStatus: e?.status, error: e?.message || "The local model stopped." });
         } finally {
           self.onlyCachedModels = helper;
         }
@@ -267,8 +268,10 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       }
       // This job waits for a load, its own or a preparation still running.
       const fresh = !ready;
-      // Wait for a preparation in progress. If it found no cached weights, load normally.
-      let pipe = loading && (await loading.catch(() => null));
+      // Wait for a preparation in progress, and for a download that began when a look in the
+      // cache ended. If none has the model, load normally.
+      let pipe;
+      while (!pipe && loading) pipe = await loading.catch(() => null);
       if (!pipe) pipe = await (loading = load()).catch((e) => {
         // The damaged copy is gone. Download a good one for this same job.
         if (!e?.repaired) throw e;
@@ -387,18 +390,16 @@ const manifest = type => slotOf(type) === "cutout"
 // `tool` is the open tool that asked, for its reports.
 export function prepareModel(type, tool, download = false) {
   let run = type;
-  if (download) wanted.add(type);
   prepare(type, async () => {
     if (type === "cutout") run = await cutoutRunner(tool);
     return spawn(run, await manifest(run), tool);
-  }, () => ({ type, prepare: true, ...(wanted.delete(type) && { fetch: true }) }), {
+  }, { type, prepare: true, ...(download && { fetch: true }) }, {
+    again: download,
     watch: (worker, discard) => preparedLoad(run, tool)(worker, discard),
     tags: () => ({ tool, model_id: modelOf(run), backend: backendOf(run) }),
   });
 }
 
-// Tools whose worker was asked to download before it had started.
-const wanted = new Set();
 // The person pressed Choose. Load the model while they find their file,
 // downloading it if this device has no copy. The job joins that load. The
 // caller decides where this suits the device and connection (loadsEarly).
@@ -419,13 +420,17 @@ const timedByJob = new WeakSet();
 // from the prepared worker marks first_infer. Never throws.
 function preparedLoad(type, tool) {
   return (worker, discard) => {
-    let clock, state = "open";
-    let began = performance.now();
+    let clock, began, state = "open";
     const safe = f => { try { f(); } catch {} };
-    safe(() => { clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] }); });
+    const begin = () => safe(() => {
+      began = performance.now();
+      clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] });
+    });
+    begin();
     worker.addEventListener("message", ({ data }) => safe(() => {
       if (!data || typeof data !== "object" || !clock) return;
-      if (data.prepare && data.fetching) began = performance.now();
+      // Time a download from Choose, not from opening the tool.
+      if (data.prepare && data.fetching && state === "open") begin();
       if (data.prepare && state === "open" && (data.error || data.loaded)) {
         state = "closed";
         if (timedByJob.has(worker)) return;
@@ -439,7 +444,7 @@ function preparedLoad(type, tool) {
         }
         clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
-        clock.done({ tool, ...variantOf(data.compact) });
+        clock.done({ tool, ...fallbackFields(data.fallback_reason), ...variantOf(data.compact) });
         state = "ready";
       } else if (state === "ready" && !data.prepare && data.result !== undefined) {
         state = "closed";
@@ -574,6 +579,8 @@ async function wordLoadFailure(error) {
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   const models = await manifest(type);
+  // Join a worker on its way instead of loading a second copy.
+  await arrival(slotOf(type));
   ctx.signal.throwIfAborted();
   let main = claim(slotOf(type));
   if (main && (kinds.get(main) ?? type) !== type) {
@@ -639,6 +646,8 @@ export async function infer(ctx, type, input) {
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
         else if (data.loaded) {
+          // Only a job that waited for the model hears this.
+          ctx.warm = false;
           if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
           // A job timed by timeModel (workflow-models.js) reads the reason there.
           else if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
@@ -728,7 +737,7 @@ export async function infer(ctx, type, input) {
     return result;
   }, (error) => {
     load?.failed(error, ctx.signal.aborted);
-    if (claimed) reused.add(error);
+    if (claimed && ctx.warm) reused.add(error);
     throw error;
   }).finally(() => {
     clearTimeout(timer);
