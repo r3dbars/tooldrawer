@@ -20,6 +20,7 @@ export const toolResults = {
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
   upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  "add-captions": "An English video with permanent captions",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
 };
 
@@ -83,13 +84,6 @@ export const moreBoundaryRules = [
     test: (q) =>
       /\b(?:remove|erase|delete|take out|get rid of|edit out|paint out) (?:\w+ ){0,3}(?:strangers?|people|persons?|man|woman|guy|girl|boy|ex|tourists?|passers ?by|photo ?bombers?|crowds?|cars?|wires?|power lines?|poles?|trash|watermarks?|logos?|date stamps?|timestamps?|glare|reflections?|shadows?|blemish\w*|pimples?|acne|wrinkles?|scratch(?:es)?|objects?) (?:\w+ ){0,3}(?:from|in|out of|off|behind|on) (?:\w+ ){0,4}(?:photos?|photographs?|pictures?|pics?|images?|selfies?|shots?|portraits?|headshots?)\b/.test(q) &&
       !/\b(?:background (?:of|from|behind)|backdrop|transparent|cutout|everything (?:else|behind)|sticker)\b/.test(q),
-  },
-  {
-    id: "captions-in-video",
-    message: "ToolDrawer can't burn captions into a video.",
-    instead: ["transcribe"],
-    test: (q) =>
-      /\b(?:captions?|subtitles?|subs)\b/.test(q) && /\b(?:burn\w*|hard ?cod\w*|embed\w*|permanently|overlay)\b/.test(q),
   },
   {
     id: "video-record",

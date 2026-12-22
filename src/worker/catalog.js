@@ -159,6 +159,9 @@ function outcomeScore(id, phrase) {
   if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
       /\b(?:video|mp4|webm|mov)\b/.test(phrase) && /\b(?:extract|copy|get|transcribe)\b/.test(phrase)) return 42;
   if (id === "transcribe" && /\b(?:get|copy|extract|pull) (?:\w+ ){0,2}(?:words|text) (?:\w+ ){1,3}(?:videos?|mp4|webm|mov|footage)\b/.test(phrase)) return 42;
+  if (id === "add-captions" && /\b(?:captions?|subtitles?|subs|captioned|subtitled)\b/.test(phrase) &&
+      !/\b(?:srt|vtt|txt|extract|download subtitles|audio only)\b/.test(phrase) &&
+      /\b(?:add|burn\w*|overlay|animated|hard ?cod\w*|embed\w*|permanent\w*|karaoke|word by word|on screen|current word|captions on|captioned|subtitled|caption (?:my |this |the )?video|captions? (?:on|for) (?:my |this |the )?(?:video|mp4|reel))\b/.test(phrase)) return 52;
   if (id === "edit-video") {
     if (cutsVideoSpeech(phrase)) return 44;
     if (otherVideoJob.test(phrase)) return 0;
@@ -247,7 +250,7 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  if (entry.id === "edit-video" && !outcome) score = Math.min(score, 3);
+  if ((entry.id === "edit-video" || entry.id === "add-captions") && !outcome) score = Math.min(score, 3);
   return { entry, index, score, firstHit };
 }
 

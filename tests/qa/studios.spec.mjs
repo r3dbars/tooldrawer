@@ -77,6 +77,12 @@ for (const { id, path } of DRAWERS) {
       await click("Undo");
       await expect(button(p, "Cleaned")).toHaveAttribute("aria-pressed", "true");
     }
+    if (id === "add-captions") {
+      await click("Editorial");
+      const stats = await videoStats(page, await save("Save video", /-captioned\.(mp4|webm)$/));
+      expect(stats.speech).toBeGreaterThan(2);
+      expect(stats.duration).toBeCloseTo(4.58, 0);
+    }
     if (id === "edit-video") {
       const original = await cleanUp(p);
       // The preview plays the edit. The slider runs from 0 to 1000.

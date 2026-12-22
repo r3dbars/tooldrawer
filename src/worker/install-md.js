@@ -14,6 +14,7 @@ const RESULTS = {
   cutout: "Transparent PNG",
   upscale: "Larger PNG",
   "edit-video": "Video without the ums and long pauses",
+  "add-captions": "Video with permanent captions",
 };
 // In the source but not in the npm package these pages install. Empty this once npm has the command,
 // and update the table and note in public/install.html with it.

@@ -66,6 +66,15 @@ const STEPS = {
   "clean-audio": sample,
   cutout: sample,
   upscale: sample,
+  async "add-captions"(panel) {
+    await button(panel, "Try a sample").click();
+    await ready(panel, 900_000);
+    await button(panel, "Highlight").click();
+    await panel.locator("video").evaluate(video => new Promise(resolve => {
+      video.onseeked = resolve;
+      video.currentTime = 1.12;
+    }));
+  },
   async "edit-video"(panel) {
     // The first run downloads about 580 MB and reads the words on the CPU.
     await button(panel, "Try a sample").click();

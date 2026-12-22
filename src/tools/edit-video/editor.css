@@ -126,3 +126,40 @@
 @media (forced-colors: active) {
   .ev-text .now { outline: 2px solid Highlight }
 }
+
+/* Add Captions. In portrait the styles sit beside the picture when they fit. */
+.studio .cc { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; container-type:inline-size }
+.cc-stage { position:relative; margin:auto; overflow:hidden; border-radius:14px; cursor:pointer; background:black }
+.studio .cc-stage :is(video,canvas) { position:absolute; inset:0; width:100%; height:100%; max-height:none; border-radius:0 }
+.studio .cc-media .playback { margin-top:8px }
+.cc-media { min-width:0; align-self:center }
+.studio .cc-media .rail { flex-wrap:nowrap; gap:6px }
+.cc-media .timecode { white-space:nowrap; font-size:11px }
+.cc-media .scrub { min-width:0 }
+.cc-options { min-width:0; align-self:center; display:grid; gap:12px; font-size:14px }
+.cc-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 9px }
+.cc button.cc-pick,.cc button.cc-color { padding:0; color:inherit; border:0; margin:0; background:none; cursor:pointer; font:inherit; border-radius:9px }
+.cc button.cc-pick { font-size:12px; font-weight:550 }
+.cc-face { display:grid; place-items:center; background:linear-gradient(125deg,#383941,#1d1c22); border-radius:9px; overflow:hidden; margin-bottom:5px; aspect-ratio:2.15; position:relative }
+.studio .cc-face canvas { position:absolute; width:100%; max-height:none }
+.cc-pick[aria-pressed=true] .cc-face { outline:3px solid var(--gold,#edab14); outline-offset:1px }
+.cc-palette { display:flex; flex:1; justify-content:flex-end }
+.cc button.cc-color { width:min(20%,44px); height:44px; display:grid; place-items:center; position:relative }
+.cc-color:before { content:""; width:26px; height:26px; background:var(--tint); border-radius:50%; box-shadow:inset 0 0 0 1px #0003 }
+.cc-color[aria-pressed=true]:after { content:""; position:absolute; width:6px; height:12px; border:solid #131318; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
+.cc-edit summary { line-height:44px; font-weight:600; cursor:pointer }
+.cc-words { display:flex; flex-wrap:wrap; max-height:200px; overflow:auto; gap:5px; padding:4px }
+.cc-words input { min-width:44px; max-width:100%; height:44px; font:inherit; font-size:16px; background:transparent; color:inherit; border-radius:6px; border:1px solid #8886; text-align:center }
+.studio .cc .td-keys { margin:0; padding:0; background:none; --height:52px; --travel:5px }
+.cc-note:empty { display:none }
+.cc > :is(.cc-edit,.td-keys,.cc-note) { grid-column:1/-1 }
+@container (min-width:520px) {
+  .cc-tall > :is(.cc-edit,.td-keys,.cc-note) { grid-column:1/3 }
+  .cc-tall .cc-media { grid-column:1; width:44cqw }
+  .cc-tall .cc-options { grid-column:2; width:52cqw }
+  .cc-tall .cc-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(forced-colors:active) {
+  .cc button[aria-pressed=true] { outline:2px solid Highlight }
+  .cc-color:before { forced-color-adjust:none }
+}

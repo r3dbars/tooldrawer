@@ -1,0 +1,4 @@
+<rect x="16" y="24" width="88" height="67" rx="14" fill="url(#main)"/>
+<path d="M37 60h17m9 0h20M37 75h46" stroke="url(#base)" stroke-linecap="round" stroke-width="7"/>
+<rect x="57" y="51" width="34" height="18" rx="5" fill="url(#accent)"/>
+<path d="M64 60h20" stroke="#fff" stroke-width="5" stroke-linecap="round"/>

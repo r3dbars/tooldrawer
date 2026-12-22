@@ -37,7 +37,7 @@ async function drawerReady(root, timeout = 240_000) {
 }
 
 // Time each tool may take. Edit Video can download about 580 MB and reads the words on the CPU.
-const TOOL_MS = { "edit-video": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000 };
+const TOOL_MS = { "add-captions": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000, "edit-video": EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000 };
 const budget = TOOLS.reduce((sum, t) => sum + (TOOL_MS[t.id] ?? 360_000), 60_000);
 
 // How to run each tool's own sample. Drawers share one path; the rest have their own page.
@@ -69,6 +69,12 @@ const FLOWS = {
     await expect(page.locator("#tx-output")).toContainText(/\w{4,}/, { timeout: 240_000 });
   },
   // Saving encodes the video in a second run, which must report its own start and ending.
+  async "add-captions"(page) {
+    const root = await drawer(page, "add-captions", EDIT_VIDEO_READY);
+    await button(root, "Save video").click();
+    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
+    await expect(root.locator(".cc-note")).toContainText("ready", { timeout: EDIT_VIDEO_SAVE });
+  },
   async "edit-video"(page) {
     const root = await drawer(page, "edit-video", EDIT_VIDEO_READY);
     await cleanUp(root);

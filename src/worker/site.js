@@ -23,6 +23,7 @@ const glyphs={
   cutout:'<path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM12 1v22M3 16l5-5 4 4m3-8 4-4m-4 10 6-6m-6 12 6-6"/>',
   "clean-audio":'<path d="M3 11v4m4-8v12m4-9v6m5-14q1 5 5 5-4 1-5 5-1-4-5-5 4 0 5-5Zm0 14v4m5-8v4"/>',
   upscale:'<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M11 3h10v10m0-10-6 6M3 8V5q0-2 2-2h2m9 18h3q2 0 2-2v-2"/>',
+  "add-captions":'<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 12h4m4 0h4M6 16h12"/>',
   "edit-video":'<path d="M9 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19H9m6-14h3.5A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5H15M12 2v3m0 3v3m0 3v3m0 3v2"/>'
 }
 const toolLinks=tools.map(t=>'<a href="'+t.path+'" data-tool-card data-tool="'+t.id+'">'+svg(glyphs[t.id] || glyphs.voice)+'<span>'+t.name+'</span>'+arrow+'</a>').join('')

@@ -18,6 +18,7 @@ export const DOWNLOAD_SIZE = Object.freeze({
   // A 240 KB model plus the 2 MB compressed ONNX runtime.
   upscale: "2.2 MB",
   // The speech model plus the smaller ones that place each cut.
+  "add-captions": "547 MB",
   "edit-video": "580 MB",
 });
 
@@ -97,6 +98,22 @@ export const DRAWERS = [
       formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
     }),
     size: DOWNLOAD_SIZE["edit-video"],
+  },
+  {
+    ...drawer({
+      id: "add-captions",
+      name: "Add Captions",
+      category: "Video",
+      model: "Cohere Transcribe 2 Nano",
+      tagline: "Add word-by-word captions to an English video.",
+      keywords: "caption captions subtitle subtitles burn overlay animated karaoke highlight video mp4",
+      examplePrompt: "Add word-by-word captions to my video",
+      accept: "video/*,.json",
+      pick: "Choose a video",
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
+    }),
+    multiple: true,
+    size: DOWNLOAD_SIZE["add-captions"],
   },
   {
     ...drawer({

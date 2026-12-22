@@ -26,9 +26,9 @@ const failed = (message, fields) => Object.assign(new Error(message), fields);
 //   { type: "words", words, fraction }                newly read words, with their times
 // Resolves to { pieces, held }. pieces is empty when nobody speaks. Rejects with
 // signal.reason on cancel, else an error whose message can be shown as it is.
-export async function analyze(pcm, post, signal) {
+export async function analyze(pcm, post, signal, { wordsOnly = false } = {}) {
   signal?.throwIfAborted();
-  const worker = startWorker(), loads = watchLoads();
+  const worker = startWorker(), loads = watchLoads(wordsOnly ? "add-captions" : "edit-video");
   let cancel;
   try {
     return await new Promise((resolve, stop) => {
@@ -62,7 +62,7 @@ export async function analyze(pcm, post, signal) {
           : failed("Could not load the video editor. Check your connection and try again.", { stage: "worker", code: "worker_failed" }));
       };
       worker.onmessageerror = () => reject(failed("Could not read the result. Try again.", { stage: "worker", code: "worker_failed" }));
-      worker.postMessage({ pcm });
+      worker.postMessage(wordsOnly ? { pcm, wordsOnly } : { pcm });
     });
   } finally {
     signal?.removeEventListener("abort", cancel);

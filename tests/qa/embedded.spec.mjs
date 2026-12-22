@@ -10,6 +10,7 @@ import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
+  ["add_captions", "add-captions", "Add Captions", "Choose a video"],
   ["edit_video", "edit-video", "Edit Video", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
@@ -246,7 +247,7 @@ for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
 // Edit Video downloads far more than the others and has its own tests below.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video"].includes(id))) {
+for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edit-video", "add-captions"].includes(id))) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
@@ -304,6 +305,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
         })).toBe(true);
       }
       const save = {
+        "add-captions": "Save video",
         "clean-audio": "Save clean WAV",
         cutout: "Save transparent PNG",
         upscale: "Save PNG",

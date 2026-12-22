@@ -51,8 +51,10 @@ function search(query, scope, rank, terms) {
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
+  if (current === "add-captions") return result;
   const candidates = rank(query)
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+    .filter((r) => r.id !== "add-captions" || /\b(?:caption|captions|subtitles?|subs)\b/i.test(query) && !/\b(?:srt|vtt|txt|audio|podcast|make subtitles for)\b/i.test(query))
     .filter((r) => r.id !== "edit-video" || jobTerms.namesVideo(query));
   const challenger = candidates[0]?.id;
   const short = query.trim().split(/\s+/).length <= SHORT_WORDS;

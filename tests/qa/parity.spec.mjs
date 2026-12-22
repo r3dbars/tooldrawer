@@ -150,6 +150,15 @@ const RUN = {
       return save(btn(root, "Save PNG"));
     },
   },
+  "add-captions": {
+    timeout: 900_000,
+    async run({ root, save, input }) {
+      await root.locator("input[type=file]").setInputFiles(input);
+      await expect(btn(root, "One word")).toBeVisible({ timeout: 600_000 });
+      await ready(root);
+      return save(btn(root, "Save video"));
+    },
+  },
   "edit-video": {
     async run({ root, save, input }, { edit }) {
       await root.locator("input[type=file]").setInputFiles(input);

@@ -91,20 +91,21 @@ const modelOf = (path) => (path.startsWith("nano/") ? "speech" : path.replace(".
 
 // Starts the transcriber and reads the small checking models alongside it, so
 // a dropped connection shows up now and not minutes into the work.
-async function prepare({ base, fetchAsset, runtime, wasm, note }, post, signal) {
+async function prepare({ base, fetchAsset, runtime, wasm, note, wordsOnly }, post, signal) {
   const began = performance.now(), missed = new Set();
   let fetched = began;
+  const total = wordsOnly ? WEIGHT["nano/onnx/encoder_model_q4.onnx_data"] + WEIGHT["nano/onnx/decoder_model_merged_q4.onnx_data"] : TOTAL;
   const received = new Map();
   let shown = -1, downloading = false;
   function report() {
     let sum = 0;
     for (const [path, share] of received) sum += share * (WEIGHT[path] ?? 0);
-    const share = Math.min(1, sum / TOTAL);
+    const share = Math.min(1, sum / total);
     if (share < 1 && share - shown < 0.005) return;
     if (share <= shown) return;
     shown = share;
     post({ type: "progress", fraction: 0.01 + 0.06 * share, label: LOADING,
-      ...(downloading && { transfer: { received: Math.round(sum * 1e6), total: Math.round(TOTAL * 1e6) } }) });
+      ...(downloading && { transfer: { received: Math.round(sum * 1e6), total: Math.round(total * 1e6) } }) });
   }
   // assets.js says whether each file was saved, and when browser storage failed.
   // Pass on the fixed fields only: the browser's own message stays here.
@@ -149,7 +150,7 @@ async function prepare({ base, fetchAsset, runtime, wasm, note }, post, signal) 
       tell("ready");
       return pipe;
     }),
-    ...CHECKS.map(async (name) => files.set(name, await load(name + ".onnx"))),
+    ...(wordsOnly ? [] : CHECKS).map(async (name) => files.set(name, await load(name + ".onnx"))),
   ]);
   return { pipe, files, missed };
 }
@@ -333,10 +334,10 @@ const libraries = {
 // fetchAsset(path, signal, progress, note): resolves to a pinned file's bytes.
 // progress gets a fraction. See fetchVideoAsset in assets.js.
 // note receives each model's load as it happens, in fixed names. See loads.js.
-export async function analyzeSpeech(pcm, post, signal, { base, fetchAsset, runtime = libraries, note = () => {} }) {
+export async function analyzeSpeech(pcm, post, signal, { base, fetchAsset, runtime = libraries, wordsOnly = false, note = () => {} }) {
   const progress = (fraction, label) => post({ type: "progress", fraction, label });
   progress(0.01, LOADING);
-  const source = { base, fetchAsset, runtime, note, wasm: await at("model_fetch", wasmSettings(base), "speech") };
+  const source = { base, fetchAsset, runtime, note, wordsOnly, wasm: await at("model_fetch", wasmSettings(base), "speech") };
   const { pipe, ...checks } = await prepare(source, post, signal);
   let words;
   try {
@@ -344,6 +345,7 @@ export async function analyzeSpeech(pcm, post, signal, { base, fetchAsset, runti
   } finally {
     await pipe.dispose();
   }
+  if (wordsOnly) return { words };
   if (!words.length) return { pieces: [], held: 0 };
   const models = await checkers(source, checks, signal);
   try {

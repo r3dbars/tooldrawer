@@ -269,6 +269,18 @@ const REVIEW = {
     expect(stats.height).toBeGreaterThan(0);
     expect(stats.solid).toBe(stats.width * stats.height);
   },
+  async add_captions(page, t) {
+    test.setTimeout(EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000);
+    await t.click("Try a sample");
+    await t.ready(EDIT_VIDEO_READY);
+    await t.click("Karaoke");
+    const file = await t.save("Save video", EDIT_VIDEO_SAVE);
+    expect(file.uri).toMatch(/-captioned\.(mp4|webm)$/);
+    const stats = await videoStats(page, file.bytes);
+    expect([stats.width, stats.height]).toEqual([540, 960]);
+    expect(stats.duration).toBeCloseTo(4.58, 0);
+    expect(stats.speech).toBeGreaterThan(2);
+  },
   async edit_video(page, t) {
     test.setTimeout(EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000);
     await t.click("Try a sample");
