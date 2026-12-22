@@ -100,6 +100,13 @@ const watchModules = (page, break_) => page.addInitScript(break_ => {
     if (break_ === "refused" && self.started.length === 1) return Promise.reject(new WebAssembly.CompileError("refused"));
     return instantiate.call(WebAssembly, source, ...rest);
   };
+  // The package's own error handler throws when its module is refused, on any
+  // version. Keep what it threw, so nothing else can hide behind it.
+  self.thrown = [];
+  if (break_ === "refused") for (const type of ["error", "unhandledrejection"]) addEventListener(type, e => {
+    self.thrown.push(String((e.reason ?? e.error)?.message));
+    e.preventDefault();
+  });
   if (break_ === "no SIMD") WebAssembly.validate = source => source.byteLength < 1000 && validate.call(WebAssembly, source);
 }, break_);
 
@@ -119,8 +126,8 @@ test.describe("the denoiser gives the same recording in every host", () => {
     await t.sample();
     const bytes = await t.save("Save clean WAV");
     expect(wav(bytes)).toBeGreaterThan(1);
-    const started = await t.frame.evaluate(() => self.started);
-    seen[label] = { file: sha(bytes), started };
+    const { started, thrown } = await t.frame.evaluate(() => ({ started: self.started, thrown: self.thrown }));
+    seen[label] = { file: sha(bytes), started, thrown };
     await test.info().attach("result.json", { body: JSON.stringify(seen[label]), contentType: "application/json" });
     const plain = seen["without SIMD"];
     test.skip(!plain, "needs the first case for comparison");
@@ -129,6 +136,7 @@ test.describe("the denoiser gives the same recording in every host", () => {
     // The SIMD module is another size. A refused one gives way to the original.
     expect(started[0]).not.toBe(plain.started[0]);
     expect(started.slice(1)).toEqual(break_ ? plain.started : []);
+    expect(thrown.filter(message => !/startsWith is not a function/.test(message))).toEqual([]);
   });
 });
 
@@ -168,16 +176,16 @@ test("@mcp @embedded @upscale panels enlarge three times on one thread, to the s
   await countThreads(page);
   const models = new Set(), seen = {};
   page.context().on("request", r => { const m = r.url().match(/[\w.-]+\.onnx$/); if (m) models.add(m[0]); });
-  for (const [label, host] of [["declared", { policy: "declared" }], ["sandbox", { opaque: true }]]) {
-    const t = await openPanel(page, request, "upscale", { ...host, modelOrigin });
+  for (const policy of ["declared", "none"]) {
+    const t = await openPanel(page, request, "upscale", { policy, modelOrigin });
     await t.sample();
     const bytes = await t.save("Save PNG");
     // The sample is 256 px wide.
-    expect(bytes.readUInt32BE(16), label).toBe(768);
-    seen[label] = { ...await threads(page), file: sha(bytes) };
+    expect(bytes.readUInt32BE(16), policy).toBe(768);
+    seen[policy] = { ...await threads(page), file: sha(bytes) };
   }
   await test.info().attach("result.json", { body: JSON.stringify(seen), contentType: "application/json" });
-  for (const label of ["declared", "sandbox"]) expect(seen[label], label).toEqual({ threads: 0, isolated: false, file: seen.declared.file });
+  for (const policy of ["declared", "none"]) expect(seen[policy], policy).toEqual({ threads: 0, isolated: false, file: seen.declared.file });
   expect([...models]).toEqual(["super-resolution-10.onnx"]);
 });
 
@@ -191,20 +199,24 @@ test("@mcp @embedded @cutout panels never ask for a GPU, and cut out the photo o
   });
   const runtimes = new Set(), files = {};
   page.context().on("request", r => { const m = r.url().match(/ort[\w.-]*\.(?:mjs|wasm)$/); if (m) runtimes.add(m[0]); });
-  for (const [label, host] of [["declared", { policy: "declared" }], ["sandbox", { opaque: true }]]) {
-    const t = await openPanel(page, request, "cutout", { ...host, modelOrigin });
+  for (const policy of ["declared", "none"]) {
+    const t = await openPanel(page, request, "cutout", { policy, modelOrigin });
     await t.sample();
-    expect(await t.frame.evaluate(() => self.gpuAsked), label).toBe(0);
-    files[label] = sha(await t.save("Save transparent PNG"));
+    expect(await t.frame.evaluate(() => self.gpuAsked), policy).toBe(0);
+    files[policy] = sha(await t.save("Save transparent PNG"));
   }
   await test.info().attach("result.json", { body: JSON.stringify({ files, runtimes: [...runtimes] }), contentType: "application/json" });
-  expect(files.sandbox).toBe(files.declared);
+  expect(files.none).toBe(files.declared);
   expect([...runtimes].filter(name => /webgpu/.test(name))).toEqual([]);
 });
 
-for (const [name, id] of [["cutout", "cutout"], ["upscale", "upscale"]])
-  test(`@mcp @embedded @${id} a chat that blocks blob workers offers the website`, async ({ page, request, modelOrigin }) => {
-    const { panel } = await openPanel(page, request, name, { policy: "no blob code", modelOrigin });
+// Chrome starts no module worker from an opaque origin, so a scripts-only
+// sandbox blocks the photo tools the same way a policy against blob code does.
+for (const id of ["cutout", "upscale"]) for (const [label, host] of [
+  ["that blocks blob workers", { policy: "no blob code" }], ["in a scripts-only sandbox", { opaque: true }],
+])
+  test(`@mcp @embedded @${id} a chat ${label} offers the website`, async ({ page, request, modelOrigin }) => {
+    const { panel } = await openPanel(page, request, id, { ...host, modelOrigin });
     await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
     await expect(panel.locator(".readout")).toContainText("Local processing blocked.", { timeout: 60_000 });
     await expect(panel.locator(".readout a")).toHaveAttribute("href", "https://tooldrawer.app/" + id);
