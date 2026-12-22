@@ -57,6 +57,26 @@ test("covers every tool in the catalog with its default settings", async (t) => 
   }
 });
 
+test("uses only the settings for the current step and checks scripts before captioning", async (t) => {
+  const { dir, input } = await folder(t);
+  for (const [tool, setting, expected] of [
+    ["speak", { voice: "bf_emma" }, { voice: "bf_emma" }],
+    ["edit-video", { keepPauses: true }, { shortenPauses: false, removeFillers: true }],
+    ["upscale", { width: 720 }, { width: 720 }],
+    ["cutout", { solidBackground: true }, { solidBackground: true }],
+  ]) {
+    const fake = standIn(tool);
+    await executeStep({ tool, ...setting, outputPath: join(dir, tool + "." + EXT[tool]) }, { inputPath: input }, fake.loaders);
+    for (const [key, value] of Object.entries(expected)) assert.equal(fake.calls[0][key], value);
+  }
+  const fake = standIn("transcribe");
+  const step = { tool: "transcribe", outputPath: join(dir, "caption.srt") };
+  await assert.rejects(executeStep(step, {
+    inputPath: input, script: { path: input, sha256: "0".repeat(64) },
+  }, fake.loaders), /script changed/);
+  assert.equal(fake.calls.length, 0);
+});
+
 test("returns counts, not the transcript", async (t) => {
   const { dir, input } = await folder(t);
   const text = "private words ".repeat(5000);

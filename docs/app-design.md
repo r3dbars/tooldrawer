@@ -43,7 +43,7 @@ This is an audit of the source checkout on December 22, 2026, from its code and 
 
 What the audit leaves open:
 
-- **A batch uses default settings.** Shortening pauses in 100 recordings with `clean-audio`, or using another voice, still takes one command per file.
+- **A batch shares settings.** A folder can use one voice, target image width, solid background option or video pause policy. For different settings, group the files or use individual calls.
 - **Matching file types aren't enough.** The agent has to compare lengths and image sizes with the limits above before it joins two tools.
 - **The proof is separate.** Record the 100-file run and the goal-only agent trial from the [quality checklist](tool-quality.md#agent-execution-and-handoff) before calling a rule met.
 

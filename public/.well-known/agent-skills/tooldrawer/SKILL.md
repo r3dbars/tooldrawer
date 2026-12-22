@@ -61,6 +61,8 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 
 **Keep contents out of the chat.** Save with `-o` or `outputPath`. Newer versions then return a short receipt with the `path`. Open the file only when the task needs its contents, and read just the part you need. Ask for every field with `--full` or `"full": true` only when you will use them. Older versions reject `--full` and may return the whole transcript. In a terminal, send their JSON to a file and read only `path`.
 
+**Check the local batch schema for shared settings.** When supported, set `voice` for narration, `width` for enlargement, `keepPauses` for video or `solidBackground` for outlined artwork. On a partial result, inspect `firstFailure` and the manifest before retrying. A tool call can complete with `ok: false`.
+
 **Run many files with one command.** Check first: `npx -y tooldrawer batch --help` must succeed, or the local server must list `run_batch`.
 
 - Terminal: `npx -y tooldrawer batch ./photos --steps upscale,cutout -o finished --json`

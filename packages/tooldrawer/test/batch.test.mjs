@@ -109,7 +109,8 @@ describe("one plan over 100 mixed files", () => {
     assert.equal(first.calls.filter((call) => call.tool === "transcribe").length, 99, "a failed step stops that file");
     assert.ok(first.calls.every((call) => call.options.offline === true));
 
-    // The agent gets counts and paths. Which file failed is in the manifest.
+    assert.equal(summary.firstFailure.file, "needs-attention.wav");
+    assert.equal(summary.firstFailure.step, "clean-audio");
     const reply = JSON.stringify(summary);
     assert.doesNotMatch(reply, /FULL TRANSCRIPT/);
     assert.ok(reply.length < 4000, `summary is ${reply.length} characters`);

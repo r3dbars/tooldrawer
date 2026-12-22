@@ -230,12 +230,26 @@ async function publish(staged, target, replacing) {
 // Plain facts for the manifest. A work folder path would mean nothing later.
 function describeError(err, tool, stagedDir, target) {
   const { code, message, hint } = serializeError(err).error;
+  if (code === "invalid_input" && message.startsWith("Failed to decode audio file")) {
+    return { step: tool, code, message: "Could not read audio from this file.",
+      hint: "Check that it contains playable audio. Replace a damaged file at the same path before retrying." };
+  }
   const tidy = (text) => {
     if (!text) return null;
     const shown = stagedDir ? String(text).replaceAll(stagedDir, dirname(target)) : String(text);
     return shown.length > MAX_ERROR_TEXT ? `${shown.slice(0, MAX_ERROR_TEXT - 1)}…` : shown;
   };
   return { step: tool, code, message: tidy(message), hint: tidy(hint) };
+}
+
+// Persist a short, typed set of facts, never raw replies, scripts or transcripts.
+function outputFacts(reply, step) {
+  const facts = {};
+  for (const key of ["durationSec", "removedSec", "fillerCuts", "pauseCuts", "width", "height", "transparentRatio", "segments"]) {
+    if (Number.isFinite(reply?.[key])) facts[key] = reply[key];
+  }
+  if (step.voice) facts.voice = step.voice;
+  return Object.keys(facts).length ? facts : undefined;
 }
 
 // --------------------------------------------------------------- the batch
@@ -252,7 +266,7 @@ function describeError(err, tool, stagedDir, target) {
  * counts the successes that needed no work this time.
  */
 export async function runBatch({
-  inputs, steps, outputDir, format, offline = false, signal, onProgress, execute,
+  inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground, offline = false, signal, onProgress, execute,
 } = {}) {
   signal?.throwIfAborted();
   if (typeof outputDir !== "string" || !outputDir.trim()) {
@@ -261,7 +275,10 @@ export async function runBatch({
   const root = resolve(localPath(outputDir.trim()));
   const manifestPath = join(root, MANIFEST_NAME);
   const omitted = { files: 0, folders: 0 };
-  const plan = await planBatch({ inputs, steps, outputDir: root, format }, omitted);
+  // Only existing subtitle jobs may have legacy filenames. Under the lock
+  // below, always reread and verify the actual checkpoints before reuse.
+  const priorOutputs = format === "srt" || format === "vtt" ? (await readManifest(manifestPath))?.checkpoints : undefined;
+  const plan = await planBatch({ inputs, steps, outputDir: root, format, voice, width, keepPauses, solidBackground }, omitted, priorOutputs);
   checkPlan(plan, root, new Set([manifestPath, join(root, LOCK_NAME)]));
   const run = execute ?? (await import("./batch-execute.mjs")).executeStep;
 
@@ -293,19 +310,19 @@ export async function runBatch({
       await lock.check();
       await atomicWriteFile(manifestPath, `${JSON.stringify({
         kind: KIND, version: VERSION, state, startedAt, updatedAt: new Date().toISOString(),
-        steps, format: format ?? null, workDir: state === "running" ? workName : null,
+        steps, format: format ?? null, voice, width, keepPauses, solidBackground, workDir: state === "running" ? workName : null,
         summary: count(), items, checkpoints: Object.fromEntries(checkpoints),
       }, null, 2)}\n`);
     };
     const keyOf = (path) => relative(root, path).split(sep).join("/");
 
     // Runs one step and returns the saved file's facts.
-    async function runStep(step, { inputPath, input, before, replacing, tell }) {
+    async function runStep(step, { inputPath, input, before, replacing, tell, script }) {
       const stagedDir = join(workDir, randomUUID());
       const staged = join(stagedDir, basename(step.outputPath));
       await mkdir(stagedDir, { recursive: true });
       try {
-        const reply = await run({ ...step, outputPath: staged }, { inputPath, offline, signal, onProgress: tell });
+        const reply = await run({ ...step, outputPath: staged }, { inputPath, offline, signal, onProgress: tell, script });
         if (reply?.ok === false) {
           throw new ToolError(reply.error?.message ?? `${step.tool} did not finish.`, reply.error);
         }
@@ -321,6 +338,7 @@ export async function runBatch({
         const key = keyOf(step.outputPath), earlier = checkpoints.get(key);
         checkpoints.set(key, {
           tool: step.tool, format: step.format ?? null, input: { path: inputPath, ...input }, output, itemDone: false,
+          facts: outputFacts(reply, step),
           ...(replacing && { replaces: replacing }),
           ...(reply?.warning && { warning: "Some words were skipped. Listen to the saved voiceover." }),
         });
@@ -350,6 +368,10 @@ export async function runBatch({
       throw err;
     });
 
+    const describeOutput = (step, output) => {
+      const { facts, warning } = checkpoints.get(keyOf(step.outputPath));
+      return { tool: step.tool, path: step.outputPath, ...output, ...(facts && { facts }), ...(warning && { warning }) };
+    };
     async function runItem(index) {
       const { inputPath, steps: planned } = plan[index], item = items[index];
       const total = plan.length;
@@ -390,7 +412,7 @@ export async function runBatch({
           });
           if (intact) {
             item.outputs = planned.flatMap((step, i) => found[i] ?
-              [{ tool: step.tool, path: step.outputPath, ...found[i].output }] : []);
+              [describeOutput(step, found[i].output)] : []);
             item.status = "succeeded";
             item.skipped = true;
             return;
@@ -417,10 +439,19 @@ export async function runBatch({
             };
             tell({ stage: `batch-${index + 1}-${at + 1}`, message: step.tool });
             worked = true;
-            output = await runStep(step, { inputPath: source, input, before, replacing: kept?.sha256, tell });
+            // Only the verified preceding speak step can supply a script. Use
+            // the plan's path (never an arbitrary path from a saved manifest).
+            let script;
+            if (at && planned[at - 1].tool === "speak" && ["srt", "vtt"].includes(step.format)) {
+              const speech = checkpoints.get(keyOf(source));
+              if (!speech.warning) script = {
+                path: at === 1 ? inputPath : planned[at - 2].outputPath,
+                sha256: speech.input.sha256,
+              };
+            }
+            output = await runStep(step, { inputPath: source, input, before, replacing: kept?.sha256, tell, script });
           }
-          const warning = checkpoints.get(keyOf(step.outputPath)).warning;
-          item.outputs.push({ tool: step.tool, path: step.outputPath, ...output, ...(warning && { warning }) });
+          item.outputs.push(describeOutput(step, output));
           source = step.outputPath;
           before = await stat(source);
           input = output;
@@ -455,7 +486,13 @@ export async function runBatch({
     }
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
     await save("finished");
-    return { ...count(), manifestPath, outputDir: root };
+    // Surface one actionable failure without including arbitrary decoder text
+    // or a list that grows with the batch. The manifest has every error.
+    const problem = items.find(item => item.status === "failed");
+    const firstFailure = problem && {
+      file: basename(problem.inputPath), step: problem.error.step, code: problem.error.code,
+    };
+    return { ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }) };
   } finally {
     if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
     await lock.release();
