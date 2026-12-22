@@ -10,6 +10,7 @@ import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/
 import { modelLabels } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport } from "./verified-import.js";
+import { loadDenoiser } from "./denoise-simd.js";
 
 const REPORTED = Symbol.for("td.reported");
 function reported(err) {
@@ -481,7 +482,7 @@ async function loadNoiseModel() {
     const { Rnnoise } = await deliveredImport(models.rnnoise, net);
     timer.mark("fetch_done");
     stage = "model_session";
-    const model = await Rnnoise.load();
+    const model = await loadDenoiser(Rnnoise);
     timer.mark("session_created");
     timer.done(net.mirror_fallback ? fallbackFields(net.fallback_reason ?? "other") : undefined);
     firstDenoise = timer.load || true;
@@ -542,8 +543,12 @@ async function denoise(ctx, pcm, model, first, source) {
   } finally {
     state.destroy();
   }
+  // Each pass over a long recording takes tens of milliseconds. Let the page run between them.
   keepVoice(out, pcm, voice, size);
+  await nextTask();
   const originalGain = compareGain(out, pcm, voice, size);
+  await nextTask();
+  ctx.signal.throwIfAborted();
   const silent = !out.some(v => Math.abs(v) > 1e-4);
   return showClean(ctx, source, out, pcm, originalGain, silent);
 }

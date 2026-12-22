@@ -46,7 +46,7 @@ const LOAD_SITES = {
   "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
   "src/tools/cutout-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF: cutout-gpu fp16, cutout-gpu32 fp32" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
-  "src/tools/sound.js": { loaders: 1, labels: "DENOISE_LABELS: RNNoise weights bundled in the package" },
+  "src/tools/denoise-simd.js": { loaders: 2, labels: "sound.js DENOISE_LABELS: RNNoise weights bundled in the package" },
 };
 
 // Every modelTimer call outside metrics.js, per file, and the labels it spreads.
