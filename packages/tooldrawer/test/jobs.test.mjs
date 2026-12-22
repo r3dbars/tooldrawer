@@ -3,7 +3,8 @@
 // Uses the real speech models. Process checks need `ps`, so not on Windows.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -67,12 +68,13 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
   const open = [];
   after(() => Promise.all(open.map((client) => client.close().catch(() => {}))));
 
-  async function start(options, env = {}, flags = []) {
+  async function start(options, env = {}, flags = [], server = SERVER) {
     const script = path.join(dir, `server-${open.length}.mjs`);
-    await writeFile(script, `import { startMcpServer } from ${JSON.stringify(SERVER)}; await startMcpServer(${JSON.stringify(options)});`);
+    await writeFile(script, `import { startMcpServer } from ${JSON.stringify(server)}; await startMcpServer(${JSON.stringify(options)});`);
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [...flags, script],
+      cwd: server === SERVER ? process.cwd() : dir,
       env: { ...getDefaultEnvironment(), TOOLDRAWER_CACHE_DIR: getCacheDir(), QA_MODEL_DIR: process.env.QA_MODEL_DIR ?? "", TD_SPEECH_DIR: dir, TOOLDRAWER_DIAGNOSTICS: "0", ...env },
     });
     const client = new Client({ name: "jobs-test", version: "1.0.0" });
@@ -141,8 +143,15 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
   }
 
   it("passes the server's Node flags on, so proxy and certificate settings reach the downloads", async () => {
+    // An empty cache alone still finds the checkout's dist/qa-models. Run a
+    // scratch copy with neither the package-relative nor the cwd fallback.
+    const pkg = path.join(dir, "packages", "tooldrawer");
+    await cp(new URL("../src", import.meta.url), path.join(pkg, "src"), { recursive: true });
+    await cp(new URL("../package.json", import.meta.url), path.join(pkg, "package.json"));
+    await symlink(new URL("../node_modules", import.meta.url), path.join(pkg, "node_modules"), "dir");
+    const server = pathToFileURL(path.join(pkg, "src/mcp-server.mjs")).href;
     const flag = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => { throw new Error("through the proxy"); };')}`;
-    const { call } = await start({}, { TOOLDRAWER_CACHE_DIR: path.join(dir, "empty-cache"), QA_MODEL_DIR: path.join(dir, "none") }, [flag]);
+    const { call } = await start({}, { TOOLDRAWER_CACHE_DIR: path.join(dir, "empty-cache"), QA_MODEL_DIR: path.join(dir, "none") }, [flag], server);
     assert.match((await call({ text: SCRIPT[0] })).error, /through the proxy/);
   });
 

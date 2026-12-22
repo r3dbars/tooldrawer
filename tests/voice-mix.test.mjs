@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keepVoice, voiceLevels, voiceSteps } from "../src/tools/voice-mix.js";
+import { keepVoice, voiceLevels, voiceMix } from "../src/tools/voice-mix.js";
 
 // The level measured in docs/model-benchmarks.md#audio-enhancer: -20 dB of the original.
 const VOICE_MIX = 0.1;
@@ -130,6 +130,12 @@ function mixedRecording(frames = 700) {
   original[length - 1] = -Infinity;
   return { size, original, cleaned, voice };
 }
+// The page's way: each pass over the frames, a few at a time.
+const inSteps = frames => (cleaned, original, voice, size, state) => {
+  const mix = voiceMix(cleaned, original, voice, size, state);
+  for (const pass of [mix.measure, mix.add])
+    for (let k = 0; k < voice.length; k += frames) pass(k, Math.min(k + frames, voice.length));
+};
 const bits = samples => Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
 
 test("the mix in steps matches the mix in one go, sample for sample", () => {
@@ -142,9 +148,7 @@ test("the mix in steps matches the mix in one go, sample for sample", () => {
   assert.deepEqual(wholeState, wantedState);
   for (const frames of [1, 7, 100, voice.length - 1, voice.length, voice.length + 5, Infinity]) {
     const state = {}, out = cleaned.slice();
-    let steps = 0;
-    for (const _ of voiceSteps(out, original, voice, size, state, frames)) steps++;
-    assert.equal(steps, 2 * Math.ceil(voice.length / frames) || 2, `${frames} frames a step`);
+    inSteps(frames)(out, original, voice, size, state);
     assert.ok(bits(out).equals(bits(wanted)), `${frames} frames a step changed the samples`);
     assert.deepEqual(state, wantedState);
   }
@@ -163,8 +167,7 @@ test("the mix in steps carries its state from one block of a long recording to t
     return { out, state };
   };
   const wanted = blocks(reference);
-  const runs = { keepVoice };
-  for (const frames of [1, 33, 100]) runs[frames] = (...args) => { for (const _ of voiceSteps(...args, frames)); };
+  const runs = { keepVoice, 1: inSteps(1), 33: inSteps(33), 100: inSteps(100) };
   for (const [name, mix] of Object.entries(runs)) {
     const got = blocks(mix);
     assert.ok(bits(got.out).equals(bits(wanted.out)), name + " changed the samples");

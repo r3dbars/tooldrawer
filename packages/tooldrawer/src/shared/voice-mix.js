@@ -20,65 +20,59 @@ export function voiceLevels(voice, level = 0) {
   return levels;
 }
 
-// Adjacent samples of hum move together, unlike broadband hiss. Measure
-// lag-one correlation of what the denoiser removed, once per recording
-// so the filter cannot pump between syllables.
-function measureRemoved(cleaned, original, state, from, to) {
-  let { last, energy, pairs } = state;
-  for (let i = from; i < to; i++) {
-    const residual = original[i] - cleaned[i];
-    if (!Number.isFinite(residual)) { last = 0; continue; }
-    energy += residual * residual;
-    pairs += residual * last;
-    last = residual;
-  }
-  Object.assign(state, { last, energy, pairs });
-}
-
-// Only filter the added signal. Keep the full low end of the denoised
-// voice and track the low frequencies through pauses to avoid a pop.
-function addVoice(cleaned, original, levels, frame, amount, state, from, to) {
-  const blend = 1 - Math.exp(-2 * Math.PI * 350 / 48000);
-  let { previous, low } = state;
-  for (let k = from; k < to; k++) {
-    const start = k * frame, end = Math.min(start + frame, cleaned.length);
-    let power = 0;
-    for (let i = start; i < end; i++) power += cleaned[i] * cleaned[i];
-    const next = end > start && Math.sqrt(power / (end - start)) >= QUIET ? levels[k] : 0;
-    for (let i = start; i < end; i++) {
-      const sample = Number.isFinite(original[i]) ? original[i] : 0;
-      low += blend * (sample - low);
-      const level = previous + ((next - previous) * (i - start + 1)) / frame;
-      if (level) cleaned[i] += VOICE_MIX * level * (sample - amount * low);
-    }
-    previous = next;
-  }
-  Object.assign(state, { previous, low });
-}
-
-// Add the original under the cleaned samples in place. The level glides from
-// one frame to the next so the mix never steps within a sample. This pauses
-// after every `frames` frames of either pass, so a page can act in between.
-// Run it to the end: the samples are the same for any `frames`.
-export function* voiceSteps(cleaned, original, voice, frame, state = {}, frames = Infinity) {
+// Add the original under the cleaned samples in place, in two passes: `measure`
+// every frame, then `add` every frame. The level glides from one frame to the
+// next so the mix never steps within a sample. A page can run each pass a few
+// frames at a time, in order: the samples are the same.
+export function voiceMix(cleaned, original, voice, frame, state = {}) {
   const levels = voiceLevels(voice, state.level);
   state.level = levels.at(-1);
   for (const key of ["last", "energy", "pairs", "previous", "low"]) state[key] ??= 0;
-  const samples = frames * frame;
-  for (let i = 0; i < cleaned.length; i += samples) {
-    measureRemoved(cleaned, original, state, i, Math.min(i + samples, cleaned.length));
-    yield;
-  }
-  // Fade the filter in from a correlation of 0.5 to 0.8.
-  const amount = state.energy ? Math.max(0, Math.min(1, (state.pairs / state.energy - 0.5) / 0.3)) : 0;
-  for (let k = 0; k < levels.length; k += frames) {
-    addVoice(cleaned, original, levels, frame, amount, state, k, Math.min(k + frames, levels.length));
-    yield;
-  }
+  return {
+    // Adjacent samples of hum move together, unlike broadband hiss. Measure
+    // lag-one correlation of what the denoiser removed, once per recording
+    // so the filter cannot pump between syllables.
+    measure(from = 0, to = Infinity) {
+      let { last, energy, pairs } = state;
+      const end = Math.min(to * frame, cleaned.length);
+      for (let i = from * frame; i < end; i++) {
+        const residual = original[i] - cleaned[i];
+        if (!Number.isFinite(residual)) { last = 0; continue; }
+        energy += residual * residual;
+        pairs += residual * last;
+        last = residual;
+      }
+      Object.assign(state, { last, energy, pairs });
+    },
+    // Only filter the added signal. Keep the full low end of the denoised
+    // voice and track the low frequencies through pauses to avoid a pop.
+    add(from = 0, to = Infinity) {
+      let { energy, pairs, previous, low } = state;
+      // Fade the filter in from a correlation of 0.5 to 0.8.
+      const amount = energy ? Math.max(0, Math.min(1, (pairs / energy - 0.5) / 0.3)) : 0;
+      const blend = 1 - Math.exp(-2 * Math.PI * 350 / 48000);
+      for (let k = from; k < Math.min(to, levels.length); k++) {
+        const start = k * frame, end = Math.min(start + frame, cleaned.length);
+        let power = 0;
+        for (let i = start; i < end; i++) power += cleaned[i] * cleaned[i];
+        const next = end > start && Math.sqrt(power / (end - start)) >= QUIET ? levels[k] : 0;
+        for (let i = start; i < end; i++) {
+          const sample = Number.isFinite(original[i]) ? original[i] : 0;
+          low += blend * (sample - low);
+          const level = previous + ((next - previous) * (i - start + 1)) / frame;
+          if (level) cleaned[i] += VOICE_MIX * level * (sample - amount * low);
+        }
+        previous = next;
+      }
+      Object.assign(state, { previous, low });
+    },
+  };
 }
 
 // The same mix in one go.
-export function keepVoice(cleaned, original, voice, frame, state = {}) {
-  for (const _ of voiceSteps(cleaned, original, voice, frame, state));
+export function keepVoice(cleaned, original, voice, frame, state) {
+  const mix = voiceMix(cleaned, original, voice, frame, state);
+  mix.measure();
+  mix.add();
   return cleaned;
 }
