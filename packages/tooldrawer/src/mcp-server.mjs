@@ -275,7 +275,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "Use it for voiceovers, narration or read-aloud audio from a script; to revise a take from this session, pass its takeId and only the fields that change. " +
         "Not for other languages, cloning or imitating a person's voice (no tool here does that), or transcribing audio (use transcribe). " +
         "The first call downloads a ~35 MB model once, then runs offline; text is never uploaded. " +
-        "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, voice, speed, durationSec, bytes and sha256, plus a file link.",
+        "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, voice, speed, durationSec, bytes, sha256, file link and any words skipped.",
       inputSchema: z.strictObject({
         text: z
           .string()

@@ -16,6 +16,7 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 
 - **`tooldrawer install`** adds the local MCP server to Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop. It shows each change, asks first, keeps your other servers and starts the server once to check it. Use `--dry-run` to only look.
 - **MCP progress.** Clients that ask for progress hear from a running call about once a second, including during the first model download.
+- **`speak` names words it cannot read.** The voice reads English. Words in another script used to be dropped without a word. Now `warning` lists them.
 - **`doctor` compares your copy with npm** and says when a global install is holding you on an old release.
 - **Recordings up to 12 hours** work in `transcribe` and `clean-audio`, in any format ffmpeg reads. Compressed files used to fail after about 70 and 23 minutes.
 

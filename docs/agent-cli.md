@@ -237,6 +237,8 @@ tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.
 
 The first MCP call to a tool can take longer than the client waits, because it downloads the model. Run `tooldrawer cache prepare speak` first to avoid that. When a call carries a `progressToken`, the server sends `notifications/progress` about once a second, and a result that needed a download says so in `note`.
 
+The voice reads English. Words in another script are left out and named in `warning`, the same as the note on the website, and a script with nothing it can read is refused (`invalid_input`). Accents, currency signs and emoji are fine.
+
 In MCP, pass `takeId` from an earlier call to revise a take (for example with a different `speed` or `voice`).
 
 ### 2. Speech to Text — `transcribe` (Moonshine Tiny ONNX)

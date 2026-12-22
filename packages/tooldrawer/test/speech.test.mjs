@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dictionary } from "cmu-pronouncing-dictionary";
-import { speechGroups } from "../src/tools/speak.mjs";
+import { speak, speechGroups } from "../src/tools/speak.mjs";
 import { resolveVoice, VOICE_LIST, VOICES } from "../src/tools/voices.mjs";
 import { phonemes, groups } from "../src/shared/english.js";
 import { KOKORO_VOICES } from "../src/shared/kokoro-voices.js";
@@ -42,4 +42,9 @@ test("describing a voice as the website labels it picks that voice", () => {
   assert.equal(resolveVoice("warm female"), "af_heart");
   assert.equal(resolveVoice("soothing"), "af_bella");
   assert.equal(resolveVoice("deep US male"), "am_michael");
+});
+
+test("words the voice cannot read are left out, and text with none it can read is refused", async () => {
+  assert.deepEqual(speechGroups("Hello 你好 friend. 世界和平。 Привет! Bye now.", "af_heart", vocab), speechGroups("Hello friend. Bye now.", "af_heart", vocab));
+  await assert.rejects(speak({ text: "Привет, как дела?" }), { code: "invalid_input", message: "This voice reads English text only." });
 });

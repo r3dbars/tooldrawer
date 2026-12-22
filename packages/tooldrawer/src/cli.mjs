@@ -790,6 +790,7 @@ async function executeCli(argv, io) {
           signal,
           onProgress,
         });
+        if (result.warning && !jsonMode) writeErr(result.warning, quiet);
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {

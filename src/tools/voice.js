@@ -1,5 +1,5 @@
 import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
-import { normalizeText, splitSentences, splitOpeningClause } from "./voice-sentences.js";
+import { ENGLISH_ONLY, canRead, normalizeText, readable, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { PHONON_VOICES } from "./phonon-voices.js";
 import { QUICK_VOICES } from "./quick-voices.js";
@@ -326,6 +326,7 @@ export function createVoiceTool({
           <button type="button" class="ghost" id="v-examples" aria-controls="v-chips" aria-expanded="false">Examples</button>
         </div>
       </div>
+      <p class="note" id="v-skips" role="status" hidden></p>
       <div class="chips" id="v-chips" role="group" aria-label="Try a sample" hidden>
         ${SAMPLES.map(
           (s) =>
@@ -468,7 +469,7 @@ export function createVoiceTool({
   const waveBox = $("#v-waveBox");
   const tip = $("#v-tip");
   const head = chat && ce("i");
-  const errEl = $("#v-err");
+  const errEl = $("#v-err"), skipsNote = $("#v-skips");
   const examples = $("#v-examples");
   const chips = $("#v-chips");
   if (chat) {
@@ -643,7 +644,7 @@ export function createVoiceTool({
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
     const v = curVoice;
-    let sents = splitSentences(curText);
+    let sents = voiceParts(curText);
     if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
       sents = splitOpeningClause(sents);
     const segs = new Array(sents.length);
@@ -1272,7 +1273,7 @@ export function createVoiceTool({
     discardRecording();
     const controller = new AbortController();
     const entry = preload = { voice, script, controller };
-    entry.pending = recordedSpeech(voice, script, curSegs.length || splitSentences(text).length, controller).then(clips => {
+    entry.pending = recordedSpeech(voice, script, curSegs.length || voiceParts(text).length, controller).then(clips => {
       if (preload === entry && !clips) preload = null;
       entry.clips = clips;
       return clips;
@@ -1334,12 +1335,12 @@ export function createVoiceTool({
   const LOOKAHEAD_S = 30;
   function lookAhead() {
     if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
-        ahead.texts[0] !== splitSentences(curText)[0])) ahead = null;
+        ahead.texts[0] !== voiceParts(curText)[0])) ahead = null;
     if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
-    const texts = splitSentences(curText);
+    const texts = voiceParts(curText);
     const voice = curVoice.id, model = modelSelect.value;
-    if (!texts.length) return;
+    if (!texts.length || !canRead(texts[0])) return;
     for (const take of takeCache.values()) {
       if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
     }
@@ -1356,7 +1357,7 @@ export function createVoiceTool({
         if (i && (!current() || rendered >= LOOKAHEAD_S || plan.canStart(rendered, playSpeed, 0))) return;
         const started = performance.now();
         // A GPU failure moves to the CPU model. Play renders with that one.
-        const result = await (entry.runs[i] = engine.run({ text: texts[i], voice }, event => {
+        const result = await (entry.runs[i] = engine.run({ text: readable(texts[i]).text, voice }, event => {
           if (event.phase === "fallback") fallbackToCPU();
         }).then(out => modelSelect.value === model ? { out, compute: performance.now() - started } : null,
           err => { report(err); return null; }));
@@ -1372,7 +1373,7 @@ export function createVoiceTool({
       if (ahead !== entry) return;
       // Drop a failure. A newer chat request may have arrived meanwhile.
       if (!entry.count) ahead = null;
-      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== splitSentences(curText)[0] ||
+      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== voiceParts(curText)[0] ||
           voice !== curVoice.id) {
         ahead = null;
         lookAhead();
@@ -1478,6 +1479,12 @@ export function createVoiceTool({
     if (!raw || isSynth) return null;
     if (!alternate.hidden) return null;
 
+    if (!canRead(raw)) {
+      skipsNote.hidden = true;
+      showError(ENGLISH_ONLY);
+      return null;
+    }
+
     const script = scriptId(raw);
     // A/A calibration only. Assignment never changes model choice or starts a download.
     const assignment = reporting() && !script && trialEligible && !engine.ready && !takeCache.size
@@ -1545,7 +1552,7 @@ export function createVoiceTool({
     const job = ++revision;
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
-    const sentences = native ? curSegs.map(seg => seg.text) : splitSentences(raw);
+    const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
     // Start playback after the first sentence once the forecast shows the rest
     // will keep up. A script of two sentences gains as much as a longer one.
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
@@ -1679,12 +1686,12 @@ export function createVoiceTool({
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
         } else {
-          const started = performance.now();
+          const started = performance.now(), { text } = readable(sentences[i]);
           const input = isPhonon(voice)
-            ? { text: sentences[i], voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
+            ? { text, voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
             : voice.quick
-              ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
-              : { text: sentences[i], voice: voice.id };
+              ? { text, voice: voice.speaker, quick: voice.quick }
+              : { text, voice: voice.id };
           out = await engine.run(input, report);
           compute += performance.now() - Math.max(started, resumed || 0);
           if (job === revision && model === modelSelect.value && !restricted && !isAlt(voice))
@@ -1923,6 +1930,9 @@ export function createVoiceTool({
     hideTip();
     showError("");
     const normalized = normalizeText(curText);
+    // Say which words will be missing before anyone presses Play or saves.
+    skipsNote.textContent = normalized && unreadableNote(normalized);
+    skipsNote.hidden = !skipsNote.textContent;
     syncChips(normalized);
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);

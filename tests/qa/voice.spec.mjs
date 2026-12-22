@@ -287,6 +287,37 @@ test("@voice @mobile long text, editing during synthesis, keyboard cancel and pl
   await expect(page.locator("#v-reader")).toHaveText("A short replacement.");
 });
 
+test("@voice @mobile words the voice cannot read are named, skipped and never block the rest", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.locator("#v-reader .sent").first().click();
+  const editor = page.locator("#v-editor"), note = page.locator("#v-skips"), error = page.locator("#v-err");
+  const seconds = async text => {
+    await editor.fill(text);
+    return wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
+  };
+  const plain = await seconds("The café opens at nine for €5.");
+  await expect(note).toBeHidden();
+  await page.locator("#v-editBtn").click();
+  const mixed = await seconds("The café 咖啡店 opens at nine for €5.");
+  await expect(note).toHaveText("This voice reads English text only. It skips 咖啡店.");
+  expect(mixed).toBeCloseTo(plain, 2);
+  await fits(page);
+  await page.screenshot({ path: test.info().outputPath("skipped-words.png"), fullPage: true });
+
+  await page.locator("#v-editBtn").click();
+  await editor.fill("Привет, как дела?");
+  await play(page);
+  await expect(error).toHaveText("This voice reads English text only.");
+  await expect(note).toBeHidden();
+  expect((await media(page)).paused).toBe(true);
+  await page.locator("#v-editBtn").click();
+  await editor.fill("All English again.");
+  await expect(error).toBeHidden();
+  await play(page);
+  await playing(page);
+});
+
 // Optional focused repro, using a sanitized local example. Never put customer text in a URL.
 if (process.env.QA_TEXT_FILE) {
   test("@voice @repro speak a custom script, export it and replay", async ({ page }, info) => {

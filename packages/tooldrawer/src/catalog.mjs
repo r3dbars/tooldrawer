@@ -79,6 +79,7 @@ export const LOCAL_TOOLS = Object.freeze([
           sampleRate: { type: "integer", default: 24000 },
           bytes: { type: "integer", description: "WAV size in bytes." },
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
+          warning: { type: "string", description: "Names the words left out because the voice reads English text only." },
         },
         required: ["path", "voice", "speed", "durationSec", "sha256"],
       },

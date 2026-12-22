@@ -5,7 +5,7 @@ import { fetchAsset } from "../core/assets.mjs";
 import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
-import { splitSentences } from "../shared/voice-sentences.js";
+import { ENGLISH_ONLY, canRead, readable, splitSentences, unreadableNote } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -23,7 +23,6 @@ const PEAK_LIMIT = 0.98;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const MAX_TEXT_LENGTH = 30_000;
-const SPEAKABLE = /[a-z0-9]/i;
 
 const textDecoder = new TextDecoder();
 
@@ -53,12 +52,7 @@ function validateSpeakOptions({ text, voice, speed = 1.0 }) {
       { length: text.length, maxLength: MAX_TEXT_LENGTH },
     );
   }
-  if (!SPEAKABLE.test(text)) {
-    throw inputError(
-      "Text must contain at least one English letter or number.",
-      "Provide readable English text rather than punctuation or whitespace alone.",
-    );
-  }
+  if (!canRead(text)) throw inputError(ENGLISH_ONLY, "Provide text with English words or numbers.");
   if (typeof speed !== "number" || !Number.isFinite(speed) || speed < MIN_SPEED || speed > MAX_SPEED) {
     throw inputError(
       `Speed must be a finite number between ${MIN_SPEED} and ${MAX_SPEED}.`,
@@ -152,12 +146,12 @@ export function voiceSessionCache(load) {
 }
 
 // The token groups one script is voiced in. Each sentence is voiced on its own,
-// as the website does, so no breath falls inside one. A sentence with nothing
-// English to say is passed over.
+// as the website does, so no breath falls inside one. Words in a script the
+// voice cannot read are passed over, and the result's `warning` names them.
 export function speechGroups(text, voiceId, vocab) {
   return splitSentences(text)
-    .filter((sentence) => SPEAKABLE.test(sentence))
-    .flatMap((sentence) => groups(phonemes(sentence, dictionary, voiceId.startsWith("b")), vocab));
+    .filter(canRead)
+    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b")), vocab));
 }
 
 export async function speakToBuffer(opts = {}) {
@@ -199,6 +193,7 @@ export async function speakToBuffer(opts = {}) {
     throw err;
   }
 
+  const warning = unreadableNote(validated.text);
   const chunks = await enqueueInference(async () => {
     const encodedChunks = [];
     const maxStyleIndex = Math.floor(style.length / STYLE_DIM) - 1;
@@ -266,6 +261,8 @@ export async function speakToBuffer(opts = {}) {
     sha256: wavHash,
     cachedModel,
     characters: validated.text.length,
+    // Words the voice had to leave out, so nobody publishes audio with a gap unawares.
+    ...(warning && { warning }),
   };
 }
 
@@ -300,5 +297,6 @@ export async function speak(opts = {}) {
     sha256: result.sha256,
     cachedModel: result.cachedModel,
     characters: result.characters,
+    ...(result.warning && { warning: result.warning }),
   };
 }
