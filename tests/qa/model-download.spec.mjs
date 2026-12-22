@@ -66,6 +66,8 @@ test("@site @clean-audio processing has one measured bar after the download", as
 });
 
 test("@site @upscale single-pass progress shows a percentage, announces estimates and stops on cancel", async ({ page }) => {
+  // On the CPU path. A GPU finishes the sample before an estimate would show.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined }));
   await page.goto("/upscale");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   const studio = page.locator('main[data-panel="upscale"] .studio');
