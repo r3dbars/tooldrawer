@@ -110,16 +110,24 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create } = {}) {
+function worker({ alphas = figure(), saved = true, create, wasm = {} } = {}) {
   const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
-  let runs = 0, sessions = 0;
+  let runs = 0, sessions = 0, scopes = [];
+  const asked = [];
+  // A GPU whose next run can lose the device, hang or cause an error.
+  const gpu = { answers: [], error: {} };
+  const device = {
+    lost: new Promise(resolve => { gpu.lose = resolve; }),
+    pushErrorScope: kind => scopes.push(kind),
+    popErrorScope: async () => gpu.error[scopes.pop()] ?? null,
+  };
   const ort = {
-    env: { wasm: {} },
+    env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
     Tensor: class { dispose() {} },
     InferenceSession: { create: async () => {
       sessions++;
       if (create) return create();
-      return { run: async () => ({ alphas: { getData: async () => (runs++, alphas), dispose() {} } }) };
+      return { run: async () => ({ alphas: { getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} } }) };
     } },
   };
   class Canvas {
@@ -137,9 +145,10 @@ function worker({ alphas = figure(), saved = true, create } = {}) {
     return new Uint8Array(1);
   };
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
-  new Function("self", "__import", "OffscreenCanvas", "fetch", "return (" + source + ")")(self, async () => ort, Canvas, async () => new Response("x"))(
+  new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "return (" + source + ")")(self,
+    async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), new Response("x")), wasm)(
     { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => model);
-  return { self, posted, counts: () => ({ runs, sessions }), send: data => self.onmessage({ data }) };
+  return { self, posted, asked, gpu, scopes, counts: () => ({ runs, sessions }), send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
@@ -155,6 +164,17 @@ test("a prepared worker proves the GPU first, then answers photos without loadin
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+});
+
+test("only a browser that can pause WebAssembly gets the smaller runtime", async () => {
+  const Suspending = class {}, promising = () => {}, validate = () => true;
+  const small = ["ort.jspi.min.mjs", "ort-wasm-simd-threaded.jspi.wasm"], usual = ["ort.webgpu.min.mjs", "ort-wasm-simd-threaded.asyncify.wasm"];
+  for (const [wasm, files] of [[{ Suspending, promising, validate }, small], [{ promising, validate }, usual], [{ Suspending, validate }, usual],
+    [{ Suspending, promising, validate: () => false }, usual]]) {
+    const w = worker({ wasm });
+    await w.send({ preload: true });
+    assert.deepEqual(w.asked, files);
+  }
 });
 
 test("a preload answers once the GPU is ready, and again when it already was", async () => {
@@ -197,6 +217,36 @@ test("wrong numbers, a missing device and NaN all stop before a photo is cut", a
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);
   }
+});
+
+test("a photo the GPU gets wrong is an error, never a blank or partial picture", async t => {
+  const holed = figure().fill(NaN, 5000, 5001), blank = new Float32Array(AREA);
+  const cases = {
+    "one pixel is not a number": [g => { g.answers = [holed]; }, "webgpu_validation"],
+    "memory ran out": [g => { g.error = { "out-of-memory": { message: "" } }; }, "webgpu_oom"],
+    "a command was refused": [g => { g.error = { validation: { message: "Invalid buffer" } }; }, "webgpu_validation"],
+    "the device is lost and the run never ends": [g => { g.wait = new Promise(() => {}); g.lose({ reason: "unknown" }); }, "webgpu_device_lost"],
+    "every answer is now blank": [g => { g.answers = [blank, blank]; }, "webgpu_validation"],
+  };
+  for (const [name, [fail, code]] of Object.entries(cases)) await t.test(name, async () => {
+    const w = worker(), input = photo();
+    await w.send({ prepare: true });
+    fail(w.gpu);
+    await w.send({ input });
+    assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_infer", code]);
+    assert.equal(w.posted.some(m => m.result), false);
+    assert.equal(input.closed, 1);
+  });
+});
+
+test("a photo with no subject is blank only after the GPU proves itself again", async () => {
+  const w = worker();
+  await w.send({ prepare: true });
+  w.gpu.answers = [new Float32Array(AREA)];
+  await w.send({ input: photo() });
+  assert.ok(w.posted.at(-1).result);
+  assert.deepEqual(w.counts(), { runs: 3, sessions: 1 });
+  assert.deepEqual(w.scopes, [], "every error scope is closed");
 });
 
 // ---- The page's choice of GPU or CPU. ----
@@ -293,4 +343,50 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
     assert.equal(await infer(context(), "cutout", "photo"), "png");
     assert.deepEqual(made.map(w => w.jobs), [2]);
   });
+});
+
+// Canvases that know only whether they hold a color or a picture, and clear like real ones.
+function canvases(t) {
+  const made = [], old = { document: globalThis.document, OffscreenCanvas: globalThis.OffscreenCanvas };
+  class Node extends EventTarget {
+    constructor(tag) { super(); Object.assign(this, { tag, style: {}, dataset: {}, children: [], width: 0, height: 0 }); this.clear(); if (tag === "canvas") made.push(this); }
+    append(...nodes) { this.children.push(...nodes); }
+    remove() {}
+    setAttribute() {}
+    getContext() {
+      return { fillRect: () => { this.holds ||= "color"; }, drawImage: from => { this.holds = from.holds || this.holds; },
+        getImageData: () => ({ data: [0, 0, 0, this.holds ? 255 : 0] }) };
+    }
+    toBlob(done) { done(new Blob([this.holds], { type: "image/png" })); }
+    async convertToBlob() { return new Blob([this.holds], { type: "image/png" }); }
+    clear() { this.holds = ""; }
+  }
+  globalThis.document = { createElement: tag => new Node(tag), body: new Node("body") };
+  globalThis.OffscreenCanvas = class extends Node { constructor() { super("offscreen"); } };
+  t.after(() => Object.assign(globalThis, { document: old.document, OffscreenCanvas: old.OffscreenCanvas }));
+  return made;
+}
+test("a GPU restart never leaves a blank picture on the page or in a saved file", async t => {
+  page(t, { gpu: undefined });
+  const { cutout } = await import("../src/tools/local-vision.js");
+  const made = canvases(t), saved = [], create = URL.createObjectURL;
+  workers(t, [{ result: new Blob(["picture"], { type: "image/png" }) }]);
+  globalThis.createImageBitmap = async () => ({ width: 40, height: 30, holds: "picture", close() {} });
+  URL.createObjectURL = file => {
+    if (file.type !== "image/png") return create.call(URL, file);
+    saved.push(file);
+    throw Error("kept for the test");
+  };
+  t.after(() => { URL.createObjectURL = create; });
+  let shown;
+  await cutout({ ...context(), activation: 1, cleanup() {}, show(...nodes) { shown = nodes; } }, new Blob(["photo"]));
+  const pic = shown[0].children[0], [, , white] = shown[2].children, color = shown[3].children[1];
+  assert.equal(pic.holds, "picture");
+  for (const canvas of made) canvas.clear();
+  white.onclick();
+  await color.onclick();
+  assert.equal(await saved.at(-1)?.text(), "picture", "saved while the page is still blank");
+  pic.dispatchEvent(new Event("contextrestored"));
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(pic.holds, "picture", "the picture is back");
 });
