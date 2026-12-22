@@ -106,6 +106,8 @@ export function createTranscribeTool({
     for (const helper of spare) helper.clear();
     spare = [];
   }
+  // What was heard of a recording before Stop, and the engine run still going for it.
+  let heard = null, hearing = Promise.resolve();
   let job, micTimer, failedTake;
   let micRevision = 0;
   let resultRevision = 0, sending = false;
@@ -523,6 +525,8 @@ export function createTranscribeTool({
     };
     call();
     current.signal.addEventListener("abort", call, { once: true });
+    const early = kind === "mic" && !extra?.retry ? heard : null;
+    heard = null;
     let pcm, done = false;
     setBusy(true);
     // The person chose this audio. Load the model while it is read and decoded.
@@ -573,13 +577,16 @@ export function createTranscribeTool({
         throw Object.assign(new Error("File too large to read"), { code: "too_large" });
       }
       const segments = [], texts = [], queue = [];
-      let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0;
+      let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0, before = 0, decoded = false;
       let heardAudio = false;
       let shown = 0;
       // The number of chunks is unknown until the whole file is decoded.
       const counted = () => totalChunks < Infinity;
       const share = next => {
-        for (let i = cuts.length - 1; i < next.length - 1; i++) queue.push(i);
+        for (let i = cuts.length - 1; i < next.length - 1; i++) {
+          if (texts[i] === undefined) queue.push(i);
+          else before += (next[i + 1] - next[i]) / TARGET_SR;
+        }
         cuts = next;
         call();
       };
@@ -588,7 +595,7 @@ export function createTranscribeTool({
         if (!counted()) return setProgress(6, "Decoding audio…");
         // Completed audio duration includes helpers, excluding the overlapping preview.
         if (meter) setProgress(0, "Transcribing", "Transcribing", totalChunks > 1
-          ? { fraction: processed / durationSec } : { singlePassUnits: durationSec });
+          ? { fraction: (before + processed) / durationSec } : { singlePassUnits: durationSec });
         else setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
@@ -612,10 +619,10 @@ export function createTranscribeTool({
       // draft still fills in order, so the transcript matches a single worker.
       // Helpers start once the weights are cached and only load from cache.
       // A single short chunk finishes before a helper could load. Count the
-      // chunks after the main worker's next one; the preview adds no helper.
+      // chunks left after the main worker's next one; the preview adds no helper.
       const assist = () => {
         // The JavaScript engine has no cached-weights warm-up for helpers.
-        for (let n = backend === "javascript" ? 0 : helperCount(totalChunks - 2) - mine.length; n-- > 0;) {
+        for (let n = backend === "javascript" ? 0 : helperCount(counted() ? queue.length - 2 : Infinity) - mine.length; n-- > 0;) {
           const helper = spare.pop() || createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
           helper.warm(true).then(() => listen(helper))
@@ -715,18 +722,28 @@ export function createTranscribeTool({
           if (!queue.length) await more;
         }
       };
-      const main = listen(engine);
+      const main = hearing.then(() => {
+        // Start from what was heard before Stop. Its first words need no preview.
+        if (job === current && early?.pcm) {
+          pcm = early.pcm;
+          head = early.cuts[1];
+          texts.push(...early.texts);
+          share(early.cuts);
+          flush();
+        }
+        return listen(engine);
+      });
       // Its failure is handled below, once this job waits for it.
       main.catch(() => {});
 
-      const long = backend === "wasm" && source.size >= LONG_BYTES && helperCount(2) > 0;
+      const long = !early && backend === "wasm" && source.size >= LONG_BYTES && helperCount(2) > 0;
       if (long) {
         if (engine.ready) assist();
         // The first tenth of most files decodes on its own to the same samples,
         // so its chunks can be heard while the whole file decodes.
         source.slice(0, Math.round(source.size / 10)).arrayBuffer().then(decodeTo16kMono).then(async opening => {
           const next = await cutsInSteps(opening, TARGET_SR, breathe, true);
-          if (job !== current || counted()) return;
+          if (job !== current || decoded) return;
           pcm = opening;
           head = firstCut(pcm, TARGET_SR, pcm.length);
           if (head) queue.push(-1);
@@ -747,6 +764,9 @@ export function createTranscribeTool({
       const whole = await Promise.race([decoding, new Promise((_, reject) => { main.catch(reject); })]);
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
+      // Nothing more is taken from an early decode. Let a run begun before Stop end first.
+      decoded = true;
+      await hearing;
       if (job !== current) return;
       if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId, err_site: "sample_cache" }));
       const all = await cutsInSteps(whole, TARGET_SR, breathe);
@@ -760,12 +780,13 @@ export function createTranscribeTool({
       // An accidental tap needs no model. Stop its early load.
       if (short && !engine.ready) engine.cancel();
       // Keep what was heard early only if the whole file has the same samples and cuts there.
-      if (cuts.some((cut, i) => cut !== all[i]) || !sameSamples(pcm, whole, cuts.at(-1))) {
+      if (cuts.some((cut, i) => cut !== all[i]) || !await sameSamples(pcm, whole, cuts.at(-1), breathe)) {
         round++;
-        shown = processed = queue.length = texts.length = segments.length = 0;
+        shown = processed = before = queue.length = texts.length = segments.length = 0;
         stats.chunks = stats.empty = 0;
         cuts = [0];
       }
+      if (job !== current) return;
       pcm = whole;
       totalChunks = short ? 0 : all.length - 1;
       // A long clip first previews its opening seconds (-1) as a draft. The
@@ -862,6 +883,38 @@ export function createTranscribeTool({
   }
 
   // ---------- Live Mic Recording ----------
+  // On a computer, hear a long recording while the person is still speaking, so
+  // little is left to do after Stop. Only chunks that nothing said later can
+  // change are heard, and the job keeps them only if the finished recording has
+  // the same samples there. Decode less often as the recording grows.
+  async function hearAlong(recording, parts) {
+    const mine = heard = { pcm: null, cuts: [0], texts: [] };
+    const live = () => recorder === recording && recording.state === "recording" && heard === mine;
+    for (let due = 30; ;) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      // The type is only known once the recorder runs. WebM can be decoded as it grows.
+      if (!live() || !/webm/.test(recording.mimeType)) return;
+      const seconds = (performance.now() - recStart) / 1000;
+      if (seconds < due || !engine.ready) continue;
+      due = Math.max(seconds + 25, seconds * 1.1);
+      const written = new Promise(resolve => recording.addEventListener("dataavailable", resolve, { once: true }));
+      recording.requestData();
+      await written;
+      const opening = await decodeTo16kMono(await new Blob(parts).arrayBuffer());
+      const cuts = await cutsInSteps(opening, TARGET_SR, breathe, true);
+      const same = mine.cuts.every((cut, i) => cut === cuts[i]) && await sameSamples(mine.pcm, opening, mine.cuts.at(-1), breathe);
+      if (!same || !live()) return;
+      mine.pcm = opening;
+      for (let i = mine.cuts.length - 1; i < cuts.length - 1 && live(); i++) {
+        mine.cuts.push(cuts[i + 1]);
+        // A chunk with no words is left for the job, which tries it a second way.
+        hearing = engine.run(opening.slice(cuts[i], cuts[i + 1])).then(({ text }) => {
+          mine.texts[i] = text.trim() || undefined;
+        }, () => {});
+        await hearing;
+      }
+    }
+  }
   function stopRecording(finish = false) {
     micRevision++;
     clearTimeout(micTimer);
@@ -973,6 +1026,8 @@ export function createTranscribeTool({
       recorder.start();
       // Recording commits to a transcript. Load the model while the person speaks.
       engine.preload();
+      heard = null;
+      if (helperCount(2) > 0 && !javascript()) hearAlong(recording, recChunks).catch(() => {});
       monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);
