@@ -177,16 +177,39 @@ test("Choose tries again after a failed load, with the same progress line and Ca
   assert.equal(asked.length, 2);
 });
 
-test("after a remembered Cancel, Choose still reads a saved copy, and shows no download", async (t) => {
+test("opening a tool whose model is saved loads it quietly, from this device only", async (t) => {
   const saved = dom(t);
   saved.push(webUpscaler.url);
+  // Cancel and Delete are about downloads. This is not one.
   deferModel("upscale");
   const { asked, panel } = await line("upscale");
+  await until(() => asked.length === 1);
+  assert.deepEqual([asked[0].savedOnly, panel.hidden], [true, true]);
   loadModel();
-  assert.deepEqual([asked.length, panel.hidden], [1, true]);
-  // Clearing the saved models stops it too.
+  assert.equal(asked.length, 1, "Choose joins it");
+  // Clearing the saved models stops it.
   stopModelDownloads();
   assert.equal(asked[0].signal.aborted, true);
+  // A cancelled job took the loaded model with it. Choose gets it back.
+  loadModel();
+  assert.deepEqual([asked.length, asked[1].savedOnly, panel.hidden], [2, true, true]);
+});
+
+test("Data Saver and a hidden page leave a saved model alone", async (t) => {
+  const saved = dom(t);
+  saved.push(webUpscaler.url);
+  navigator.connection = { saveData: true };
+  const first = await line("upscale");
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(first.asked.length, 0);
+  navigator.connection = undefined;
+  document.hidden = true;
+  const second = await line("upscale");
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(second.asked.length, 0);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await until(() => second.asked.length === 1);
 });
 
 test("a job that joins an early load is not warm, and clearing models does not restart it", async (t) => {
@@ -237,6 +260,20 @@ function worker(t, store = new Map()) {
     async () => new Uint8ClampedArray(16));
   return { posted, asked, store, send: (data) => self.onmessage({ data }), get sessions() { return sessions; } };
 }
+
+test("a load from saved files never downloads", async (t) => {
+  const quiet = { type: "upscale", preload: true, cached: true };
+  const empty = worker(t);
+  await empty.send(quiet);
+  assert.deepEqual(empty.asked, []);
+  assert.equal(empty.posted.at(-1).errorCode, "cancelled");
+  const w = worker(t);
+  await w.send({ type: "upscale", preload: true });
+  const next = worker(t, w.store);
+  await next.send(quiet);
+  assert.equal(next.posted.at(-1).cache, true);
+  assert.deepEqual([next.asked, next.sessions], [[], 1]);
+});
 
 test("an early load and its job download the weights and the runtime once each", async (t) => {
   const w = worker(t), preload = { type: "upscale", preload: true };

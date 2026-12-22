@@ -176,7 +176,9 @@ export function cutoutGpu(file, loadCached, toFloat) {
     return out.transferToImageBitmap();
   }
 
-  self.onmessage = async ({ data: { input, preload } }) => {
+  self.onmessage = async ({ data: { input, preload, cached } }) => {
+    // Read only weights already saved here. A miss ends this worker.
+    if (cached) self.onlyCachedModels = true;
     try {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));

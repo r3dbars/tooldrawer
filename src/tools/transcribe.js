@@ -957,8 +957,7 @@ export function createTranscribeTool({
         globalThis.addEventListener("blur", pickerBlur, { once: true });
       }
       fileInput.click();
-      // The website loads a model on open only when this device has no copy.
-      // Get a saved one ready while the person finds their file.
+      // Load the model while the person finds their file, if opening did not.
       if (loadsEarly()) loadModel?.();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
@@ -1107,12 +1106,13 @@ export function createTranscribeTool({
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
-    async preloadModel(report, signal) {
+    // savedOnly: read the copy on this device and download nothing.
+    async preloadModel(report, signal, savedOnly) {
       if (busy || recorder || engine.ready || !canTranscribeHere()) return;
       const cancel = () => { if (!busy && !recorder) engine.clear(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        await engine.preload(true, event => { if (event.transfer) report(event.transfer); });
+        await (savedOnly ? engine.warm() : engine.preload(true, event => { if (event.transfer) report(event.transfer); }));
         return engine.ready;
       } finally {
         signal.removeEventListener("abort", cancel);

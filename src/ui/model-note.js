@@ -2,7 +2,7 @@ import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
-import { automatic, deferModel, downloadMB, compactBucket, noiseKey, noisePath } from "../tools/model-storage.js";
+import { automatic, deferModel, downloadMB, slow, compactBucket, noiseKey, noisePath } from "../tools/model-storage.js";
 
 // Typical model transfers. The upscaler includes the local browser runtime.
 const models = {
@@ -75,8 +75,9 @@ function modelLink() {
 }
 
 let stop, refresh, cancelOpen, load, noiseReady = false;
-// Choose starts the model here too. Whichever comes first, opening or Choose,
-// there is one load, one progress line and one Cancel, and the job joins it.
+// Opening a tool loads its model: quietly from a saved copy, or as a download
+// with progress and Cancel. Choose starts it here too, if opening did not. So
+// there is one load, whichever comes first, and the job joins it.
 export function loadModel() {
   load?.(true);
 }
@@ -136,22 +137,21 @@ export function showModelNote(id, bar, instance) {
     cancelOpen();
     title.focus({ preventScroll: true });
   };
-  // Choose may try again after a failed load. It may also read a saved copy
-  // after a remembered Cancel, because that downloads nothing.
+  // Choose may try again after a failed load. A remembered Cancel or Delete
+  // stops downloads, not reading a copy that is on this device.
   async function start(chosen) {
-    const tool = instance();
+    const tool = instance(), download = automatic(selected, navigator.connection, navigator.onLine);
     if (running || (attempted && !chosen) || document.hidden || deleting || !note.isConnected || !tool?.preloadModel ||
-        tool.modelBusy || tool.modelReady ||
-        (!(chosen && saved) && !automatic(selected, navigator.connection, navigator.onLine))) return;
+        tool.modelBusy || tool.modelReady || !(download || (saved && !slow(navigator.connection)))) return;
     attempted = true;
     const controller = running = new AbortController();
-    remove.hidden = true;
+    if (!saved) remove.hidden = true;
     meter.textContent = "Preparing model…";
     panel.hidden = saved;
     try {
       const ready = await tool.preloadModel(transfer => {
         if (running === controller) showTransfer(meter, transfer);
-      }, controller.signal);
+      }, controller.signal, saved && !(chosen && download));
       if (running === controller) prepared = !!ready;
     } catch {
       // A speculative failure must leave the normal file, recording or Play path usable.
@@ -178,6 +178,7 @@ export function showModelNote(id, bar, instance) {
     app.inert = true;
     status.classList.remove("ready");
     status.textContent = "Deleting…";
+    end();
     try {
       if (tool.releaseModel) await tool.releaseModel();
       else tool.clearCache?.();
@@ -226,12 +227,12 @@ export function showModelNote(id, bar, instance) {
     if (revision !== request) return;
     saved = !!files.ready;
     const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || !!files.ready;
-    remove.hidden = !!running || (!ready && !files.any);
+    remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
     const text = ready ? "Ready on this device" : initial;
     if (status.textContent !== text) status.textContent = text;
     clearTimeout(timer);
-    if (!ready && !deferred && !attempted && !document.hidden) timer = setTimeout(start, 200);
+    if ((saved || (!ready && !deferred)) && !attempted && !document.hidden) timer = setTimeout(start, 200);
   };
   load = start;
   refresh();

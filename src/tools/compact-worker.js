@@ -19,8 +19,8 @@ export function compactScript(threads = 1) {
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
-// The worker keeps its session for later jobs of its tool, and a prepare
-// message loads only weights already in Cache Storage, never downloading.
+// The worker keeps its session for later jobs of its tool. A prepare message,
+// or a cached one, loads only weights already in Cache Storage.
 // loadCached is cachedModel and enlargeTiles is upscaleTiles, passed in because
 // a serialized function cannot import them.
 export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
@@ -28,7 +28,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
   let loaded, fetched = false;
   self.onmessage = async ({ data }) => {
     if (!data) return;
-    const { type, input, prepare, preload } = data;
+    const { type, input, prepare, preload, cached } = data, savedOnly = prepare || cached;
     const tell = (status, fraction, singlePassUnits) => self.postMessage({ status, fraction, singlePassUnits });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
@@ -55,7 +55,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         return bytes;
       }
       async function download() {
-        if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
+        if (savedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         for (let again = false; ; again = true) {
           // Website progress needs a streaming response. Verify it before caching.
@@ -91,7 +91,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         // A saved copy that fails its size or SHA-256 check is deleted and downloaded again.
         const graph = await loadCached(model.url, model.integrity, model.bytes, undefined, download, "tooldrawer-compact-v1",
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
-        if (model.runtimeBytes && !prepare) {
+        if (model.runtimeBytes && !savedOnly) {
           const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
           const bytes = await read(wasm, model.runtimeBytes, true);
           // Not wasmBinary: with threads, this runtime version then looks for its

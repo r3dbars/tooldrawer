@@ -2738,11 +2738,19 @@ export function createVoiceTool({
     id: "voice",
     get modelReady() { return engine.ready; },
     get modelBusy() { return isSynth && !scriptId(); },
-    async preloadModel(report, signal) {
+    // savedOnly: read the copy on this device and download nothing.
+    async preloadModel(report, signal, savedOnly) {
       const selection = choice ??= prepareChoice();
       await selection;
       if (signal.aborted || choice !== selection || container.hidden || !alternate.hidden ||
           engine.ready || preparation || (isSynth && !scriptId())) return;
+      if (savedOnly) {
+        if (!isAlt(curVoice)) await engine.warm();
+        if (!engine.ready || isSynth || preparation || choice !== selection) return engine.ready;
+        showVoiceStatus();
+        lookAhead();
+        return true;
+      }
       const cancel = () => { if (preparation?.background) cancelSynthesis(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {

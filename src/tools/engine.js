@@ -624,7 +624,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         // Helpers only read what the main engine already loaded. Skip their timing.
         const task = warming = attempt(null, gpu, noop, 1, false, !helper).catch(noop);
         await task;
-        if (warming === task) { warming = null; deferReset(); }
+        if (warming === task) {
+          warming = null;
+          // A chat can hold many cards. The website has one open tool, and it
+          // keeps its model until it closes.
+          if (helper || typeof __SITE_BUILD__ === "undefined") deferReset();
+        }
       } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
     },
     // The standalone tool can start this on open. A file or recording can

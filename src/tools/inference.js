@@ -596,7 +596,9 @@ export async function infer(ctx, type, input) {
     };
     const failed = async data => {
       const error = workerError(data);
-      cold?.fail(error);
+      // The saved copy was incomplete. Nothing failed for anyone.
+      if (ctx.savedOnly && error.stage === "model_fetch") cold?.cancel();
+      else cold?.fail(error);
       if (/^model_(fetch|session)$/.test(error.stage)) await wordLoadFailure(error);
       reject(error);
     };
@@ -639,7 +641,7 @@ export async function infer(ctx, type, input) {
           resolve(data.result);
         }
       };
-      if (ctx.preloadOnly) return main.postMessage({ type, preload: true });
+      if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }) });
       // Pixels move to the worker without a copy.
       return main.postMessage({ type, input }, backendOf(type) === "webgpu" ? [input] : []);
     }

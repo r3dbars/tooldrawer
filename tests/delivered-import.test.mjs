@@ -85,6 +85,24 @@ test("loads the gzip copy from the mirror and runs exactly the checked bytes", a
   assert.equal(file.parts.length, 2);
 });
 
+test("a load from saved files refuses a damaged copy instead of downloading, and the next load downloads", async (t) => {
+  const { model, gz } = await fixture();
+  const net = serve(t, { [gz]: source });
+  const real = Object.getOwnPropertyDescriptor(globalThis, "caches"), place = Object.getOwnPropertyDescriptor(globalThis, "location");
+  let saved = corrupt();
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://example.test" } });
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { open: async () => ({
+    match: async () => new Response(saved), put: async (_, response) => { saved = new Uint8Array(await response.arrayBuffer()); } }) } });
+  t.after(() => {
+    for (const [name, was] of [["caches", real], ["location", place]]) was ? Object.defineProperty(globalThis, name, was) : delete globalThis[name];
+  });
+  await assert.rejects(deliveredImport(model, {}, undefined, true, undefined, true), { code: "cancelled" });
+  assert.deepEqual(net.urls(), []);
+  await deliveredImport(model, {}, undefined, true);
+  assert.deepEqual(net.urls(), [gz]);
+  assert.deepEqual(saved, source);
+});
+
 test("a second call reuses the loaded module without another download", async (t) => {
   const { model, gz } = await fixture();
   const net = serve(t, { [gz]: source });

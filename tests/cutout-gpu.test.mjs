@@ -140,7 +140,7 @@ const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++
 
 test("a preloaded worker proves the GPU first, then answers photos without loading again", async () => {
   const w = worker();
-  await w.send({ preload: true });
+  await w.send({ preload: true, cached: true });
   assert.deepEqual(w.posted.splice(0), [{ status: "Loading model…" }, { loaded: true, cache: true }]);
   assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
   const input = photo();
@@ -169,7 +169,10 @@ test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => w.self.mask[i * 4 + 3]), [0, 0, 5, 128, 250, 255, 255]);
 });
 
-test("the first photo downloads when nothing is saved", async () => {
+test("a load from saved files stops when there are none, and the first photo downloads", async () => {
+  const quiet = worker({ saved: false });
+  await quiet.send({ preload: true, cached: true });
+  assert.deepEqual([quiet.posted.at(-1).errorStage, quiet.posted.at(-1).errorCode], ["model_fetch", "cancelled"]);
   const w = worker({ saved: false });
   await w.send({ input: photo() });
   assert.deepEqual(w.posted.map(m => m.status ?? Object.keys(m)[0]), ["Loading model…", "loaded", "Separating subject…", "result"]);
