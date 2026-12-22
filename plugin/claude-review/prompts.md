@@ -7,5 +7,6 @@ These PNGs show the /mcp/claude build in a simulated host with sample data. They
 - clean-audio.png — Reduce the noise in this recording.
 - cutout.png — Remove the background from this photo.
 - upscale.png — Enlarge this small picture so I can see the detail.
+- edit-video.png — Cut the ums and long pauses from this video.
 
 The separate tooldrawer.png file is the listing icon.

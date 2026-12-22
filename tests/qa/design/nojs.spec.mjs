@@ -52,7 +52,8 @@ for (const { id, path } of TOOL_REGISTRY) {
     if (websiteApps[id]) {
       const others = Object.keys(websiteApps).filter(key => key !== id &&
         TOOL_REGISTRY.find(t => t.id === key).category === TOOL_REGISTRY.find(t => t.id === id).category);
-      expect(related).toEqual(new Set(others.map(key => "/" + key)));
+      // Edit Video is the only video tool, so it points to the audio tools people use on the same recording.
+      expect(related).toEqual(new Set(id === "edit-video" ? ["/clean-audio", "/transcribe"] : others.map(key => "/" + key)));
     } else expect(related.size).toBeGreaterThanOrEqual(2);
 
     const overflow = await guide.evaluate(async node => {

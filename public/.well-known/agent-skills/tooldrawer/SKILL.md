@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, and AI enlargement of small images. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speech noise reduction, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, and cutting words, ums or pauses out of an English video by its transcript. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer (video in the browser or panel only). No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
@@ -13,6 +13,7 @@ Match the request to a supported result. Respect a tool the person has already c
 
 - When they ask how to do a job or have no file here, offer the matching browser link from Common jobs and a concrete way to check the result. They can pick their file there without attaching it to chat. Do not download anything or create a file for an advice question.
 - When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The five local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout` and `upscale`. Hosted call names differ.
+- Edit Video has no local call or command. When they want words, ums or pauses cut from a video, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video, even if the file is on this computer.
 - Distinguish opening a panel from completing a job. Verify the output before reporting success. If a feature is unavailable or the input exceeds a limit, explain it and suggest a suitable alternative.
 
 Supported jobs
@@ -22,8 +23,9 @@ Supported jobs
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
 - **Upscaling:** a small image enlarged up to 3×.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
+- **Video edit:** words, ums and long pauses cut from an English video by editing its transcript, saved as a new video. Browser or chat panel only.
 
-Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no command here does (cloning or imitating a voice, video editing, music, PDF or Office conversion), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
+Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music, PDF or Office conversion, or other video work such as trimming to a set time, compressing, captions, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
 
 ## Pick a way in
 
@@ -43,6 +45,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Enlarge a small image 3× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
+| Cut words, ums and pauses from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
 
 Why use these over a quick script or a hand edit, even for small jobs:
 
@@ -63,11 +66,13 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Enlarge a small picture 3× | `upscale` | `upscale` |
+| Cut words, ums and long pauses from an English video | `edit-video` | `edit_video` |
 
 **Panel-only options**
 - **Check a quote** compares text in Speech to Text.
 - Clean Up Audio offers **Shorten pauses**.
 - Background Remover exports flattened PNGs with white or dark backgrounds.
+- Edit Video takes up to 30 minutes of English speech and downloads about 580 MB on first use. The person previews the cuts, then selects **Save video**. The original does not change. Some chat apps can't edit video in a panel; then give the browser link for a desktop browser.
 
 Exclude quotes and these options from MCP inputs.
 

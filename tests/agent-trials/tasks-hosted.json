@@ -144,6 +144,27 @@
         "upscale"
       ],
       "prompt": "I have a small low resolution photo I want to print bigger. Can you enlarge it without it looking blurry?"
+    },
+    {
+      "id": "h-video-ums",
+      "tool": [
+        "edit_video"
+      ],
+      "prompt": "I filmed myself answering interview questions and I say um a lot. Can you take the ums out of the video?"
+    },
+    {
+      "id": "h-video-sentence",
+      "tool": [
+        "edit_video"
+      ],
+      "prompt": "I said the wrong date in one sentence of my welcome video. Can you cut just that sentence and keep the rest?"
+    },
+    {
+      "id": "h-video-pauses",
+      "tool": [
+        "edit_video"
+      ],
+      "prompt": "My tutorial video has long silences between sentences. Can you tighten them up and give me a new video?"
     }
   ]
 }

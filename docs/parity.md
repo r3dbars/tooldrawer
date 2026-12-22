@@ -31,7 +31,7 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-All five tools run on all five surfaces. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Five tools run on all five surfaces. Edit Video runs on the website and both hosted panels. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that covers exactly its surfaces. `tests/parity.test.mjs` fails when one does not, so a tool that gains a surface needs a case before `npm run check` passes.
 
@@ -39,7 +39,7 @@ Each surface gets the same input. On the website it is chosen or typed, and the 
 
 There are two sets of cases:
 
-- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`).
+- **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Edit Video removes the opening sentence, both fillers and part of the pause. Each export must preserve the remaining speech and keep the sound in sync with the picture.
 - **Second cases**, for the three audio tools: a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
 ## What is compared
@@ -49,6 +49,7 @@ Every pair of a case's surfaces is compared. `hash_equal` says whether the saved
 | Result | Fields |
 | --- | --- |
 | WAV | `rate_equal`, `duration_diff_ms`, `pcm_mae` (mean absolute sample difference over full scale); for speech, `heard_wer` (word error rate between what the package's Speech to Text hears in each file) |
+| Video | `tracks_equal`, `duration_diff_ms`, `frames_diff`, `pixel_mae` across decoded frames, `pcm_mae` and `heard_wer` |
 | PNG and other images | `size_equal`, `pixel_mae` (mean absolute RGBA difference over 255), `alpha_iou` and `alpha_mae` when a result has transparency |
 | Text | `text_equal`, `wer`, `cer` over the words. The website's TXT starts each part of a recording over 25 seconds with its time (`[00:24]`) in a new paragraph. The CLI and local MCP return the words alone, so times and line breaks are left out of the comparison |
 

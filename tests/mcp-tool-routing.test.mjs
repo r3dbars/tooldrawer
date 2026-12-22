@@ -58,7 +58,7 @@ test("every 'use <tool>' pointer names a tool listed in the same edition", () =>
 });
 
 test("drawer descriptions lead with the result, not panel steps", () => {
-  for (const name of ["clean_audio", "cutout", "upscale"]) {
+  for (const name of ["clean_audio", "cutout", "upscale", "edit_video"]) {
     const { description } = full.find((t) => t.name === name);
     assert.doesNotMatch(description, /^(Tap|Drag|Hold|Pick|Choose|Open)\b/, name);
     assert.ok(description.length <= 500, name);

@@ -86,6 +86,8 @@ export const ERROR_SITE_CODES = {
   lazy_chunk: "module_load_failed",
   studio_runner: "module_load_failed", studio_warm: "module_load_failed",
   tool_icon: "fetch_failed",
+  // The browser's video reader and writer, whose errors name no cause we know.
+  video_read: "decode_failed", video_save: "encode_failed",
 };
 export const ERROR_SITES = Object.keys(ERROR_SITE_CODES);
 
@@ -99,7 +101,8 @@ export const MODEL_STAGES = [
 export const MODEL_IDS = [
   "kokoro", "kokoro_compact", "kitten", "phonon", "moonshine", "whisper", "parakeet", "silero_vad",
   "denoise", "demucs", "vision", "segment", "detect", "ocr", "embed", "upscale", "device_speech",
-  "yamnet", "ner", "translate", "diarize", "handwriting", "face", "other",
+  "yamnet", "ner", "translate", "diarize", "handwriting", "face",
+  "cohere", "filler", "marblenet_vad", "firered_vad", "ced", "other",
 ];
 
 // Panel lifecycle. Used as the action of `td_panel`.

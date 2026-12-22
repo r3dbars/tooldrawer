@@ -79,18 +79,21 @@ test("@telemetry @transcribe a blocked model download reports the failed load an
   await page.goto("/transcribe");
   const speech = await readFile("public/examples/george.mp3");
   await page.locator("#tx-file").setInputFiles({ name: canary + ".mp3", mimeType: "audio/mpeg", buffer: speech });
-  await expect.poll(() => events().some(e => e.event === "error" && e.err_code), { timeout: 90_000 }).toBe(true);
-  await expect.poll(() => events().some(e => e.event === "model_load" && e.action === "failed"), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => events().some(e => e.event === "error" && e.err_code && !e.fallback), { timeout: 90_000 }).toBe(true);
+  await expect.poll(() => events().some(e => e.event === "model_load" && e.action === "failed" && !e.fallback), { timeout: 30_000 }).toBe(true);
 
   const all = events();
   basicOnly(all);
-  const failed = all.filter(e => e.event === "model_load" && e.action === "failed");
-  // The page tries the model as it opens, and the file tries again. Each load fails once.
-  expect([1, 2]).toContain(failed.length);
-  expect(new Set(failed.map(e => e.load)).size).toBe(failed.length);
-  for (const load of failed) expect(load).toMatchObject({ tool: "transcribe", model_id: "moonshine", err_code: expect.any(String) });
-  const errors = all.filter(e => e.event === "error" && e.model_id === "moonshine");
-  expect(errors.length).toBeGreaterThanOrEqual(1);
+  const loads = all.filter(e => e.event === "model_load" && e.action === "failed");
+  const failed = loads.filter(e => !e.fallback);
+  const background = loads.filter(e => e.fallback);
+  expect(background.length).toBeLessThanOrEqual(1);
+  expect(new Set(loads.map(e => e.load)).size).toBe(loads.length);
+  expect(failed).toHaveLength(1);
+  expect(failed[0]).toMatchObject({ tool: "transcribe", model_id: "moonshine", err_code: expect.any(String) });
+  const errors = all.filter(e => e.event === "error" && e.model_id === "moonshine" && !e.fallback);
+  expect(errors).toHaveLength(1);
+  expect(errors[0].load).toBe(failed[0].load);
   expect(errors[0]).toMatchObject({ tool: "transcribe", err_name: expect.any(String), err_code: expect.any(String) });
   expect(errors[0].action).toMatch(/^model_|^worker$/);
   expect(all.some(e => "err_msg" in e), "basic reports never carry messages").toBe(false);

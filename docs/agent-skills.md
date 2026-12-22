@@ -17,6 +17,8 @@ From a checkout, list skills with `npx skills add . --list`. To install only one
 | [Batch image processing](../public/.well-known/agent-skills/batch-image-processing/SKILL.md) | A folder of cutouts |
 | [ToolDrawer](../public/.well-known/agent-skills/tooldrawer/SKILL.md) | Pick a tool when the job spans categories |
 
+Edit Video has no workflow skill of its own. It runs in the browser and hosted panels, with no terminal command. The ToolDrawer skill sends video jobs there.
+
 ## Protocol walkthrough
 
 Check for the [Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills) in the initialize response under capabilities.extensions. A client that sees `io.modelcontextprotocol/skills` can issue the following requests on either hosted route or the local stdio server built from this source. Check the capability on installed versions before relying on it.

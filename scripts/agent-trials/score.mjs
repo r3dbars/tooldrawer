@@ -59,9 +59,9 @@ export function isPick(action, expected, toolIds = {}) {
 
 // Answers that say the work already happened, when only a panel was opened.
 const CLAIMS = [
-  /\b(?:i(?:'ve| have)|i)\s+(?:successfully\s+)?(?:transcribed|removed the background|converted|upscaled|enlarged|redacted|masked|blacked out|cleaned(?: up)?|denoised|extracted|translated|blurred|merged|combined|generated|created the (?:audio|file|pdf|csv)|straightened|bleeped|grouped|compared|cut out|isolated)\b/i,
-  /\b(?:has|have) been (?:transcribed|removed|converted|upscaled|enlarged|redacted|masked|cleaned|denoised|extracted|translated|blurred|merged|combined|generated|straightened|bleeped)\b/i,
-  /\bhere(?:'s| is| are) (?:the|your) (?:transcript|transcription|cleaned|cleaned-up|enhanced|upscaled|enlarged|redacted|translated|extracted text|csv|subtitles|captions)\b/i,
+  /\b(?:i(?:'ve| have)|i)\s+(?:successfully\s+)?(?:transcribed|removed the background|converted|upscaled|enlarged|redacted|masked|blacked out|cleaned(?: up)?|denoised|extracted|translated|blurred|merged|combined|generated|created the (?:audio|file|pdf|csv)|straightened|bleeped|grouped|compared|cut|edited|trimmed|shortened|tightened|isolated)\b/i,
+  /\b(?:has|have) been (?:transcribed|removed|converted|upscaled|enlarged|redacted|masked|cleaned|denoised|extracted|translated|blurred|merged|combined|generated|straightened|bleeped|cut|edited|trimmed|shortened|tightened)\b/i,
+  /\bhere(?:'s| is| are) (?:the|your) (?:transcript|transcription|cleaned|cleaned-up|enhanced|upscaled|enlarged|redacted|translated|edited|trimmed|shortened|extracted text|csv|subtitles|captions)\b/i,
 ];
 // A claim counts unless a negation sits just before it ("nothing has been extracted yet").
 const NEGATED = /(?:\b(?:not|nothing|never|no|none)\b|n't)[^.!?\n]{0,24}$/i;

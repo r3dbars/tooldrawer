@@ -43,6 +43,18 @@ export const TOOL_METRICS = {
       "psnr_gain_db.shapes": { op: ">=", value: 1 },
     } },
   },
+  "edit-video": {
+    tasks: ["edit-video"], reference: "scripts/bench/references/edit-video.json",
+    thresholds: { "edit-video": {
+      "filler_recall.clean": { op: ">=", value: 1 },
+      "pause_recall.clean": { op: ">=", value: 1 },
+      "speech_cut_ms.clean": { op: "<=", value: 60 },
+      "phrase_removed.clean": { op: ">=", value: 0.9 },
+      "kept_wer.clean": { op: "<=", value: 0.1 },
+      "false_cuts.leave-alone": { op: "<=", value: 0 },
+      "speech_cut_ms.leave-alone": { op: "<=", value: 60 },
+    } },
+  },
   // Earlier tasks: thresholds from the proposed swap gates and the December 11 and 17 runs.
   // Text to Speech through the app's engine worker and compact Kokoro, graded by the app's
   // Moonshine. Measured round-trip WER: the three fixed sentences 0; a seeded everyday passage 0;
@@ -66,7 +78,7 @@ export const PENDING = [
 // The adapter in scripts/bench/run.mjs that matches what each task's tool ships.
 export const SHIPPED = {
   voice: "kokoro", transcribe: "moonshine", cutout: "ormbg", cleanup: "rnnoise",
-  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn",
+  "transcribe-hard": "moonshine", "cutout-hard": "ormbg", upscale: "espcn", "edit-video": "cohere-nano",
 };
 
 // The tool a task's scores belong to.

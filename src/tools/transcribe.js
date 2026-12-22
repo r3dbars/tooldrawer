@@ -1267,7 +1267,8 @@ export function createTranscribeTool({
       const cancel = () => { if (!busy && !recorder) engine.clear(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        return await (savedOnly ? engine.warm() : engine.preload(true, event => { if (event.transfer) report(event.transfer); }));
+        return await (savedOnly ? engine.warm()
+          : engine.preload(true, event => { if (event.transfer) report(event.transfer); }, { background: true }));
       } finally {
         signal.removeEventListener("abort", cancel);
       }

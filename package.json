@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "verify:local-package": "node scripts/verify-local-package.mjs",
-    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
+    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs && node scripts/edit-video-runtime.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",
@@ -79,10 +79,14 @@
     "mediabunny": "1.66.8"
   },
   "devDependencies": {
+    "@huggingface/jinja": "0.5.10",
+    "@huggingface/tokenizers": "0.2.0",
     "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "1.66.0",
     "acorn": "8.19.2",
+    "esbuild": "0.28.2",
     "hash-wasm": "4.12.0",
+    "onnxruntime-web": "1.31.1",
     "terser": "5.51.4",
     "wrangler": "4.175.0"
   }
