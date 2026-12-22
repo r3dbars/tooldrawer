@@ -161,7 +161,7 @@ export const SEARCH_PAGES = [
         list: [
           "English speech only.",
           `Files up to ${MAX_FILE_MB} MB. Microphone recordings stop after ${MAX_RECORDING_MINUTES} minutes.`,
-          "Background noise lowers accuracy. Cleaning the recording first [usually does not help](/clean-before-transcribing).",
+          "Background noise lowers accuracy. Cleaning the recording first [does not reliably help](/clean-before-transcribing).",
           "Check names and numbers against the recording before you quote them.",
         ],
       },
@@ -351,7 +351,7 @@ function workflowPages() {
       sections: [
         { h: "Prepare the two clips", steps: [
           "Choose the interview. Switch between Original and Cleaned during a pause, then during the quietest answer. Save clean WAV.",
-          "Open [Text to Speech](/voice) and paste one or two sentences. The voices read about 160 to 200 words a minute, so 30 words take about 10 seconds.",
+          "Open [Text to Speech](/voice) and paste one or two sentences. The voices read about 150 to 180 words a minute, so 30 words take 10 to 12 seconds.",
           "Save the intro as its own WAV. You can change it later without touching the interview.",
         ] },
         { h: "Join them with ffmpeg", p: [
@@ -360,7 +360,7 @@ function workflowPages() {
           after: "With a 2.25 second intro and a 12 second interview it wrote one 48 kHz file, 14.85 seconds long." },
       ],
       faq: [
-        { q: "How loud should the intro be?", a: "Set it against the first answer by ear. The preset voices are not equally loud. In our test Adam was the loudest at about -19 LUFS and Nova the quietest at about -27." },
+        { q: "How loud should the intro be?", a: "Set it against the first answer by ear. The preset voices are not equally loud. In our test Adam was the loudest at about -18 LUFS and Nova the quietest at about -26." },
         { q: "When do I add music?", a: "After cleaning. The cleaner is built for speech, not music." },
       ],
     },
@@ -432,17 +432,17 @@ function workflowPages() {
       ],
     },
     "/clean-before-transcribing": {
-      description: "Does noise removal improve transcription? In our 12-clip test it usually added word errors. See the counts and compare both versions of your own clip.",
-      lede: "Usually it does not. In our 12-clip test, cleaning first added word errors at five of six noise levels. Transcribe the original first.",
+      description: "Does noise removal improve transcription? In our 12-clip test it helped at three noise levels and hurt at three. See the counts, then compare your own clip.",
+      lede: "Not reliably. In our 12-clip test, cleaning first cut word errors at three of six noise levels and added them at the other three. Transcribe the original first.",
       sections: [
         { h: "Word errors before and after cleaning", p: ["We added noise to 12 synthetic clips, 196 words in total, and counted wrong, missing and extra words."], list: [
-          "Fan 10 dB quieter than the voice: 4 errors, then 9 after cleaning.",
-          "Fan 5 dB quieter: 15, then 19.",
-          "Fan as loud as the voice: 61, then 55. This was the only case that improved.",
-          "Hiss 10 dB quieter: 6, then 7.",
-          "Hiss 5 dB quieter: 10, then 14.",
-          "Hiss as loud as the voice: 31, then 33.",
-        ] },
+          "Fan 10 dB quieter than the voice: 11 errors, then 15 after cleaning.",
+          "Fan 5 dB quieter: 18, then 25.",
+          "Fan as loud as the voice: 62, then 54.",
+          "Hiss 10 dB quieter: 10, then 8.",
+          "Hiss 5 dB quieter: 10, then 15.",
+          "Hiss as loud as the voice: 34, then 31.",
+        ], after: "Added up, that is 145 errors before cleaning and 148 after. The clearest gains came when the noise was as loud as the voice." },
         { h: "Compare both on your own clip", steps: [
           "Transcribe a short excerpt in [Speech to Text](/transcribe) and save the TXT file.",
           "Clean the same excerpt here. Under More options, choose Transcribe and save that text too.",
@@ -510,7 +510,7 @@ function workflowPages() {
           "Loose ends: “who is”, “can someone”, “let me check”",
         ] },
         { h: "A worked example", p: [
-          "We made a 23 second meeting with three preset voices and transcribed it. Searching for “I will” and “I'll” found every promise.",
+          "We made a 25 second meeting with three preset voices and transcribed it. Searching for “I will” and “I'll” found every promise.",
         ], list: [
           "“I will send the final file by Freddy.”",
           "“I'll call the caterer tomorrow morning.”",
@@ -525,12 +525,12 @@ function workflowPages() {
       ],
     },
     "/verify-voice-memo": {
-      description: "Transcribe a voice memo and check the house number. In our test 107 of 112 spoken numbers were right, and every mistake was 18 or 80.",
-      lede: "Transcribe the memo, then replay the number before you use it. In our test 107 of 112 house numbers came out right. All five mistakes were eighteen or eighty.",
+      description: "Transcribe a voice memo and check the house number. In our test 108 of 112 spoken numbers were right, and every mistake was 18 or 80.",
+      lede: "Transcribe the memo, then replay the number before you use it. In our test 108 of 112 house numbers came out right. All four mistakes were eighteen or eighty.",
       sections: [
         { h: "Which numbers went wrong", p: [
           "Eight preset voices read “The address is 18 Harbor Lane” with fourteen numbers, from thirteen to ninety.",
-          "“Fifteen” and “fifty” were never confused. “Eighteen” became “a teen” three times. “Eighty” became “A. T.” once and “aty” once. So a transcript with no number where you expect one is a hint to listen for 18 or 80.",
+          "“Fifteen” and “fifty” were never confused. “Eighteen” became “a teen” twice and “eighty” became “A. T.” twice. So a transcript with no number where you expect one is a hint to listen for 18 or 80.",
         ] },
         { h: "Hear the difference", list: [
           "Fifteen, sixteen, eighteen: the weight falls on the end, and the word finishes with an n.",
@@ -573,8 +573,8 @@ function workflowPages() {
       sections: [
         { h: "Make the file", code: "npx -y tooldrawer transcribe clip.wav --format srt -o clip.srt",
           after: "It needs Node.js 20.12 or later. Use vtt in both places for WebVTT, the format web pages use. WAV works on its own. MP4 and MP3 need ffmpeg installed." },
-        { h: "What you get", p: ["Each caption has a number, a start and end time and its text. This is the real output for a 3.6 second test line."],
-          code: "1\n00:00:00,000 --> 00:00:03,555\nThe harbour gate opens at noon, bring the blue ticket." },
+        { h: "What you get", p: ["Each caption has a number, a start and end time and its text. This is the real output for a 4.8 second test recording."],
+          code: "1\n00:00:00,270 --> 00:00:02,350\nThe harbour gate opens at noon.\n\n2\n00:00:03,030 --> 00:00:04,490\nBring the blue ticket." },
         { h: "Attach it to a video", p: ["Most video editors import SRT. This ffmpeg command adds the captions as a track the viewer can turn on, without encoding the video again."],
           code: "ffmpeg -i clip.mp4 -i clip.srt -c copy -c:s mov_text captioned.mp4" },
       ],
@@ -608,8 +608,8 @@ function workflowPages() {
       lede: "Press Record, talk, then press Stop. Your words appear as text you can copy. Speak in whole sentences and let the punctuation come from your pauses.",
       sections: [
         { h: "Do not dictate the punctuation", p: [
-          "Spoken commands are treated as words. “Dear team comma new line the ferry left early period” came back as “Dear team Carmen, who lined the fairy left early period.”",
-          "Said normally, the same kind of sentence came back with its commas and full stops. A question got its question mark. An exclamation did not.",
+          "Spoken commands are treated as words. “Dear team comma new line the ferry left early period” came back as “Dear team Carmen, who lined the fairy left early period,”.",
+          "Said normally, a list came back with its commas and full stop. A question and an exclamation both came back with a plain full stop, so check the end of each sentence.",
         ] },
         { h: "From talking to a draft", steps: [
           "Say the point of the piece in one sentence before you start, so it lands at the top.",
@@ -679,15 +679,16 @@ function workflowPages() {
     },
     "/presentation-narration": {
       description: "Record one narration WAV per slide so a changed number means one new clip. Word counts for a slide, file sizes and a command for a whole deck.",
-      lede: "Save one WAV per slide. When a number changes, you replace one clip. Plan on about three words a second.",
+      lede: "Save one WAV per slide. When a number changes, you replace one clip. Plan on two and a half to three words a second.",
       sections: [
         { h: "How many words fit on a slide", p: ["The same 52-word script took these times."], list: [
-          "Nova: 15.9 seconds",
-          "Emma: 16.8",
-          "Heart: 17.6",
-          "George: 18.9",
-          "Michael: 19.3",
-        ], after: "For a 20 second slide, write about 50 words. That leaves a moment to look at the chart." },
+          "Heart: 17.6 seconds",
+          "Emma, Nova and Sky: 18.0",
+          "Adam: 18.1",
+          "Bella: 19.3",
+          "Michael: 20.2",
+          "George: 20.6",
+        ], after: "For a 20 second slide, write about 45 words. That leaves a moment to look at the chart." },
         { h: "Make one clip", steps: [
           "Paste the words for one slide and play them with the slide in front of you.",
           "Save the WAV and name it after the slide, such as slide-03.wav.",
@@ -717,7 +718,7 @@ function workflowPages() {
         ], after: "Changing the voice can save more than half a second on one line." },
         { h: "Save at a different speed", p: ["The speed button on this page only changes how you listen. The terminal command writes the speed into the file."],
           code: 'npx -y tooldrawer speak "Open the map and choose the nearest station." --speed 1.25 -o line.wav',
-          after: "A 17.6 second script came out at 21.7 seconds at 0.8, 16.5 at 1.1, 14.6 at 1.25 and 11.5 at 1.5." },
+          after: "A 17.6 second script came out at 21.6 seconds at 0.8, 16.6 at 1.1, 14.8 at 1.25 and 11.4 at 1.5." },
         { h: "Fit it to the shot", steps: [
           "Note the length of the shot and take off half a second, so the voice does not run into the cut.",
           "Save the line and read its length in your editor.",
@@ -725,7 +726,7 @@ function workflowPages() {
         ] },
       ],
       faq: [
-        { q: "How many words fit in 15 seconds?", a: "About 40. The voices average close to three words a second, and you want a little air at each end." },
+        { q: "How many words fit in 15 seconds?", a: "About 35 to 40. The voices read two and a half to three words a second, and you want a little air at each end." },
         { q: "Can I leave a pause for a visual?", a: "Save the line as two files and place the gap in your editor. You control its length to the frame." },
       ],
     },
