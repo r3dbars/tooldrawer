@@ -117,3 +117,13 @@ test("a job that waits for a preparation is not warm", async (t) => {
   assert.deepEqual(page.stages(), ["start", "cache_hit", "session_created", "ready", "first_infer"]);
   assert.equal(page.of("ttfv")[0].fields.warm, false);
 });
+
+test("a preparation that downloaded from another host says why", async (t) => {
+  const page = open(t);
+  release("upscale");
+  prepareModel("upscale", "upscale", true);
+  await sleep();
+  await page.say({ prepare: true, fetching: true }, { prepare: true, loaded: true, cache: false, fallback_reason: "mirror_timeout" });
+  const ready = page.of("model_load").at(-1);
+  assert.deepEqual([ready.action, ready.fields.mirror_fallback, ready.fields.fallback_reason], ["ready", true, "mirror_timeout"]);
+});

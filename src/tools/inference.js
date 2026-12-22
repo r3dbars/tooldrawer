@@ -461,7 +461,7 @@ function preparedLoad(type, tool) {
         }
         clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
-        clock.done({ tool, ...variantOf(data.compact) });
+        clock.done({ tool, ...fallbackFields(data.fallback_reason), ...variantOf(data.compact) });
         state = "ready";
       } else if (state === "ready" && !data.prepare && data.result !== undefined) {
         state = "closed";
