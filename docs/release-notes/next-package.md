@@ -19,6 +19,7 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 - **Interrupted jobs continue over MCP.** Some clients give up on a call after 60 seconds. `speak` and `transcribe` now report how far they are, and the same call again picks up from the finished part for 10 minutes. It lives in memory only.
 - **The MCP server gives memory back.** Models run in a child process that ends after 2 idle minutes. A crash there no longer takes the server down.
 - **`speak` names words it cannot read.** The voice reads English. Words in another script used to be dropped without a word. Now `warning` lists them.
+- **Speech is about three times as fast on a Mac.** The model is the same download. Its slowest step now runs in float, and it uses up to 8 threads. A one-minute voiceover now peaks at about 1.2 GB of memory, up from 1.05 GB. Linux and Windows run as before.
 - **`doctor` compares your copy with npm** and says when a global install is holding you on an old release.
 - **Recordings up to 12 hours** work in `transcribe` and `clean-audio`, in any format ffmpeg reads. Compressed files used to fail after about 70 and 23 minutes.
 

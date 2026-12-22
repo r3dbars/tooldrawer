@@ -1,8 +1,11 @@
+import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
+import { noteFallbacks } from "../core/diagnostics.mjs";
 import { finishedPieces } from "../core/finished.mjs";
+import { floatConvolutions } from "../core/kokoro-float.mjs";
 import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
@@ -24,6 +27,14 @@ const PEAK_LIMIT = 0.98;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 const MAX_TEXT_LENGTH = 30_000;
+
+// What floatConvolutions() must make of each verified download: SHA-256 in, SHA-256 out.
+export const FLOAT_MODELS = {
+  // The compact file, decoded.
+  e938defc8ff756e4ceb59893b65e771a30c788c152620a817807398eeee1dc2e: "1618109c8d53cefaab89b66fbb6c4de41cf0d0618d5f8afad927d8ec66e86b2a",
+  // The standard Q8 file.
+  fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478: "78bb28305dfdc36e95937b5a80913e2168be646ef9b7ff87d5f7608a370c6e4e",
+};
 
 const textDecoder = new TextDecoder();
 
@@ -89,6 +100,27 @@ function toFloat32Style(bytes) {
   return new Float32Array(aligned.buffer);
 }
 
+// The float version is about three times as fast on Apple silicon. Linux and
+// Windows keep the quantized graph until someone has measured both there.
+const FLOAT_IS_FASTER = process.platform === "darwin";
+const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3 };
+const FLOAT_OPTIONS = {
+  ...SESSION_OPTIONS,
+  // Half the cores, so the rest of the computer stays responsive.
+  intraOpNumThreads: Math.min(8, Math.max(4, os.availableParallelism() >> 1)),
+  // Without this, onnxruntime dequantizes the weights again on every run.
+  extra: { session: { disable_quant_qdq: "1" } },
+};
+
+// The float version of a verified file, or nothing if the rewrite is not
+// exactly the one that was tested.
+export function floatModel({ bytes, sha256: digest }) {
+  try {
+    const model = floatConvolutions(bytes);
+    if (sha256(model) === FLOAT_MODELS[digest]) return model;
+  } catch { /* Not the graph the rewrite knows. */ }
+}
+
 async function loadSession({ compact, offline, onProgress, signal }) {
   signal?.throwIfAborted();
   const [modelAsset, tokenizerAsset] = await Promise.all([
@@ -107,9 +139,12 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   ]);
   signal?.throwIfAborted();
 
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(modelAsset.bytes, {
-    intraOpNumThreads: 4,
-    logSeverityLevel: 3,
+  const [model, options] = FLOAT_IS_FASTER ? [floatModel(modelAsset), FLOAT_OPTIONS] : [modelAsset.bytes, SESSION_OPTIONS];
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options).catch((error) => {
+    if (!FLOAT_IS_FASTER) throw error;
+    // The verified file itself still works, only slower.
+    noteFallbacks([{ from: "other", to: "cpu", reason: "session_failed" }]);
+    return ort.InferenceSession.create(modelAsset.bytes, SESSION_OPTIONS);
   }));
 
   const tokenizerData = JSON.parse(textDecoder.decode(tokenizerAsset.bytes));

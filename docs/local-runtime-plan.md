@@ -23,7 +23,7 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
 | Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
 | OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |
-| CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU | Q8, from `models.tooldrawer.app` |
+| CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
 Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library import once on `fastly.jsdelivr.net` and moves the WASM paths with it. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
