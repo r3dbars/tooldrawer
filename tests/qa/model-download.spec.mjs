@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 
 for (const id of ["voice", "transcribe", "clean-audio", "cutout", "upscale"]) {
   test(`@site @${id} model is ready before the first input`, async ({ page }) => {
@@ -13,7 +14,7 @@ test("@site @upscale cancel stops automatic loading across reloads", async ({ pa
   let requests = 0;
   let resume;
   const gate = new Promise(resolve => { resume = resolve; });
-  await page.route("**/realesr-general-x4v3.onnx", async route => {
+  await page.route(webUpscaler.object + ".gz", async route => {
     requests++;
     await gate;
     await route.abort().catch(() => {});
