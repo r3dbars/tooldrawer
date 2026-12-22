@@ -8,6 +8,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { withBuildFiles } from "./build-output.mjs";
+import { measurePage, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const generatedPath = path.join(root, "src/worker/html.generated.js");
@@ -46,6 +47,19 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   for (const [file, limit] of [["/start.js", 38_500], ["/pages.js", 26_000]]) {
     const { data } = gen.ASSETS[file];
     assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
+  }
+});
+
+// The page, styles and scripts a visitor downloads before choosing a file.
+// scripts/loop/page-bytes.mjs prints the same numbers.
+test("each page's first load stays inside its size budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
+  const fetcher = await workerFetcher();
+  for (const [page, limit] of Object.entries({
+    "/": 54_000, "/voice": 135_000, "/transcribe": 118_000,
+    "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000,
+  })) {
+    const { total } = await measurePage(page, fetcher);
+    assert.ok(total < limit, `${page} first load is ${kb(total)} gzipped, over the ${limit} byte budget`);
   }
 });
 
