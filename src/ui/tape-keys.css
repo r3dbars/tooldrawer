@@ -154,6 +154,8 @@
 @media screen and (max-height:600px) {
   .standalone .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
   .standalone .app [data-panel=voice] .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+  /* Keep a voice reached by keyboard above that sticky row. */
+  .standalone .app [data-panel=voice] .voice-row button{scroll-margin-bottom:70px}
 }
 
 /* Transcribe shares the same shell and key travel as Text to Speech. */
