@@ -1,19 +1,21 @@
 import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
 import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
-import { formatBytes, stderrLog } from "./core/io.mjs";
+import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
-import { suggestCommand } from "./suggest.mjs";
+import { retiredCommand, suggestCommand } from "./suggest.mjs";
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
 ]);
 
 function unknownCommandError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name);
   return inputError(
     `Unknown command "${name}".`,
@@ -25,6 +27,8 @@ function unknownCommandError(name) {
 }
 
 function unknownToolError(name) {
+  const retired = retiredCommand(name);
+  if (retired) return inputError(retired, "Run `tooldrawer --help` to see the commands in this release.");
   const suggestion = suggestCommand(name, { toolsOnly: true });
   const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
   return inputError(
@@ -109,16 +113,6 @@ function normalizeFormat(raw, flagName = "--format") {
   return mapped;
 }
 
-function inferFormatFromPath(filePath) {
-  if (typeof filePath !== "string") return undefined;
-  const lower = filePath.trim().toLowerCase();
-  if (lower.endsWith(".srt")) return "srt";
-  if (lower.endsWith(".vtt")) return "vtt";
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".txt")) return "text";
-  return undefined;
-}
-
 async function readStreamText(stream) {
   const chunks = [];
   for await (const chunk of stream) {
@@ -192,6 +186,7 @@ function mainHelpText() {
     rows,
     "",
     "Utility & Agent Commands:",
+    "  install       Add ToolDrawer to the AI apps on this computer",
     `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
@@ -239,12 +234,14 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio locally with Moonshine-Tiny ONNX.",
+    "Transcribe English audio locally with Moonshine-Tiny ONNX. Recordings up to 12 hours.",
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
+    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
+    "                       --out file name, otherwise text). text is one paragraph",
+    "                       without times; the others have them",
     "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
@@ -286,7 +283,7 @@ const COMMAND_HELP = {
   "clean-audio": [
     "Usage: tooldrawer clean-audio <file> [options]",
     "",
-    "Denoise voice recordings locally with bundled RNNoise WASM and export a 48 kHz WAV.",
+    "Denoise voice recordings up to 12 hours long with bundled RNNoise WASM and export a 48 kHz WAV.",
     "--shorten-pauses runs after noise reduction, which lowers the room tone so quiet gaps",
     "can be found. It cuts only gaps between words, keeps the sound around each word and",
     "crossfades the room tone, where a fixed-level silence filter can clip quiet word endings.",
@@ -301,6 +298,21 @@ const COMMAND_HELP = {
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+  ].join("\n"),
+
+  install: [
+    "Usage: tooldrawer install [client] [options]",
+    "",
+    "Add the local MCP server to your AI apps, then start it once to check it.",
+    "Without a client it sets up every supported app it finds. It shows each change",
+    "and asks first, saves a backup of a file it edits, and keeps your other servers.",
+    "",
+    "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
+    "",
+    "Options:",
+    "  --dry-run     Show the changes and make none",
+    "  -y, --yes     Make the changes without asking (needed outside a terminal)",
+    "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
   ].join("\n"),
 
   mcp: [
@@ -362,15 +374,22 @@ function formatHumanList() {
   return lines.join("\n").trimEnd();
 }
 
+// Global options work before the command too: tooldrawer --json speak "Hi".
+function commandFirst(argv) {
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet"].includes(arg));
+  return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
+}
+
 export async function runCli(argv = process.argv.slice(2), io = {}) {
-  const first = String(argv?.[0] ?? "").toLowerCase();
+  argv = commandFirst(argv.map(String));
+  const first = argv[0]?.toLowerCase();
   const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
   const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
   const run = () => trackDelivery(() => executeCli(argv, io));
   return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
 }
 
-async function executeCli(argv, io) {
+async function executeCli(args, io) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -391,7 +410,6 @@ async function executeCli(argv, io) {
     }
   };
 
-  const args = Array.isArray(argv) ? argv.map(String) : [];
   const first = args[0];
 
   if (!first || first === "-h" || first === "--help") {
@@ -411,7 +429,7 @@ async function executeCli(argv, io) {
   const rawCommand = first.toLowerCase();
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
-  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(rest, "--json");
+  let jsonMode = command === "schema" || hasFlagBeforeDoubleDash(args, "--json");
 
   try {
     if (command === "help") {
@@ -434,6 +452,7 @@ async function executeCli(argv, io) {
           allowPositionals: false,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -465,6 +484,7 @@ async function executeCli(argv, io) {
           allowPositionals: true,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -559,6 +579,7 @@ async function executeCli(argv, io) {
           const { prepareCache } = await import("./core/prepare.mjs");
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+            onProgress: createProgressLogger(writeErr, Boolean(values.quiet)),
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
@@ -656,6 +677,36 @@ async function executeCli(argv, io) {
         return report.exitCode;
       }
 
+      case "install": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            "dry-run": { type: "boolean" },
+            yes: { type: "boolean", short: "y" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.install);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const { install } = await import("./install.mjs");
+        const result = await install({
+          client: positionals.join(" "),
+          dryRun: Boolean(values["dry-run"]),
+          yes: Boolean(values.yes),
+          say: jsonMode ? undefined : writeOut,
+          terminal: !jsonMode && stdin.isTTY && stdout.isTTY ? { stdin, stdout } : null,
+        });
+        if (jsonMode) writeOut(JSON.stringify(result));
+        return result.ok ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+      }
+
       case "mcp": {
         const { values } = parseArgs({
           args: rest,
@@ -708,7 +759,7 @@ async function executeCli(argv, io) {
         let text;
         if (values["text-file"]) {
           try {
-            text = await readFile(values["text-file"], "utf8");
+            text = await readFile(localPath(values["text-file"]), "utf8");
           } catch (err) {
             throw inputError(
               `Could not read --text-file "${values["text-file"]}": ${err?.message || err}`,
@@ -749,6 +800,7 @@ async function executeCli(argv, io) {
           signal,
           onProgress,
         });
+        if (result.warning && !jsonMode) writeErr(result.warning, quiet);
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
@@ -803,7 +855,7 @@ async function executeCli(argv, io) {
           );
         }
 
-        const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
+        const format = normalizeFormat(values.format);
         const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 5, max: 30 });
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
@@ -821,9 +873,9 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+          writeOut(JSON.stringify({ ok: true, path: cleaned.outputPath, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
-          writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
+          writeOut(cleaned.outputPath);
         } else if (format === "json") {
           writeOut(JSON.stringify(cleaned, null, 2));
         } else if (format === "srt" || format === "vtt") {

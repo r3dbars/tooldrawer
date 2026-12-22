@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { registerHooks } from "node:module";
-import { compactScript, compactWorker } from "../src/tools/compact-worker.js";
+import { createHash } from "node:crypto";
+import { compactScript, compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { checkQuote } from "../src/tools/quote.js";
 
 test("compactWorker serializes via toString() with zero external references", () => {
@@ -105,14 +106,19 @@ async function invokeSerializedWorker(type, input) {
       };
     },
   };
+  const small = new TextEncoder().encode("upscale");
   globalThis.fetch = async (url) => {
-    if (url.endsWith("super-resolution-10.onnx")) return new Response("upscale");
+    if (url.endsWith("super-resolution-10.onnx")) return new Response(small);
     assert.ok(url.endsWith("realesr-general-x4v3-onnx/resolve/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231/onnx/model.onnx"), url);
     return globalThis.__TD_TEST_WORKER_MOCK__.failCompact ? new Response(null, { status: 404 }) : new Response("enhance");
   };
 
   try {
-    (0, eval)(compactScript(type));
+    // The real program, its small model pinned to the stand-in above.
+    const digest = createHash("sha256").update(small);
+    const hex = digest.copy().digest("hex"), pinned = Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex");
+    (0, eval)(compactScript(type).replaceAll(UPSCALE_MODEL.integrity, "sha256-" + digest.digest("base64")).replaceAll(pinned, hex)
+      .replaceAll(`"bytes":${UPSCALE_MODEL.bytes}`, `"bytes":${small.length}`));
     await globalThis.self.onmessage({ data: { type, input } });
     if (finalMsg?.error) throw new Error(finalMsg.error);
     return { result: finalMsg?.result, transfer: finalTransfer };

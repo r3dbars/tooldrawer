@@ -1,4 +1,4 @@
-import { el, button, line, save } from "./controls.js";
+import { el, button, line, outputName, save } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { infer, upscaleBackend } from "./inference.js";
@@ -178,9 +178,9 @@ async function enlarge(ctx, file, step) {
         }
         const encoded = out;
         out = null;
-        const file = await png(encoded, true);
+        const encodedFile = await png(encoded, true);
         job.signal.throwIfAborted();
-        await save(file, whole ? "enlarged-3x.png" : "resized.png");
+        await save(encodedFile, outputName(file.name, "upscaled.png", whole ? "enlarged-3x.png" : "resized.png"));
       } catch (err) {
         if (full) vision.release(full);
         if (out) vision.release(out);

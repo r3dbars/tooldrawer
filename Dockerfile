@@ -11,8 +11,7 @@
 #
 # The image holds code only. No model weights are baked in or fetched at build or start, so
 # `initialize` and `tools/list` answer offline. Each tool downloads its pinned, SHA-256
-# checked model on first use. Optional system tools are not installed: ffmpeg (audio other
-# than WAV) and Poppler's pdftoppm (PDF input to ocr and redact).
+# checked model on first use. ffmpeg, which reads audio other than WAV, is not installed.
 FROM node:24-slim
 
 ENV NODE_ENV=production \

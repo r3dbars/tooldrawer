@@ -1,4 +1,4 @@
-import { el, line, button, save, scrollSafe } from "./controls.js";
+import { el, line, button, outputName, save, scrollSafe } from "./controls.js";
 import { infer } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
 
@@ -398,7 +398,7 @@ export async function cutout(ctx, file) {
     setSaving(true);
     feedback.textContent = "";
     try {
-      await save(blob, "cutout.png");
+      await save(blob, outputName(file.name, "cutout.png"));
     } catch (error) {
       if (!inactive()) reportOnce("export", error, { tool: "cutout" });
       if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
@@ -418,7 +418,7 @@ export async function cutout(ctx, file) {
       const result = await flatten(pic, color);
       if (cancelled()) return;
       feedback.textContent = "";
-      await save(result, color === "#fff" ? "cutout-white.png" : "cutout-dark.png");
+      await save(result, outputName(file.name, color === "#fff" ? "cutout-white.png" : "cutout-dark.png"));
     } catch (error) {
       if (!inactive()) reportOnce("export", error, { tool: "cutout" });
       if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
@@ -456,7 +456,7 @@ export async function cutout(ctx, file) {
         input = await png(canvas, true);
       }
       if (inactive() || revision !== ctx.activation) return;
-      ctx.openLocal("upscale", new File([input], "cutout.png", { type: "image/png" }));
+      ctx.openLocal("upscale", new File([input], outputName(file.name, "cutout.png"), { type: "image/png" }));
     } catch (error) {
       if (!inactive()) reportOnce("output", error, { tool: "cutout" });
       if (!inactive()) feedback.textContent = "Could not resize this image. Save the transparent PNG instead.";

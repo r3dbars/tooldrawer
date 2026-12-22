@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { decodeAudioToMono, writeMonoWav } from "../src/core/audio.mjs";
 import { enlargeBase, upscale } from "../src/tools/upscale.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -16,13 +17,13 @@ function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function runCliJson(args, { timeoutMs = 180_000, env } = {}) {
+function runCliJson(args, { timeoutMs = 180_000, env, cwd = REPO_ROOT } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
       [BIN_PATH, ...args],
       {
-        cwd: REPO_ROOT,
+        cwd,
         env: { ...process.env, ...env, TOOLDRAWER_DIAGNOSTICS: "0" },
         timeout: timeoutMs,
         maxBuffer: 32 * 1024 * 1024,
@@ -274,6 +275,13 @@ describe("tooldrawer end-to-end verification", () => {
     );
   });
 
+  it("1b. speak twice without a path keeps the one file", async () => {
+    const first = await runCliJson(["speak", "Same words.", "--json"], { cwd: tmpDir });
+    const again = await runCliJson(["--json", "speak", "Same words."], { cwd: tmpDir });
+    assert.equal(again.path, first.path);
+    assert.equal(sha256Hex(await readFile(first.path)), again.sha256);
+  });
+
   it("2. transcribe (Moonshine Tiny): round-trips the Kokoro WAV to text, segments, SRT, and VTT", async () => {
     assert.ok(kiteWavParsed, "speak test must produce kite.wav first");
     const srtPath = path.join(tmpDir, "kite.srt");
@@ -316,6 +324,18 @@ describe("tooldrawer end-to-end verification", () => {
     const savedSrt = await readFile(srtPath, "utf8");
     assert.match(savedSrt, /\d{2}:\d{2}:\d{2},\d{3}\s+-->\s+\d{2}:\d{2}:\d{2},\d{3}/);
     assert.match(savedSrt, /kite/i);
+  });
+
+  it("2b. transcribe hears speech that starts after a few seconds of room noise", async () => {
+    const { samples } = await decodeAudioToMono(path.join(REPO_ROOT, "public/examples/jfk.wav"));
+    // The recognizer answers nothing to this whole clip.
+    const lead = 3 * 16000, clip = new Float32Array(lead + samples.length);
+    clip.set(samples, lead);
+    let seed = 7;
+    for (let i = 0; i < clip.length; i++) clip[i] += ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x3fffffff - 1) * 0.02;
+    const file = path.join(tmpDir, "after-noise.wav");
+    await writeMonoWav(file, [clip], clip.length, 16000);
+    assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
   });
 
   it("3. clean-audio (RNNoise WASM): denoises with zero lag and shortens long pauses", async () => {

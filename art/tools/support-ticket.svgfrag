@@ -1,7 +1,0 @@
-<path d="M40 32H92Q98 32 98 38V51A7 7 0 0 0 98 65V78Q98 84 92 84H40Z" fill="url(#main)"/>
-<path d="M28 32H40V84H28Q22 84 22 78V65A7 7 0 0 0 22 51V38Q22 32 28 32Z" fill="url(#accent)"/>
-<circle cx="40" cy="39" r="2.8" fill="url(#base)"/><circle cx="40" cy="48.5" r="2.8" fill="url(#base)"/><circle cx="40" cy="58" r="2.8" fill="url(#base)"/><circle cx="40" cy="67.5" r="2.8" fill="url(#base)"/><circle cx="40" cy="77" r="2.8" fill="url(#base)"/>
-<rect x="50" y="42" width="32" height="6" rx="3" fill="url(#base)"/>
-<rect x="50" y="55" width="24" height="6" rx="3" fill="url(#soft)"/>
-<rect x="50" y="68" width="29" height="6" rx="3" fill="url(#base)"/>
-<line x1="48" y1="35.5" x2="88" y2="35.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity=".35"/>

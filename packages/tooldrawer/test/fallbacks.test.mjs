@@ -187,9 +187,10 @@ test("a failed --json command keeps its fallbacks next to the error", async t =>
   assert.equal(await runCli(["cache", "prepare", "cutout", "--json"], { stdout: out.stream, stderr: output().stream }), 3);
   const result = out.json();
   assert.equal(result.ok, false);
-  // The pinned source is the last try; the fake network has no copy either.
-  assert.deepEqual(result.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "mirror_network" },
-    { from: "mirror", to: "origin", reason: "mirror_http_5xx" }]);
+  assert.deepEqual(result.fallbacks, [
+    { from: "mirror_gzip", to: "mirror", reason: "mirror_network" },
+    { from: "mirror", to: "origin", reason: "mirror_http_5xx" },
+  ]);
   assert.deepEqual(result.error.details.fallbacks, result.fallbacks);
 });
 

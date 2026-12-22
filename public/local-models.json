@@ -1,0 +1,2072 @@
+[
+  {
+    "name": "ai-image-detect-distilled-ONNX",
+    "task": "image-classification",
+    "revision": "7f067e23521eeb6d6525221af82c613fb746aaff",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 8931520,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "ai-image-detection-ONNX",
+    "task": "image-classification",
+    "revision": "e3cfe99f2841930a040a6281682c10c989965603",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49718585,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "all-MiniLM-L6-v2-ONNX",
+    "task": "sentence-similarity",
+    "revision": "aff7a1dc4e8a1ea593e6ea21e95c22ef0a25966f",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 109149,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Apertus-v1.1-0.5B-Instruct-QAD-INT4-ONNX",
+    "task": "text-generation",
+    "revision": "defefbcf863cad09633955d5e82c8a1978f1c214",
+    "file": "onnx/model_q4.onnx",
+    "bytes": 497580,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Apertus-v1.1-1.5B-Instruct-QAD-INT4-ONNX",
+    "task": "text-generation",
+    "revision": "21f862a28960f152105a7e58a44dfbbe6f9f138b",
+    "file": "onnx/model_q4.onnx",
+    "bytes": 399208,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "ast-finetuned-audioset-10-10-0.4593-ONNX",
+    "task": "audio-classification",
+    "revision": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 51388564,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "BEN2-ONNX",
+    "task": "image-segmentation",
+    "revision": "c552aa82688edce09f0ac9d2e31ad53d9d629010",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 219121675,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "bert-base-multilingual-cased-ner-hrl-ONNX",
+    "task": "token-classification",
+    "revision": "cfe67b1c1c4c91c1b26ac192955fc0971e62d8c8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 178451275,
+    "license": "afl-3.0",
+    "transformers": true
+  },
+  {
+    "name": "bert-base-NER-ONNX",
+    "task": "token-classification",
+    "revision": "9faa2f4a2d59b396888b318f596ff719cc893f1e",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 93668689,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "bert-multilingual-toxicity-classifier-ONNX",
+    "task": "text-classification",
+    "revision": "d4cfd18fc44b79cc161c9ad7b7fbcce1546223bc",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 179044246,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "bert-small-pii-detection-ONNX",
+    "task": "token-classification",
+    "revision": "6cb4e77c2b2c7f81e731b88cffa9b7a6fc675a4c",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 28748527,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "bge-m3-ONNX",
+    "task": "sentence-similarity",
+    "revision": "25b9af8e87a38eb120cfe87125383677b9cd309e",
+    "file": "onnx/model.onnx",
+    "bytes": 433457,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "bge-reranker-base-ONNX",
+    "task": "text-classification",
+    "revision": "f131ae72114cb18333648a2ee6b0942849e8ab95",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 279252659,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "bge-reranker-v2-m3-ONNX",
+    "task": "text-classification",
+    "revision": "6f5ff65298512715a1e669753bc754d2bc8f367b",
+    "file": "onnx/model.onnx",
+    "bytes": 656891,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "bge-small-en-v1.5-ONNX",
+    "task": "feature-extraction",
+    "revision": "4a9a46c7b88fa408e650a571a1800243f26309bd",
+    "file": "onnx/model.onnx",
+    "bytes": 106880,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "bge-small-zh-v1.5-ONNX",
+    "task": "feature-extraction",
+    "revision": "9507db33464b5da99a532ac26b2a251767cbc62b",
+    "file": "onnx/model_quantized.onnx",
+    "bytes": 168002,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "BiRefNet-ONNX",
+    "task": "image-segmentation",
+    "revision": "534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 489666272,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "BiRefNet-portrait-ONNX",
+    "task": "image-segmentation",
+    "revision": "dd7167f6a8b54ff7efc29a4c988938d79866464f",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 489666272,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "BiRefNet_lite-ONNX",
+    "task": "image-segmentation",
+    "revision": "de15b22ba131738a16dff04aab8bdf8dc32e3ac1",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 114538221,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "Bonsai-1.7B-ONNX",
+    "task": "text-generation",
+    "revision": "89d9efdafdad2249a8c8f1568ecf2f1707866d31",
+    "file": "onnx/model.onnx",
+    "bytes": 280845,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "chatgpt-detector-roberta-ONNX",
+    "task": "text-classification",
+    "revision": "5e322d03f252be8c091b9d39189cd22269c95192",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125855419,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "chatterbox-multilingual-ONNX",
+    "task": "text-to-speech",
+    "revision": "452d3f434aa592098f1eedac9099f33642ab2da5",
+    "file": "onnx/language_model.onnx",
+    "bytes": 171387,
+    "license": "mit",
+    "transformers": false
+  },
+  {
+    "name": "chatterbox-ONNX",
+    "task": "text-to-speech",
+    "revision": "3cab09af388d3f02bba43443fce88c1f4525ac43",
+    "file": "onnx/language_model.onnx",
+    "bytes": 171387,
+    "license": "mit",
+    "transformers": false
+  },
+  {
+    "name": "cohere-transcribe-03-2026-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "31b1c6211c9000d76b077ddd23b74c9090badeba",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 153483,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "cohere-transcribe-2.0-nano-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "772ddbc4c50b683b944afd58dc48e1bbc9040797",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 221153,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "cohere-transcribe-2.0-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "03597dd031704c6ca168d70cfe7026176dd952b5",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 434403,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Deep-Fake-Detector-v2-Model-ONNX",
+    "task": "image-classification",
+    "revision": "4ea3d66dfb1bedca29727c6a0c6fa061d5f3f9c9",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49718585,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "DeepSeek-R1-Distill-Qwen-1.5B-ONNX",
+    "task": "text-generation",
+    "revision": "90c5edf28c2538b20f85a3c83e6413810b7579ee",
+    "file": "onnx/model.onnx",
+    "bytes": 531094,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "deid_bert_i2b2-ONNX",
+    "task": "token-classification",
+    "revision": "83055e30b17004448518fbb9b54fd4dc266136b6",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 93655698,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "depth-anything-v2-base",
+    "task": "depth-estimation",
+    "revision": "dd4557d492cd7b563738ac8d9ccff9094620983c",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 72484282,
+    "license": "cc-by-nc-4.0",
+    "transformers": true
+  },
+  {
+    "name": "depth-anything-v2-large",
+    "task": "depth-estimation",
+    "revision": "1fa1591c7b080e98da9655827c3a33a3972a4a83",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 234560369,
+    "license": "cc-by-nc-4.0",
+    "transformers": true
+  },
+  {
+    "name": "depth-anything-v2-small",
+    "task": "depth-estimation",
+    "revision": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 19126267,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "depth-anything-v2-small-ONNX",
+    "task": "depth-estimation",
+    "revision": "c3b67641fd837b2368757101311e5d21e511441e",
+    "file": "onnx/model.onnx",
+    "bytes": 127382,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "dfine-nano-coco-ONNX",
+    "task": "object-detection",
+    "revision": "89df95b0e8575ff9879f13351bafe69bbe8e6823",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 4807354,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "dfine_n_coco-ONNX",
+    "task": "object-detection",
+    "revision": "380d2839c327efaf65dd0fe0c2c10ab7fadd5473",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 4477908,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dfine_s_coco-ONNX",
+    "task": "object-detection",
+    "revision": "a3cf03147a9b86c78475139115c8ac142577352d",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 11184985,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dfine_s_obj2coco-ONNX",
+    "task": "object-detection",
+    "revision": "f69c4ca98cba7ca58aa15b3d4600867808fecf1b",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 11184985,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dfine_s_obj365-ONNX",
+    "task": "object-detection",
+    "revision": "a61e4cdfe4f9d3188a305d91e37dbf38688ffbb8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 11333721,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dinov2-small",
+    "task": "image-feature-extraction",
+    "revision": "8b1f705a3a7f6f062f6bdd21986c1583d3ef105d",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 13908222,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dinov2-small-ONNX",
+    "task": "image-feature-extraction",
+    "revision": "08c606e3123472a388efa59181b677d428f69bbd",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 14940614,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dinov2-with-registers-small",
+    "task": "image-feature-extraction",
+    "revision": "ec7abea1a8757ec4f9f7b26399d31234ffaa6e6a",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 13894826,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "dinov3-vitb16-pretrain-lvd1689m-ONNX",
+    "task": "image-feature-extraction",
+    "revision": "d704d636f7b114347fd2a9d6fecac5e1ef464db3",
+    "file": "onnx/model.onnx",
+    "bytes": 138170,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "dinov3-vits16-pretrain-lvd1689m-ONNX",
+    "task": "image-feature-extraction",
+    "revision": "48988dfe73065df8d6f5ccc0edc7c8bcf307de41",
+    "file": "onnx/model.onnx",
+    "bytes": 137969,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "distil-small.en",
+    "task": "automatic-speech-recognition",
+    "revision": "69be759f982d1d4c5b8a987d4140752742619bd0",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 60874216,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "distilbert-multilingual-toxicity-classifier-ONNX",
+    "task": "text-classification",
+    "revision": "4fbaccee8caaba02641b1757f7ef697e3fbffdb8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 135908348,
+    "license": "openrail++",
+    "transformers": true
+  },
+  {
+    "name": "distilbert-NER-ONNX",
+    "task": "token-classification",
+    "revision": "3a19fe9404a4469d91aa3d551558a97f68872f67",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 65772734,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "e5-small-lora-ai-generated-detector-ONNX",
+    "task": "text-classification",
+    "revision": "02919a911bb647ceac84de99afb00ea2da8c2725",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 34157539,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "embeddinggemma-2-ONNX",
+    "task": "feature-extraction",
+    "revision": "daa72c51243991dfcaf9f9137d2c573d8f7790c0",
+    "file": "onnx/vision_encoder_fp16.onnx",
+    "bytes": 112253,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "embeddinggemma-300m-ONNX",
+    "task": "sentence-similarity",
+    "revision": "5090578d9565bb06545b4552f76e6bc2c93e4a66",
+    "file": "onnx/model.onnx",
+    "bytes": 479932,
+    "license": "gemma",
+    "transformers": true
+  },
+  {
+    "name": "fairface_age_image_detection-ONNX",
+    "task": "image-classification",
+    "revision": "fd04cddf04982f6acc1ac76fb1a31b44c9285596",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49729351,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Florence-2-base",
+    "task": "image-text-to-text",
+    "revision": "d59e079711c57174f29265539fb4cc9f0f335916",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 25705965,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "Florence-2-base-ft",
+    "task": "image-text-to-text",
+    "revision": "e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 25705965,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "Florence-2-large-ft",
+    "task": "image-text-to-text",
+    "revision": "04ace74913c28d7ec94af32cee5c111a10126b6f",
+    "file": "onnx/embed_tokens_uint8.onnx",
+    "bytes": 52520479,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "functiongemma-270m-it-ONNX",
+    "task": "text-generation",
+    "revision": "610524a6c45ac47ad9ffd8138c7b9e440fcfe0ee",
+    "file": "onnx/model_q4.onnx",
+    "bytes": 430147,
+    "license": "gemma",
+    "transformers": true
+  },
+  {
+    "name": "gemma-3-1b-it-ONNX",
+    "task": "text-generation",
+    "revision": "a58439f40017d3b99c7d378ff525e54e0ba08ebf",
+    "file": "onnx/model.onnx",
+    "bytes": 264691,
+    "license": "gemma",
+    "transformers": true
+  },
+  {
+    "name": "gemma-3-1b-it-ONNX-GQA",
+    "task": "text-generation",
+    "revision": "d8ea201246f6ce6f94e4dbb1d8354bdd1d6732a0",
+    "file": "onnx/model.onnx",
+    "bytes": 264691,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "gemma-3-270m-it-ONNX",
+    "task": "text-generation",
+    "revision": "2dbbfdb1b59bd034eb959428c6a7da9dd7ea27f0",
+    "file": "onnx/model.onnx",
+    "bytes": 184936,
+    "license": "gemma",
+    "transformers": true
+  },
+  {
+    "name": "gemma-3n-E2B-it-ONNX",
+    "task": "image-text-to-text",
+    "revision": "d3068b2ea2b9e9de85b33cb356121c4ca0510c0c",
+    "file": "onnx/audio_encoder.onnx",
+    "bytes": 387189,
+    "license": "gemma",
+    "transformers": true
+  },
+  {
+    "name": "gemma-4-E2B-it-ONNX",
+    "task": "any-to-any",
+    "revision": "6f21c99d7e18237f8d2ce92aadfdbfeba877f63a",
+    "file": "onnx/vision_encoder_fp16.onnx",
+    "bytes": 150672,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "gemma-4-E2B-it-qat-mobile-ONNX",
+    "task": "any-to-any",
+    "revision": "a7f19b0ab28252b77cea830f52b8290b2479c87d",
+    "file": "onnx/vision_encoder_fp16.onnx",
+    "bytes": 222019,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "gemma-4-E4B-it-ONNX",
+    "task": "any-to-any",
+    "revision": "2b6d2e26a962f70a33da8f7cd81e1afdd8d9cfb2",
+    "file": "onnx/vision_encoder_fp16.onnx",
+    "bytes": 150672,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "GLiNER2.5-Decide-ONNX",
+    "task": "text-classification",
+    "revision": "18271032588167fe9a3fbb8c5a4900b1231f8119",
+    "file": "onnx/model.onnx",
+    "bytes": 285759,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-docling-258M-ONNX",
+    "task": "image-text-to-text",
+    "revision": "e8602580df77443fc3421cf3bae0601da601e5c6",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 202896,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-embedding-30m-english-ONNX",
+    "task": "sentence-similarity",
+    "revision": "a141ffafe5810d8ee499de14086b5259527ed6ff",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 111144,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-embedding-311m-multilingual-r2-ONNX",
+    "task": "feature-extraction",
+    "revision": "8f039f21d4181327268271bea4b11ddcc7eef88d",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 312556945,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-embedding-97m-multilingual-r2-ONNX",
+    "task": "feature-extraction",
+    "revision": "536a9f241cb3f02a9c5995a1e708c784bd274859",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 97858099,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-embedding-small-english-r2-ONNX",
+    "task": "sentence-similarity",
+    "revision": "1dc7835ba0cb9c76a3618d0bf0c427c97671b3c8",
+    "file": "onnx/model.onnx",
+    "bytes": 182504,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "granite-timeseries-patchtsmixer",
+    "task": "time-series-forecasting",
+    "revision": "598e9a6739ec5fa8b3134e82102d000ad8171bc5",
+    "file": "onnx/model_bnb4.onnx",
+    "bytes": 182902,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "granite-timeseries-patchtst",
+    "task": "time-series-forecasting",
+    "revision": "82b68b6ae8826fca7265877987cf4ab6223f437f",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 447189,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "grounding-dino-tiny-ONNX",
+    "task": "zero-shot-object-detection",
+    "revision": "ff690b0a8050566c290287545bd059350f3e9096",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 151069879,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "gte-multilingual-base",
+    "task": "feature-extraction",
+    "revision": "2edbf5e672aab465f9ed4c154a8b61791c082c69",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 340318797,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "gte-multilingual-reranker-base",
+    "task": "text-classification",
+    "revision": "ee64367e35a2db0da46bb6497e13a18f8bd585cb",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 340858200,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "harrier-oss-v1-0.6b-ONNX",
+    "task": "feature-extraction",
+    "revision": "e4daffa011e666dcd2ff2a3c6c05084090ac314d",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 286948,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "harrier-oss-v1-270m-ONNX",
+    "task": "feature-extraction",
+    "revision": "d59c919d0159aea2c19ed7d04288fcdd048d0f9c",
+    "file": "onnx/model.onnx",
+    "bytes": 182338,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "HY-MT1.5-1.8B-ONNX",
+    "task": "translation",
+    "revision": "2f11819b25de08cecd344735cdfa5136ade41a67",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 331850,
+    "license": "unknown",
+    "transformers": false
+  },
+  {
+    "name": "ISNet-ONNX",
+    "task": "image-segmentation",
+    "revision": "3fe6e3db3e32c69aadde61fe388ddb1a0574440c",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 44313923,
+    "license": "agpl-3.0",
+    "transformers": true
+  },
+  {
+    "name": "Janus-Pro-1B-ONNX",
+    "task": "any-to-any",
+    "revision": "04efdf2e36cb07a034b0d94f7322356b292f0418",
+    "file": "onnx/language_model.onnx",
+    "bytes": 181661,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "kev-0.6b-ONNX",
+    "task": "text-classification",
+    "revision": "5a827091b3d58fe4fdfc02a5a5b2ce364047d678",
+    "file": "onnx/model_q4.onnx",
+    "bytes": 1245327,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "kitten-tts-nano-0.1-ONNX",
+    "task": "text-to-speech",
+    "revision": "2aa48850b3c619a1214a1013ebce9e181548c358",
+    "file": "onnx/model_quantized.onnx",
+    "bytes": 23792492,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Kokoro-82M-ONNX",
+    "task": "text-to-speech",
+    "revision": "f46687f7e41512228ae953af24a11b2640ea0f22",
+    "file": "onnx/model_q8f16.onnx",
+    "bytes": 86033068,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Kokoro-82M-v1.0-ONNX",
+    "task": "text-to-speech",
+    "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+    "file": "onnx/model_q8f16.onnx",
+    "bytes": 86033585,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Kokoro-82M-v1.0-ONNX-timestamped",
+    "task": "text-to-speech",
+    "revision": "dd4401a9add81ac692d20e240d22ec9dda82cc29",
+    "file": "onnx/model_q8f16.onnx",
+    "bytes": 86072942,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Kokoro-82M-v1.1-zh-ONNX",
+    "task": "text-to-speech",
+    "revision": "6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 127356504,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "kotoba-whisper-v2.2-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "6da07195e83145e4fca2a8a1ba6f4c2e837b3798",
+    "file": "onnx/encoder_model.onnx",
+    "bytes": 412412,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "laya-multilingual-ONNX",
+    "task": "text-classification",
+    "revision": "46b77bbf5642fec5f14e540570228a8cbe8ab81f",
+    "file": "onnx/model.onnx",
+    "bytes": 3553251,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "LFM2-1.2B-ONNX",
+    "task": "text-generation",
+    "revision": "dd095948cf23919ef2fcb635a156ce59975f35ff",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 140340,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM2-350M-ONNX",
+    "task": "text-generation",
+    "revision": "ecc51d35a7edbc8f9ef6d23b59a5f036dcfc7ee8",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 140155,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM2-700M-ONNX",
+    "task": "text-generation",
+    "revision": "bdfeecd9300145cc1696702b74234d73f683622f",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 140291,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM2.5-350M-ONNX",
+    "task": "text-generation",
+    "revision": "7dd4999565b0342c381ba90a3d8fc467d6df19c4",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 140155,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM2.5-VL-450M-ONNX",
+    "task": "image-text-to-text",
+    "revision": "24e63007ff1aaafbde27c89eb01a0513f4f61482",
+    "file": "onnx/decoder_model_merged_fp16.onnx",
+    "bytes": 141860,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM3-1.7B-ONNX",
+    "task": "text-generation",
+    "revision": "65693412fd6c53fe9bddcebf5e0a99fa08f2a870",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 242191,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "LFM3-VL-2B-ONNX",
+    "task": "image-text-to-text",
+    "revision": "d40cacd75af603679f80574054ab763d3ebd8f3b",
+    "file": "onnx/vision_encoder_fp16.onnx",
+    "bytes": 157822,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "Llama-3.2-1B-Instruct-ONNX",
+    "task": "text-generation",
+    "revision": "82ac69368916173bad498ad390290faab92d4fb0",
+    "file": "onnx/model.onnx",
+    "bytes": 107708,
+    "license": "llama3.2",
+    "transformers": true
+  },
+  {
+    "name": "Llama-3.2-1B-Instruct-q4f16",
+    "task": "text-generation",
+    "revision": "1089a6ec8011cc0acc4eacd544ced5cd4f524ab0",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 1237750815,
+    "license": "llama3.2",
+    "transformers": true
+  },
+  {
+    "name": "Llama-3.2-3B-Instruct-ONNX",
+    "task": "text-generation",
+    "revision": "20a709c49b57c1bbd761a54344a8b5eb5ad8939c",
+    "file": "onnx/model.onnx",
+    "bytes": 187026,
+    "license": "llama3.2",
+    "transformers": true
+  },
+  {
+    "name": "llama-ai4privacy-multilingual-categorical-anonymiser-openpii-ONNX",
+    "task": "token-classification",
+    "revision": "14d9fd49203f45f5d1b7ef7902c639229f0d79f4",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 140224656,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "mDeBERTa-v3-base-xnli-multilingual-nli-2mil7-ONNX",
+    "task": "zero-shot-classification",
+    "revision": "cdc8277b4682665e2f2e87cd83da7da07b153d75",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 338341610,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "mediapipe_selfie_segmentation",
+    "task": "image-segmentation",
+    "revision": "be49485c8e027524be38591817fc5cd31bd9d00e",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 223977,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "mediapipe_selfie_segmentation_landscape",
+    "task": "image-segmentation",
+    "revision": "2497d5bec26c626c7b3c4edc6e1fefc21b64f6c3",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 223963,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "metric3d-vit-small",
+    "task": "depth-estimation",
+    "revision": "ee63b95d92d2f629b3e019e88f57eea7c1e97d4b",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 75778144,
+    "license": "cc0-1.0",
+    "transformers": true
+  },
+  {
+    "name": "mms-300m-1130-forced-aligner-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "2100fb247d8e43962eef24491597fbeb8b469531",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 196703176,
+    "license": "cc-by-nc-4.0",
+    "transformers": true
+  },
+  {
+    "name": "mobilenet_v2_1.0_224",
+    "task": "image-classification",
+    "revision": "c5903ea5f5bb219f02c85a778af0fedf14f502d8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 3696179,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "mobilenet_v2_1.0_224-plant-disease-identification-ONNX",
+    "task": "image-classification",
+    "revision": "95110a1ffcc188d1b5a36524d52e303e40c2403d",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 2687606,
+    "license": "other",
+    "transformers": true
+  },
+  {
+    "name": "modernbert-ai-detection-raid-mage-ONNX",
+    "task": "text-classification",
+    "revision": "6dcd8a3100e75d1224d7222d883bde596113d3f3",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 140208329,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "ModernBERT-base-nli-ONNX",
+    "task": "text-classification",
+    "revision": "257f45d1807508f060b054de8bd22ce03640ddd3",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 140209867,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "ModernBERT-base-ONNX",
+    "task": "fill-mask",
+    "revision": "bfb7a538de648ffdcea71015ed4ce46f43b60213",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 140308066,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "moonshine-base-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 16638074,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "moonshine-tiny-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "a6da1241cd305dcd64eab1edbd615f2bb9aabb95",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 6940638,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "multilang-pii-ner-ONNX",
+    "task": "token-classification",
+    "revision": "730c579658f8258600cc8a069b2fad1615289201",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 278680637,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "multilingual-e5-base-ONNX",
+    "task": "sentence-similarity",
+    "revision": "d15bb63d1494d49ff653bb0105592a2696e7a8b6",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 278181947,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "multilingual-MiniLMv2-L6-mnli-xnli-ONNX",
+    "task": "zero-shot-classification",
+    "revision": "ca5daf3d11b6c4b3143b1f4602a2edfb64c3ad7e",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 107415176,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "nb-whisper-base-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "9bdce3acaeb772f968d0271cab8c72d883123cc9",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 14127819,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Nemotron-3-Diarization-ONNX",
+    "task": "voice-activity-detection",
+    "revision": "353b6f8ad2cac3580e982d7fbdf0a010786b0406",
+    "file": "onnx/model.onnx",
+    "bytes": 303466,
+    "license": "openmdw-1.1",
+    "transformers": false
+  },
+  {
+    "name": "nli-roberta-base-ONNX",
+    "task": "text-classification",
+    "revision": "d0af16bf61a3740cc7744f16bc0b71ef9f9f3e47",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125856198,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "nsfw_image_detection-ONNX",
+    "task": "image-classification",
+    "revision": "1ceb3c7fe1e9f3f2507e6df577437f23a9149fd5",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49718585,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-ar-de-ONNX",
+    "task": "translation",
+    "revision": "0782e7ed3c48e808aae38425330d512e9c3cd404",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 51737336,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-ar-en",
+    "task": "translation",
+    "revision": "3302f1bd7f2c38f272c73a2b82345fae3bea35ce",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 51765573,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-da-en",
+    "task": "translation",
+    "revision": "f46841a6b0a01dc7867d8a135230f81008566084",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 49766725,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-de-ar-ONNX",
+    "task": "translation",
+    "revision": "ccdcdd340e65dff4626b684ffac339300ff92abe",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 51736312,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-de-en",
+    "task": "translation",
+    "revision": "85f2f23c5f1863b741db8b9128cfbe7a5cbc0653",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 49342278,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-ar",
+    "task": "translation",
+    "revision": "d0118f36228ba00fb7ec2306ab5824fcd81e5c03",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 51749189,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-de",
+    "task": "translation",
+    "revision": "b4306231768977e5956c21c26c3ae14d6b2713c4",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 49342277,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-es",
+    "task": "translation",
+    "revision": "b5eba94a023a1954c90401b43537f479f962981d",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 52875078,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-fr",
+    "task": "translation",
+    "revision": "060ab253b6aae185f277c1e048fb0cf61a02c6c0",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 50065734,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-nl",
+    "task": "translation",
+    "revision": "67fd5925ddb7382a131b7d3ee1a8cc1b1bd0cdf4",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 53912901,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-ru",
+    "task": "translation",
+    "revision": "c6967b328d292f9f3d14bab6e9de40f9bd367114",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 51603782,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-en-zh",
+    "task": "translation",
+    "revision": "4dc37afc6deb160f4c9048260d48019ee497658e",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 52875078,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-es-en",
+    "task": "translation",
+    "revision": "0ca6ea53b39356aece8a15bd92eaf7bb40035ea6",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 52875077,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-fi-en",
+    "task": "translation",
+    "revision": "a8ac8974e446bac22bec373c7dd25aa335ee7ed2",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 50139973,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-fr-en",
+    "task": "translation",
+    "revision": "f7e3c392bacfe300a66b0ddbd20de1d2dfc3b77e",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 50065734,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-it-en",
+    "task": "translation",
+    "revision": "3269f6d8f9200fe822744a65ccc9391763f24aa8",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 60748614,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-ja-en",
+    "task": "translation",
+    "revision": "05470cd69b62aa32e3ee64ccfd41279789ee4b1e",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 50681158,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-mul-en",
+    "task": "translation",
+    "revision": "caca514947aca3bc7e83e6ff1cc459fea224c728",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 52450629,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-nl-en",
+    "task": "translation",
+    "revision": "2da2cd590ecd6ed7f46907df7fa01435aef5a8b9",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 53912901,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-pl-en",
+    "task": "translation",
+    "revision": "96df1290c477d452513d7043a11a311fdec6dfc7",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 52070726,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-ROMANCE-en",
+    "task": "translation",
+    "revision": "e7df677a597e18650e347503e4e16c39bf347a11",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 52875078,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-ru-en",
+    "task": "translation",
+    "revision": "92ef0d550ca96ebd9cd5d13aab6ad41854d99a3d",
+    "file": "onnx/encoder_model_int8.onnx",
+    "bytes": 51603782,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-sv-en",
+    "task": "translation",
+    "revision": "1e49b7ad70bf062afc4a7721874b330e76b143cb",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 48488773,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-tc-big-en-tr",
+    "task": "translation",
+    "revision": "ce128ea834a090aca240e4e113e7756e06cc78e0",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 135730163,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-tc-big-tr-en",
+    "task": "translation",
+    "revision": "251254164dc7bc65d705fb9ef3ac47622a29335e",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 135730163,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-vi-en",
+    "task": "translation",
+    "revision": "8906a4814585fa66e2f9b7f98b277865a51aa626",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 47108933,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "opus-mt-zh-en",
+    "task": "translation",
+    "revision": "8e3032ebeebbacda779fe95efa64c03b962f83f3",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 52875077,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "ormbg-ONNX",
+    "task": "image-segmentation",
+    "revision": "034e2d884afbab897e10e78fc5bb566b29533fd6",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 44315136,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "owlv2-base-patch16-ensemble-ONNX",
+    "task": "zero-shot-object-detection",
+    "revision": "7516a13d8548c538079085d51907b8921e490dc8",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 128428312,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "parakeet-ctc-0.6b-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "7df2cab7aed886b8b7f80d68a8214007e4847601",
+    "file": "onnx/model.onnx",
+    "bytes": 887486,
+    "license": "cc-by-4.0",
+    "transformers": false
+  },
+  {
+    "name": "paraphrase-multilingual-MiniLM-L12-v2-ONNX",
+    "task": "sentence-similarity",
+    "revision": "d4c06bf0d7680171ac30042a1387e1fdb7a90021",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 118049319,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Phi-3.5-mini-instruct-onnx-web",
+    "task": "text-generation",
+    "revision": "1a2c0e4b2eb1a872716fdc50b100617499739a73",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 220452346,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "phishing-email-detection-distilbert_v2.4.1-ONNX",
+    "task": "text-classification",
+    "revision": "8b488fdbc432690dd9323f5fd8119c5f3290b46b",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 67538702,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "phonon-31m-en-ONNX",
+    "task": "text-to-speech",
+    "revision": "56191e76bdb2564dc2e3eef862504172abf748a4",
+    "file": "onnx/model.onnx",
+    "bytes": 225310,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "piiranha-v1-detect-personal-information-ONNX",
+    "task": "token-classification",
+    "revision": "888e40cc88efa70f39a47ce2d5ea789b5e997278",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 317144829,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2-VL-2B-Instruct",
+    "task": "image-text-to-text",
+    "revision": "6855b966cae21877107daa61dc609f0f2d696151",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 813442,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-0.5B",
+    "task": "text-generation",
+    "revision": "bae5ceaee026f0d0592858b2bd27645a06f19c42",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 483003582,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-0.5B-Instruct",
+    "task": "text-generation",
+    "revision": "22942cb7d7ba4cc81bb4673549ca4d4614469b5e",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 483003582,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-0.5B-Instruct-abliterated-v3-ONNX",
+    "task": "text-generation",
+    "revision": "8cc98c761aa9b690625940ef22c7d6153def84da",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 474399372,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-1.5B-Instruct",
+    "task": "text-generation",
+    "revision": "d54957e3af1be04546436e874a60fe386041b244",
+    "file": "onnx/model.onnx",
+    "bytes": 1057843,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-Coder-0.5B-Instruct",
+    "task": "text-generation",
+    "revision": "604bb1988ff789d5024d589c63cf9ae81c0c8ab5",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 554935833,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-Coder-1.5B-Instruct",
+    "task": "text-generation",
+    "revision": "774cc908b6c2be23bc4e8d4e401e4f8b8fba7daf",
+    "file": "onnx/model.onnx",
+    "bytes": 532187,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Qwen2.5-Coder-3B-Instruct",
+    "task": "text-generation",
+    "revision": "0e076a9c5291f8c74b3ce1558f21336b18f94739",
+    "file": "onnx/model.onnx",
+    "bytes": 679976,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-0.6B-Instruct-ONNX",
+    "task": "text-generation",
+    "revision": "54250909aca286a05b9d013c8af7a21859ee6ead",
+    "file": "onnx/model.onnx",
+    "bytes": 1430583,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-0.6B-ONNX",
+    "task": "text-generation",
+    "revision": "79346d370dfae34801d26993fda9ae2372900fd0",
+    "file": "onnx/model.onnx",
+    "bytes": 315088888,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-0.6B-ONNX-OPT",
+    "task": "text-generation",
+    "revision": "4799e655597b49210adb5c1ebe5b9d3bd04005a0",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 266964,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-1.7B-ONNX",
+    "task": "text-generation",
+    "revision": "3231b522c6e703b2f9b3cd8ea27426a1289a02f2",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 275553,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-4B-ONNX",
+    "task": "text-generation",
+    "revision": "ca652ef636e8b121ff4a1607c37ab578cb866987",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 722152,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-Embedding-0.6B-ONNX",
+    "task": "feature-extraction",
+    "revision": "c25a394dd583836952667c12f008335071b3f43d",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 583522,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3-Reranker-0.6B-ONNX",
+    "task": "text-ranking",
+    "revision": "9995c50e2310679108a55f5ccd16ba8be9f17c20",
+    "file": "onnx/model_q4.onnx",
+    "bytes": 995235866,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Qwen3.5-0.8B-ONNX",
+    "task": "image-text-to-text",
+    "revision": "8fe9dbe3fb39fe902e18df9be84b6a0ac77ae0f6",
+    "file": "onnx/vision_encoder.onnx",
+    "bytes": 159260,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "Qwen3.5-0.8B-ONNX-OPT",
+    "task": "image-text-to-text",
+    "revision": "9a4c21d8f724176b0a7edaaed36303044451886e",
+    "file": "onnx/vision_encoder.onnx",
+    "bytes": 159684,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "rfdetr_medium-ONNX",
+    "task": "object-detection",
+    "revision": "8553cefdd984bbaeb9d9ca8743d6a6a1c3e29dce",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 21472657,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "rfdetr_nano-ONNX",
+    "task": "object-detection",
+    "revision": "eae21cee0687a91bcf9fa071605c48d7705d2d91",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 18996625,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "roberta-base-openai-detector-ONNX",
+    "task": "text-classification",
+    "revision": "54895bd11f34b47a01369d25b2255224717409b8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125855421,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "roberta-base-squad2-ONNX",
+    "task": "question-answering",
+    "revision": "6d1aeed784b6386659454d3be72de76fad8b73db",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125257626,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "rtdetr_r18vd",
+    "task": "object-detection",
+    "revision": "f2bee7444f4c29003df7e9ef07c4c1c6632eca6f",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 21713196,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "rtdetr_v2_r18vd-ONNX",
+    "task": "object-detection",
+    "revision": "936f90b6a476c6da4dfe053fc521af55285976ba",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 20991219,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "rubert-tiny-toxicity-ONNX",
+    "task": "text-classification",
+    "revision": "3c117322c91030ff04846b72e15509ae7f5232f1",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 11929287,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "ruri-v3-30m-ONNX",
+    "task": "sentence-similarity",
+    "revision": "1b41a27f31213fc55a9c4653c067770e39406408",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 37048575,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "sam3-tracker-ONNX",
+    "task": "mask-generation",
+    "revision": "429305c8a5b3de597243d919a07e4e6bdcd00ef7",
+    "file": "onnx/prompt_encoder_mask_decoder.onnx",
+    "bytes": 213114,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "sentence-bert-swedish-cased-ONNX",
+    "task": "sentence-similarity",
+    "revision": "f91689df4028b1ae13e0aa7c58d4298cd7fc4fbb",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 124825816,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "SMOGY-Ai-images-detector-ONNX",
+    "task": "image-classification",
+    "revision": "3c65d8c3464715af0ae7bcd776740935a7d6217d",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 52482121,
+    "license": "cc-by-nc-4.0",
+    "transformers": true
+  },
+  {
+    "name": "SmolLM2-135M-Instruct-ONNX-GQA",
+    "task": "text-generation",
+    "revision": "4622e1d79184ea906d69dc88fca479db019fa32a",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 117690076,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "SmolLM2-135M-Instruct-ONNX-MHA",
+    "task": "text-generation",
+    "revision": "5b6682c7c9df18f004bfb7e635cba3f3d98537d8",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 118023039,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "SmolLM2-135M-ONNX",
+    "task": "text-generation",
+    "revision": "d0ae6834f1df45e0e95b5fdae95e536f9ca7cd3f",
+    "file": "onnx/model.onnx",
+    "bytes": 199002,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "SmolLM2-360M-ONNX",
+    "task": "text-generation",
+    "revision": "539c1088be2dcd673c39059d25a6bc4aec625504",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 272353302,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Speech-Emotion-Classification-ONNX",
+    "task": "audio-classification",
+    "revision": "57f53c43124e3c574bcc3e79e85c7f8641fcc821",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 66537637,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "stanford-deidentifier-base-ONNX",
+    "task": "token-classification",
+    "revision": "a20d96e28778e6da0aadb27cb107653fac7b77f3",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 95983574,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "Supertonic-TTS-2-ONNX",
+    "task": "text-to-speech",
+    "revision": "68d4d9420d0e0e51d14656e1ec5c9b091490b49e",
+    "file": "onnx/latent_denoiser.onnx",
+    "bytes": 397050,
+    "license": "openrail",
+    "transformers": true
+  },
+  {
+    "name": "Supertonic-TTS-ONNX",
+    "task": "text-to-speech",
+    "revision": "cff123c84b0655d9d647641f1b532c3cbb8f7faa",
+    "file": "onnx/latent_denoiser.onnx",
+    "bytes": 398102,
+    "license": "openrail",
+    "transformers": true
+  },
+  {
+    "name": "Supra2.5-Ultra-ONNX",
+    "task": "text-generation",
+    "revision": "1acb599e02545b19351947deb1d421041d185913",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 133949801,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "swin-finetuned-food101-ONNX",
+    "task": "image-classification",
+    "revision": "e5e50bfc6425aa546f3b4421ca8bd79d0dd610b8",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 52685075,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "tanaos-emotion-detection-v1-ONNX",
+    "task": "text-classification",
+    "revision": "188fcc57596262b1cf8be1f6160c088ece2636e4",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 118453659,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "tiny-random-LlamaForCausalLM-ONNX",
+    "task": "text-generation",
+    "revision": "6c740230819622316aaab04234ffa38059a8607b",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 14740543,
+    "license": "unknown",
+    "transformers": false
+  },
+  {
+    "name": "tiny-random-MarianMTModel",
+    "task": "translation",
+    "revision": "9d53b018c7890ae749ce860ccc882c612bd21dbb",
+    "file": "onnx/encoder_model_uint8.onnx",
+    "bytes": 990708,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "tiny-random-olmo-hf",
+    "task": "text-generation",
+    "revision": "e94dbc17e5acb99f0e3b00b51f8255edae2bd890",
+    "file": "onnx/model.onnx",
+    "bytes": 26208069,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX",
+    "task": "zero-shot-image-classification",
+    "revision": "737108a175dc6c043d9e64cf738baa91a272f7cb",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 85618595,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX",
+    "task": "zero-shot-image-classification",
+    "revision": "9463a9c508a344c837ffefe9d724f3827bf2dc79",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 24281512,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "tinyroberta-squad2-ONNX",
+    "task": "question-answering",
+    "revision": "7c9f69b7e6228375169a4553bcfa6639152e3a69",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 82141214,
+    "license": "cc-by-4.0",
+    "transformers": true
+  },
+  {
+    "name": "tmr-ai-text-detector-ONNX",
+    "task": "text-classification",
+    "revision": "b9aa251e5bcda7e429fcc936767d921435945b60",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125855418,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "ultravox-v0_5-llama-3_2-1b-ONNX",
+    "task": "audio-text-to-text",
+    "revision": "1ccaedd19b01bc50b5257800ea8b90f53a5cbffa",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 295187,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "unbiased-toxic-roberta-ONNX",
+    "task": "text-classification",
+    "revision": "d1d71b6aa711966a0dba4027b4fcd41c878c8cd5",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 125435138,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "vit-face-emotion-recognition-ONNX",
+    "task": "image-classification",
+    "revision": "3bd11cea2ae2e501c8057642545ae6170ab03492",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49784361,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "vitpose-base-simple",
+    "task": "keypoint-detection",
+    "revision": "bbebbddd612af2728539103dd5b903a4f5a2da4c",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 49987083,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "Voxtral-Mini-3B-2507-ONNX",
+    "task": "audio-text-to-text",
+    "revision": "d2c87bb634d1dfaeea8b5eb388704d657f2ff8e9",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 226717,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "Voxtral-Mini-4B-Realtime-2602-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "db34633130c460bd650644fc18dc90710d9f3e38",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 201541,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "Voxtral-Mini-4B-Realtime-Arabic-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "f98e5c0c17f3d0cf706f9d43d70d1c6579830cf8",
+    "file": "onnx/decoder_model_merged.onnx",
+    "bytes": 201541,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "voyage-4-nano-ONNX",
+    "task": "feature-extraction",
+    "revision": "fb6f32cceb63b6eac92e1fdc08e00d03c41cdf5a",
+    "file": "onnx/model_fp16.onnx",
+    "bytes": 221808,
+    "license": "apache-2.0",
+    "transformers": false
+  },
+  {
+    "name": "wav2vec2-base-960h-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "729c1a6730fb549c20a1c73a3d3f96f11020225e",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 66435863,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "wav2vec2-base-Speech_Emotion_Recognition-ONNX",
+    "task": "audio-classification",
+    "revision": "8aad397ba03ded6b7613c178ed708c91a9081b6b",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 66536609,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "wav2vec2-emotion-recognition-ONNX",
+    "task": "audio-classification",
+    "revision": "8e0e66145d3a67fb99291f7834d35f073581114b",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 66492695,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "wav2vec2-large-xlsr-53-portuguese-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "6f425223d83cd1ad134c007798c47f2e122744fd",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 196597292,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "wav2vec2-large-xlsr-53-russian-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "df5ba1d9e0f9a34c44eec437b441f4ae43c842eb",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 196707802,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "wav2vec2-lv-60-espeak-cv-ft-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "c69750f5043e5e1f8a71ab95dd3b98338c280c92",
+    "file": "onnx/model_q4f16.onnx",
+    "bytes": 196911845,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "whisper-base",
+    "task": "automatic-speech-recognition",
+    "revision": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 17593091,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "whisper-base.en",
+    "task": "automatic-speech-recognition",
+    "revision": "51eefc0af78b103839eda9e7e4f4186acc6517fe",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 17593091,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-base.en_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "fa239a41836c3305f6beec180e5940f3823ff5b8",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 17591686,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-base_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "608c49e61301901684bc36cac8f74b95ff6b5a8e",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 17591686,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-large-v3-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "3b6257ad5e67aa523c7c07f4fea04d445eecc4a6",
+    "file": "onnx/encoder_model.onnx",
+    "bytes": 412412,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-large-v3-turbo",
+    "task": "automatic-speech-recognition",
+    "revision": "360ebcde2559d60bb474678be3c1de9ef347d01a",
+    "file": "onnx/encoder_model.onnx",
+    "bytes": 439254,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-large-v3-turbo_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "b3f77bf9a8c4d5ea3415827033d1ffea7955fd9a",
+    "file": "onnx/encoder_model.onnx",
+    "bytes": 500418,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-medium_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "9fe933aaa6b0244316eb961f36d33dfedf0c0b0c",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 180627346,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "whisper-small",
+    "task": "automatic-speech-recognition",
+    "revision": "36050c46d777d46dc4b5f43f6d90574fc38f8732",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 60874216,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-small-arabic-dialectal-v2-ONNX",
+    "task": "automatic-speech-recognition",
+    "revision": "d06e3b21206cb5d1b356c2011012c1f722bd7b75",
+    "file": "onnx/encoder_model_q4f16.onnx",
+    "bytes": 54397650,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "whisper-small.en",
+    "task": "automatic-speech-recognition",
+    "revision": "482fb8ba081b6e906f92efe103622316b2a0cc69",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 60874216,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-small.en_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "8085393831131554ad978a4e438295a734d3d2c0",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 60870603,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-small_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "65caa70f294b46e1c33ff820aae6b16d048ab818",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 60870603,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-tiny",
+    "task": "automatic-speech-recognition",
+    "revision": "ff4177021cc41f7db950912b73ea4fdf7d01d8e7",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 8578451,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-tiny.en",
+    "task": "automatic-speech-recognition",
+    "revision": "794207fec2761281fe63a23a94b7e9f53a4efbc1",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 8578451,
+    "license": "apache-2.0",
+    "transformers": true
+  },
+  {
+    "name": "whisper-tiny.en_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "aeaa13760958b03fac5062f457d317d3319c3168",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 8577676,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "whisper-tiny_timestamped",
+    "task": "automatic-speech-recognition",
+    "revision": "517244293732ee2d58139af5814231b7e6830a0d",
+    "file": "onnx/encoder_model_bnb4.onnx",
+    "bytes": 8577676,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "xlm-roberta-base-language-detection-ONNX",
+    "task": "text-classification",
+    "revision": "919c87aa2749131ae1ab709931a16bf1cc9774ea",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 278836241,
+    "license": "mit",
+    "transformers": true
+  },
+  {
+    "name": "xlm-roberta-base-squad2-distilled-ONNX",
+    "task": "question-answering",
+    "revision": "484112fae76dde6ad01b640192d559cbc2d488e1",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 278655643,
+    "license": "unknown",
+    "transformers": true
+  },
+  {
+    "name": "yolov10n",
+    "task": "object-detection",
+    "revision": "57657320425ee34056408a57ad9d29c4d4815bd8",
+    "file": "onnx/model_int8.onnx",
+    "bytes": 2650684,
+    "license": "agpl-3.0",
+    "transformers": true
+  }
+]

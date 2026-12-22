@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -212,6 +212,22 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
+  it("serves each listed skill over stdio with verified Markdown", async () => {
+    const { z } = await import("zod");
+    const { createHash } = await import("node:crypto");
+    assert.deepEqual(client.getServerCapabilities().extensions["io.modelcontextprotocol/skills"], {});
+    const { skills } = await client.request({ method: "skills/list", params: {} }, z.object({ skills: z.array(z.any()) }));
+    assert.equal(skills.length, 8);
+    for (const skill of skills) {
+      const params = { uri: skill.uri };
+      const entry = await client.request({ method: "skills/get", params }, z.object({ skill: z.any() }));
+      assert.deepEqual(entry.skill, skill);
+      const {contents: [file]} = await client.readResource(params);
+      assert.equal("sha256:" + createHash("sha256").update(file.text).digest("hex"), skill.resources[0].digest);
+      assert.equal(Buffer.byteLength(file.text), skill.resources[0].size);
+    }
+  });
+
   it("lists all 5 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
@@ -310,6 +326,31 @@ describe("tooldrawer stdio MCP server", () => {
 
     const savedSrt = await readFile(srtPath, "utf8");
     assert.match(savedSrt, /kite/i);
+  });
+
+  it("saves a transcript in the format its file name says", async () => {
+    const kinds = [
+      ["named.srt", "application/x-subrip", /^1\n00:00:0\d,\d{3} --> /],
+      ["named.vtt", "text/vtt", /^WEBVTT\n/],
+      ["named.json", "application/json", /^\{\n/],
+      ["named.txt", "text/plain", /^The red kite/],
+      ["named", "text/plain", /^The red kite/],
+    ];
+    for (const [name, mimeType, start] of kinds) {
+      const { result, data } = await callToolOk(client, "transcribe", {
+        inputPath: firstSpeak.path,
+        outputPath: path.join(tmpDir, name),
+      });
+      assert.match(await readFile(data.outputPath, "utf8"), start, name);
+      assert.equal(result.content.find((item) => item.type === "resource_link")?.mimeType, mimeType, name);
+    }
+  });
+
+  it("reuses a take saved to a path without a file type", async () => {
+    const outputPath = pathToFileURL(path.join(tmpDir, "mcp-take")).href;
+    const { data } = await callToolOk(client, "speak", { text: "Same words.", outputPath });
+    assert.equal(path.resolve(data.path), path.join(tmpDir, "mcp-take.wav"));
+    assert.equal((await callToolOk(client, "speak", { text: "Same words.", outputPath })).data.takeId, data.takeId);
   });
 
   it("upscales a transparent image with the requested width and detail", async () => {

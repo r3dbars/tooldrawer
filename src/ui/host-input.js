@@ -185,8 +185,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       state.mountedTools.get(id)?.prepareOnOpen?.();
     }
     if (input.text || input.voice) {
-      const applied = state.mountedTools.get(id).applyInput?.(input, { host: true });
-      if (applied === false) return true;
+      const target = state.mountedTools.get(id);
+      if (!target.applyInput || target.applyInput(input, { host: true }) === false) return true;
       hostNotice(toolById(id).label + " updated");
     }
     lastPrefill.revision = state.panelRevision;

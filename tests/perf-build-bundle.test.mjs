@@ -118,22 +118,21 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   const sha = (s, len) => crypto.createHash("sha256").update(s).digest("hex").slice(0, len);
   const required = [
     "APP_BUILD", "ENGINE_PATH", "DIRECTORY_HTML_JSON", "DIRECTORY_HASH", "CHUNK_PATHS",
-    "GUIDE_VERSION", "STORY_HTML", "HOME_VERSION", "STATIC_ASSETS",
+    "GUIDE_VERSION", "STATIC_ASSETS",
     "JS_VERSION", "CSS_VERSION", "UI_HASH", "UI_HTML_JSON", "STANDALONE_HTML",
   ];
   for (const key of required) {
     assert.ok(Object.hasOwn(module, key), `missing export ${key}`);
   }
   // Chunks and versioned files ship as static assets, never inside the Worker.
-  for (const key of ["CHUNKS", "TOOLS_JS", "TOOLS_CSS", "GUIDE_JS", "CLIENT_JS", "HOME_CSS", "UI_HTML", "DIRECTORY_HTML"]) {
+  for (const key of ["CHUNKS", "TOOLS_JS", "TOOLS_CSS", "GUIDE_JS", "UI_HTML", "DIRECTORY_HTML"]) {
     assert.ok(!Object.hasOwn(module, key), `${key} should not be inlined in the Worker module`);
   }
   assert.equal(module.DESIGN.assets, undefined, "site assets should be static files");
   const gen = withBuildFiles(module);
   for (const [route, entry] of Object.entries(module.STATIC_ASSETS)) {
     assert.equal(entry.file, `/static/${entry.version}${route}`, route);
-    // /home.js and /home.css share one version, checked below.
-    if (!route.startsWith("/home.")) assert.equal(entry.version, sha(gen.ASSETS[route].data, 12), route);
+    assert.equal(entry.version, sha(gen.ASSETS[route].data, 12), route);
   }
 
   assert.equal(gen.UI_HASH, sha(gen.UI_HTML, 8));
@@ -141,7 +140,6 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   assert.equal(gen.CSS_VERSION, sha(gen.TOOLS_CSS, 12));
   assert.equal(gen.JS_VERSION, sha(gen.TOOLS_JS, 12));
   assert.equal(gen.GUIDE_VERSION, sha(gen.GUIDE_JS, 12));
-  assert.equal(gen.HOME_VERSION, sha(gen.HOME_CSS + gen.CLIENT_JS, 12));
 
   // Self-contained chat documents stay well under host budget with valid compressed CSS and inline JS.
   for (const [name, html] of [["UI_HTML", gen.UI_HTML], ["DIRECTORY_HTML", gen.DIRECTORY_HTML]]) {
@@ -192,6 +190,18 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
     assert.ok(preload > 0 && preload < page.indexOf("/tools.css"), "tool pages should preload Inter before tools.css");
     assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
+  }
+});
+
+test("tool pages preload the chunk each dynamic import names", async () => {
+  const gen = withBuildFiles(await import("../src/worker/html.generated.js"));
+  const sources = [gen.TOOLS_JS, ...Object.values(gen.CHUNKS)];
+  const entry = name => Object.keys(gen.CHUNKS).find(path =>
+    RegExp(`export\\{[^}]*\\bas ${name}\\b`).test(gen.CHUNKS[path]) && sources.some(code => code.includes(`import(".${path}")`)));
+  for (const [route, name] of [["/voice", "createVoiceTool"], ["/transcribe", "createTranscribeTool"], ["/clean-audio", "mountDrawer"], ["/cutout", "mountDrawer"], ["/upscale", "mountDrawer"]]) {
+    const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
+    for (const path of [entry(name), entry("layoutGuide")])
+      assert.ok(path && page.includes(`<link rel="modulepreload" href="${path}"`), `${route} should preload ${path}`);
   }
 });
 

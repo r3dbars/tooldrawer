@@ -20,7 +20,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     const main = page.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", id);
     const selector = id === "voice" ? ".transport button, #v-speed, #v-examples, .voices summary" :
-      id === "youtube" ? "#yt-url, #yt-submit" : id === "transcribe" ? "#tx-pickBtn, #tx-recBtn, #tx-sampleBtn" : ".intake .pick, .intake .example";
+      id === "transcribe" ? "#tx-pickBtn, #tx-recBtn, #tx-sampleBtn" : ".intake .pick, .intake .example";
     for (const size of sizes) {
       await page.setViewportSize(size);
       const failures = await main.evaluate((node, selector) => {
@@ -113,26 +113,4 @@ test("@mobile @iphone drawer stays inside the visual viewport above the keyboard
   }
   await page.locator('.dr-item[data-tool="transcribe"]').tap();
   await expect(page.getByRole("main")).toHaveAttribute("data-panel", "transcribe");
-});
-
-test("@mobile @iphone Duo catalog and connection sheet reflow without losing a search", async ({ page }) => {
-  await page.setViewportSize(cover);
-  await page.goto("/?classic=1#drawer");
-  await page.locator("#toolSearch").fill("voice");
-  const card = page.locator('[data-tool-card][data-tool="voice"]');
-  await expect(card).toBeVisible();
-  for (const size of [inner, { width: 669, height: 951 }, cover]) {
-    await page.setViewportSize(size);
-    await expect(page.locator("#toolSearch")).toHaveValue("voice");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
-  }
-  await page.locator(".action-track .btn").tap();
-  const sheet = page.locator(".modal .sheet");
-  await expect(sheet).toBeVisible();
-  await page.setViewportSize(inner);
-  await expect(sheet).toBeInViewport({ ratio: 0.99 });
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#toolSearch")).toHaveValue("voice");
-  await card.tap();
-  await expect(page.getByRole("main")).toHaveAttribute("data-panel", "voice");
 });

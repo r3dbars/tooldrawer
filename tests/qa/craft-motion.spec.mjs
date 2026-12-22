@@ -4,16 +4,6 @@ import { test, expect } from "./fixture.mjs";
 // running animation or transition, and no box shift while a control is held.
 // Motion is read from the Web Animations list and from layout boxes.
 
-const motion = (page, selector) =>
-  page.evaluate(
-    (sel) =>
-      document
-        .getAnimations()
-        .filter((a) => a.playState === "running" && a.effect?.target?.closest?.(sel))
-        .map((a) => a.animationName || a.transitionProperty || "animation"),
-    selector,
-  );
-
 const box = (locator) =>
   locator.evaluate((el) => {
     const { x, y, width, height } = el.getBoundingClientRect();
@@ -49,28 +39,7 @@ async function studioButton(page) {
 test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
 
-  test("@craft compact reduced motion on home search, selection and studio press", async ({ page }) => {
-    await page.goto("/?demo=1");
-
-    await page.getByRole("button", { name: "Search tools" }).click();
-    const find = page.locator("dialog#find");
-    await expect(find).toHaveJSProperty("open", true);
-    expect(await motion(page, "#find"), "search opens without motion").toEqual([]);
-    const opened = await box(find);
-    await page.waitForTimeout(200);
-    expect(await box(find), "search does not slide in").toEqual(opened);
-    await page.keyboard.press("Escape");
-    await expect(find).toHaveJSProperty("open", false);
-
-    await page.goto("/?atelier=1&walk=0");
-    const choice = page.locator("#chooser button").nth(1);
-    await choice.click();
-    await expect(choice).toHaveAttribute("aria-pressed", "true");
-    expect(await motion(page, "#chooser"), "selection changes without motion").toEqual([]);
-    const press = await held(page, page.locator("#chooser button").last());
-    expect(press.during, "chooser stays put while held").toEqual(press.before);
-    expect(press.moving).toBe(0);
-
+  test("@craft compact studio press stays still with reduced motion", async ({ page }) => {
     const studio = await held(page, await studioButton(page));
     expect(studio.during, "studio button stays put while held").toEqual(studio.before);
     expect(studio.moving).toBe(0);

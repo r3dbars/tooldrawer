@@ -1,4 +1,4 @@
-// Run the data and text, audio, image and document tool end-to-end specs against the public site.
+// Run the audio and image tool end-to-end specs against the public site.
 // Every report and MCP call is tagged X-ToolDrawer-Probe: audit, so PostHog
 // stores it with release=local and audit_release=<deployed commit>, and with
 // X-ToolDrawer-QA-Run: $QA_RUN (set by the base config), so every event carries
@@ -15,7 +15,7 @@ if (process.env.E2E_PROD !== "1") throw Error("Set E2E_PROD=1 to run against htt
 const { webServer, ...rest } = base;
 export default defineConfig({
   ...rest,
-  testMatch: ["e2e-data.spec.mjs", "e2e-audio.spec.mjs", "e2e-images.spec.mjs", "e2e-docs.spec.mjs"],
+  testMatch: ["e2e-audio.spec.mjs", "e2e-images.spec.mjs"],
   outputDir: base.outputDir.replace(/\/results$/, "-prod/results"),
   reporter: [["list"]],
   use: { ...base.use, baseURL: "https://tooldrawer.app" },

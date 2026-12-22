@@ -1,3 +1,4 @@
+import { QUICK_VOICES } from "../src/tools/quick-voices.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -39,8 +40,7 @@ test("ERROR_CODES keeps its original order; new codes are only appended", () => 
 });
 
 test("voice labels match the voices the speech tools ship", async () => {
-  const src = await readFile(new URL("../src/tools/voice.js", import.meta.url), "utf8");
-  const quick = [...src.matchAll(/\["([A-Z][a-z]+)", "[A-Z][a-z]+", "kitten(?:08)?"/g)].map((m) => "quick_" + m[1].toLowerCase());
+  const quick = QUICK_VOICES.map(voice => voice.id);
   assert.ok(quick.length >= 4);
   for (const id of quick) assert.ok(VOICE_IDS.includes(id), id);
   const worker = await readFile(new URL("../src/worker/index.js", import.meta.url), "utf8");

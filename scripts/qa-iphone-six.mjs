@@ -1,9 +1,8 @@
-// The homepage tools and the legacy YouTube route on a physical iPhone in Safari, against production.
+// The five tools on a physical iPhone in Safari, against production.
 //
 //   QA_IPHONE_UDID=<paired id> node scripts/qa-iphone-six.mjs > receipt.json
 //
-// Each tool runs from its own page with its built-in sample (YouTube gets a known public
-// video), the way a person would: a trusted tap, a wait for the result, then the tool's own
+// Each tool runs from its own page with its built-in sample, the way a person would: a trusted tap, a wait for the result, then the tool's own
 // Save. The saved file is caught in the page before iOS shows a download sheet and measured
 // here: decoded PCM, PNG pixels, transcript words. The receipt holds labels and numbers only:
 // no device name or id, no transcript text, no media. scripts/proof/proofs/iphone-six.mjs
@@ -23,13 +22,11 @@ import { currentQaRun } from "./loop/qa-run.mjs";
 import { parseWav } from "./voice-wav.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 
-export const TOOLS = [...Object.keys(websiteApps), "youtube"];
+export const TOOLS = Object.keys(websiteApps);
 
 // Fixed synthetic inputs and the words each result must contain.
 export const VOICE_TEXT = "The orange drawer slides open. A calm voice reads this short line, then the kettle starts to sing.";
 export const JFK_WORDS = "and so my fellow americans ask not what your country can do for you ask what you can do for your country";
-export const YOUTUBE_VIDEO = "dQw4w9WgXcQ"; // a public music video with published English captions
-export const YOUTUBE_PHRASES = ["never gonna give you up", "never gonna let you down", "strangers to love"];
 const SAMPLE_IMAGE = "/art/drawer.webp", SAMPLE_BACKDROP = "#c8dce7", UPSCALE_INPUT_WIDTH = 256;
 
 // Breaks applied inside the page before the tool runs. Production cannot be patched, so each
@@ -40,7 +37,6 @@ export const MUTATIONS = {
   "cutout-blank-png": { tool: "cutout", kind: "image", describe: "Background Remover encodes a blank canvas instead of the cutout" },
   "upscale-blank-png": { tool: "upscale", kind: "image", describe: "Image Upscaler encodes blank canvases instead of the picture" },
   "transcribe-truncated-text": { tool: "transcribe", kind: "text", describe: "Speech to Text keeps only the first word of each result from its model" },
-  "youtube-truncated-captions": { tool: "youtube", kind: "text", describe: "YouTube Transcript keeps only the first word of each caption it receives" },
 };
 
 const HOOKS = {
@@ -67,7 +63,7 @@ const HOOKS = {
       OffscreenCanvas.prototype.convertToBlob = function (...a) { return f.apply(new OffscreenCanvas(this.width, this.height), a); };
     }
   })()`,
-  // Keep only the first word of every string a model worker or the caption lookup returns.
+  // Keep only the first word of every string a model worker returns.
   text: `(() => {
     const cut = v => typeof v === "string" ? (v.trim().split(/\\s+/)[0] || "") : Array.isArray(v) ? v.map(cut)
       : v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(x)])) : v;
@@ -80,14 +76,6 @@ const HOOKS = {
       set(fn) { d.set.call(this, wrap(fn)); } });
     const add = Worker.prototype.addEventListener;
     Worker.prototype.addEventListener = function (type, fn, o) { return add.call(this, type, type === "message" ? wrap(fn) : fn, o); };
-    const send = window.fetch;
-    window.fetch = async (url, o) => {
-      const res = await send(url, o);
-      if (!String(url?.url ?? url).includes("/api/youtube/") || !res.ok) return res;
-      const body = await res.json();
-      return new Response(JSON.stringify({ ...body, cues: (body.cues || []).map(c => ({ ...c, text: cut(c.text) })) }),
-        { status: res.status, headers: { "content-type": "application/json" } });
-    };
   })()`,
 };
 
@@ -472,31 +460,6 @@ const FLOWS = {
     row.file = keep(outDir, "upscale", file);
     row.image = { name_3x: /3x\.png$/.test(file.name),
       ...upscaleStats(decodePng(file.bytes), { width: ref.width, height: ref.height, rgba: Buffer.from(ref.rgba, "base64") }) };
-  },
-
-  async youtube({ s, row, qaRun, outDir, hook }) {
-    await openTool(s, "youtube", qaRun, hook);
-    row.step = "link";
-    await s.until('document.querySelector("#yt-url") && document.querySelector("#yt-submit")', 30000);
-    await s.js(`const u = document.querySelector("#yt-url"); u.value = arguments[0];
-      u.dispatchEvent(new Event("input", { bubbles: true }));`, ["https://www.youtube.com/watch?v=" + YOUTUBE_VIDEO]);
-    row.step = "lookup";
-    const t = performance.now();
-    await s.click("#yt-submit");
-    await s.until('(document.querySelector(".yt-list")?.children.length && !document.querySelector("#tx-txtBtn").disabled) || (document.querySelector("#yt-issue")?.textContent.trim())', 120000, 500);
-    const issue = await s.js('return document.querySelector(".yt-list")?.children.length ? null : document.querySelector("#yt-issue")?.textContent.trim().slice(0, 120)');
-    if (issue) throw Error("lookup showed an issue: " + issue);
-    row.ms = ms(t);
-    row.step = "save TXT";
-    await s.click("#tx-txtBtn");
-    const file = await takeSave(s, 0, 60000);
-    row.step = "measure";
-    row.file = keep(outDir, "youtube", file);
-    const text = file.bytes.toString("utf8"), lower = words(text).join(" ");
-    const stamps = [...text.matchAll(/^\[(\d+):(\d+)\]/gm)].map(m => +m[1] * 60 + +m[2]);
-    row.text = { name_ok: /-transcript\.txt$/.test(file.name), lines: text.trim().split("\n").length, words: words(text).length,
-      phrases_found: YOUTUBE_PHRASES.filter(p => lower.includes(p)).length, phrases: YOUTUBE_PHRASES.length,
-      last_stamp_s: stamps.length ? Math.max(...stamps) : null };
   },
 };
 

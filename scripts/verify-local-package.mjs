@@ -60,7 +60,7 @@ import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("../tests/local-package/no-network.mjs", import.meta.url));
 const MODEL_HOSTS = ["models.tooldrawer.app"];
-const MAX_TARBALL_BYTES = 1024 * 1024;
+const MAX_TARBALL_BYTES = 5 * 1024 * 1024; // 3.6 MB with the bundled MCP SDK and zod
 const IS_WINDOWS = process.platform === "win32";
 
 // ------------------------------------------------------------------ options
@@ -370,8 +370,18 @@ async function main() {
     if (result.code !== 0) throw new Error(`npm ls exited ${result.code}.\n${result.stdout.slice(0, 3000)}`);
   });
 
+  await check("install", "bundled dependencies come from the tarball, not npm", async () => {
+    const { packages } = JSON.parse(await readFile(path.join(dirs.project, "package-lock.json"), "utf8"));
+    const installed = Object.entries(packages).filter(([dir]) => dir);
+    const fetched = installed.filter(([, entry]) => /^https?:/.test(entry.resolved ?? "")).length;
+    const loose = (packedPkg.bundleDependencies ?? []).filter((name) => !packages[`node_modules/${packedPkg.name}/node_modules/${name}`]?.inBundle);
+    if (loose.length) throw new Error(`Resolved outside the bundle: ${loose.join(", ")}.`);
+    return { packages: installed.length, fetched };
+  });
+
   await check("install", "installed files match the tarball", async () => {
-    const expected = entries.filter((entry) => entry.type === "file").map((entry) => entry.path.slice("package/".length)).sort();
+    const expected = entries.filter((entry) => entry.type === "file").map((entry) => entry.path.slice("package/".length))
+      .filter((file) => !file.startsWith("node_modules/")).sort();
     const actual = (await listFiles(installedDir)).filter((file) => !file.startsWith("node_modules/")).sort();
     const missing = expected.filter((file) => !actual.includes(file));
     const extra = actual.filter((file) => !expected.includes(file));
@@ -385,7 +395,6 @@ async function main() {
     await mod({ create: { width: 2, height: 2, channels: 4, background: "#000" } }).png().toBuffer();
     return mod;
   }, { critical: true });
-  const pdfLib = await check("install", "PDF library loads (pdf-lib)", () => requireFromProject("pdf-lib"), { critical: true });
 
   // ---------------------------------------------------------------- shared env
   const baseEnv = { ...process.env };
@@ -562,7 +571,6 @@ async function main() {
     speechDir: dirs.speech,
     state: {},
     sharp,
-    pdfLib,
     measure,
     cli: (args, opts) => cli(args, opts),
     mcp: null,
@@ -622,6 +630,9 @@ async function main() {
         const bytes = (await dirBytes(dirs.cache)) - before;
         const [a, b] = runs.map((r) => r.json);
         if (JSON.stringify(a.hashes) !== JSON.stringify(b.hashes)) throw new Error("The two processes report different files.");
+        // A fallback is a second, larger download. An old Node that cannot decode the compact voice shows up here.
+        const fallbacks = [...(a.fallbacks ?? []), ...(b.fallbacks ?? [])];
+        if (fallbacks.length) throw new Error(`The first download path failed: ${JSON.stringify(fallbacks)}.`);
         const entry = { tool, ms, bytes, files: a.hashes.length, mbPerSec: Math.round((bytes / 2 ** 20 / Math.max(ms / 1000, 0.001)) * 10) / 10 };
         report.downloads.push(entry);
         return entry;

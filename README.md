@@ -87,7 +87,7 @@ gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 
 ## In the terminal
 
-With [Node.js](https://nodejs.org/) 20.10 or newer, run these in an empty folder. The first command makes the recording in the Speech to Text screenshot. The second reads it back.
+With [Node.js](https://nodejs.org/) 20.12 or newer, run these in an empty folder. The first command makes the recording in the Speech to Text screenshot. The second reads it back.
 
 ```sh
 npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
@@ -98,7 +98,7 @@ Play `kite.wav` and compare it with the transcript. You should see “The red ki
 
 The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the five website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
 
-If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs `npx -y tooldrawer mcp`. Your agent may pass results back to its provider.
+If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
 ## Tool reference
 
@@ -115,6 +115,8 @@ The hosted server has 5 panels available through 5 tool calls. Two more calls he
 [CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
 
 ## Local media workflows
+
+[Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 

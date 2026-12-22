@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "verify:local-package": "node scripts/verify-local-package.mjs",
-    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun build src/ui/home.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
+    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",
@@ -22,6 +22,7 @@
     "add-model": "node scripts/add-model.mjs",
     "new-tool": "node scripts/new-tool.mjs",
     "qa": "node scripts/qa/run.mjs",
+    "qa:required": "node scripts/qa/required.mjs",
     "qa:coverage": "node scripts/qa/telemetry-coverage-run.mjs",
     "qa:connectors": "npm run qa -- tests/qa/embedded.spec.mjs --grep @connectors",
     "qa:directory": "npm run qa -- tests/qa/directory-acceptance.spec.mjs",

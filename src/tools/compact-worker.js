@@ -5,15 +5,24 @@ import { installDelivery } from "./delivery.js";
 // then the original Hugging Face file as the last fallback.
 const DELIVERED = { upscale: "realesr-general-x4v3" };
 
+// The small model it falls back to. The package pins the same file in
+// packages/tooldrawer/src/core/origin-models.json; a test compares the two.
+export const UPSCALE_MODEL = {
+  url: "https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx",
+  bytes: 240078,
+  integrity: "sha256-hfNv+IzFBKJK9eBgIUi8VqiqCaWOyowNonVvPoGGA14=",
+};
+
 // The worker program for upscale. models is the loaded manifest, or null.
 export function compactScript(type, models) {
   const key = DELIVERED[type], entry = key && models?.[key];
   // Upscale passes its two tile functions to the worker.
   const tiles = key ? `, ${enhanceTiles.toString()}, ${upscaleTiles.toString()}` : "";
-  if (!entry) return tiles ? `(${compactWorker.toString()})(null, undefined${tiles});` : "(" + compactWorker.toString() + ")()";
-  const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
   // What a cached or directly fetched copy must match: its size, SHA-256 and integrity.
-  const pins = {};
+  const pins = { [UPSCALE_MODEL.url.split("/").pop()]: { bytes: UPSCALE_MODEL.bytes, integrity: UPSCALE_MODEL.integrity,
+    sha256: Array.from(atob(UPSCALE_MODEL.integrity.slice(7)), (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("") } };
+  if (!entry) return tiles ? `(${compactWorker.toString()})(null, ${JSON.stringify(pins)}${tiles});` : "(" + compactWorker.toString() + ")()";
+  const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
   for (const [name, file] of Object.entries(entry.files)) {
     const raw = String.fromCharCode(...file.sha256.match(/../g).map((h) => parseInt(h, 16)));
     pins[name] = { bytes: file.bytes, sha256: file.sha256, integrity: "sha256-" + btoa(raw) };
@@ -51,7 +60,6 @@ export function compactWorker(delivered, pins, enhanceTiles, upscaleTiles) {
     let stage = "model_fetch";
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
-      const cdn = "https://cdn.jsdelivr.net/npm/";
       const specs = {
         upscale: [
           "vlad-grig/realesr-general-x4v3-onnx",
@@ -73,7 +81,7 @@ export function compactWorker(delivered, pins, enhanceTiles, upscaleTiles) {
       // at: the [repo, revision] to fetch from; the quick model has its own.
       async function asset(file, at = spec) {
         const url = "https://huggingface.co/" + at[0] + "/resolve/" + at[1] + "/" + file;
-        const pin = at === spec ? pins?.[file] : undefined;
+        const pin = pins?.[file];
         let cache;
         try {
           cache = await caches.open("tooldrawer-compact-v1");
@@ -106,7 +114,13 @@ export function compactWorker(delivered, pins, enhanceTiles, upscaleTiles) {
         const served = at === spec && delivered?.includes(file);
         const source = served ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
         // Without delivery, the browser checks a pinned file's integrity itself.
-        const response = await fetch(source, pin && !served ? { credentials: "omit", integrity: pin.integrity } : { credentials: "omit" });
+        const get = () => fetch(source, pin && !served ? { credentials: "omit", integrity: pin.integrity } : { credentials: "omit" });
+        let response = await get().catch((e) => { if (served) throw e; });
+        // Delivery already tried its other hosts. A file with one host is tried once more after a brief failure.
+        if (!served && !(response?.status < 500)) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          response = await get();
+        }
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
         if (pin && bytes.byteLength !== pin.bytes) throw Error("Download incomplete. Check your connection and try again.");
@@ -118,13 +132,20 @@ export function compactWorker(delivered, pins, enhanceTiles, upscaleTiles) {
           }
         return new Response(bytes);
       }
-      const base = cdn + "onnxruntime-web@1.23.2/dist/";
       // The page decides whether this device may use the GPU (inference.js
       // upscaleBackend). The WebGPU build of the runtime also runs WASM.
       const gpu = !!(prepare ? data.gpu : input?.gpu), quick = !!input?.quick;
-      const library = base + (gpu ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs");
+      const library = gpu ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs";
       runtime ??= (async () => {
-        const ort = await import(library);
+        const dist = "onnxruntime-web@1.23.2/dist/";
+        let base = "https://cdn.jsdelivr.net/npm/" + dist, ort;
+        try {
+          ort = await import(base + library);
+        } catch {
+          // Take the module and its WASM from the same backup host.
+          base = "https://fastly.jsdelivr.net/npm/" + dist;
+          ort = await import(base + library);
+        }
         ort.env.wasm.wasmPaths = base;
         // Threads need a cross-origin isolated page. The site sends no such
         // headers today, so production runs one thread.

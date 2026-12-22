@@ -1,3 +1,4 @@
+import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -71,11 +72,8 @@ test("visible Kokoro sizes match what the compact downloads transfer", () => {
   const voice = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
   assert.match(voice, new RegExp(`<option value="fast">WebGPU · ${mb(fp)} MB</option>`));
   assert.match(voice, new RegExp(`<option value="small">CPU · ${mb(q8)} MB</option>`));
-  for (const path of ["../src/tools/registry.js", "../src/worker/catalog.js"]) {
-    const source = readFileSync(new URL(path, import.meta.url), "utf8");
-    assert.ok(source.includes(`size: "${mb(fp)}–${mb(q8)} MB"`), path);
-    assert.ok(!source.includes("326 MB"), path);
-  }
+  // The registry and the catalog read this constant (tests/tool-facts.test.mjs).
+  assert.equal(DOWNLOAD_SIZE.voice, `${mb(fp)}–${mb(q8)} MB`);
 });
 
 for (const [label, file, researchName] of [["FP32", fp, "v5.tdk"], ["Q8", q8, "q8small_v2.tdk"]]) {

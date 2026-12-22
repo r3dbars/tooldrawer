@@ -2,7 +2,7 @@ import { mixMono } from "./mono.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { el, line, button, save } from "./controls.js";
+import { el, line, button, outputName, save } from "./controls.js";
 import { fallbackFields } from "./inference.js";
 import { shortenPauses } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
@@ -501,7 +501,7 @@ function nextTask() {
     port2.postMessage(null);
   });
 }
-async function denoise(ctx, pcm, model, first) {
+async function denoise(ctx, pcm, model, first, source) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
@@ -545,21 +545,22 @@ async function denoise(ctx, pcm, model, first) {
   keepVoice(out, pcm, voice, size);
   const originalGain = compareGain(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
-  return showClean(ctx, out, pcm, originalGain, silent);
+  return showClean(ctx, source, out, pcm, originalGain, silent);
 }
 
-function showClean(ctx, out, pcm, originalGain, silent, stored) {
+function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
     let file = stored?.[name]?.file, encodeMs;
+    const filename = outputName(source, name + ".wav");
     return {
-      name, samples, plot: waveform(samples), label: "Save " + name + " WAV",
+      name, filename, samples, plot: waveform(samples), label: "Save " + name + " WAV",
       get file() {
         if (file) return file;
         const start = performance.now();
         try {
-          file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
+          file = new File([wav(samples, 48000)], filename, { type: "audio/wav" });
         } catch (error) {
           reportError("output", error, { tool: CLEAN });
           throw reported(error);
@@ -592,11 +593,11 @@ function showClean(ctx, out, pcm, originalGain, silent, stored) {
   player.addEventListener("play", () => pending && (pending.playing = true));
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
-  download.title = "clean.wav";
+  download.title = clean.filename;
   download.addEventListener("click", () => {
     const file = selected.file;
     report("save_" + selected.name, selected.timing());
-    save(file, file.name);
+    save(file, selected.filename);
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -656,7 +657,7 @@ function showClean(ctx, out, pcm, originalGain, silent, stored) {
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
-    download.title = next.name + ".wav";
+    download.title = next.filename;
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
@@ -791,7 +792,7 @@ export async function soundTool(ctx, file) {
     const stored = await longClean(ctx, file, model, LONG_CLEAN_SECONDS, nextTask,
       () => first?.mark("first_infer", { tool: CLEAN }), compareGain);
     ctx.signal.throwIfAborted();
-    return showClean(ctx, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
+    return showClean(ctx, file.name, stored.clean.peaks, stored.original.peaks, stored.gain, stored.silent, stored);
   }
-  return denoise(ctx, pcm, model, first);
+  return denoise(ctx, pcm, model, first, file.name);
 }

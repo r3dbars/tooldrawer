@@ -1,5 +1,5 @@
 // Shell start-up: pick the first tool from the URL, apply links that carry
-// text or a video, pick up an audio handoff, and wire the page-wide listeners.
+// text or a video, and wire the page-wide listeners.
 // app.js owns the tools, the switcher and the drawer.
 import { startMetrics, reportError, control } from "./metrics.js";
 import { watchCapabilities } from "../telemetry/capabilities.js";
@@ -20,11 +20,9 @@ import {
   drawerList,
   drawerSearchBox,
   drawerBrowse,
-  introEl,
   standaloneBar,
   loadStage,
   lazyFailed,
-  chunkFailed,
   copyText,
   refreshCacheInfo,
   canWriteUrl,
@@ -110,7 +108,7 @@ function setupPageDrop() {
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : toolById("transcribe")?.label ?? "Speech to Text";
-    dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
+    dropzoneEl.querySelector("strong").textContent = "Drop to open in " + label;
     depth++;
     dropzoneEl.classList.add("show");
   });
@@ -193,19 +191,9 @@ function setupStandalone(installAddDialog) {
     syncTitle(state.activeTab);
   }
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
-  const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
-  if (token !== null && state.activeTab === "transcribe") {
-    const tool = state.mountedTools.get("transcribe");
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(err => {
-      lazyFailed("transcribe", "panel")(err);
-      tool?.handoffFailed();
-    });
-  } else {
-    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(chunkFailed);
-    if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
-    else setTimeout(sweep, 1500);
-  }
+  // Earlier homepages parked a dropped recording here for Transcribe. Nothing
+  // writes it now, so remove any file one left behind.
+  try { indexedDB.deleteDatabase("tooldrawer-handoff"); } catch {}
   window.addEventListener("hashchange", () => {
     state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));
@@ -232,9 +220,8 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupTapeKeys();
-  if (typeof __SITE_BUILD__ !== "undefined") state.loadSiteSearch = loadSiteSearch;
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
@@ -243,11 +230,6 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   startMetrics(embedded ? "panel" : "app", !!embedded);
   // One capability snapshot per page, after the first reported tool open.
   watchCapabilities();
-  // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1, h2");
-  heading.replaceChildren(switchBtn);
-  appEl.querySelector(".hd").append(introEl);
-  introEl.hidden = false;
   document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
   for (const parent of [switchIconEl, drawerList]) {
     parent.addEventListener("error", e => {

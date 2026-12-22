@@ -207,40 +207,20 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
-const demo = await getRoute("/?demo=1");
-assert(!landing.text.includes('href="/?demo=1"') && !landing.text.includes('id="chat-story"'), "The homepage opens the five demos directly");
-for (const cli of AGENT_COMMANDS) assert(demo.text.includes(cli.cmd), cli.name + " should run the local package");
 for (const id of ["chatgpt", "claude", "agents"])
   assert(landing.text.includes(`href="/install#${id}"`), "Missing setup link for " + id);
-for (const scheme of ["lmstudio:"]) {
-  const href = demo.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
-  assert(href, "Missing installer " + scheme);
-  const config = Buffer.from(new URL(scheme + href).searchParams.get("config"), "base64").toString();
-  assert(JSON.parse(config).url === "https://tooldrawer.app/mcp", scheme + " must match Copy URL");
-}
+const compare = await fetch(BASE + "/compare-apps", { redirect: "manual" });
+assert(compare.status === 308 && compare.headers.get("location")?.endsWith("/install"), "/compare-apps should lead to /install");
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-const atelier = await getRoute("/?atelier=1");
-assert(atelier.status === 200 && atelier.text.includes('id="chooser"') && atelier.text.includes("data-signature"), "Missing previous homepage demos");
-for (const token of ['id="find"', 'id="chat-story"', 'id="pegCanvas"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
-  assert(demo.text.includes(token), "Missing homepage feature " + token);
-}
-const tour = await getRoute("/?tour=1");
-assert(tour.text.includes('id="toolSearch"'), "Missing tour catalog controls");
-assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(tour.text), "Missing opening drawer canvas");
-assert(tour.text.includes(wordmarkSvg) && tour.text.includes(iconSvg), "Missing tour artwork");
-assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
 const seekable = [
   "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3",
 ];
 for (const asset of [
   ...seekable,
-  "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css", "/in-chat/drawer.js", "/in-chat/drawer.css",
-  "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
   ...["voice", "transcribe", "cutout", "clean-audio", "upscale"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  assert(landing.text.includes(asset) || demo.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
@@ -353,7 +333,7 @@ for (const [route, marker] of [
   assert(page.text.includes(marker), `${route} missing expected content: ${marker}`);
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
-  assert(page.text.includes("data-signature"), `${route} should render the interactive footer`);
+  assert(page.text.includes('<footer class="foot">'), `${route} should render the footer`);
   assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");

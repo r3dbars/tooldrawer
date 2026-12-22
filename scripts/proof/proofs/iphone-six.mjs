@@ -1,4 +1,4 @@
-// The six homepage tools run on the paired physical iPhone in Safari against production, each
+// The five tools run on the paired physical iPhone in Safari against production, each
 // from a real tap through to its saved file, and each saved file is checked: decoded PCM,
 // PNG pixels, transcript words. scripts/qa-iphone-six.mjs drives the phone and measures;
 // this file judges. The voice WAV is also transcribed on this Mac with the local CLI, so the
@@ -81,18 +81,11 @@ const JUDGE = {
         "PSNR >= 30 dB on a detailed input", i && `${i.psnr_db} dB, input stddev ${i.input_stddev}`),
     ];
   },
-  youtube: r => [
-    check("youtube: saved TXT", r.text?.name_ok, "*-transcript.txt", r.text ? "saved" : null),
-    check("youtube: expected phrases", r.text?.phrases_found === r.text?.phrases && r.text?.phrases > 0,
-      "all " + (r.text?.phrases ?? 3), r.text?.phrases_found),
-    check("youtube: whole video covered", r.text?.lines >= 30 && r.text?.last_stamp_s >= 180,
-      ">= 30 lines, last line after 3:00", r.text && `${r.text.lines} lines, last at ${r.text.last_stamp_s} s`),
-  ],
 };
 
 export const proof = {
   id: "iphone-six",
-  title: "Six homepage tools on a physical iPhone against production",
+  title: "The five tools on a physical iPhone against production",
   needs: ["iphone", "production", "network"],
   mutations: Object.entries(MUTATIONS).map(([id, m]) => ({ id, describe: m.describe, env: { IPHONE_SIX_MUTATION: id } })),
   async run(ctx) {

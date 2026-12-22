@@ -1,37 +1,41 @@
 // "Did you mean" hints for unknown commands. Suggestions never run anything:
 // an unknown name still fails with invalid_input, and the hint names the command.
 import { LOCAL_TOOLS } from "./catalog.mjs";
+import { fold, OTHER_NAMES } from "./shared/tool-names.js";
 
-export const UTILITY_COMMANDS = Object.freeze(["mcp", "list", "schema", "cache", "doctor", "help", "version"]);
+export const UTILITY_COMMANDS = Object.freeze(["install", "mcp", "list", "schema", "cache", "doctor", "help", "version"]);
 
-// Names people bring from the website, hosted MCP tools and other apps.
-const COMMON_NAMES = Object.freeze({
-  speak: [
-    "voice", "voices", "tts", "text-to-speech", "read-aloud", "say", "narrate",
-    "narration", "voiceover", "voice-over", "speech", "kokoro",
-  ],
-  transcribe: [
-    "stt", "speech-to-text", "transcribe-audio", "transcript", "transcription", "dictate",
-    "dictation", "subtitles", "subtitle", "moonshine",
-  ],
-  upscale: ["image-upscaler", "upscaler", "upscale-image", "enlarge", "super-resolution"],
-  cutout: [
-    "background-remover", "background-removal", "remove-background", "remove-bg",
-    "bg-remove", "bg-remover", "cut-out", "no-bg",
-  ],
-  "clean-audio": [
-    "audio-enhancer", "enhance-audio", "enhance", "denoise", "noise-reduction", "noise-removal",
-    "remove-noise", "clean", "cleanup", "clean-up", "audio-cleaner", "cleanaudio", "rnnoise",
-  ],
+// Other names for the commands that are not tools. The tools' are in shared/tool-names.js.
+const UTILITY_NAMES = {
+  install: ["setup", "add", "configure"],
   mcp: ["server", "serve", "stdio", "mcp-server"],
   list: ["ls", "tools"],
   cache: ["models", "download", "prepare"],
-  doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest", "self-test"],
-});
+  doctor: ["health", "check", "diagnose", "diagnostics", "status", "selftest"],
+};
 
-const ALIAS_TO_COMMAND = new Map(
-  Object.entries(COMMON_NAMES).flatMap(([command, names]) => names.map((name) => [name, command])),
-);
+// Every known name, folded, and its command.
+const COMMAND_FOR = new Map([
+  ...UTILITY_COMMANDS.map((name) => [name, name]),
+  ...Object.entries(UTILITY_NAMES).flatMap(([command, names]) => names.map((name) => [fold(name), command])),
+  ...Object.entries(OTHER_NAMES).flatMap(([id, names]) => {
+    // One tool's command is not its catalog id.
+    const command = id === "voice" ? "speak" : id;
+    return [id, ...names].map((name) => [fold(name), command]);
+  }),
+]);
+
+// Commands that left after 0.6.0, by CLI name. MCP names differ for three.
+const RETIRED = ["ocr", "redact", "convert-image", "image-info", "youtube"];
+const RETIRED_AS = { "youtube-transcript": "youtube" };
+
+/** One sentence for a command that was removed, or null. */
+export function retiredCommand(query) {
+  const raw = normalize(query);
+  const name = RETIRED_AS[raw] ?? raw;
+  if (!RETIRED.includes(name)) return null;
+  return `"${query}" was removed after ToolDrawer 0.6.0, and 0.6.0 still has it: \`npx -y tooldrawer@0.6.0 ${name}\`.`;
+}
 
 function normalize(query) {
   return String(query ?? "")
@@ -62,28 +66,22 @@ function editDistance(a, b) {
  * @returns {string | null} A CLI command name such as "speak".
  */
 export function suggestCommand(query, { toolsOnly = false } = {}) {
-  const raw = normalize(query);
-  if (!raw) return null;
+  const typed = fold(query);
+  if (!typed) return null;
   const tools = LOCAL_TOOLS.map((tool) => tool.cliName);
   const allowed = new Set(toolsOnly ? tools : [...tools, ...UTILITY_COMMANDS]);
-  const pick = (name) => (name && allowed.has(name) ? name : null);
 
-  const exact = LOCAL_TOOLS.find((tool) => tool.mcpName.replaceAll("_", "-") === raw);
-  if (exact) return pick(exact.cliName);
-  const alias = ALIAS_TO_COMMAND.get(raw) ?? ALIAS_TO_COMMAND.get(raw.replace(/s$/, ""));
-  if (alias) return pick(alias);
+  const exact = COMMAND_FOR.get(typed) ?? COMMAND_FOR.get(typed.replace(/s$/, ""));
+  if (exact) return allowed.has(exact) ? exact : null;
 
   // Typos: nearest known name within a small distance, unique winner only.
-  const candidates = [
-    ...[...allowed].map((name) => [name, name]),
-    ...[...ALIAS_TO_COMMAND].filter(([name, command]) => name.length >= 5 && allowed.has(command)),
-  ];
-  const limit = raw.length <= 4 ? 1 : 2;
+  const limit = typed.length <= 4 ? 1 : 2;
   let best = null;
   let bestDistance = Infinity;
   let tie = false;
-  for (const [name, command] of candidates) {
-    const distance = editDistance(raw, name);
+  for (const [name, command] of COMMAND_FOR) {
+    if (!allowed.has(command) || (name.length < 5 && name !== command)) continue;
+    const distance = editDistance(typed, name);
     if (distance < bestDistance) {
       best = command;
       bestDistance = distance;
@@ -95,8 +93,8 @@ export function suggestCommand(query, { toolsOnly = false } = {}) {
   if (best && bestDistance <= limit && !tie) return best;
 
   // A unique prefix of three or more letters, such as "trans" or "conv".
-  if (raw.length >= 3) {
-    const matches = [...allowed].filter((name) => name.startsWith(raw));
+  if (typed.length >= 3) {
+    const matches = [...allowed].filter((name) => fold(name).startsWith(typed));
     if (matches.length === 1) return matches[0];
   }
   return null;

@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Trace My Toy">
-  <path d="M5 25L7 7 21 16Q29 13 38 16L52 7 55 28C63 65 0 68 5 25Z" fill="none" stroke="#5915BD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="18" cy="30" r="3" fill="#5915BD"/>
-  <circle cx="40" cy="30" r="3" fill="#5915BD"/>
-  <path d="M24 37h11l-5 6Z" fill="#FF591F"/>
-  <path d="M42 45l16 4M43 38l16-1M16 45 3 49M16 38 3 37" fill="none" stroke="#FF591F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

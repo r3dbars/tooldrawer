@@ -2,7 +2,7 @@ import { test, expect } from "../fixture.mjs";
 
 test("Clear cache removes local models and voices while preserving unrelated data", async ({ page }) => {
   await page.goto("/voice");
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.getByRole("button", { name: "Clear cache" });
   await expect(clear).toBeVisible();
 
@@ -66,8 +66,9 @@ test("@voice clearing cached GPU weights respects the saved choice on the next P
   await expect(model).toHaveValue("fast");
   await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(true);
   await page.evaluate(() => { window.started = false; window.usedGpu = undefined; navigator.connection.saveData = true; localStorage.setItem("tooldrawer:voice-model", "small"); });
-  await page.locator("#standaloneBar summary").click();
+  await page.getByRole("button", { name: "How it works" }).click();
   await page.getByRole("button", { name: "Clear cache" }).click();
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.finishDeletion);
   await page.locator("#v-playBtn").click();
   expect(await page.evaluate(() => !!window.started)).toBe(false);
@@ -76,45 +77,4 @@ test("@voice clearing cached GPU weights respects the saved choice on the next P
   await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(false);
   await page.locator("#v-cancel").click();
   expect(await page.evaluate(() => localStorage.getItem("tooldrawer:voice-model"))).toBe("small");
-});
-
-test("OCR reuses the language across reloads and Clear cache preserves unrelated IndexedDB keys", async ({ page }) => {
-  let downloads = 0;
-  page.context().on("request", r => {
-    if (new URL(r.url()).pathname.endsWith("/eng.traineddata.gz")) downloads++;
-  });
-  async function scan() {
-    await page.goto("/extract");
-    const tool = page.locator("main:visible .studio");
-    await tool.getByRole("button", { name: "Try a sample" }).click();
-    await expect(tool.getByLabel("Extracted text")).toHaveValue(/lemon dressing/i, { timeout: 90000 });
-  }
-  await scan();
-  expect(downloads).toBeGreaterThan(0);
-  const cold = downloads;
-  await scan();
-  expect(downloads).toBe(cold);
-  const entries = seed => page.evaluate(seed => new Promise((resolve, reject) => {
-    const req = indexedDB.open("keyval-store");
-    req.onerror = () => reject(req.error);
-    req.onsuccess = () => {
-      const db = req.result;
-      const tx = db.transaction("keyval", "readwrite");
-      const store = tx.objectStore("keyval");
-      if (seed) store.put("untouched", "another-app");
-      const keys = store.getAllKeys();
-      tx.oncomplete = () => resolve(keys.result);
-      tx.onabort = () => reject(tx.error);
-      db.close();
-    };
-  }), seed);
-  expect(await entries(true)).toContainEqual(expect.stringMatching(/^tooldrawer-ocr-/));
-  await page.goto("/voice");
-  await page.locator("#standaloneBar summary").click();
-  const clear = page.getByRole("button", { name: "Clear cache" });
-  await clear.click();
-  await expect(clear).toBeEnabled();
-  expect(await entries(false)).toEqual(["another-app"]);
-  await scan();
-  expect(downloads).toBeGreaterThan(cold);
 });

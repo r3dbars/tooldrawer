@@ -53,9 +53,6 @@ test("handoffs and host context are counted and their failures reported", () => 
   assert.doesNotMatch(app, /control\("host\.send_context"/);
   // The voice link opener is counted and reported by device-speech.js, so app.js adds nothing.
   assert.doesNotMatch(app, /control\("host\.open_link"/);
-  // handoff.js reports its own storage failures; app.js reports only a chunk that failed to load.
-  assert.doesNotMatch(app, /takeAudio\([^)]*\)\)\.catch\(lazyFailed/);
-  assert.equal([...app.matchAll(/\.catch\(chunkFailed\)/g)].length, 2);
 });
 
 test("setupSound records one sound control carrying the new state", async () => {
