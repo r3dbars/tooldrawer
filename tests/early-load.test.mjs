@@ -331,3 +331,17 @@ test("an early load and its job download the weights and the runtime once each",
   assert.equal(w.posted.filter((m) => m.result).length, 1);
   assert.deepEqual([w.asked, w.sessions], [["model.onnx", "ort-wasm-simd-threaded.wasm"], 1]);
 });
+
+test("a lost connection reads the same in the Audio Enhancer, and the next try downloads again", async (t) => {
+  const { prepareNoise } = await import("../src/tools/sound.js");
+  const real = globalThis.fetch, asked = [];
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = async (url) => { asked.push(String(url)); throw new TypeError("Failed to fetch"); };
+  const ctx = { signal: new AbortController().signal, status() {} };
+  const wanted = { message: /^Could not download the local model\. Check your connection.*\(Code: fetch_failed\)$/ };
+  await assert.rejects(prepareNoise(ctx), wanted);
+  const first = asked.length;
+  assert.ok(first > 0);
+  await assert.rejects(prepareNoise(ctx), wanted);
+  assert.ok(asked.length > first, "a failed load is not kept");
+});

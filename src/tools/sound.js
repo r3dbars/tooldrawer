@@ -3,7 +3,7 @@ import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
-import { fallbackFields } from "./inference.js";
+import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
 import { keepVoice } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
@@ -541,7 +541,10 @@ async function loadNoiseModel(ctx) {
   } catch (error) {
     if (ctx.signal.aborted || error?.code === "cancelled") timer.mark("cancelled", { tool: CLEAN });
     // One before there was a job is a recovery: the job loads the model again.
-    else timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+    else {
+      timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+      await wordLoadFailure(error);
+    }
     throw error;
   }
 }

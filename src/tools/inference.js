@@ -546,7 +546,7 @@ function loadClock(ctx, type) {
 // A model that could not load, already reported, in the words the speech tools
 // use instead of the browser's or the runtime's own. studio.js reads the raw
 // words of a blocked runtime, and of missing code on the website.
-async function wordLoadFailure(error) {
+export async function wordLoadFailure(error) {
   try {
     const { failureCode, modelError } = await import("./engine.js");
     const code = failureCode(error), site = typeof __SITE_BUILD__ !== "undefined";
