@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { deepStrictEqual } from "node:assert";
 import { Worker } from "node:worker_threads";
 import { minify } from "terser";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -359,6 +359,8 @@ export function writeStaticFiles({ chunks, design, versioned }, publicDir = path
     const file = `/${STATIC_DIR}/${version}${route}`;
     fs.mkdirSync(path.dirname(path.join(publicDir, file)), { recursive: true });
     fs.writeFileSync(path.join(publicDir, file), data);
+    // The edge compresses on the fly at a low level. The Worker sends this copy instead.
+    fs.writeFileSync(path.join(publicDir, file + ".br"), brotliCompressSync(data));
     staticAssets[route] = { version, file, type };
   }
   return { design: rest, staticAssets };
