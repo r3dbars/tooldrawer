@@ -109,7 +109,8 @@ export function cutoutGpu(file, loadCached, toFloat) {
     // same file. It can still help a browser that cannot run this runtime.
     stage = "model_session";
     const ort = await runtime;
-    const session = await ort.InferenceSession.create(toFloat(saved, file.half), { executionProviders: ["webgpu"] });
+    const { model, files } = toFloat(saved, file.half);
+    const session = await ort.InferenceSession.create(model, { executionProviders: ["webgpu"], externalData: files });
     const run = async pixels => {
       const input = new ort.Tensor("float32", pixels, [1, 3, SIDE, SIDE]);
       const { alphas } = await session.run({ pixel_values: input });

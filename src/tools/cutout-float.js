@@ -7,6 +7,10 @@
 // (q - zero point) * scale. `half` writes 16-bit floats, for a GPU with
 // shader-f16, and casts at the input and output so both stay 32-bit.
 //
+// Returns the new model and its weights as separate files for the runtime,
+// which sends those straight to the GPU. Inside the model they would pass
+// through the runtime's WASM memory, which never shrinks again.
+//
 // Serialized into the worker: no imports or outside variables. An unexpected
 // model throws, and the caller uses the CPU path.
 export function floatCutout(model, half) {
@@ -77,9 +81,13 @@ export function floatCutout(model, half) {
   const node = (op, inputs, outputs, attributes = []) => field(1, [
     ...inputs.flatMap(i => string(1, i)), ...outputs.flatMap(o => string(2, o)), ...string(4, op), ...attributes]);
   const cast = (from, to, type) => node("Cast", [from], [to], field(5, [...string(1, "to"), number(3, type), number(20, 2)]));
-  const tensor = (name, dims, data) => field(5, [
-    ...field(1, [varints(dims)]), number(2, half ? HALF : FLOAT), ...string(8, name),
-    ...field(9, [new Uint8Array(data.buffer, data.byteOffset, data.byteLength)])]);
+  const files = [], entry = (key, value) => field(13, [...string(1, key), ...string(2, String(value))]);
+  const tensor = (name, dims, { buffer }) => {
+    const data = new Uint8Array(buffer), head = [...field(1, [varints(dims)]), number(2, half ? HALF : FLOAT), ...string(8, name)];
+    if (data.length < 4096) return field(5, [...head, ...field(9, [data])]);
+    files.push({ path: name, data });
+    return field(5, [...head, ...entry("location", name), ...entry("offset", 0), ...entry("length", data.length), number(14, 1)]);
+  };
 
   // Round to the nearest 16-bit float, ties to even. Too large a value stays finite.
   const f32 = new Float32Array(1), bits = new Uint32Array(f32.buffer);
@@ -188,5 +196,5 @@ export function floatCutout(model, half) {
     // Keep the rest except recorded types (13), which described the old graph.
     ...graph.filter(f => ![1, 5, 13].includes(f.id)).map(f => f.raw),
   ];
-  return join(top.flatMap(f => f.id === 7 ? field(7, body) : [f.raw]));
+  return { model: join(top.flatMap(f => f.id === 7 ? field(7, body) : [f.raw])), files };
 }
