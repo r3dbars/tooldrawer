@@ -312,6 +312,24 @@ describe("tooldrawer stdio MCP server", () => {
     assert.match(savedSrt, /kite/i);
   });
 
+  it("saves a transcript in the format its file name says", async () => {
+    const kinds = [
+      ["named.srt", "application/x-subrip", /^1\n00:00:0\d,\d{3} --> /],
+      ["named.vtt", "text/vtt", /^WEBVTT\n/],
+      ["named.json", "application/json", /^\{\n/],
+      ["named.txt", "text/plain", /^The red kite/],
+      ["named", "text/plain", /^The red kite/],
+    ];
+    for (const [name, mimeType, start] of kinds) {
+      const { result, data } = await callToolOk(client, "transcribe", {
+        inputPath: firstSpeak.path,
+        outputPath: path.join(tmpDir, name),
+      });
+      assert.match(await readFile(data.outputPath, "utf8"), start, name);
+      assert.equal(result.content.find((item) => item.type === "resource_link")?.mimeType, mimeType, name);
+    }
+  });
+
   it("upscales a transparent image with the requested width and detail", async () => {
     const inputPath = path.join(tmpDir, "small.png");
     await sharp({ create: { width: 60, height: 40, channels: 4, background: "#ffff0080" } }).png().toFile(inputPath);

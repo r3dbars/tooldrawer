@@ -74,7 +74,7 @@ export const TARGETS = [
     id: "transcribe-hard-wer", tool: "transcribe", kind: "quality",
     check: "bench.transcribe-hard", metric: "wer_hard", better: "lower", goal: 0.35,
     score: bench("transcribe-hard"), guard: benchGuard("transcribe-hard", "wer_hard"), heavy: true, minutes: 3,
-    scope: ["src/tools/transcribe-chunks.js", "src/tools/moonshine-js/transcriber.js", "scripts/bench/models.mjs"],
+    scope: ["src/tools/speech-cuts.js", "src/tools/moonshine-js/transcriber.js", "scripts/bench/models.mjs"],
     notes: "Pooled WER on 27-55 s clips with two voices, babble and 0 dB noise. Most of the error is repetition loops that run " +
       "to the token cap. The bench runs the app's speechCuts; anything else the app does to a chunk's text only counts once " +
       "the bench calls that same shared function. Keep wer.clean of the transcribe task.",

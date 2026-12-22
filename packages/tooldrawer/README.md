@@ -11,7 +11,7 @@ npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
 npx -y tooldrawer transcribe kite.wav
 ```
 
-Play `kite.wav`. Compare the words you hear with the transcript in your terminal. To keep the timing, run `npx -y tooldrawer transcribe kite.wav --format srt -o kite.srt`.
+Play `kite.wav`. Compare the words you hear with the transcript in your terminal. For subtitles, run `npx -y tooldrawer transcribe kite.wav -o kite.srt`.
 
 ## Pick a command
 
@@ -25,7 +25,7 @@ These five commands match the website and this checkout. The published npm packa
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
 | `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
 
-WAV works without a separate decoder. Install ffmpeg for other audio formats. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
+WAV works without a separate decoder. Install ffmpeg for other audio formats. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
 ```sh
 npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
@@ -173,7 +173,7 @@ Install with `npm install tooldrawer`. Save this as `example.mjs` and run `node 
 import { speak, transcribe } from "tooldrawer";
 
 const take = await speak({ text: "The red kite sailed over the dunes.", outputPath: "take.wav" });
-const transcript = await transcribe({ inputPath: take.path, format: "text" });
+const transcript = await transcribe({ inputPath: take.path });
 console.log(transcript.text);
 ```
 

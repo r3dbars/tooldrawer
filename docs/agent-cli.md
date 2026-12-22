@@ -206,7 +206,7 @@ Use `npx -y tooldrawer` in place of `tooldrawer` below if you have not installed
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
-Generates 24 kHz 16-bit mono WAV narration. Voices: `af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_adam`, `am_michael`, `bf_emma`, `bm_george`.
+Generates 24 kHz 16-bit mono WAV narration. Voices: `af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`. A voice also takes a name (`George`) or a description (`"warm US female"`). The website's own labels pick the voice they name.
 
 ```sh
 tooldrawer speak "The red kite sailed over the dunes." --voice af_heart -o kite.wav --json
@@ -232,8 +232,10 @@ In MCP, pass `takeId` from an earlier call to revise a take (for example with a 
 Transcribes English audio into plain text, timestamped segments, SRT, and WebVTT.
 
 ```sh
-tooldrawer transcribe kite.wav --format srt -o kite.srt --json
+tooldrawer transcribe kite.wav -o kite.srt --json
 ```
+
+The output file's extension picks the format: `.srt`, `.vtt` or `.json`, and plain text for anything else. `--format` overrides it. Each segment is one subtitle cue of at most 84 characters and 7 seconds. The files put a longer cue on two lines. Moonshine returns words without times, so cues are timed from the pauses in the audio ([how closely](parity.md#subtitle-timing)).
 
 ```json
 {
@@ -274,6 +276,8 @@ tooldrawer cutout photo.png --bg white --square 256 -o avatar.png --json
 ### 4. Clean Audio — `clean-audio` / MCP `clean_audio` (RNNoise WASM)
 
 Reduces steady background noise at 48 kHz while compensating for RNNoise's 20 ms frame delay so output length and timing stay aligned. Add `--shorten-pauses` to trim long silent gaps with crossfaded room tone.
+
+A recording can run up to 12 hours, for this command and for `transcribe`. Both read it in parts, so memory does not grow with its length. Cleaning more than 10 minutes keeps the cleaned audio in a temporary file until the WAV is saved, about 350 MB per hour.
 
 ```sh
 tooldrawer clean-audio noisy.wav -o clean.wav --json
@@ -331,7 +335,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | File | Job |
 | --- | --- |
 | `bin/tooldrawer.mjs` | Entry point. Calls `runCli`. |
-| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. No imports, so it starts fast. |
+| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. It imports only the voice list, so it starts fast. |
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
