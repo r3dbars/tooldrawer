@@ -25,7 +25,7 @@
       "name": "noisy-pair",
       "seed": 823,
       "db": 12,
-      "voices": ["am_michael", "bf_emma"],
+      "voices": ["am_michael", "af_heart"],
       "script": [
         { "say": "How did the harbor concert go on Saturday?" },
         { "pause": 1.3 },

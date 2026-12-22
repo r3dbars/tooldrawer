@@ -1,6 +1,6 @@
 # Local model scorecard
 
-This scorecard includes historical model trials. The current runner covers the five jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
+This scorecard includes historical model trials. The current runner covers the six jobs on the [website](https://tooldrawer.app/tools). Older tables document experiments, including tasks and source files retired from this checkout.
 
 See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
 
@@ -16,9 +16,17 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-For one job, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
+The default run includes five jobs. For one of them, replace `all` with `voice`, `transcribe`, `cutout`, `cleanup` or `upscale`. See the [active groups](../scripts/bench/run.mjs). Each benchmark uses synthetic input and downloads public model and runtime files.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
+
+### Edit Video
+
+Run `QA_PORT=8979 npm run bench:models -- --run edit-video --repeat 5 --shipped` separately after building the UI. Each repeat starts a fresh Chrome profile and downloads about 580 MB. This lets the later analyses in that repeat reuse the large model in normal browser storage. The video task has a 30-minute deadline per repeat.
+
+The [three synthetic cases](../scripts/bench/references/edit-video.json) cover a single voice, a noisy conversation and speech that should stay intact. The first noisy fixture pronounced the isolated fillers like “dumb” and “luh”. We switched the respondent to a voice checked by ear. It also speaks in the clean case, so the two cases share a speaker. The pause guard was tuned with the quiet reply in the third case. Use these cases to catch regressions. They cannot establish accuracy on new speakers.
+
+[Cut scoring](../scripts/bench/tasks/edit-video-refs.mjs) checks how much of each known filler and pause remains, how much wanted speech was cut and whether a selected sentence was removed. The browser QA and parity tests separately decode the exports and check the picture and sound.
 
 ### What the benchmark cannot measure
 

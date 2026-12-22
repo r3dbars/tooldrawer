@@ -14,6 +14,7 @@ const SENTENCE_BREAK = /[.,!?…]$/;
 const JOINING_WORD = /^(and|but|so|or|then)$/i;
 
 const SHORTEST_GAP = 0.54;
+const QUIET_GAP = 0.62;
 const LONG_GAP = 0.71;
 const SHORTEST_CUT = 0.4;
 
@@ -111,6 +112,13 @@ function lowSpeech(pcm, from, to, tracks) {
   return sum < 0.25 * (end - start) && inside < 0.063 * around;
 }
 
+// A word about 7 dB below the talking around it fades into the room, so its
+// end is timed too early and a natural beat after it looks longer than it is.
+function besideQuietWord(pcm, prev, next) {
+  const around = loudest(energies(pcm, frame(prev.end) - 115, frame(next.start) + 115)) || 0;
+  return [prev, next].some((word) => (loudest(energies(pcm, frame(word.start), frame(word.end))) || 0) < 0.2 * around);
+}
+
 // A gap of 0.71 seconds or more: the longest stretch without speech.
 function longPause(from, to, [silero, marble, fire]) {
   const a = frame(from) + 8, b = frame(to) - 8;
@@ -202,7 +210,8 @@ export async function detectCuts(pcm, words, { acoustic, voice, laughter, overla
     const next = words[i + 1];
     // "Uh huh" is a reply, and a long sound may be more than a hesitation.
     if (HESITATION.test(word.text) && !/^huh/i.test(next?.text ?? "") && word.end - word.start <= 0.95) candidates.push(i);
-    if (next && ms(next.start - word.end) >= SHORTEST_GAP) gaps.push([word, next]);
+    const gap = next ? ms(next.start - word.end) : 0;
+    if (gap >= QUIET_GAP || gap >= SHORTEST_GAP && !besideQuietWord(pcm, word, next)) gaps.push([word, next]);
   });
   if (candidates.length) {
     const prob = await acoustic(candidates.map((i) => words[i]));

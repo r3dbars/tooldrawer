@@ -85,6 +85,21 @@ test("a gap of exactly 0.54 seconds counts despite floating point", async () => 
   assert.deepEqual(pauses, [[1.17, 1.57]]);
 });
 
+test("a short gap beside a quiet word needs more room, because its end is timed early", async () => {
+  const cuts = async (gap, before, after) => {
+    const words = pair(gap, "Sorry.", "The");
+    const pcm = sound(4, [[1, 1.5, before], [1.5 + gap, 2 + gap, after]]);
+    return (await run(words, { pcm })).pauses;
+  };
+  for (const gap of [0.54, 0.57, 0.61]) {
+    assert.equal((await cuts(gap, 0.3, 0.3)).length, 1, "both at one level, " + gap);
+    assert.deepEqual(await cuts(gap, 0.1, 0.3), [], "quiet word first, " + gap);
+    assert.deepEqual(await cuts(gap, 0.3, 0.1), [], "quiet word second, " + gap);
+  }
+  assert.deepEqual(await cuts(0.64, 0.1, 0.3), [[1.6, 2.04]], "a clear pause is still cut");
+  assert.deepEqual(await cuts(1, 0.1, 0.3), [[1.63, 2.37]]);
+});
+
 test("quiet interior cuts the middle 400 ms of a gap with no break before it", async () => {
   const [[start, end]] = (await run(pair(0.66))).pauses;
   near(start, 1.63, 0.011);

@@ -28,7 +28,7 @@ test("@e2e @edit-video website: the sample loses its ums and long pause and save
   await button("Try a sample").click();
   await expect(panel.locator(".ev-text")).toContainText(/friday/i, { timeout: EDIT_VIDEO_READY });
   await expect(panel.locator(".ev-text")).toContainText(/tuesday/i);
-  await expect(panel.locator("progress")).toBeHidden();
+  await expect(button("Cancel")).toBeHidden();
   const original = await cleanUp(panel);
   const bytes = await download(page, button("Save video"), SAVED_NAME);
   const shown = await savedLength(panel);

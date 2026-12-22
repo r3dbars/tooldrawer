@@ -49,6 +49,12 @@ async function bundlePanel() {
 // use several threads. The other tasks keep the plain page their stored timings were measured on.
 const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
 const RUNTIME = "public/edit-video-runtime/";
+const LAUNCH = { channel: "chrome", args: ["--mute-audio"] };
+const CONTEXT = { serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+// A private context cannot save this tool's 423 MB encoder, so every warm run would download it
+// again. These tasks get a new, empty profile on disk for each repeat. Playwright makes it in the
+// system's temporary folder and deletes it on close. The other tasks keep a private context.
+const OWN_PROFILE = new Set(["edit-video"]);
 // Text to Speech reads about three minutes of seeded passages on one CPU thread. Edit Video starts
 // its models again for each recording, as the panel does for each video.
 const DEADLINES = { ...AUDIO_DEADLINES, voice: 480000, "edit-video": 1800000 };
@@ -105,15 +111,14 @@ async function sample(cdp) {
   } catch { return null; }
 }
 
-async function measure(browser, row, voice) {
+async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
-  const context = await browser.newContext({
-    serviceWorkers: "block", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
-  });
+  const context = profile ?? await browser.newContext(CONTEXT);
   await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   // The panel's modules carry its reporting. A benchmark never reports to the website.
   await context.route(/\/api\/(?:panel-)?events/, route => route.abort());
-  const page = await context.newPage();
+  // A profile opens with one blank tab. Using it keeps a second renderer out of the memory samples.
+  const page = context.pages()[0] ?? await context.newPage();
   // A virtual loopback origin supplies only the benchmark and synthetic fixture. No listener.
   await page.route(origin + "/**", route => {
     const path = new URL(route.request().url()).pathname.slice(1);
@@ -222,11 +227,12 @@ for (let rep = 1; rep <= repeats; rep++) {
         scored.push(row);
         continue;
       }
-      const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio"] });
+      const profile = OWN_PROFILE.has(task) ? await chromium.launchPersistentContext("", { ...LAUNCH, ...CONTEXT }) : null;
+      const browser = profile ? profile.browser() : await chromium.launch(LAUNCH);
       let timer;
       try {
         await Promise.race([
-          measure(browser, row, voice),
+          measure(browser, row, voice, profile),
           new Promise((_, reject) => { const ms = DEADLINES[task] ?? 180000; timer = setTimeout(() => reject(Error(ms / 1000 + "s deadline")), ms); }),
         ]);
         if (row.coldBytes === null) throw Error("Incomplete transfer accounting");
@@ -235,7 +241,7 @@ for (let rep = 1; rep <= repeats; rep++) {
         process.exitCode = 1;
       } finally {
         clearTimeout(timer);
-        await browser.close();
+        await (profile ?? browser).close();
       }
       console.log(JSON.stringify(row));
       await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");
