@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { access, constants, link, lstat, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, link, lstat, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,14 +17,21 @@ export function sha256(data) {
   return createHash("sha256").update(input).digest("hex");
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600 } = {}) {
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
   let renamed = false;
   try {
-    await writeFile(tmp, data, { flag: "wx", mode });
+    const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
+    try {
+      await file.writeFile(data);
+      // Creation applies the umask. Restore existing permissions before publishing the replacement.
+      if (preserveMode) await file.chmod(mode);
+    } finally {
+      await file.close();
+    }
     await rename(tmp, target);
     renamed = true;
     return target;
