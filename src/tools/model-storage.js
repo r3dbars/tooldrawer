@@ -26,8 +26,8 @@ export function deferModel(key) {
 // have left the browser's cache.
 export const slow = connection => !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
 
-// Too large to fetch before someone has chosen a file, on any connection.
-const onFirstUse = new Set(["edit-video", "add-captions"]);
+// Only the full editor waits for a file before downloading its detectors.
+const onFirstUse = new Set(["edit-video"]);
 
 export function automatic(key, connection, online = true) {
   if (onFirstUse.has(key) || manual.has(key) || !online || requiresPermission(downloadMB[key]) || slow(connection)) return false;

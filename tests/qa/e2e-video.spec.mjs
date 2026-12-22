@@ -59,7 +59,12 @@ test("@e2e @edit-video website: the sample loses its ums and long pause and save
 test("@e2e @add-captions website transcribes, corrects and burns captions into a video", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(EDIT_VIDEO_READY + EDIT_VIDEO_SAVE + 120_000);
   const reports = await captureVideoReports(page);
+  const speech = [];
+  page.context().on("request", req => {
+    if (/huggingface\.co\/.*cohere-transcribe/.test(req.url())) speech.push(req.url());
+  });
   await page.goto("/add-captions");
+  await expect.poll(() => speech.length).toBeGreaterThan(0);
   const panel = page.locator('main[data-panel="add-captions"]');
   const button = name => panel.getByRole("button", { name, exact: true });
   await button("Try a sample").click();
@@ -112,5 +117,6 @@ test("@e2e @add-captions website transcribes, corrects and burns captions into a
   expect(pixels[0]).toBeGreaterThan(500);
   expect(pixels[1]).toBeLessThan(100);
   expect(pixels[2]).toBeGreaterThan(500);
+  expect(new Set(speech).size).toBe(speech.length);
   await checkVideoReports(reports, "add-captions", ["podcast", "closet", "studio", "started this", "this show"]);
 });

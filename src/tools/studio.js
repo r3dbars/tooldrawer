@@ -51,7 +51,7 @@ const warm = { upscale: "upscale", cutout: "cutout" };
 
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
-  let preparation;
+  let preparation, heldSpeech;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const videoTool = tool.category === "Video";
@@ -87,7 +87,9 @@ export function mountDrawer(tool, options) {
   // false when the model did not start, or undefined when it was not tried.
   const preloadModel = typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
     const key = warm[tool.id];
-    if (job || preparation || (!clean && !key) || !canCompile()) return;
+    const captions = tool.id === "add-captions";
+    if (job || preparation || (!clean && !key && !captions) || !canCompile()) return;
+    if (captions && (savedOnly || !canEditVideo())) return;
     const controller = new AbortController();
     const pending = preparation = { controller, report };
     // A job that joined still needs this load. It has a Cancel of its own.
@@ -100,7 +102,16 @@ export function mountDrawer(tool, options) {
       },
     };
     pending.task = (async () => {
-      if (clean) {
+      if (captions) {
+        const { preloadCaptions } = await import("./edit-video/captions.js");
+        const { held } = await preloadCaptions(ctx);
+        ctx.signal.throwIfAborted();
+        // An in-memory copy is ready only until consumed or the tool closes.
+        if (held.size) {
+          heldSpeech = held;
+          return;
+        }
+      } else if (clean) {
         const audio = await import("./sound.js");
         ctx.signal.throwIfAborted();
         await audio.prepareNoise(ctx);
@@ -457,7 +468,10 @@ export function mountDrawer(tool, options) {
       }
       // A file chosen mid-download takes over the same worker and progress.
       const pending = typeof __SITE_BUILD__ !== "undefined" && preparation;
-      if (pending) {
+      if (pending && tool.id === "add-captions" && files.length > 1) {
+        // A video paired with timed words needs no transcription.
+        pending.controller.abort();
+      } else if (pending) {
         ctx.warm = false;
         const stop = () => pending.controller.abort();
         ctx.signal.addEventListener("abort", stop, { once: true });
@@ -481,6 +495,11 @@ export function mountDrawer(tool, options) {
         case "edit-video":
           return (await import("./edit-video.js")).run(ctx, files);
         case "add-captions":
+          if (heldSpeech) ctx.takeSpeech = () => {
+            const files = heldSpeech;
+            heldSpeech = undefined;
+            return files;
+          };
           return (await import("./edit-video/captions.js")).runCaptions(ctx, files);
         default:
           throw Object.assign(new Error("Unsupported tool."), { code: "not_supported" });
@@ -538,9 +557,11 @@ export function mountDrawer(tool, options) {
   });
   view();
   return {
+    get modelReady() { return !!heldSpeech; },
     get modelBusy() { return !!job; },
     preloadModel,
     async releaseModel() {
+      heldSpeech = undefined;
       clearTimeout(warmTimer);
       activation++;
       const key = warm[tool.id];
@@ -582,6 +603,7 @@ export function mountDrawer(tool, options) {
     },
     dispose: reset,
     onDeactivate() {
+      heldSpeech = undefined;
       preparation?.controller.abort();
       activation++;
       clearTimeout(pickerTimer);

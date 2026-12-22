@@ -11,6 +11,12 @@ import { readWordTimes, phrases, cueAt, paint, styles, colors } from "./caption-
 const fail = (message, code = "unsupported_format") => Object.assign(new Error(message), { plain: true, code });
 const timingFile = f => /\.json$/i.test(f.name) || f.type === "application/json";
 
+// Warm only the verified file cache. No inference session until a video needs it.
+export async function preloadCaptions(ctx) {
+  return analyze(null, data => ctx.status("", undefined, data.transfer), ctx.signal,
+    { wordsOnly: true, preloadOnly: true });
+}
+
 export async function runCaptions(ctx, files) {
   const { signal } = ctx;
   const file = files.find(f => !timingFile(f)), json = files.find(timingFile);
@@ -34,7 +40,7 @@ export async function runCaptions(ctx, files) {
       if (signal.aborted) return;
       if (data.type === "words") ctx.status("Timing the words…", 0.1 + (data.fraction - 0.08) * 1.48);
       else ctx.status(data.label, 0.04 + data.fraction * 0.75, data.transfer);
-    }, signal, { wordsOnly: true }));
+    }, signal, { wordsOnly: true, held: ctx.takeSpeech?.() }));
   }
   signal.throwIfAborted();
   if (!words.length) throw fail("No speech found. Try a video with a clear voice.", "empty_input");
