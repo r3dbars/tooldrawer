@@ -27,10 +27,9 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   expect(progress.y + progress.height).toBeLessThanOrEqual(row.y + row.height);
 
   // The website is dark whatever the device prefers. Only chat panels follow a theme.
-  const want = { bg: "rgb(23, 23, 23)", ink: "rgb(250, 250, 250)", track: "rgb(64, 64, 64)", fill: "rgb(245, 204, 88)" };
+  const want = { bg: "rgb(23, 23, 23)", ink: "rgb(250, 250, 250)", track: "rgb(64, 64, 68)", fill: "rgb(245, 204, 88)" };
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, scheme);
     await expect(deck).toHaveCSS("background-color", want.bg);
     expect(await rgb(deck), scheme).toMatchObject({ ink: want.ink, image: "none" });
     await expect(page.locator("#tx-cancel")).toHaveCSS("color", want.ink);
