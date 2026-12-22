@@ -9,17 +9,33 @@ export const UPSCALE_MODEL = {
   integrity: "sha256-hfNv+IzFBKJK9eBgIUi8VqiqCaWOyowNonVvPoGGA14=",
 };
 
+// The pinned file fixes its photo at 224 square, though its convolutions take
+// any size. This copy takes width by height instead. The size sits in eight
+// places, at offsets that hold for exactly the file whose hash is pinned above.
+export function resizeUpscaler(graph, width, height) {
+  const sized = graph.slice(), view = new DataView(sized.buffer);
+  const big = [width * 3, height * 3];
+  // The declared input and output sizes: two-byte protobuf numbers.
+  for (const [at, size] of [[239757, height], [239762, width], [240067, big[1]], [240072, big[0]]]) {
+    sized[at] = (size & 127) | 128;
+    sized[at + 1] = size >> 7;
+  }
+  // The two Reshape targets: the low half of 64-bit integers.
+  for (const [at, size] of [[682, height], [690, width], [817, big[1]], [825, big[0]]]) view.setUint32(at, size, true);
+  return sized;
+}
+
 // The worker program for upscale. `threads` applies on an isolated page only.
 export function compactScript(threads = 1) {
-  return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads});`;
+  return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads}, ${resizeUpscaler.toString()});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // The worker keeps its session for later jobs of its tool, and a prepare
 // message loads only weights already in Cache Storage, unless it says fetch.
-// loadCached is cachedModel and enlargeTiles is upscaleTiles, passed in because
-// a serialized function cannot import them.
-export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
+// loadCached is cachedModel, enlargeTiles is upscaleTiles and resize is
+// resizeUpscaler, passed in because a serialized function cannot import them.
+export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resize) {
   // Whether the model came over the network, for load telemetry, and whether a
   // load that may download is still running.
   let loaded, fetched = false, fetching = false;
@@ -61,9 +77,23 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         const graph = await loadCached(model.url, model.integrity, model.bytes, undefined, download, "tooldrawer-compact-v1",
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
         stage = "model_session";
-        const session = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"] });
+        const create = (bytes) => ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+        const session = await create(graph);
         stage = "model_fetch";
-        return { ort, session };
+        return { ort, session, graph, create, size: "" };
+      }
+      // A session for tiles of one size, a few milliseconds to make. The last
+      // one stays for the next photo of the same size.
+      async function sessionFor(width, height) {
+        const size = width + "x" + height;
+        if (ready.size !== size) {
+          stage = "model_session";
+          const session = await ready.create(resize(ready.graph, width, height));
+          await ready.session.release();
+          Object.assign(ready, { session, size });
+          stage = "model_infer";
+        }
+        return ready.session;
       }
       const joined = !prepare && fetching;
       if (joined) tell("Loading the local model…");
@@ -82,7 +112,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
       if (prepare) return;
       stage = "model_infer";
       const { ort, session } = ready;
-      const result = await enlargeTiles(input, ort, session, (tile, total) =>
+      const result = await enlargeTiles(input, ort, resize ? sessionFor : session, (tile, total) =>
         tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
       self.postMessage({ result }, [result.buffer]);
     } catch (e) {

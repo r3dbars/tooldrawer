@@ -179,6 +179,35 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   assert.deepEqual(results, [expected, expected]);
 });
 
+test("the Upscaler worker keeps one session, for the size of tile it used last", async () => {
+  const made = [], released = [];
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { dims }); } },
+    InferenceSession: { create: async (graph) => {
+      if (graph[0] === 99) throw new RangeError("could not allocate memory");
+      const id = made.push([...graph]) - 1;
+      return { release: async () => { released.push(id); }, run: async ({ input: { dims: [, , h, w] } }) => ({ output: { data: new Float32Array(w * h * 9).fill(0.5) } }) };
+    } },
+  };
+  // Stands in for resizeUpscaler: the tile's size is all the graph holds.
+  const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles, 1, (graph, width, height) => new Uint8Array([width, height])] });
+  const run = async (width, height) => {
+    await w.self.onmessage({ data: { type: "upscale", input: { width, height, rgb: new Uint8ClampedArray(width * height * 4) } } });
+    return w.posted.at(-1);
+  };
+  assert.equal((await run(20, 10)).result.length, 1800);
+  assert.ok((await run(20, 10)).result);
+  assert.deepEqual([made, released], [[[1, 2, 3], [30, 20]], [0]], "a second photo of the same size reuses it");
+  assert.ok((await run(40, 10)).result);
+  assert.deepEqual([made.at(-1), released], [[50, 20], [0, 1]]);
+  // One that cannot be made says so, and the worker still has the last one.
+  const failed = await run(89, 10);
+  assert.deepEqual([failed.errorName, failed.errorStage], ["RangeError", "model_session"]);
+  assert.ok((await run(40, 10)).result);
+  assert.equal(made.length, 3);
+});
+
 test("the Upscaler pins the same file as the package", () => {
   const { "super-resolution-10": pin } = JSON.parse(readFileSync(new URL("../packages/tooldrawer/src/core/origin-models.json", import.meta.url)));
   const [[name, file]] = Object.entries(pin.files);
