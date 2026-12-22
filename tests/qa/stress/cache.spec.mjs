@@ -1,4 +1,5 @@
 import { test, expect } from "../fixture.mjs";
+import models from "../../../src/tools/model-files.json" with { type: "json" };
 
 test("Clear cache removes local models and voices while preserving unrelated data", async ({ page }) => {
   await page.goto("/voice");
@@ -56,10 +57,11 @@ test("@voice clearing cached GPU weights respects the saved choice on the next P
     };
   });
   await page.goto("/health");
-  await page.evaluate(async () => {
+  // Every file of the GPU voice, so the page loads the saved copy as it opens.
+  await page.evaluate(async names => {
     const cache = await caches.open("transformers-cache");
-    await cache.put("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx", new Response("mock"));
-  });
+    for (const name of names) await cache.put("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name, new Response("mock"));
+  }, Object.keys(models["Kokoro-82M-v1.0-ONNX"].files).filter(name => name !== "onnx/model_quantized.onnx"));
   await page.goto("/voice?text=Read%20my%20script.");
   const model = page.locator("#v-model");
   await expect(page.locator("#v-options")).toHaveJSProperty("hidden", false);
