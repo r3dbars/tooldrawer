@@ -67,13 +67,14 @@ export function mountDrawer(tool, options) {
     }
   }
   // On the website, load the model while the person finds their file. The job
-  // joins that load. Closing the tool stops it.
+  // joins that load. Closing the tool stops it, except for Audio Enhancer's
+  // small model. A job already running loads its own.
   function loadEarly() {
-    if (!options.isStandalone() || !loadsEarly() || !canCompile()) return;
+    if (job || !options.isStandalone() || !loadsEarly() || !canCompile()) return;
     const opened = activation, key = warm[tool.id];
     const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
     // A failed load is reported where it happened, and the job tries again.
-    if (clean) import("./sound.js").then((m) => void m.loadNoise().catch(() => {}), failed);
+    if (clean) import("./sound.js").then((m) => opened === activation && void m.loadNoise().catch(() => {}), failed);
     else import("./inference.js").then((m) => opened === activation && m.fetchModel(key, tool.id), failed);
   }
   const studio = el("div", "studio"),
@@ -425,6 +426,14 @@ export function mountDrawer(tool, options) {
       }
     },
     dispose: reset,
+    // The saved models are being deleted. A load still running would save its
+    // copy where no later visit finds it, so stop it. The next one starts over.
+    clearCache() {
+      const key = warm[tool.id];
+      if (!key || container.hidden) return;
+      release(key);
+      hold(key);
+    },
     onDeactivate() {
       activation++;
       clearTimeout(pickerTimer);
