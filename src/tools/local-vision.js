@@ -1,5 +1,5 @@
 import { el, line, button, outputName, save, scrollSafe } from "./controls.js";
-import { infer } from "./inference.js";
+import { cutoutOnGpu, infer } from "./inference.js";
 import { control, reportError } from "../ui/metrics.js";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
@@ -270,6 +270,24 @@ export async function png(canvas, releaseAfter = false) {
     if (releaseAfter && canvas) release(canvas);
   }
 }
+// Draw finished pixels on a canvas and free the originals.
+function paint(pixels) {
+  const canvas = el("canvas");
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const c = canvas.getContext("2d");
+  try {
+    if (!c) {
+      const e = new Error("Could not allocate image memory. Try a smaller image.");
+      reportOnce("output", fault("out_of_memory"), { tool: "cutout" }, e);
+      throw e;
+    }
+    c.drawImage(pixels, 0, 0);
+    return canvas;
+  } finally {
+    pixels.close?.();
+  }
+}
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
@@ -314,20 +332,33 @@ export async function cutout(ctx, file) {
     ctx.signal.throwIfAborted();
   }
   const { width, height } = original;
-  // Pass the PNG Blob directly into the worker instead of a blob: URL so
-  // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
-  const input = await png(original, true);
-
-  const blob = await infer(ctx, "cutout", input);
-  ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
-  if (!blob || !blob.size) {
-    const e = new Error("Could not create the cutout image. Try a smaller photo or retry.");
-    reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
+  // `pic` is the cutout on screen, `blob` its PNG and `input` the photo as a
+  // PNG. The GPU returns pixels, so its picture shows before either is encoded.
+  let pic, blob, input, before;
+  const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
+    release(original);
     throw e;
+  });
+  if (pixels) {
+    before = original;
+    ctx.cleanup(() => release(before));
+    pic = paint(pixels);
+    ctx.measure?.("cutout_images", 1, 0);
+  } else {
+    // Pass the PNG Blob directly into the worker instead of a blob: URL so
+    // sandboxed chat iframes that block worker fetch("blob:...") still decode it.
+    input = await png(original, true);
+    blob = await infer(ctx, "cutout", input);
+    ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
+    if (!blob || !blob.size) {
+      const e = new Error("Could not create the cutout image. Try a smaller photo or retry.");
+      reportOnce("output", fault("encode_failed"), { tool: "cutout" }, e);
+      throw e;
+    }
+    // Chat sandboxes can block blob: images even after successful inference.
+    // Decode the PNG directly, and reuse these pixels for colored exports.
+    pic = await raster(blob, false, undefined, { maxSide: 4096 });
   }
-  // Chat sandboxes can block blob: images even after successful inference.
-  // Decode the PNG directly, and reuse these pixels for colored exports.
-  const pic = await raster(blob, false, undefined, { maxSide: 4096 });
   ctx.cleanup(() => release(pic));
   ctx.signal.throwIfAborted();
   const stage = el("div", "checker"),
@@ -342,15 +373,17 @@ export async function cutout(ctx, file) {
   scrollSafe(slide);
   watchSlider(slide, "vision.cutout_compare", "cutout");
   reveal.style.minWidth = "12ch";
-  // Defer the second full-size decode until a comparison starts.
-  let before, loading = false;
+  // Defer a second full-size decode until a comparison starts.
+  let loading = false;
   const clip = () => "inset(0 " + (100 - slide.value) + "% 0 0)";
   async function loadOriginal() {
-    if (before || loading) return;
+    if (before?.parentNode || loading) return;
     loading = true;
     try {
-      before = await raster(input, false, undefined, { maxSide: 4096 });
-      ctx.cleanup(() => release(before));
+      if (!before) {
+        before = await raster(input, false, undefined, { maxSide: 4096 });
+        ctx.cleanup(() => release(before));
+      }
       if (ctx.signal.aborted) return;
       before.className = "before";
       before.setAttribute("aria-hidden", "true");
@@ -398,7 +431,7 @@ export async function cutout(ctx, file) {
     setSaving(true);
     feedback.textContent = "";
     try {
-      await save(blob, outputName(file.name, "cutout.png"));
+      await save(await encoded(), outputName(file.name, "cutout.png"));
     } catch (error) {
       if (!inactive()) reportOnce("export", error, { tool: "cutout" });
       if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
@@ -445,8 +478,9 @@ export async function cutout(ctx, file) {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
-      let input = blob;
-      if (scale < 1) {
+      let input;
+      if (scale === 1) input = await encoded();
+      else {
         const canvas = el("canvas");
         canvas.width = w;
         canvas.height = h;
@@ -475,6 +509,12 @@ export async function cutout(ctx, file) {
   saves.setAttribute("aria-label", "Save");
   // Say so when a photo larger than 4096 px was reduced.
   const reduced = width < source.w || height < source.h ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
+  // Encode once the picture is up, so a save has it ready. A failed attempt
+  // reports itself and is tried again by the save.
+  const encoded = () => blob ??= png(pic).catch((e) => {
+    blob = null;
+    throw e;
+  });
   ctx.show(
     stage,
     ...reduced,
@@ -484,4 +524,7 @@ export async function cutout(ctx, file) {
     ...(upscale ? [upscale] : []),
     feedback,
   );
+  if (!blob) setTimeout(() => {
+    if (!inactive()) encoded().catch(() => {});
+  }, 50);
 }

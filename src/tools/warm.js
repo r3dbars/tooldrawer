@@ -46,19 +46,19 @@ export function discard(key, worker) {
 
 // watch(worker, discard), optional: called once the worker exists, before the
 // prepare message, to listen for its preparation notes. tags label reports
-// about this worker.
+// about this worker: an object, or a function read once the worker exists.
 export function prepare(key, spawn, message, { watch, tags } = {}) {
   if (idle.has(key)) return;
   idle.set(key, null);
   Promise.resolve().then(spawn).then((worker) => {
     if (idle.get(key) !== null) return worker.terminate();
-    if (tags) tagsOf.set(worker, tags);
+    if (tags) tagsOf.set(worker, typeof tags === "function" ? tags() : tags);
     park(key, worker);
     try { watch?.(worker, () => discard(key, worker)); } catch {}
     worker.postMessage(message);
   }, (error) => {
     // A blocked worker leaves normal on-demand loading in place.
-    try { reportError("worker", error, { ...tags, fallback: true }); } catch {}
+    try { reportError("worker", error, { ...(typeof tags === "function" ? tags() : tags), fallback: true }); } catch {}
     if (idle.get(key) === null) idle.delete(key);
   });
 }

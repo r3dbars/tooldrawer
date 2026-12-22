@@ -1,0 +1,192 @@
+// The Background Remover's pinned model stores 8-bit weights and runs them
+// through ConvInteger, which has no WebGPU kernel. Rewrite those bytes on the
+// device into the same network with ordinary float convolutions. Nothing else
+// is downloaded, and the weights are the ones the CPU path uses.
+//
+// Each ConvInteger > Cast > Mul > Add chain becomes one Conv. Its weights are
+// (q - zero point) * scale. `half` writes 16-bit floats, for a GPU with
+// shader-f16, and casts at the input and output so both stay 32-bit.
+//
+// Serialized into the worker: no imports or outside variables. An unexpected
+// model throws, and the caller uses the CPU path.
+export function floatCutout(model, half) {
+  const unexpected = () => Object.assign(Error("Unexpected model format"), { code: "decode_failed" });
+  const INPUT = "pixel_values", OUTPUT = "alphas", FLOAT = 1, HALF = 10;
+
+  // ---- Protobuf, only what this file uses. ----
+  const text = b => String.fromCharCode(...b);
+  function reader(b) {
+    let at = 0;
+    return {
+      more: () => at < b.length,
+      at: () => at,
+      skip(n) { if ((at += n) > b.length) throw unexpected(); return at; },
+      varint() {
+        let value = 0, scale = 1, byte;
+        do {
+          if (at >= b.length) throw unexpected();
+          byte = b[at++];
+          value += (byte & 127) * scale;
+          scale *= 128;
+        } while (byte > 127);
+        return value;
+      },
+    };
+  }
+  function fields(b) {
+    const out = [], r = reader(b);
+    while (r.more()) {
+      const start = r.at(), tag = r.varint(), field = { id: tag >>> 3 };
+      switch (tag & 7) {
+        case 0: field.n = r.varint(); break;
+        case 1: r.skip(8); break;
+        case 2: { const size = r.varint(), from = r.at(); field.body = b.subarray(from, r.skip(size)); break; }
+        case 5: r.skip(4); break;
+        default: throw unexpected();
+      }
+      field.raw = b.subarray(start, r.at());
+      out.push(field);
+    }
+    return out;
+  }
+  // A repeated number, packed or not.
+  function numbers(f) {
+    if (!f.body) return [f.n];
+    const out = [], r = reader(f.body);
+    while (r.more()) out.push(r.varint());
+    return out;
+  }
+  function varints(values) {
+    const out = [];
+    for (let v of values) {
+      for (; v > 127; v = Math.floor(v / 128)) out.push((v % 128) | 128);
+      out.push(v);
+    }
+    return Uint8Array.from(out);
+  }
+  const size = parts => parts.reduce((n, p) => n + p.length, 0);
+  const field = (id, parts) => [varints([id * 8 + 2, size(parts)]), ...parts];
+  const string = (id, s) => field(id, [Uint8Array.from(s, c => c.charCodeAt(0))]);
+  const number = (id, n) => varints([id * 8, n]);
+  function join(parts) {
+    const out = new Uint8Array(size(parts));
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  }
+  const node = (op, inputs, outputs, attributes = []) => field(1, [
+    ...inputs.flatMap(i => string(1, i)), ...outputs.flatMap(o => string(2, o)), ...string(4, op), ...attributes]);
+  const cast = (from, to, type) => node("Cast", [from], [to], field(5, [...string(1, "to"), number(3, type), number(20, 2)]));
+  const tensor = (name, dims, data) => field(5, [
+    ...field(1, [varints(dims)]), number(2, half ? HALF : FLOAT), ...string(8, name),
+    ...field(9, [new Uint8Array(data.buffer, data.byteOffset, data.byteLength)])]);
+
+  // Round to the nearest 16-bit float, ties to even. Too large a value stays finite.
+  const f32 = new Float32Array(1), bits = new Uint32Array(f32.buffer);
+  function toHalf(value) {
+    f32[0] = value;
+    const x = bits[0], sign = (x >>> 16) & 0x8000, exponent = ((x >>> 23) & 255) - 112, fraction = x & 0x7fffff;
+    if (exponent < -10) return sign;
+    const shift = exponent > 0 ? 13 : 14 - exponent;
+    const whole = exponent > 0 ? (exponent << 23) | fraction : fraction | 0x800000;
+    const rest = whole % 2 ** shift, tie = 2 ** (shift - 1);
+    let h = Math.floor(whole / 2 ** shift);
+    if (rest > tie || (rest === tie && h & 1)) h++;
+    return sign | Math.min(h, 0x7bff);
+  }
+  const floats = values => half ? Uint16Array.from(values, toHalf) : Float32Array.from(values);
+
+  // ---- The graph. ----
+  const top = fields(model), graph = fields(top.find(f => f.id === 7)?.body ?? (() => { throw unexpected(); })());
+  const tensors = new Map(), nodes = [];
+  for (const f of graph) {
+    if (f.id === 5) {
+      const t = { dims: [], raw: f.raw };
+      for (const p of fields(f.body)) {
+        if (p.id === 1) t.dims.push(...numbers(p));
+        else if (p.id === 8) t.name = text(p.body);
+        // raw_data or float_data, then int32_data, which also holds single bytes.
+        else if (p.id === 9 || p.id === 4) t.data = p.body;
+        else if (p.id === 5) t.data = Uint8Array.from(numbers(p));
+      }
+      tensors.set(t.name, t);
+    } else if (f.id === 1) {
+      const n = { inputs: [], outputs: [], rest: [], raw: f.raw };
+      for (const p of fields(f.body)) {
+        if (p.id === 1) n.inputs.push(text(p.body));
+        else if (p.id === 2) n.outputs.push(text(p.body));
+        else if (p.id === 4) n.op = text(p.body);
+        else n.rest.push(p.raw);
+      }
+      nodes.push(n);
+    }
+  }
+  const values = name => {
+    const data = tensors.get(name)?.data;
+    if (!data || data.length % 4) throw unexpected();
+    return new Float32Array(data.slice().buffer);
+  };
+  const maker = new Map(), users = new Map();
+  for (const n of nodes) {
+    for (const o of n.outputs) maker.set(o, n);
+    for (const i of n.inputs) users.set(i, [...(users.get(i) ?? []), n]);
+  }
+  // The only node that reads this one's output, which must be an `op`.
+  const then = (n, op) => {
+    const next = users.get(n.outputs[0]) ?? [];
+    if (next.length !== 1 || next[0].op !== op) throw unexpected();
+    return next[0];
+  };
+
+  const weights = new Map(), dropped = new Set();
+  for (const n of nodes) {
+    if (n.op !== "ConvInteger") continue;
+    const real = then(n, "Cast"), scaled = then(real, "Mul"), sum = then(scaled, "Add");
+    // A bias reaches the Add through a Reshape. The scale is input scale * weight scale.
+    const bias = maker.get(sum.inputs.find(i => i !== scaled.outputs[0]))?.inputs[0];
+    const quantized = tensors.get(n.inputs[1]), zero = tensors.get(n.inputs[3])?.data;
+    const scale = maker.get(scaled.inputs.find(i => i !== real.outputs[0]))?.inputs.filter(i => tensors.has(i));
+    const source = maker.get(n.inputs[0])?.inputs[0];
+    if (!tensors.has(bias) || !quantized?.data || zero?.length !== 1 || scale?.length !== 1 || !source) throw unexpected();
+    const step = values(scale[0]);
+    if (step.length !== 1) throw unexpected();
+    const name = n.inputs[1] + "_float";
+    if (!weights.has(name)) {
+      const table = floats(Array.from({ length: 256 }, (_, q) => (q - zero[0]) * step[0]));
+      const data = new table.constructor(quantized.data.length), from = quantized.data;
+      for (let i = 0; i < data.length; i++) data[i] = table[from[i]];
+      weights.set(name, tensor(name, quantized.dims, data));
+    }
+    if (!weights.has(bias)) weights.set(bias, tensor(bias, tensors.get(bias).dims, floats(values(bias))));
+    // Take the chain's place, reading the input it had before quantizing.
+    Object.assign(n, { op: "Conv", inputs: [source, name, bias], outputs: sum.outputs, changed: true });
+    for (const old of [real, scaled, sum]) dropped.add(old);
+  }
+  if (!weights.size) throw unexpected();
+
+  // Drop the quantizing steps nothing reads any more.
+  let live = nodes.filter(n => !dropped.has(n));
+  for (let count = -1; count !== live.length;) {
+    count = live.length;
+    const read = new Set([OUTPUT, ...live.flatMap(n => n.inputs)]);
+    live = live.filter(n => n.outputs.some(o => read.has(o)));
+  }
+  if (half) {
+    const rename = (names, name) => names.map(n => n === name ? name + "_half" : n);
+    for (const n of live) {
+      if (!n.inputs.includes(INPUT) && !n.outputs.includes(OUTPUT)) continue;
+      Object.assign(n, { inputs: rename(n.inputs, INPUT), outputs: rename(n.outputs, OUTPUT), changed: true });
+    }
+  }
+  const read = new Set(live.flatMap(n => n.inputs));
+  const body = [
+    ...(half ? cast(INPUT, INPUT + "_half", HALF) : []),
+    ...live.flatMap(n => n.changed ? node(n.op, n.inputs, n.outputs, n.rest) : [n.raw]),
+    ...(half ? cast(OUTPUT + "_half", OUTPUT, FLOAT) : []),
+    ...[...weights.values()].flat(),
+    ...[...tensors].filter(([name]) => read.has(name) && !weights.has(name)).map(([, t]) => t.raw),
+    // Keep the rest except recorded types (13), which described the old graph.
+    ...graph.filter(f => ![1, 5, 13].includes(f.id)).map(f => f.raw),
+  ];
+  return join(top.flatMap(f => f.id === 7 ? field(7, body) : [f.raw]));
+}

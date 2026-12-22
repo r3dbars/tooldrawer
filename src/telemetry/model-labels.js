@@ -28,5 +28,6 @@ export const RUNTIME_LABELS = /* @__PURE__ */ Object.freeze({
   "kokoro-js@1.2.1": "kokoro-js-1-2-1",
   "onnxruntime-web@1.22.0": "ort-1-22-0",
   "onnxruntime-web@1.23.2": "ort-1-23-2",
+  "onnxruntime-web@1.31.0": "ort-1-31-0",
   "phonon-tts@0.10.0": "phonon-0-10-0",
 });
