@@ -85,8 +85,10 @@ test("@telemetry @transcribe a blocked model download reports the failed load an
   const all = events();
   basicOnly(all);
   const failed = all.filter(e => e.event === "model_load" && e.action === "failed");
-  expect(failed).toHaveLength(1);
-  expect(failed[0]).toMatchObject({ tool: "transcribe", model_id: "moonshine", err_code: expect.any(String) });
+  // The page tries the model as it opens, and the file tries again. Each load fails once.
+  expect([1, 2]).toContain(failed.length);
+  expect(new Set(failed.map(e => e.load)).size).toBe(failed.length);
+  for (const load of failed) expect(load).toMatchObject({ tool: "transcribe", model_id: "moonshine", err_code: expect.any(String) });
   const errors = all.filter(e => e.event === "error" && e.model_id === "moonshine");
   expect(errors.length).toBeGreaterThanOrEqual(1);
   expect(errors[0]).toMatchObject({ tool: "transcribe", err_name: expect.any(String), err_code: expect.any(String) });
