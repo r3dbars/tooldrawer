@@ -328,8 +328,10 @@ function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
     return new Blob([compactScript(cutoutThreads())], { type: "text/javascript" });
   }
+  // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
   if (!scripts.has(type)) scripts.set(type, new Blob([
-    type === "cutout" ? pipelineScript(type, models) : cutoutGpuScript(models, type === "cutout-gpu"),
+    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
+      : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
