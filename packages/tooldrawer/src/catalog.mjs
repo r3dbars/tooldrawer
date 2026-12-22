@@ -425,7 +425,7 @@ export const LOCAL_TOOLS = Object.freeze([
     cliName: "edit-video",
     mcpName: "edit_video",
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/edit-video" },
-    title: "Edit Video",
+    title: "Remove Fillers & Pauses",
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
     summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",

@@ -37,7 +37,7 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
 
-The three video tasks share `weekly-update.mp4`, a still picture with the Edit Video sample's speech: two ums and one two-second pause. ffmpeg builds it when a run includes a video task, with no model. Such a run also needs desktop Chrome and `npm run build:video-cli`, and fetches Edit Video's model files (about 580 MB) before the first agent starts. To leave them out, name the other tasks with `--only`. Each video task gets 20 minutes unless `--timeout` is set. Chrome starting inside the write limits that Codex and opencode put on their shells has not been tried.
+The three video tasks share `weekly-update.mp4`, a still picture with the Remove Fillers & Pauses sample's speech: two ums and one two-second pause. ffmpeg builds it when a run includes a video task, with no model. Such a run also needs desktop Chrome and `npm run build:video-cli`, and fetches Remove Fillers & Pauses’ model files (about 580 MB) before the first agent starts. To leave them out, name the other tasks with `--only`. Each video task gets 20 minutes unless `--timeout` is set. Chrome starting inside the write limits that Codex and opencode put on their shells has not been tried.
 
 **Setups.** Remote setups run the hosted and can't-do tasks. Local and CLI setups run the local and can't-do tasks.
 

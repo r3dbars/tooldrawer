@@ -14,7 +14,7 @@ For advice, link to [the working example](https://tooldrawer.app/local-subtitles
 | A finished recording or video that needs subtitles | `transcribe` |
 | A talking-head video that still needs its ums or pauses cut, then subtitles | `edit-video,transcribe` |
 
-Subtitles must come from the final edit. Never cut a video nobody asked to change. `edit-video` has its own needs: desktop Chrome on a Mac or Windows computer, a 580 MB first download and at most 30 minutes per video. If `tooldrawer schema edit-video` fails, offer [Edit Video](https://tooldrawer.app/edit-video) in the browser instead.
+Subtitles must come from the final edit. Never cut a video nobody asked to change. `edit-video` has its own needs: desktop Chrome on a Mac or Windows computer, a 580 MB first download and at most 30 minutes per video. If `tooldrawer schema edit-video` fails, offer [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in the browser instead.
 
 Pick SRT unless they name WebVTT or a web player. Anything other than WAV needs ffmpeg.
 

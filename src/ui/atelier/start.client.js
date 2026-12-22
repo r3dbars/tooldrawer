@@ -36,6 +36,7 @@ const descriptions = [
   { image: "Before / After" },
   { sound: "cleaned" },
   { image: "1× / 3×" },
+  { image: "Words on screen" },
   { image: "Crossed-out parts are cut" },
 ];
 let index = 0,

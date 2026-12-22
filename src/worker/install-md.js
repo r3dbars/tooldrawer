@@ -25,7 +25,7 @@ export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Edit Video needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
+export const VIDEO_NOTE = "Remove Fillers & Pauses needs Chrome on a computer. Its local command isn’t in the npm package yet, so open it in chat or on the website.";
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";
 const steps = list => list.map((step, i) => `${i + 1}. ${step}`).join("\n");

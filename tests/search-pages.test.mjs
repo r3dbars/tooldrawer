@@ -82,8 +82,9 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.deepEqual([...at].sort((a, b) => a - b), at, page.path + " parts in order");
     assert.ok(html.includes('<body class="standalone">'));
     assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, page.path + " has one h1");
-    assert.match(html, new RegExp(`<h2 aria-label="${legacyApps[page.tool]}"><button [^>]*id="toolSwitch"`), page.path + " switcher heading is an h2");
-    assert.ok(html.includes(`aria-label="Switch tool. ${legacyApps[page.tool]} is open."`));
+    const label = legacyApps[page.tool].replaceAll("&", "&amp;");
+    assert.match(html, new RegExp(`<h2 aria-label="${label}"><button [^>]*id="toolSwitch"`), page.path + " switcher heading is an h2");
+    assert.ok(html.includes(`aria-label="Switch tool. ${label} is open."`));
     for (const { h } of page.sections) assert.ok(html.includes(`<h2>${h}</h2>`), h);
     // Legacy links continue to work, but are omitted from search.
     assert.ok(!html.includes(`<a href="${page.path}">`), page.path + " does not link to itself");

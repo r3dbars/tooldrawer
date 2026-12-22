@@ -65,6 +65,9 @@ export function homepage(site) {
     <input type="range" min="0" max="1" step="0.005" value="0" aria-label="Seek in Clean Up Audio sample">
   </div>
   ${compare('detail','Compare the illustration at original and three times the resolution')}
+  <div class="picture caption-preview">
+    <img src="/art/tools/add-captions.svg" alt="Video frame with a highlighted caption">
+  </div>
   <div class="picture cuts">
     <p>The launch is still on track, <s>um</s> but I need two more days for testing. <s class="gap">pause</s> <s>Um</s> can we move the review to Tuesday?</p>
     <div class="strip" aria-hidden="true"><i></i><i class="cut"></i><i></i><i class="cut"></i><i></i></div>

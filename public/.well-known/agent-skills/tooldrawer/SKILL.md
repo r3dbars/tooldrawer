@@ -102,7 +102,7 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 - Clean Up Audio offers **Shorten pauses**.
 - Background Remover exports flattened PNGs with white or dark backgrounds.
 - Add Captions takes English video up to 30 minutes. Choose a style, correct the transcript in Edit text and select Save video. Use the transcribe command for separate SRT or VTT files.
-- Edit Video takes up to 30 minutes of English speech and downloads about 580 MB on first use. The person previews the cuts, then selects **Save video**. The original does not change. Some chat apps can't edit video in a panel; then give the browser link for a desktop browser.
+- Remove Fillers & Pauses takes up to 30 minutes of English speech and downloads about 580 MB on first use. The person previews the cuts, then selects **Save video**. The original does not change. Some chat apps can't edit video in a panel; then give the browser link for a desktop browser.
 
 Exclude quotes and these options from MCP inputs.
 

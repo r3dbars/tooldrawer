@@ -289,6 +289,7 @@ export function searchCatalog(query, scope, jobTerms) {
   // An exact MCP name identifies one drawer, even when its words match other tools.
   const exact = normalize(typed);
   const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
+    entry.name.toLowerCase().replace(" & ", " and ") === exact ||
     entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [], clear: true };
 

@@ -6,7 +6,7 @@ export const websiteApps = Object.freeze({
   cutout: "Background Remover",
   "clean-audio": "Clean Up Audio",
   upscale: "Image Upscaler",
-  "edit-video": "Edit Video",
+  "edit-video": "Remove Fillers & Pauses",
   "add-captions": "Add Captions",
 });
 

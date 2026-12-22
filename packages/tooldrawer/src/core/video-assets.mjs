@@ -45,7 +45,7 @@ export function fetchVideoFile(key, name, { waits = WAITS_MS, ...options } = {})
 // be written, `path` is null and `bytes` holds the file for this run.
 export async function videoModel(asset, options) {
   const file = FILES.find(({ model }) => model.url === asset?.url && model.sha256 === asset?.sha256);
-  if (!file) throw inputError("Unknown Edit Video model.", "Pass one entry of VIDEO_MODELS.");
+  if (!file) throw inputError("Unknown Remove Fillers & Pauses model.", "Pass one entry of VIDEO_MODELS.");
   const { path, bytes, sha256, cached, source } = await fetchVideoFile(file.key, file.name, options);
   return { path, sha256, cached, source, ...(!path && { bytes }) };
 }

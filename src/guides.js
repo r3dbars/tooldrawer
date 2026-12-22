@@ -58,7 +58,7 @@ export const guides = {
     modelNote: ". Six smaller sound models help find ums, pauses and overlapping voices: FireRedVAD and CED-Tiny (Apache 2.0), Silero VAD, pyannote segmentation 3.0 and Clarity Filler Detector (MIT), and NVIDIA MarbleNet (NVIDIA Open Model License). Full notices are at /licenses/edit-video.txt",
     downloadNote: ". Use Wi-Fi. It runs on your processor, so a long video can take a while",
     linkText: "Edit a video by its transcript",
-    title: "Edit Video by Transcript | Cut Ums and Pauses",
+    title: "Remove Fillers & Pauses from Video",
     description: "Delete words, ums and long pauses from the transcript of an English video. Preview the cuts, undo any of them and save a new video. It stays on your device.",
     heading: "How to cut words out of a video",
     steps: [

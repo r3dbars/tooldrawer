@@ -70,7 +70,7 @@ export function pageError({ message, code, plain } = {}) {
 /** Why Chrome could not be opened. */
 export function launchError(cause) {
   if (/distribution '.*' is not (found|supported)/.test(String(cause?.message))) {
-    return unsupportedError("Edit Video needs Google Chrome on this computer.",
+    return unsupportedError("Remove Fillers & Pauses needs Google Chrome on this computer.",
       `Install it from https://www.google.com/chrome and run the command again, or use ${WEB}.`);
   }
   return coded(new ToolError("Google Chrome could not start.", { hint: `Update Chrome and try again, or use ${WEB}.`, cause }), "worker_failed");

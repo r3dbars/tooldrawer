@@ -2,7 +2,7 @@
 
 How ToolDrawer gets model files to the browser, checks them and keeps them. For making files smaller, see [model compression](model-compression.md).
 
-## Edit Video
+## Remove Fillers & Pauses
 
 The [video models](edit-video.md#model-files) come directly from pinned Hugging Face and PyPI revisions. The local agent command uses the same pins, copied by `node scripts/sync-cli-shared.mjs`. Its model cache is separate from the website. `npm run build:video-cli` packages only the browser runtime and notices. Preparing the models downloads about 580 MB. Run `npm run verify:local-package` with ffmpeg and desktop Chrome to test a fresh install, an offline edit and its saved MP4.
 
@@ -51,7 +51,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    ```bash
    node scripts/models.mjs --verify   # sizes, CORS and cache headers of every object (HEAD)
    npm run models                     # downloads the preferred copies, checks every block and file hash
-   npm run models -- --cache          # same, and keeps the files in dist/qa-models/, with Edit Video's
+   npm run models -- --cache          # same, and keeps the files in dist/qa-models/, with Remove Fillers & Pauses’
    npm run check
    ```
 

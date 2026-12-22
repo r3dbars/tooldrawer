@@ -11,7 +11,7 @@ import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
   ["add_captions", "add-captions", "Add Captions", "Choose a video"],
-  ["edit_video", "edit-video", "Edit Video", "Choose a video"],
+  ["edit_video", "edit-video", "Remove Fillers & Pauses", "Choose a video"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
@@ -438,7 +438,7 @@ test("@mcp @edit-video a chat fetches the editor once, after a video is chosen",
 });
 
 test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4", async ({ page, request }) => {
-  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Edit Video models");
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "needs the cached Remove Fillers & Pauses models");
   test.setTimeout(900_000);
   const uploads = [];
   page.on("request", req => {

@@ -705,7 +705,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
   server.registerTool(
     "edit_video",
     {
-      title: "Edit Video",
+      title: "Remove Fillers & Pauses",
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
         "Cut filler words and shorten long pauses in a local English talking-head video and save a new, re-encoded H.264/AAC MP4. " +
