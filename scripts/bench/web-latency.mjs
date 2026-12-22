@@ -8,8 +8,9 @@
 //
 // --cold also measures the first visit, which downloads every model over the real network.
 // --think ms is the pause between opening a tool and starting (default 2500), like a person
-// finding a file. --input cutout=photo.jpg opens your own file in place of the sample (--input
-// repeats per tool; use synthetic files). --off webgpu hides the GPU. Results go to dist/web-latency/<label>.json.
+// finding a file. --pause ms is the pause between writing a script and pressing Play (default 0).
+// --input cutout=photo.jpg opens your own file in place of the sample (repeats per tool;
+// use synthetic files). --off webgpu hides the GPU. Results go to dist/web-latency/<label>.json.
 // Timings are medians. Compare labels from the same machine and the same hour only.
 import { chromium } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -34,13 +35,13 @@ const SCRIPTS = [
 ];
 
 export function options(argv) {
-  const out = { base: "http://127.0.0.1:8961", tools: TOOLS, repeats: 3, visits: 3, think: 2500, label: "run", cold: false, off: [], headed: false, inputs: {} };
+  const out = { base: "http://127.0.0.1:8961", tools: TOOLS, repeats: 3, visits: 3, think: 2500, pause: 0, label: "run", cold: false, off: [], headed: false, inputs: {} };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === "--cold" || flag === "--headed") out[flag.slice(2)] = true;
     else if (flag === "--tools" || flag === "--off") out[flag.slice(2)] = argv[++i].split(",");
     else if (flag === "--input") { const [id, path] = argv[++i].split("="); out.inputs[id] = path; }
-    else if (["--repeats", "--visits", "--think"].includes(flag)) out[flag.slice(2)] = Number(argv[++i]);
+    else if (["--repeats", "--visits", "--think", "--pause"].includes(flag)) out[flag.slice(2)] = Number(argv[++i]);
     else if (["--base", "--label"].includes(flag)) out[flag.slice(2)] = argv[++i];
     else throw Error("Unknown option " + flag);
   }
@@ -88,11 +89,12 @@ const blocked = (page, from, to) => page.evaluate(([from, to]) => {
 const flows = {
   voice: {
     ready: page => page.locator("#v-playBtn").waitFor(),
-    async job(page, n) {
+    async job(page, n, file, { pause }) {
       const edit = page.locator("#v-editBtn");
       await edit.click();
       await page.locator("#v-editor").fill(SCRIPTS[n % SCRIPTS.length]);
       await edit.click();
+      await page.waitForTimeout(pause);
       await page.evaluate(() => { window.__lat.sounds = []; });
       await page.locator("#v-playBtn").click();
       const first = await page.waitForFunction(() => window.__lat.sounds[0] ?? false, null, { polling: "raf", timeout: 300_000 });
@@ -164,7 +166,7 @@ async function visit(context, id, opts, jobs, seed) {
   Object.assign(row, await page.evaluate(() => ({ lcp: window.__lat.lcp, cls: window.__lat.shift })), { load: await blocked(page, 0, row.ready + opts.think), page_bytes: bytes });
   row.jobs = [];
   for (let n = 0; n < jobs; n++) {
-    const { from, ms, output, backend } = await flows[id].job(page, seed + n, opts.inputs[id]);
+    const { from, ms, output, backend } = await flows[id].job(page, seed + n, opts.inputs[id], opts);
     row.jobs.push({ ms: Math.round(ms), ...await blocked(page, from, from + ms), ...(backend && { backend }),
       ...(output && { hash: createHash("sha256").update(output).digest("hex").slice(0, 12) }) });
     await page.waitForTimeout(400);

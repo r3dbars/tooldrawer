@@ -13,9 +13,14 @@ const sentences = script.match(/[^.]+\./g).map(s => s.trim());
 const level = text => { let h = 0; for (const c of text) h = (h * 31 + c.charCodeAt(0)) % 997; return 2000 + (h % 40) * 500; };
 const seconds = text => text.split(" ").length * 0.25;
 
-async function openCard(page, request, factor) {
-  await page.addInitScript(factor => {
-    if (window === top) return;
+// The stand-in engine, in a chat card's frame or on the website itself. `gpu`
+// answers for the adapter: true for a hardware one, false for none.
+async function mockEngine(page, factor, { site = false, gpu = false } = {}) {
+  await page.addInitScript(({ factor, site, gpu }) => {
+    if ((window === top) !== site) return;
+    if (site) Object.defineProperty(navigator, "gpu", { configurable: true, value: gpu ? {
+      requestAdapter: async () => ({ info: { vendor: "apple" }, features: new Set(), limits: {} }),
+    } : undefined });
     localStorage.setItem("td-sound", "off");
     window.requests = [];
     window.results = 0;
@@ -36,7 +41,7 @@ async function openCard(page, request, factor) {
       postMessage({started:true});
       onmessage = ({data:{input}}) => {
         if (input === null || input.prepare) {
-          postMessage({progress:{phase:"ready",gpu:false}});
+          postMessage({progress:{phase:"ready",gpu:${gpu}}});
           return postMessage({result:{}});
         }
         let h = 0;
@@ -60,7 +65,11 @@ async function openCard(page, request, factor) {
         };
       }
     };
-  }, factor);
+  }, { factor, site, gpu });
+}
+
+async function openCard(page, request, factor) {
+  await mockEngine(page, factor);
   const headers = { "User-Agent": "Claude-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri }, headers);
@@ -184,4 +193,58 @@ test("@voice @mcp an edit before Play replaces look-ahead speech for changed sen
   await play(page, frame);
   // The unchanged first sentence is reused. The look-ahead's old second sentence is not played.
   await finish(page, frame, edited, [...sentences.slice(0, 2), ...edited.slice(1)]);
+});
+
+// The website renders the opening of the person's own script once they pause,
+// so Play starts at once. Only where a GPU makes that cheap.
+async function openSite(page, factor, gpu) {
+  await mockEngine(page, factor, { site: true, gpu });
+  await capture(page);
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeEnabled();
+}
+async function write(page, text) {
+  if (await page.locator("#v-editor").isHidden()) await page.locator("#v-editBtn").click();
+  await page.locator("#v-editor").fill(text);
+}
+const asked = page => page.evaluate(() => requests.map(r => r.text));
+
+test("@voice the website renders the first sentence once the person pauses, and Play starts it at once", async ({ page }) => {
+  await openSite(page, 0.05, true);
+  // The example has its own recording. Nothing renders for it.
+  await page.waitForTimeout(1000);
+  expect(await asked(page)).toEqual([]);
+  await write(page, "The ferry left the harbor before");
+  await write(page, script);
+  await expect.poll(() => asked(page)).toEqual(sentences.slice(0, 1));
+  await page.waitForFunction(() => results === 1);
+  // Later sentences can change without rendering the first again.
+  const edited = [...sentences.slice(0, 2), "A cold wind rose over the water."];
+  await write(page, edited.join(" "));
+  await page.waitForTimeout(1000);
+  expect(await asked(page)).toEqual(sentences.slice(0, 1));
+  await page.locator("#v-editBtn").click();
+  const tapped = await page.evaluate(() => performance.now());
+  await page.locator("#v-playBtn").click();
+  await expect(page.locator("#v-wavBtn")).toBeEnabled({ timeout: 30_000 });
+  expect(await asked(page)).toEqual(edited);
+  const log = await page.evaluate(() => schedule);
+  expect(log.map(x => x.seconds)).toEqual(edited.map(seconds));
+  expect(log[0].perf - tapped).toBeLessThan(500);
+});
+
+test("@voice a changed opening replaces the website's early render", async ({ page }) => {
+  await openSite(page, 0.05, true);
+  await write(page, script);
+  await expect.poll(() => asked(page)).toEqual(sentences.slice(0, 1));
+  const opening = "Two gulls sat on the rail.";
+  await write(page, [opening, ...sentences.slice(1)].join(" "));
+  await expect.poll(() => asked(page)).toEqual([sentences[0], opening]);
+});
+
+test("@voice without a GPU the website renders nothing before Play", async ({ page }) => {
+  await openSite(page, 0.05, false);
+  await write(page, script);
+  await page.waitForTimeout(1500);
+  expect(await asked(page)).toEqual([]);
 });
