@@ -149,6 +149,8 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
+  // Whether this load reached its ONNX session, and how many of those failed.
+  let session = false, failures = 0;
   // Note once a weights write the library fails silently.
   let unsaved = false;
   try {
@@ -175,7 +177,9 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
     };
   } catch {}
   const load = () => (async () => {
-    const cdn = "https://cdn.jsdelivr.net/", library = "npm/@huggingface/transformers@4.3.2";
+    session = false;
+    // The library keeps a failed session for good, so the next load needs its own copy.
+    const cdn = "https://cdn.jsdelivr.net/", library = "npm/@huggingface/transformers@4.3.2" + (failures ? "?session=" + failures : "");
     let host = cdn, lib;
     try {
       lib = await import(host + library);
@@ -200,6 +204,7 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
         device: "wasm",
         dtype: "q8",
         progress_callback(p) {
+          if (p.status === "done" && /\.onnx$/.test(p.file)) session = true;
           if (p.status === "progress" && p.loaded) {
             sizes.set(p.file, p.loaded);
             self.postMessage({
@@ -217,9 +222,10 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
     return pipe;
   })().catch(async (e) => {
     loading = null;
+    if (session) failures++;
     // The library never checks a saved file. Drop one that is damaged.
     if (imported && await repair?.())
-      throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch" });
+      throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
   self.onmessage = async ({ data: { input, first, length, cached, prepare } }) => {
@@ -249,7 +255,12 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       const fresh = !ready;
       // Wait for a preparation in progress. If it found no cached weights, load normally.
       let pipe = loading && (await loading.catch(() => null));
-      if (!pipe) pipe = await (loading = load());
+      if (!pipe) pipe = await (loading = load()).catch((e) => {
+        // The damaged copy is gone. Download a good one for this same job.
+        if (!e?.repaired) throw e;
+        self.postMessage({ recovered: { stage: "model_verify", name: "Error", code: "hash_mismatch" } });
+        return (loading = load());
+      });
       ready = true;
       // Delivery counts network time and bytes. None means every file came from the cache.
       const net = self.tdDelivery;

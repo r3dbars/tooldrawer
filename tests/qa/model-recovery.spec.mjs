@@ -82,16 +82,20 @@ test("@upscale @error a damaged saved model is replaced without the person notic
   expect(downloads).toEqual([]);
 });
 
-test("@cutout @error a damaged saved model never stops the tool for good", async ({ page }) => {
+test("@cutout @error a damaged saved model is replaced without the person noticing", async ({ page }) => {
   const bucket = "transformers-cache", url = LIBRARY + "ormbg-ONNX/resolve/main/onnx/model_quantized.onnx";
-  await page.goto("/health");
-  await damage(page, bucket, url);
-  await page.goto("/cutout");
-  // Opening the tool prepares the saved model, finds the damage and drops it.
-  await expect.poll(() => savedBytes(page, bucket, url), { timeout: 30_000 }).toBe(undefined);
-  await studio(page, "cutout").locator(".intake .example").click();
-  realResult("cutout", await savedPng(page, "cutout"));
-  expect(await savedBytes(page, bucket, url)).toBeGreaterThan(40e6);
+  // At once: before the tool prepares its saved model. Later: after it found the damage and dropped it.
+  for (const later of [false, true]) {
+    await page.goto("/health");
+    await damage(page, bucket, url);
+    await page.goto("/cutout");
+    if (later) await expect.poll(() => savedBytes(page, bucket, url), { timeout: 30_000 }).toBe(undefined);
+    await studio(page, "cutout").locator(".intake .example").click();
+    const png = await savedPng(page, "cutout");
+    await expect(studio(page, "cutout").getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+    realResult("cutout", png);
+    expect(await savedBytes(page, bucket, url)).toBeGreaterThan(40e6);
+  }
 });
 
 test("@transcribe @error a damaged saved model is dropped, so trying again works", async ({ page }) => {

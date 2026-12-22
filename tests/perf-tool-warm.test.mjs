@@ -241,6 +241,52 @@ test("a download that fails twice names its cause, and one brief failure is retr
   assert.deepEqual([refused.calls, refused.last.errorStatus], [1, 403]);
 });
 
+test("a damaged saved Background Remover model is replaced within the same job, in a fresh copy of the library", async () => {
+  // The library keeps its first failed session, so each copy that met the damaged file stays broken.
+  let damaged = true;
+  const asked = [], broken = new Set();
+  const library = (url) => {
+    asked.push(url);
+    return {
+      env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
+      RawImage: { read: async () => ({}) },
+      pipeline: async (task, model, { progress_callback }) => {
+        progress_callback({ status: "done", file: "onnx/model_quantized.onnx" });
+        if (damaged) broken.add(url);
+        if (broken.has(url)) throw Error("Can't create a session.");
+        return async () => [{ toBlob: async () => "cutout" }];
+      },
+    };
+  };
+  const repair = async () => { const found = damaged; damaged = false; return found; };
+  const start = () => harness(inference, library, { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+  const previous = globalThis.self;
+  try {
+    for (const messages of [[{ input: "blob:a" }], [{ prepare: true }, { input: "blob:a" }]]) {
+      damaged = true;
+      asked.length = 0;
+      broken.clear();
+      const w = start();
+      globalThis.self = w.self;
+      await Promise.all(messages.map((data) => w.self.onmessage({ data })));
+      assert.equal(w.posted.at(-1).result, "cutout");
+      assert.equal(asked.length, 2);
+      assert.notEqual(asked[0], asked[1]);
+    }
+    // A download that fails is not the library's fault: no new copy, no loop.
+    damaged = false;
+    asked.length = 0;
+    const offline = harness(inference, (url) => ({ ...library(url), pipeline: async () => { throw TypeError("Failed to fetch"); } }),
+      { args: ["onnx-community/ormbg-ONNX", true, undefined, undefined, 2, repair] });
+    globalThis.self = offline.self;
+    await offline.self.onmessage({ data: { input: "blob:a" } });
+    await offline.self.onmessage({ data: { input: "blob:a" } });
+    assert.equal(asked.length, 2);
+    assert.equal(asked[0], asked[1]);
+    assert.equal(offline.posted.at(-1).error, "Failed to fetch");
+  } finally { globalThis.self = previous; }
+});
+
 test("both image workers move to the backup code host, module and WASM together", async () => {
   const cdn = "https://cdn.jsdelivr.net/", backup = "https://fastly.jsdelivr.net/";
   for (const [fn, data, lib] of [
