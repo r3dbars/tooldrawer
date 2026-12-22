@@ -18,6 +18,7 @@ test("local runs accept only bounded metrics",async()=>{
 });
 
 test("every shipped local command has an allowed diagnostics label", () => {
+  assert.ok(validLocalEvent({...sample, tool:"batch"}));
   for (const {cliName} of LOCAL_TOOLS)
     assert.ok(validLocalEvent({...sample, tool:cliName}), cliName);
 });

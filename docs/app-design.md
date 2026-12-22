@@ -26,7 +26,26 @@ Use these seven questions to decide what to build and [how to check it](tool-qua
 
 “Transcribe the last 18 months of meetings.” The target is one local job for 100 recordings. Save the transcripts, report which files need attention and stop there. If the person later asks when a deadline changed, the agent can request just the relevant passages. This keeps hours of speech and text out of the agent's context until needed.
 
-These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. Some existing calls still return full transcripts when saving a file.
+These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Edit Video, batches and short replies. npm 0.7.1 has none of them.
+
+### The six tools against these rules
+
+This is an audit of the source checkout on December 22, 2026, from its code and schemas. It isn't a record of test runs. All six run locally for free, save a file another tool can open and work as a CLI `batch` step.
+
+| Tool | Job in one sentence | Useful next step | Limits to plan around |
+| --- | --- | --- | --- |
+| Text to Speech<br>`speak` | Read an English script aloud and save a WAV. | `transcribe` for subtitles that match the voiceover | 30,000 characters. Preset voices only. A batch reads UTF-8 `.txt` files. |
+| Speech to Text<br>`transcribe` | Turn an English recording into a transcript or timed subtitles. | `speak` to hear a plain text transcript in a clear voice | 12 hours. No speaker labels or translation. Anything but WAV needs ffmpeg. |
+| Background Remover<br>`cutout` | Remove the background from a photo and save the subject as a PNG. | `upscale` to enlarge a small cutout | One main subject. HEIC isn't supported. A large cutout is over the upscaler's limit. |
+| Clean Up Audio<br>`clean-audio` | Reduce background noise in a voice recording and save a WAV. | `transcribe` for text that matches the cleaned recording | 12 hours. Saves sound only, even from a video. Anything but WAV needs ffmpeg. |
+| Image Upscaler<br>`upscale` | Enlarge a small image up to 3× and save a PNG. | `cutout` to isolate the subject at the larger size | 12 MB, 1,024 pixels per side and 600,000 pixels in total. |
+| Edit Video<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
+
+What the audit leaves open:
+
+- **A batch uses default settings.** Shortening pauses in 100 recordings with `clean-audio`, or using another voice, still takes one command per file.
+- **Matching file types aren't enough.** The agent has to compare lengths and image sizes with the limits above before it joins two tools.
+- **The proof is separate.** Record the 100-file run and the goal-only agent trial from the [quality checklist](tool-quality.md#agent-execution-and-handoff) before calling a rule met.
 
 ## What we aim for
 

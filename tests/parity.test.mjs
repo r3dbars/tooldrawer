@@ -35,7 +35,7 @@ test("every tool on two or more surfaces has a parity case covering exactly its 
 test("the matrix comes from the surfaces' own code", () => {
   // Every package tool is a CLI command and a registered stdio tool.
   const names = localMcpNames();
-  assert.deepEqual([...names].sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
+  assert.deepEqual([...names].sort(), [...LOCAL_TOOLS.map(t => t.mcpName), "run_batch"].sort());
   for (const t of LOCAL_TOOLS) assert.ok(matrix.some(r => r.surfaces.cli === t.cliName && r.surfaces["local-mcp"] === t.mcpName), t.id);
   // A package tool sits on the web tool whose local command runs it.
   assert.equal(cliForWebTool().voice, "speak");

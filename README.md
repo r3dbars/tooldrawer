@@ -125,6 +125,14 @@ The hosted server has 6 panels available through 6 tool calls. Two more calls he
 
 ## Local media workflows
 
+In this checkout, an agent can [process a folder with one command](docs/agent-cli.md#many-files-in-one-command). For example, to save a transcript for each meeting, run the command below.
+
+```sh
+node packages/tooldrawer/bin/tooldrawer.mjs batch meetings/ --steps transcribe -o transcripts --json
+```
+
+The reply gives counts and a manifest path. The words stay in the files until the agent needs them. Run the same command to resume, or use `run_batch` through local MCP. For a folder of interviews that need shorter pauses and matching subtitles, use `--steps edit-video,transcribe --format srt` with a separate output folder.
+
 [Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)

@@ -58,7 +58,7 @@ note "- \`doctor --json --offline\` → exit $doctor_exit, $(cat doctor.txt)"
 node "$HERE/mcp-list-tools.mjs" npx -y "$SPEC" mcp > mcp.json
 mcp_tools="$(node -e 'const j=require("./mcp.json"); console.log(j.tools.length + " tools, server " + j.server + " " + j.version)')"
 note "- \`npx -y <tarball> mcp\` initialize + tools/list → $mcp_tools"
-node -e 'const j=require("./mcp.json"), l=require("./list.json"); const a=j.tools.sort().join(), b=l.tools.map(t=>t.mcpName).sort().join(); if (a!==b) { console.error(a, "vs", b); process.exit(1); }' \
+node -e 'const j=require("./mcp.json"), l=require("./list.json"); const a=j.tools.sort().join(), b=[...l.tools.map(t=>t.mcpName),"run_batch"].sort().join(); if (a!==b) { console.error(a, "vs", b); process.exit(1); }' \
   || fail "MCP tools differ from list --json"
 
 # A real model-backed round trip: speak a sentence, then transcribe it back.
