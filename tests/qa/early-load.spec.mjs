@@ -3,6 +3,7 @@
 // pressing Choose gets the saved model ready while the file picker is open.
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 
 const pickKey = (page, id) => id === "transcribe" ? page.locator("#tx-pickBtn") : page.locator(`main[data-panel="${id}"] .pick`);
 async function choose(page, id) {
@@ -32,10 +33,10 @@ for (const [id, model] of Object.entries({ upscale: "upscale", cutout: "segment"
   });
 }
 
-const WEIGHTS = /realesr-general-x4v3\.onnx/;
+const WEIGHTS = url => url.href.startsWith(webUpscaler.object) || url.href === webUpscaler.url;
 test("@site @upscale a data-saving connection waits for the file", async ({ page, context }) => {
   const asked = [];
-  context.on("request", r => { if (WEIGHTS.test(r.url())) asked.push(r.url()); });
+  context.on("request", r => { if (WEIGHTS(new URL(r.url()))) asked.push(r.url()); });
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true, effectiveType: "4g" } }));
   await page.goto("/upscale");
   await choose(page, "upscale");

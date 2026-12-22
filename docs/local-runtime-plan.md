@@ -21,7 +21,7 @@ Kokoro speech, Background Remover and the website's Image Upscaler can use the G
 | Background Remover, GPU | `src/tools/cutout-gpu.js`, `cutout-float.js` | onnxruntime-web 1.31.0 (the dev build Transformers 4.3.2 uses) | `webgpu`, `fp16` or `fp32` | the CPU row's file, rewritten in memory |
 | Background Remover, CPU | `src/tools/inference.js` | Transformers 4.3.2 | `wasm`, `q8`, up to 4 threads | `ormbg-ONNX`, 44 MB |
 | Image Upscaler, GPU (website) | `src/tools/upscale-gpu.js` | the Background Remover GPU row's | `webgpu`, `fp32` | the CPU row's file |
-| Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | pinned Hugging Face revision, SHA-256 checked on download and on every read from Cache Storage |
+| Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | website: `realesr-general-x4v3.onnx`, 4.9 MB ([hosts](model-delivery.md#summary)); chat panels: a 240 KB 3x model from its pinned Hugging Face revision. SHA-256 checked on download and on every read from Cache Storage |
 | Audio Enhancer | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
 | CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
