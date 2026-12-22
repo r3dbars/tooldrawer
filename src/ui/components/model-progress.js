@@ -34,6 +34,9 @@ function renderMeter(host, kind, { title, text, fraction, estimated }) {
   if (label.textContent !== title) label.textContent = title;
   if (amount.textContent !== text) amount.textContent = text;
   track.setAttribute("aria-label", title);
+  // A class, not :has(…[aria-valuenow]): the voice waveform changes that
+  // attribute many times a second, and each change restyled every word.
+  meter.classList.toggle("is-open", fraction == null);
   if (fraction == null) {
     track.removeAttribute("aria-valuenow");
     track.removeAttribute("aria-valuetext");
