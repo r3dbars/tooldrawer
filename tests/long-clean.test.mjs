@@ -52,9 +52,12 @@ function model(log) {
     createDenoiseState() {
       states++;
       const held = [new Float32Array(480), new Float32Array(480)];
-      let frames = 0;
+      let frames = 0, broken = false;
       return {
         processFrame(frame) {
+          // Like the real model, never recover from a sample that is not finite.
+          broken ||= !frame.every(Number.isFinite);
+          if (broken) return frame.fill(NaN), NaN;
           held.push(frame.map(v => v * 0.5));
           frame.set(held.shift());
           if (++frames % 100 === 0) log.push(["cleaned", frames / 100]);
@@ -150,4 +153,17 @@ test("a packet that fails ahead of time still fails the job, once its block is d
   } finally {
     process.off("unhandledRejection", record);
   }
+});
+
+test("infinite and missing samples in a float file count as silence, not the end of the voice", async () => {
+  const pcm = recording(45), quiet = pcm.slice();
+  for (const [at, value] of [[5000, Infinity], [48000 * 20 + 7, -Infinity], [48000 * 21, NaN]]) {
+    pcm[at] = value;
+    quiet[at] = 0;
+  }
+  const got = await samples((await start(pcm).done).clean.file), wanted = await samples((await start(quiet).done).clean.file);
+  // The hum measure skips a bad sample instead of counting it as zero, so allow one step of 16 bits.
+  let most = 0;
+  for (let i = 0; i < wanted.length; i += 2) most = Math.max(most, Math.abs(got.readInt16LE(i) - wanted.readInt16LE(i)));
+  assert.ok(most <= 1, `samples differ by up to ${most}`);
 });

@@ -536,7 +536,11 @@ async function denoise(ctx, pcm, model, first, source) {
     for (let i = 0; i < pcm.length + delay; i += size) {
       // Reads past the end of a typed array are slow, so pad the last frame instead.
       const read = Math.min(size, pcm.length - i);
-      for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+      for (let j = 0; j < read; j++) {
+        // One infinite sample in a damaged file would silence the model for the rest of it.
+        const sample = pcm[i + j] || 0;
+        frame[j] = Number.isFinite(sample) ? sample * 32768 : 0;
+      }
       if (read < size) frame.fill(0, Math.max(0, read));
       const heard = state.processFrame(frame);
       if (first) {

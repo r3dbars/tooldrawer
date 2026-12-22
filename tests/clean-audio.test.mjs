@@ -28,10 +28,13 @@ registerHooks({
         source: `export const Rnnoise = { load: async () => ({
           frameSize: 480,
           createDenoiseState() {
-            let held = new Float32Array(480), delayed = new Float32Array(480);
+            let held = new Float32Array(480), delayed = new Float32Array(480), broken = false;
             return {
               processFrame(frame) {
                 const mode = globalThis.__cleanAudioMock ?? { scale: 0.5, voice: 0.9 };
+                // Like the real model, never recover from a sample that is not finite.
+                broken ||= !frame.every(Number.isFinite);
+                if (broken) return frame.fill(NaN), NaN;
                 const next = Float32Array.from(frame, (v) => v * mode.scale);
                 frame.set(delayed);
                 delayed = held;
@@ -441,3 +444,23 @@ for (const turn of [2, 14, 27, 39]) {
     assert.ok((await wavBytes(next.files[0])).subarray(44).equals(wantedSamples(second, 0.5, 0.9)));
   });
 }
+
+test("infinite and missing samples in a float file count as silence, not the end of the voice", async (t) => {
+  globalThis.__cleanAudioMock = { scale: 0.5, voice: 0.9 };
+  t.after(() => delete globalThis.__cleanAudioMock);
+  const pcm = speechWithHum(2), quiet = pcm.slice();
+  for (const [at, value] of [[5000, Infinity], [20000, -Infinity], [30001, NaN]]) {
+    pcm[at] = value;
+    quiet[at] = 0;
+  }
+  const damaged = job(pcm);
+  await damaged.done;
+  const silenced = job(quiet);
+  await silenced.done;
+  const got = await wavBytes(damaged.files[0]), wanted = await wavBytes(silenced.files[0]);
+  // The hum measure skips a bad sample instead of counting it as zero, so allow one step of 16 bits.
+  let most = 0;
+  for (let i = 44; i < wanted.length; i += 2) most = Math.max(most, Math.abs(got.readInt16LE(i) - wanted.readInt16LE(i)));
+  assert.ok(most <= 1, `samples differ by up to ${most}`);
+  assert.ok(wanted.subarray(-96000).some(v => v), "speech must follow the damage");
+});
