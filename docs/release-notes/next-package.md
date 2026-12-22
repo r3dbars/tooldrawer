@@ -27,7 +27,7 @@ Draft notes for the npm release after 0.6.0. The version is not set. Some change
 ## Fixed
 
 - **Speech after a few seconds of room noise is no longer missed.** Such a recording could return an empty transcript. The website had the same fault and the same fix.
-- **A killed first run no longer blocks the next one for up to 90 seconds.** The wait is about 2 seconds at most, and a command that waits for another download says so.
+- **A killed first run no longer blocks the next one for up to 90 seconds.** On the same computer the wait is now about 2 seconds, and a command that waits for another download says so.
 - **A full or read-only model cache** no longer stops a tool or downloads larger copies. The model is used from memory with a warning that says what to change.
 - **Speech no longer pauses in the middle of a sentence** of up to 220 characters. Each sentence is voiced on its own, as on the website, so a long script runs a little longer.
 - **SRT and WebVTT files have readable cues** instead of one block of text per chunk.
