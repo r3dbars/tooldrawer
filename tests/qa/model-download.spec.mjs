@@ -66,6 +66,19 @@ test("@site @clean-audio processing has one measured bar after the download", as
 });
 
 test("@site @upscale single-pass progress shows a percentage, announces estimates and stops on cancel", async ({ page }) => {
+  // The sample can finish between two looks at the page. Hold each result back for a moment.
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (!event.data?.result || !event.isTrusted) return;
+          event.stopImmediatePropagation();
+          setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: event.data })), 2500);
+        });
+      }
+    };
+  });
   await page.goto("/upscale");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   const studio = page.locator('main[data-panel="upscale"] .studio');
@@ -83,6 +96,8 @@ test("@site @upscale single-pass progress shows a percentage, announces estimate
 });
 
 test("@site @voice single sentence shows a plain percentage and returns to the waveform", async ({ page }) => {
+  // On the CPU. A GPU reads this sentence in the pause before Play, or too fast to see.
+  await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   await page.goto("/voice");
   await expect(page.locator(".model-note .ready")).toBeVisible({ timeout: 90000 });
   await page.locator("#v-editBtn").click();
