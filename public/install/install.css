@@ -109,3 +109,8 @@ th a{display:inline-flex;align-items:center;min-height:24px}
 th:last-child,td:last-child{padding-right:0}
 td code{font-size:13px;white-space:nowrap}
 @media(max-width:375px){th,td{padding-right:8px}td code{font-size:11.5px}.tabs button{font-size:13px;padding-inline:3px}}
+@media (max-width:639px),(pointer:coarse) and (max-height:520px){
+  /* Keep the last links above the phone browser's floating bottom bar. */
+  html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+  footer{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}

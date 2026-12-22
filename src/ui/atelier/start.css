@@ -321,3 +321,8 @@ dialog[open]::backdrop{animation:fadeIn .2s}
 @media(forced-colors:active){.paths [aria-selected=true],.window{outline:1px solid}.routes{stroke:CanvasText}}
 
 .td-skip{--td-paper:#fff;--td-ink:#111;--td-line:#333;--td-radius:8px}
+@media (max-width:639px),(pointer:coarse) and (max-height:520px){
+  /* Keep the last links above the phone browser's floating bottom bar. */
+  html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+  footer{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}
