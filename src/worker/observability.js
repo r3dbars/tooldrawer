@@ -35,6 +35,8 @@ export const MCP_METHODS = Object.freeze([
   "ping",
   "tools/list",
   "tools/call",
+  "skills/list",
+  "skills/get",
   "resources/list",
   "resources/read",
   "resources/templates/list",

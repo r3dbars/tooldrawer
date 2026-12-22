@@ -54,3 +54,22 @@ test("@site @search-pages benchmark links to each working tool at narrow and des
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });
+
+test("@site model directory filters by task, license and text without sending queries", async ({ page }) => {
+  await page.goto("/local-models.html");
+  const cards = page.locator("article");
+  await expect.poll(() => cards.count()).toBeGreaterThan(199);
+  const requests = [];
+  page.on("request", r => requests.push(r.url()));
+  await page.getByRole("searchbox").fill("kokoro-82m-v1.0-onnx");
+  await page.getByRole("combobox", {name:"Task",exact:true}).selectOption("text-to-speech");
+  await page.getByRole("combobox", {name:"License tag",exact:true}).selectOption("apache-2.0");
+  await expect(page.getByText(/11 errors in 265 words/)).toBeVisible();
+  for (const width of [320,390,1280]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.getByRole("searchbox").fill("fictional-query");
+  await expect(page.getByText(/No matches/)).toBeVisible();
+  expect(requests.some(url => url.includes("fictional-query"))).toBe(false);
+});

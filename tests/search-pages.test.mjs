@@ -132,6 +132,11 @@ test("the machine-readable indexes list every guide, and the noindex tools page 
   assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
 });
 
+// Static HTML is served by the asset layer before requests reach the Worker.
+const indexedPage = path => ["/local-model-benchmarks.html", "/local-models.html"].includes(path)
+  ? new Response(readFileSync(new URL("../public" + path, import.meta.url)), { headers: { "content-type": "text/html" } })
+  : get(path);
+
 const links = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => new URL(m[1].replaceAll("&amp;", "&"), origin))
   .filter(url => url.origin === origin).map(url => url.pathname);
 
@@ -141,8 +146,8 @@ test("every sitemap page can be reached by following links from the homepage", a
   const wanted = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => new URL(m[1]).pathname);
   const seen = new Set(["/"]);
   for (const path of seen) {
-    if (/\.\w+$/.test(path)) continue;
-    const res = await get(path);
+    if (/\.\w+$/.test(path) && !path.endsWith(".html")) continue;
+    const res = await indexedPage(path);
     if (res.status !== 200 || !/^text\/html/.test(res.headers.get("content-type")) || res.headers.get("x-robots-tag") === "noindex") continue;
     for (const link of links(await res.text())) seen.add(link);
   }
@@ -190,7 +195,7 @@ test("every indexed page has JSON-LD that parses and names one publisher", async
   for (const [, url] of xml.matchAll(/<loc>(.*?)<\/loc>/g)) {
     const path = new URL(url).pathname;
     if (["/install", "/support", "/local-model-benchmarks.html"].includes(path)) continue;
-    const html = await (await get(path)).text();
+    const html = await (await indexedPage(path)).text();
     const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => JSON.parse(m[1]));
     assert.equal(blocks.length, 1, path);
     const nodes = blocks[0]["@graph"] || blocks;
@@ -372,7 +377,7 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html"];
+  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
   const xml = await (await get("/sitemap.xml")).text();
   assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
   const { tools } = await (await get("/tools.json")).json();

@@ -1,3 +1,4 @@
+import { skillList, skillByUri } from "../../packages/tooldrawer/src/skills.mjs";
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
 import { validQaRun } from "../telemetry/qa-run.js";
@@ -468,6 +469,7 @@ function initializeTails(instructions) {
               tools: {},
               resources: {},
               extensions: {
+                "io.modelcontextprotocol/skills": {},
                 "io.modelcontextprotocol/ui": {
                   mimeTypes: [RESOURCE_MIME_TYPE],
                 },
@@ -1309,6 +1311,15 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
     case "resources/templates/list":
       return jsonRpcOkTail(id, TEMPLATES_LIST_TAIL_BYTES);
 
+    case "skills/list":
+      return jsonRpcOkRaw(id, JSON.stringify(skillList));
+
+    case "skills/get": {
+      const entry = skillByUri.get(params?.uri);
+      if (!entry) return jsonRpcError(id, -32602, "Unknown skill.");
+      return jsonRpcOkRaw(id, JSON.stringify({ resultType: "complete", skill: entry.skill }));
+    }
+
     case "resources/list": {
       const host = focused ? "claude" : getHostHint();
       const entry = await getResourceEntry(origin, pathname, host, focused, search);
@@ -1317,6 +1328,8 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId, search = ""
 
     case "resources/read": {
       const uri = params?.uri;
+      const entrySkill = skillByUri.get(uri);
+      if (entrySkill) return jsonRpcOkRaw(id, JSON.stringify({ contents: [entrySkill.content] }));
       if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
         return jsonRpcError(id, -32602, "Unknown resource.");
       }
@@ -1369,7 +1382,7 @@ const WEBSITE_TOOL_IDS = new Set(websiteCatalog.map(t => t.id));
 const INDEXED_SEARCH_PAGE_PATHS = SEARCH_PAGES.filter(page => WEBSITE_TOOL_IDS.has(page.tool)).map(page => page.path);
 // Search engines see the five flagship tools and their task landing pages.
 // Bookmarks, the machine catalog and chat panels still use the complete route table.
-const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html"];
+const sitemapPaths = ["/", ...websiteCatalog.map(t => t.path), ...INDEXED_SEARCH_PAGE_PATHS, "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
 const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set([...publicPaths, "/support", "/pro"]);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));

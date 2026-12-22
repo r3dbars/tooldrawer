@@ -116,6 +116,8 @@ The hosted server has 5 panels available through 5 tool calls. Two more calls he
 
 ## Local media workflows
 
+[Explore eight agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
+
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 
 <details>
