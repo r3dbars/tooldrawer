@@ -62,7 +62,7 @@ function graphOf(model) {
 }
 
 test("each quantized convolution becomes one float convolution with the same weights", () => {
-  const { nodes, tensors } = graphOf(floatCutout(quantized(), false));
+  const { nodes, tensors } = graphOf(floatCutout(quantized(), false).model);
   assert.deepEqual(nodes, ["Conv(pixel_values,w_q_float,w_bias) -> y +", "Sigmoid(y) -> alphas"]);
   assert.deepEqual(Object.keys(tensors).sort(), ["w_bias", "w_q_float"], "the quantizing constants are gone");
   assert.deepEqual([...new Float32Array(tensors.w_q_float.data.buffer)], [0, -64, 63.5, 1.5]);
@@ -73,12 +73,26 @@ test("16-bit weights round to the nearest value and keep 32-bit input and output
   // 1 + 2^-11 is halfway between two half floats and rounds to the even one.
   for (const [step, bits] of [[0.5, 0x3800], [1 + 2 ** -11, 0x3c00], [1 + 3 * 2 ** -11, 0x3c02], [2 ** -24, 1], [2 ** -14, 0x0400],
     [65504, 0x7bff], [1e6, 0x7bff], [1e-9, 0], [2 ** -14 - 2 ** -26, 0x0400]]) {
-    const { nodes, tensors } = graphOf(floatCutout(quantized({ weights: [129, 127, 128, 128], step }), true));
+    const { nodes, tensors } = graphOf(floatCutout(quantized({ weights: [129, 127, 128, 128], step }), true).model);
     assert.deepEqual([...new Uint16Array(tensors.w_q_float.data.buffer)].slice(0, 2), [bits, bits | 0x8000], String(step));
     assert.equal(tensors.w_q_float.type, 10);
     assert.deepEqual(nodes, ["Cast(pixel_values) -> pixel_values_half +", "Conv(pixel_values_half,w_q_float,w_bias) -> y +",
       "Sigmoid(y) -> alphas_half", "Cast(alphas_half) -> alphas +"]);
   }
+});
+
+test("large weights leave the model as separate files, which skip the runtime's WASM memory", () => {
+  const weights = Array.from({ length: 4096 }, (_, i) => i & 255), { model, files } = floatCutout(quantized({ weights }), false);
+  assert.deepEqual(files.map(f => f.path), ["w_q_float"]);
+  const data = new Float32Array(files[0].data.buffer);
+  assert.deepEqual([data.length, data[0], data[129], data[4095]], [4096, -64, 0.5, 63.5]);
+  assert.ok(model.length < 1000);
+  const tensors = parse(parse(model).find(f => f.id === 7).body).filter(f => f.id === 5).map(f => parse(f.body));
+  const w = tensors.find(t => t.some(f => f.id === 8 && dec(f.body) === "w_q_float"));
+  assert.equal(w.some(f => f.id === 9), false);
+  assert.equal(w.find(f => f.id === 14).n, 1, "marked as stored outside the model");
+  const where = w.filter(f => f.id === 13).map(f => parse(f.body).map(p => dec(p.body)));
+  assert.deepEqual(where, [["location", "w_q_float"], ["offset", "0"], ["length", "16384"]]);
 });
 
 test("an unexpected model is refused, so the caller can use the CPU", () => {
@@ -95,8 +109,14 @@ const pin = models["ormbg-ONNX"].files["onnx/model_quantized.onnx"], saved = `di
 test("the pinned model rewrites to known bytes", { skip: !existsSync(saved) && "run npm run models -- --cache first" }, () => {
   const model = new Uint8Array(readFileSync(saved)), sha = b => createHash("sha256").update(b).digest("hex");
   assert.equal(sha(model), pin.sha256);
-  assert.equal(sha(floatCutout(model, true)), "0897d1a13364eea94a0a957b81b8d3172cf39bab67455c7b3f458cdaf8b605d4");
-  assert.equal(sha(floatCutout(model, false)), "0584a0336112b3ead8a460fcb3ee49fa6c93b961c36a7f0b1c2a2b4dd2471d96");
+  for (const [half, graph, weights] of [
+    [true, "ab2b93fce6623d44115e73a451cdbe36ce56224b5ce1c8e2c4358290dd946998", "a21e6649ed53c616de6f2a4f634366084055800b4d59181096a19956f6794622"],
+    [false, "8b2e67e7b2b2d29ae1af76fe254b7a6dfec7a7cca0b3bfd9fdccd0557b0a69c3", "0b4e2f7bb7131ea5a1f6b5915118c777304155d7a8143fdbc353fdbac75aa499"],
+  ]) {
+    const made = floatCutout(model, half), hash = createHash("sha256");
+    for (const f of made.files) hash.update(f.data);
+    assert.deepEqual([sha(made.model), hash.digest("hex")], [graph, weights]);
+  }
 });
 
 // ---- The worker, with the runtime, storage and canvas mocked. ----
@@ -112,7 +132,7 @@ function figure() {
 }
 function worker({ alphas = figure(), saved = true, create, wasm = {} } = {}) {
   const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
-  let runs = 0, sessions = 0, scopes = [];
+  let runs = 0, sessions = 0, options, scopes = [];
   const asked = [];
   // A GPU whose next run can lose the device, hang or cause an error.
   const gpu = { answers: [], error: {} };
@@ -124,8 +144,9 @@ function worker({ alphas = figure(), saved = true, create, wasm = {} } = {}) {
   const ort = {
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
     Tensor: class { dispose() {} },
-    InferenceSession: { create: async () => {
+    InferenceSession: { create: async (model, given) => {
       sessions++;
+      options = given;
       if (create) return create();
       return { run: async () => ({ alphas: { getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} } }) };
     } },
@@ -148,8 +169,8 @@ function worker({ alphas = figure(), saved = true, create, wasm = {} } = {}) {
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
   new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "return (" + source + ")")(self,
     async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), new Response("x")), wasm)(
-    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => model);
-  return { self, posted, asked, gpu, scopes, counts: () => ({ runs, sessions }), send: data => self.onmessage({ data }) };
+    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }));
+  return { self, posted, asked, gpu, scopes, counts: () => ({ runs, sessions }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
@@ -165,6 +186,13 @@ test("a preloaded worker proves the GPU first, then answers photos without loadi
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+});
+
+test("the GPU session frees each photo's buffers and gets its weights as files", async () => {
+  const w = worker();
+  await w.send({ preload: true });
+  assert.deepEqual(w.options(), {
+    executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }], externalData: [] });
 });
 
 test("only a browser that can pause WebAssembly gets the smaller runtime", async () => {

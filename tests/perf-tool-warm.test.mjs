@@ -108,6 +108,38 @@ test("a job that started before the prepared worker arrived replaces it, keeping
   release("e");
 });
 
+test("an open tool gives its model back after five minutes without a job", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const minutes = (n) => t.mock.timers.tick(n * 60_000);
+  hold("f");
+  const first = new MockWorker();
+  keep("f", first);
+  minutes(4);
+  // A job in between starts the wait again, and a running one is never stopped.
+  assert.equal(claim("f"), first);
+  minutes(2);
+  assert.equal(first.terminated, false);
+  keep("f", first);
+  minutes(4);
+  assert.equal(first.terminated, false);
+  minutes(1);
+  assert.equal(first.terminated, true);
+  // The next job starts its own worker, which the open tool keeps again.
+  assert.equal(claim("f"), undefined);
+  const second = new MockWorker();
+  assert.equal(keep("f", second), true);
+  // Closing and opening the tool in between: the old wait does not end the new worker.
+  minutes(3);
+  release("f");
+  hold("f");
+  const third = new MockWorker();
+  keep("f", third);
+  minutes(3);
+  assert.equal(third.terminated, false);
+  assert.equal(claim("f"), third);
+  release("f");
+});
+
 // Run a serialized worker with mocked imports, cache and network.
 function harness(fn, imports, { cached = new Map(), digest, args = [], network } = {}) {
   const posted = [], fetched = [], self = {};

@@ -117,7 +117,11 @@ export function cutoutGpu(file, loadCached, toFloat) {
     // same file. It can still help a browser that cannot run this runtime.
     stage = "model_session";
     const ort = await runtime;
-    const session = await ort.InferenceSession.create(toFloat(saved, file.half), { executionProviders: ["webgpu"] });
+    const { model, files } = toFloat(saved, file.half);
+    // The default cache keeps every buffer a photo used until the worker ends.
+    // This one frees them after each photo, which halves what waiting holds.
+    const session = await ort.InferenceSession.create(model,
+      { executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }], externalData: files });
     const device = await ort.env.webgpu.device, kinds = ["validation", "out-of-memory", "internal"];
     // A call can wait forever on a GPU that is gone, for example after a driver restart.
     const gone = device.lost.then(() => { throw coded("GPU device lost", "webgpu_device_lost"); });
