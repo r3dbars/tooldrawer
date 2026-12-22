@@ -2,7 +2,7 @@ import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
-import { ask, claim, keep, prepare } from "./warm.js";
+import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
 
@@ -156,7 +156,7 @@ export function trimPauses(words, pcm, rate = 16000) {
 
 export function inference(model, photo, align, chunkWords, threads, repair) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
-  // message reads only weights already in Cache Storage, unless it says fetch.
+  // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage, imported = false, skipped = false;
   // Whether this load reached its ONNX session, and how many of those failed.
   let session = false, failures = 0;
@@ -237,26 +237,19 @@ export function inference(model, photo, align, chunkWords, threads, repair) {
       throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
     throw e;
   });
-  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload, fetch: download } }) => {
+  self.onmessage = async ({ data: { input, first, length, cached, prepare, preload } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
       // A helper worker only reads weights that another worker already saved.
       if (cached) self.onlyCachedModels = helper = true;
       if (prepare) {
-        self.onlyCachedModels = !download;
+        self.onlyCachedModels = true;
         skipped = false;
         try {
-          // An earlier look in the cache may still be running. Let it finish.
-          if (download) {
-            await loading?.catch(() => {});
-            self.onlyCachedModels = false;
-            if (!ready) self.postMessage({ prepare: true, fetching: true });
-          }
           await (loading ??= load());
           ready = true;
-          const net = self.tdDelivery;
-          self.postMessage({ prepare: true, loaded: true, cache: !(net?.download_ms > 0 || net?.transfer_kb > 0) });
+          self.postMessage({ prepare: true, loaded: true });
         } catch (e) {
           // Nothing cached: the first job loads. Report anything else.
           if (!skipped && e?.code !== "cancelled" && !/uncached|not cached/i.test(e?.message))
@@ -395,65 +388,46 @@ const manifest = type => slotOf(type) === "cutout"
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 // `tool` is the open tool that asked, for its reports.
-export function prepareModel(type, tool, download = false) {
-  let run = type;
-  if (download) wanted.add(type);
-  prepare(type, async () => {
-    if (type === "cutout") run = await cutoutRunner(tool);
-    return spawn(run, await manifest(run), tool);
-  }, () => ({ type, prepare: true, ...(wanted.delete(type) && { fetch: true }) }), {
-    watch: (worker, discard) => preparedLoad(run, tool)(worker, discard),
-    tags: () => ({ tool, model_id: modelOf(run), backend: backendOf(run) }),
-  });
+export function prepareModel(type, tool) {
+  prepare(type, async () => spawn(type, await manifest(type), tool), { type, prepare: true },
+    { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
 }
 
-// Tools whose worker was asked to download before it had started.
-const wanted = new Set();
-// The person pressed Choose. Load the model while they find their file,
-// downloading it if this device has no copy. The job joins that load. The
-// caller decides where this suits the device and connection (loadsEarly).
-export function fetchModel(type, tool) {
-  if (!ask(type, { type, prepare: true, fetch: true })) prepareModel(type, tool, true);
-}
-
-// Claimed workers whose job is timing the rest of the load itself.
-const timedByJob = new WeakSet();
+// When each worker got its latest job. A model can be ready long before there
+// is a file, and that wait is not part of the first result.
+const sentAt = new WeakMap();
 
 // The model_load timeline of a preparation, from the worker's {prepare: true}
-// note. One that reads only cached weights is a cache hit and its time is the
-// session's. One that found nothing cached sends nothing. One that may download
-// says when it starts, and whether any bytes came over the network.
+// note. A preparation reads only cached weights, so a ready one is a cache hit
+// and its time is the session's. One that found nothing cached sends nothing.
 // A real failure (the library, a cache read, the session) is reported at its
 // stage as a recovery, and the worker is dropped so the next job starts a
 // fresh one instead of waiting on a broken one. The first result a job gets
 // from the prepared worker marks first_infer. Never throws.
 function preparedLoad(type, tool) {
   return (worker, discard) => {
-    let clock, state = "open";
-    let began = performance.now();
+    let clock, state = "open", readyAt;
+    const began = performance.now();
     const safe = f => { try { f(); } catch {} };
-    safe(() => { clock = modelTimer(modelOf(type), { backend: backendOf(type), ...LABELS_OF[type] }); });
+    safe(() => { clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] }); });
     worker.addEventListener("message", ({ data }) => safe(() => {
       if (!data || typeof data !== "object" || !clock) return;
-      if (data.prepare && data.fetching) began = performance.now();
       if (data.prepare && state === "open" && (data.error || data.loaded)) {
         state = "closed";
-        if (timedByJob.has(worker)) return;
         clock.mark("start", { tool, ms: 0 });
         if (data.error) {
           const error = workerError(data);
           clock.fail(error, error.stage || "model_session", { tool, fallback: true });
-          // This GPU cannot run the model. The first job goes straight to the CPU.
-          if (backendOf(type) === "webgpu" && error.stage === "model_session") gpuCutoutFailed(tool);
           return discard();
         }
-        clock.mark(data.cache === false ? "cache_miss" : "cache_hit", { tool });
+        clock.mark("cache_hit", { tool });
         clock.mark("session_created", { tool, ms: Math.round(performance.now() - began) });
         clock.done({ tool, ...variantOf(data.compact) });
+        readyAt = performance.now();
         state = "ready";
       } else if (state === "ready" && !data.prepare && data.result !== undefined) {
         state = "closed";
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ms: performance.now() - Math.max(readyAt, sentAt.get(worker) ?? 0) });
       }
     }));
   };
@@ -537,16 +511,17 @@ function loadClock(ctx, type) {
         state = "ready";
       });
     },
-    result() {
+    result(since) {
       api.loaded();
       safe(() => {
         if (state !== "ready") return;
-        clock.mark("first_infer", { tool });
+        clock.mark("first_infer", { tool, ...(since && { ms: performance.now() - since }) });
         state = "closed";
       });
     },
     // A failure before the model was ready: report it once, at the worker's
-    // stage, and mark it so callers do not report it again.
+    // stage, and mark it so callers do not report it again. One before there
+    // was a job is a recovery: the job loads the model again.
     fail(error, stage) {
       if (state !== "loading") return false;
       state = "closed";
@@ -571,7 +546,7 @@ function loadClock(ctx, type) {
 // A model that could not load, already reported, in the words the speech tools
 // use instead of the browser's or the runtime's own. studio.js reads the raw
 // words of a blocked runtime, and of missing code on the website.
-async function wordLoadFailure(error) {
+export async function wordLoadFailure(error) {
   try {
     const { failureCode, modelError } = await import("./engine.js");
     const code = failureCode(error), site = typeof __SITE_BUILD__ !== "undefined";
@@ -628,7 +603,9 @@ export async function infer(ctx, type, input) {
     };
     const failed = async data => {
       const error = workerError(data);
-      cold?.fail(error);
+      // The saved copy was incomplete. Nothing failed for anyone.
+      if (ctx.savedOnly && error.stage === "model_fetch") cold?.cancel();
+      else cold?.fail(error);
       if (/^model_(fetch|session)$/.test(error.stage)) await wordLoadFailure(error);
       reject(error);
     };
@@ -656,7 +633,7 @@ export async function infer(ctx, type, input) {
             const first = ({ data }) => {
               if (data?.result === undefined) return;
               main.removeEventListener("message", first);
-              cold?.result();
+              cold?.result(sentAt.get(main));
             };
             main.addEventListener("message", first);
             return resolve();
@@ -665,10 +642,7 @@ export async function infer(ctx, type, input) {
           if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
           arm();
         } else if (data.status) {
-          if (/^Loading/.test(data.status)) {
-            cold?.loading();
-            timedByJob.add(main);
-          }
+          if (/^Loading/.test(data.status)) cold?.loading();
           ctx.status(data.status, data.fraction, data.transfer, data.singlePassUnits);
           arm();
         } else {
@@ -676,7 +650,8 @@ export async function infer(ctx, type, input) {
           resolve(data.result);
         }
       };
-      if (ctx.preloadOnly) return main.postMessage({ type, preload: true });
+      if (ctx.preloadOnly) return main.postMessage({ type, preload: true, ...(ctx.savedOnly && { cached: true }) });
+      sentAt.set(main, performance.now());
       // Pixels move to the worker without a copy.
       return main.postMessage({ type, input }, backendOf(type) === "webgpu" ? [input] : []);
     }

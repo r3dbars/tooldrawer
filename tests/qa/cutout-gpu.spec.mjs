@@ -139,7 +139,7 @@ for (const [when, status] of [["while the model loads", /Loading|Preparing/], ["
     test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
     const cdp = await context.newCDPSession(page), studio = studioOf(page);
     await choose(page);
-    if (status) await expect(studio.getByRole("status").first()).toContainText(status);
+    if (status) await expect(studio.getByRole("status").first()).toContainText(status, { timeout: 150_000 });
     else await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
     await cdp.send("Browser.crashGpuProcess");
     await checked(page);

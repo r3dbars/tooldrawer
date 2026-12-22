@@ -2755,11 +2755,22 @@ export function createVoiceTool({
     id: "voice",
     get modelReady() { return engine.ready; },
     get modelBusy() { return isSynth && !scriptId(); },
-    async preloadModel(report, signal) {
+    // For the website's model line. savedOnly: read the copy on this device and
+    // download nothing. Resolves true, false when the model did not start, or
+    // undefined when there was nothing to do.
+    preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       const selection = choice ??= prepareChoice();
       await selection;
       if (signal.aborted || choice !== selection || container.hidden || !alternate.hidden ||
           engine.ready || preparation || (isSynth && !scriptId())) return;
+      if (savedOnly) {
+        const started = isAlt(curVoice) ? undefined : await engine.warm();
+        if (started && !isSynth && !preparation && choice === selection) {
+          showVoiceStatus();
+          lookAhead();
+        }
+        return started;
+      }
       const cancel = () => { if (preparation?.background) cancelSynthesis(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
