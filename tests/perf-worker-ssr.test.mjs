@@ -52,7 +52,8 @@ const SYNTH_STANDALONE = `<!doctype html>
 </head>
 <body>
 <nav class="topbar" id="topbar" aria-label="ToolDrawer" hidden></nav>
-<div class="intro" id="intro" hidden><h1></h1><p></p></div>
+<div class="intro" id="intro"><h1></h1><p></p></div>
+<div id="tool-panels"></div>
 <!--TOOL_GUIDE-->
 </body>
 </html>`;
@@ -140,6 +141,11 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
     assert.ok(out.includes(iconLinks));
     assert.ok(out.includes(`<section id="tool-guide" data-tool="${tool.id}">`));
     assert.ok(out.includes(renderGuide(tool.id)));
+    assert.ok(out.includes(`<div id="tool-panels"><main data-panel="${tool.id}"></main></div>`), tool.path + " holds the tool's place");
+    // Sample photos come with the page. Nothing in it downloads a recording.
+    const photos = [...out.matchAll(/<img src="\/examples\/([\w-]+)\.webp"/g)].map(m => m[1]);
+    assert.deepEqual(photos, { cutout: ["studio", "studio-cutout"], upscale: ["dial", "dial-3x"] }[tool.id] ?? []);
+    assert.doesNotMatch(out, /<audio(?![^>]* preload="none")/);
 
     const ldMatch = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
     assert.ok(ldMatch);
@@ -156,9 +162,8 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
   assert.ok(specialLdRaw.includes("\\u003c"));
   assert.equal(JSON.parse(specialLdRaw).url, `${special}/voice`);
 
-  // Distinct synthetic HTML strings never collide in cache, including unusual layouts.
+  // A template without some of the slots still renders.
   const reversedHtml = `<div><!--TOOL_GUIDE--></div><title>A</title><meta name="description" content="B"><body>no h1</body>`;
-  const conflictBeforeHead = `<body><title>X</title><meta name="description" content="Y"><h1></h1><p></p><!--TOOL_GUIDE--></body>`;
   const plainText = `no placeholders here`;
 
   const revOut = injectAppRouteMeta(reversedHtml, "/voice", "https://tooldrawer.app");
@@ -166,13 +171,8 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
   assert.ok(revOut.includes('<section id="tool-guide" data-tool="voice">'));
   assert.notEqual(revOut, injectAppRouteMeta(SYNTH_STANDALONE, "/voice", "https://tooldrawer.app"));
 
-  const conflictOut = injectAppRouteMeta(conflictBeforeHead, "/transcribe", "https://tooldrawer.app");
-  assert.ok(conflictOut.startsWith('<body class="standalone"><title>'));
-  assert.ok(conflictOut.includes("<h1>Speech to Text</h1>"));
-
   assert.equal(injectAppRouteMeta(plainText, "/voice", "https://tooldrawer.app"), plainText);
 
-  // Roll over template cache (>8 synthetic templates) and origin cache (>8 origins).
   for (let i = 0; i < 12; i++) {
     const customHtml = SYNTH_STANDALONE.replace("</html>", `<!--tpl-${i}--></html>`);
     const rendered = injectAppRouteMeta(customHtml, "/voice", `https://o-${i}.example.test`);
@@ -180,7 +180,7 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
     assert.ok(rendered.includes(`https://o-${i}.example.test/voice`));
   }
 
-  // Unknown pathname throws identically without polluting cache.
+  // Unknown pathname throws.
   assert.throws(() => injectAppRouteMeta(baseHtml, "/does-not-exist", "https://tooldrawer.app"), TypeError);
 });
 

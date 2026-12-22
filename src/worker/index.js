@@ -28,7 +28,7 @@ import { retiredTool } from "../tools/tool-names.js";
 import { localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
 import { serverCard } from "./server-card.js";
-import { prefersMarkdown } from "./accept.js";
+import { acceptsBrotli, prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { guides } from "../guides.js";
@@ -1529,13 +1529,23 @@ const VOICE_ENGINE_INIT = Object.freeze({
 // under that address.
 const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
 const STATIC_BARE = "public, max-age=300";
-const staticInit = (type, cacheControl, etag) => Object.freeze({
-  headers: new Headers({
+// Each file has a .br copy from the build. no-transform keeps the edge from
+// packing it again.
+const staticInit = (type, cacheControl, etag) => {
+  const plain = {
     "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
     "cache-control": cacheControl,
+    vary: "Accept-Encoding",
     ...(etag ? { etag } : {}),
-  }),
-});
+  };
+  return Object.freeze({
+    plain: Object.freeze({ headers: new Headers(plain) }),
+    brotli: Object.freeze({
+      encodeBody: "manual",
+      headers: new Headers({ ...plain, "content-encoding": "br", "cache-control": cacheControl + ", no-transform" }),
+    }),
+  });
+};
 const STATIC_ASSET_MAP = new Map();
 for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS || {})) {
   const etag = '"' + version + '"';
@@ -1555,11 +1565,17 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
   const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
   const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
   if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
-    return new Response(null, { status: 304, headers: init.headers });
+    return new Response(null, { status: 304, headers: init.plain.headers });
   }
-  const file = await env?.ASSETS?.fetch(new Request(new URL(asset.file, url), { method: isHead ? "HEAD" : "GET" }));
+  const read = path => env?.ASSETS?.fetch(new Request(new URL(path, url), { method: isHead ? "HEAD" : "GET" }));
+  // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
+  if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
+    const packed = await read(asset.file + ".br");
+    if (packed?.ok) return new Response(isHead ? null : packed.body, init.brotli);
+  }
+  const file = await read(asset.file);
   if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
-  return new Response(isHead ? null : file.body, init);
+  return new Response(isHead ? null : file.body, init.plain);
 }
 
 const TASK_PAGES_BY_TOOL = Map.groupBy(SEARCH_PAGES, page => page.tool);

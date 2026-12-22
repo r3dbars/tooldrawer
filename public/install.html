@@ -23,7 +23,9 @@
 <meta name="twitter:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=6">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/install/install.css">
-<script type="module" src="/install/install.js"></script>
+<link rel="modulepreload" href="/install/logic.js">
+<!-- Draw the page once its tabs are set, or every client shows first and then jumps away. -->
+<script type="module" src="/install/install.js" blocking="render"></script>
 </head>
 <body>
 <header>

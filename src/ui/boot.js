@@ -20,7 +20,6 @@ import {
   drawerList,
   drawerSearchBox,
   drawerBrowse,
-  introEl,
   standaloneBar,
   loadStage,
   lazyFailed,
@@ -231,11 +230,6 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
   startMetrics(embedded ? "panel" : "app", !!embedded);
   // One capability snapshot per page, after the first reported tool open.
   watchCapabilities();
-  // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1, h2");
-  heading.replaceChildren(switchBtn);
-  appEl.querySelector(".hd").append(introEl);
-  introEl.hidden = false;
   document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
   for (const parent of [switchIconEl, drawerList]) {
     parent.addEventListener("error", e => {

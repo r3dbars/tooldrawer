@@ -8,6 +8,18 @@ export const websiteApps = Object.freeze({
   upscale: "Image Upscaler",
 });
 
+// The line under a tool's name on its own page. The server sends it and the app
+// keeps it, so the page does not jump when the app starts. Other tools show their
+// tagline.
+export const websiteIntros = Object.freeze({
+  voice: "Paste text, pick a voice and listen.",
+  transcribe: "",
+  cutout: "Cut out the subject of a photo.",
+  "clean-audio": "",
+});
+
+export const websiteArt = id => `<img alt="" width="60" height="42" src="/art/tools/${id}.svg">`;
+
 export function websiteIcon(id) {
   return `/art/flat/${id}.svg`;
 }

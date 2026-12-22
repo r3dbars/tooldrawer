@@ -62,6 +62,7 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 
 - **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
 - **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs an entry in `RUNNERS` in `src/tools/workflows.js`; a missing one fails at load. Inner routers (`textWorkflow`, `audioWorkflow`, `images`) throw a coded error for an id they do not handle.
+- **Page load.** The server sends the tool's heading, an empty panel and its example result, so the page has its final shape before any script runs. If the panel is not about 191 px tall, give it a height next to `main:empty` in `src/ui/template.html`. `npm run qa -- page-load.spec.mjs` fails when something jumps.
 - **Samples.** Add the sample to `src/tools/examples.js` or to `SAMPLES` in `src/tools/workflows.js`, which every workflow needs. Text tools with a paste box are listed in `studio.js`.
 - **Command menu.** A save button appears in the command menu only if its label matches the `SAVE` pattern in `src/ui/craft/actions.js`. Prefer an existing label such as `Save PNG`.
 
