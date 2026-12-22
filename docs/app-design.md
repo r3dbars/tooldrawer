@@ -28,7 +28,7 @@ Use these seven questions to decide what to build and [how to check it](tool-qua
 
 These are design requirements. Check [current CLI and local MCP behavior](agent-cli.md) before promising a workflow. The source checkout has Edit Video, batches and short replies. npm 0.7.1 has none of them.
 
-### The six tools against these rules
+### The six local tools against these rules
 
 This is an audit of the source checkout on December 22, 2026, from its code and schemas. It isn't a record of test runs. All six run locally for free, save a file another tool can open and work as a CLI `batch` step.
 
@@ -45,7 +45,8 @@ What the audit leaves open:
 
 - **A batch shares settings.** A folder can use one voice, target image width, solid background option or video pause policy. For different settings, group the files or use individual calls.
 - **Matching file types aren't enough.** The agent has to compare lengths and image sizes with the limits above before it joins two tools.
-- **The proof is separate.** Record the 100-file run and the goal-only agent trial from the [quality checklist](tool-quality.md#agent-execution-and-handoff) before calling a rule met.
+- **Permanent captions need a person.** Add Captions currently runs on the website and in hosted panels. A local agent can deliver a separate SRT or VTT. Only promise a video with captions on the picture when a person can finish the export.
+- **Check the files.** Follow the [composition trials](agent-trials.md#testing-whether-an-agent-can-combine-local-tools) and [quality checklist](tool-quality.md#agent-execution-and-handoff). A successful call can still produce an unusable result.
 
 ## What we aim for
 
