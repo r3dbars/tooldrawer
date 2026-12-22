@@ -699,13 +699,14 @@ Do not add stages together. Work in parallel can overlap.
 
 ### Loads that start before the input
 
-A website tool loads its model early: when it opens if this device has no copy, or when the person presses Choose if it has one. Data Saver, slow connections and a remembered Cancel or Delete skip it. Pressing Choose never starts it on a phone. Chat panels never download early.
+A website tool loads its model when it opens. With no copy on this device it downloads one. With a saved copy it reads that and downloads nothing, so the load has `cache_hit`. Data Saver, 2G and 3G stop both. A remembered Cancel or Delete stops only the download. Speech to Text and Text to Speech do not read a saved copy early on phones, tablets, touch screens or with less than 8 GB of memory, and Text to Speech does so only for the Kokoro voices. Pressing Choose on a computer loads the model if opening did not, for example after a failed load or a cancelled job. Chat panels never download early.
 
 An early load is an ordinary timeline with these differences:
 
 * It has no `run`, and no `td_run_started`, `td_ttfv` or `td_run_finished` goes with it. Only the visit's `td_capability` records may, where the tool picks a backend. A visit whose only model events are a load never used the tool. Do not count loads as use or activation.
 * A job that starts during the load waits for it. There is still one `load`, the job's `td_ttfv` and `td_run_finished` name it, and both say `warm: false`. A job that starts after the load has `warm: true` on its `td_ttfv`.
 * Cancel in the model line, or opening another tool, ends the load with `cancelled` and no error. The next job sends a new `load`.
+* A saved copy that turns out to be damaged or incomplete ends the load of a drawer with `cancelled`. Nothing downloads until Choose or a file.
 * A failed early load of a drawer has `fallback: true`, also on its `td_error`, because the job tries again. If that fails too, the job's own `failed` has no `fallback`.
 * A failed early load of Speech to Text or Text to Speech has no `fallback`, though the next job tries again. A model `td_error` with no `run` was early.
 * Speech rendered before Play sends no run, first value or playback until Play. It does mark the load's `first_infer`. The run's `compute_ms` counts it, and its `first_ms` is near 0.
@@ -785,7 +786,7 @@ Known gaps:
 * The shared engine never marks `verify_done` or `decode_done`. Delivery verifies while streaming.
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
-* `first_infer_ms` of an early or prepared Cutout or Upscale load counts from `ready`, so it includes the time the person spent finding a file. Use the run's `ms` on a warm run instead. The shared engine times the first job alone.
+* `first_infer_ms` of an early or prepared Cutout or Upscale load counts from the start of the first job. Releases up to 0.7.0 counted from `ready`, so there it includes the time the person spent finding a file.
 * When Cutout moves from the GPU to the CPU, the CPU's load says `cache_miss` although it reuses the saved weights: two config files of 310 bytes in all still download.
 * A load with a `start` and no ending was cut off when the page closed. `cancelled` is marked too late to be sent then.
 * Cancel in the model line and opening another tool both read as `cancelled`. Detailed reports have no control for Cancel, only an unnamed button press.

@@ -598,7 +598,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // Only load fully cached weights. Neither voice nor speech needs threads,
     // and chat frames are rarely cross-origin isolated. A helper engine skips
     // the page checks because the caller already chose to split a job across
-    // workers.
+    // workers. Resolves true, false when the model did not start, or undefined
+    // when there was nothing to do.
     async warm(helper = false) {
       const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
       if (busy() || (!helper && (
@@ -622,16 +623,22 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         clear(idleTimer);
         useGPU = gpu;
         // Helpers only read what the main engine already loaded. Skip their timing.
-        const task = warming = attempt(null, gpu, noop, 1, false, !helper).catch(noop);
-        await task;
-        if (warming === task) { warming = null; deferReset(); }
+        const task = warming = attempt(null, gpu, noop, 1, false, !helper).then(() => true, () => false);
+        const started = await task;
+        if (warming === task) {
+          warming = null;
+          // A chat can hold many cards. The website has one open tool, and it
+          // keeps its model until it closes.
+          if (helper || typeof __SITE_BUILD__ === "undefined") deferReset();
+          return started;
+        }
       } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
     },
     // The standalone tool can start this on open. A file or recording can
     // join that load while reading or decoding the audio. Unlike warm()
     // it may download. The loaded model stays, as it
     // would after a job, until the tool closes. A failed load is the next
-    // job's failure unless `again` starts a fresh one.
+    // job's failure unless `again` starts a fresh one. Resolves like warm().
     preload(again = true, report) {
       if (ready || pending || warming || (preloadError && !again)) return;
       const revision = generation;
@@ -649,8 +656,10 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
             if (event.phase === "ready") loadedEvent = true;
           }
         });
-      })().catch(error => {
-        if (revision === generation) preloadError = error;
+      })().then(() => ready || undefined, error => {
+        if (revision !== generation) return;
+        preloadError = error;
+        return false;
       }).finally(() => {
         if (warming === task) warming = null;
       });

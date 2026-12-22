@@ -1,4 +1,4 @@
-import { allowDownload, automatic } from "./model-storage.js";
+import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { mp4AudioToAdts } from "./mp4-audio.js";
@@ -66,6 +66,7 @@ export function createTranscribeTool({
   onSendToHost,
   browserLink,
   isStandalone,
+  loadModel,
   onOpenInVoice,
   onResult,
   isConnected,
@@ -956,9 +957,8 @@ export function createTranscribeTool({
         globalThis.addEventListener("blur", pickerBlur, { once: true });
       }
       fileInput.click();
-      // The website loads a model on open only when this device has no copy.
-      // Get a saved one ready while the person finds their file.
-      if (isStandalone() && loadsEarly() && automatic("transcribe", navigator.connection, navigator.onLine)) engine.preload();
+      // Load the model while the person finds their file, if opening did not.
+      if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) loadModel?.();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();
@@ -1106,13 +1106,15 @@ export function createTranscribeTool({
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
     get modelBusy() { return busy || !!recorder; },
-    async preloadModel(report, signal) {
+    // For the website's model line. savedOnly: read the copy on this device and
+    // download nothing. Resolves true, false when the model did not start, or
+    // undefined when there was nothing to do.
+    preloadModel: typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
       if (busy || recorder || engine.ready || !canTranscribeHere()) return;
       const cancel = () => { if (!busy && !recorder) engine.clear(); };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        await engine.preload(true, event => { if (event.transfer) report(event.transfer); });
-        return engine.ready;
+        return await (savedOnly ? engine.warm() : engine.preload(true, event => { if (event.transfer) report(event.transfer); }));
       } finally {
         signal.removeEventListener("abort", cancel);
       }

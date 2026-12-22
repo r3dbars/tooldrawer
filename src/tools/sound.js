@@ -3,9 +3,9 @@ import { mp4AudioToAdts } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
-import { fallbackFields } from "./inference.js";
+import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
-import { keepVoice } from "./voice-mix.js";
+import { voiceMix } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -62,13 +62,14 @@ function quantize(sample) {
   return Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
 }
 // Minutes of audio take longer than a frame to work through, so let the page run every few
-// milliseconds.
-async function inSlices(length, step, work) {
+// milliseconds. Pass a signal to stop there once the person cancels or opens another file.
+async function inSlices(length, step, work, signal) {
   let slice = performance.now();
   for (let from = 0; from < length; from += step) {
     work(from, Math.min(length, from + step));
     if (performance.now() - slice > 6) {
       await nextTask();
+      signal?.throwIfAborted();
       slice = performance.now();
     }
   }
@@ -530,7 +531,7 @@ async function loadNoiseModel(ctx) {
     const { models } = await import("./model-manifest.js");
     const { Rnnoise } = await deliveredImport(models.rnnoise, net, (_, received, total, unpacking) => {
       if (!ctx.signal.aborted) ctx.status("Loading model…", undefined, { received, total, unpacking });
-    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined);
+    }, typeof __SITE_BUILD__ !== "undefined", ctx.preloadOnly ? ctx.signal : undefined, ctx.savedOnly);
     timer.mark("fetch_done");
     stage = "model_session";
     const model = await loadDenoiser(Rnnoise);
@@ -539,8 +540,12 @@ async function loadNoiseModel(ctx) {
     firstDenoise = timer.load || true;
     return model;
   } catch (error) {
-    if (ctx.signal.aborted) timer.mark("cancelled", { tool: CLEAN });
-    else timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+    if (ctx.signal.aborted || error?.code === "cancelled") timer.mark("cancelled", { tool: CLEAN });
+    // One before there was a job is a recovery: the job loads the model again.
+    else {
+      timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+      await wordLoadFailure(error);
+    }
     throw error;
   }
 }
@@ -563,7 +568,11 @@ async function denoise(ctx, pcm, model, first, source) {
     for (let i = 0; i < pcm.length + delay; i += size) {
       // Reads past the end of a typed array are slow, so pad the last frame instead.
       const read = Math.min(size, pcm.length - i);
-      for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+      for (let j = 0; j < read; j++) {
+        // One infinite sample in a damaged file would silence the model for the rest of it.
+        const sample = pcm[i + j] || 0;
+        frame[j] = Number.isFinite(sample) ? sample * 32768 : 0;
+      }
       if (read < size) frame.fill(0, Math.max(0, read));
       const heard = state.processFrame(frame);
       if (first) {
@@ -588,13 +597,21 @@ async function denoise(ctx, pcm, model, first, source) {
   } finally {
     state.destroy();
   }
-  // Each pass over a long recording takes tens of milliseconds. Let the page run between them.
-  keepVoice(out, pcm, voice, size);
-  await nextTask();
-  const originalGain = compareGain(out, pcm, voice, size);
+  // Finish a second of audio at a time. Each pass over ten minutes takes hundreds of milliseconds
+  // on a phone.
+  const passes = (work) => inSlices(voice.length, 100, work, ctx.signal);
+  const mix = voiceMix(out, pcm, voice, size), totals = {};
+  await passes(mix.measure);
+  await passes(mix.add);
+  let silent = true;
+  await passes((from, to) => {
+    const cleaned = out.subarray(from * size, to * size);
+    compareGain(cleaned, pcm.subarray(from * size, to * size), voice.subarray(from, to), size, totals);
+    silent &&= !cleaned.some(v => Math.abs(v) > 1e-4);
+  });
   await nextTask();
   ctx.signal.throwIfAborted();
-  const silent = !out.some(v => Math.abs(v) > 1e-4);
+  const originalGain = totals.gain ?? 1;
   return showClean(ctx, source, out, pcm, originalGain, silent);
 }
 
@@ -796,17 +813,18 @@ async function longDecoder() {
 }
 
 // Probe without decoding the whole recording. A chat sandbox can block
-// media metadata even for a short file. Inspect the container in that case.
+// media metadata even for a short file, and a hidden tab does not load media
+// at all. Inspect the container in both cases.
 async function needsStreaming(file, signal) {
   if (file.size > MAX_AUDIO_FILE_BYTES) return true;
   const media = document.createElement("audio");
   const url = URL.createObjectURL(file);
   try {
-    const duration = await new Promise(resolve => {
+    const duration = document.hidden ? null : await new Promise(resolve => {
       const done = () => {
         clearTimeout(timeout);
         signal.removeEventListener("abort", done);
-        resolve(media.error ? null : media.duration);
+        resolve(media.error || media.readyState < 1 ? null : media.duration);
       };
       const timeout = setTimeout(done, 5000);
       signal.addEventListener("abort", done, { once: true });

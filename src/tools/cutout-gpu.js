@@ -90,8 +90,6 @@ export function cutoutGpu(file, loadCached, toFloat) {
 
   async function load() {
     stage = "model_fetch";
-    // Read this now. A look in an empty cache ends before the runtime arrives.
-    const cachedOnly = self.onlyCachedModels;
     // The runtime and the weights come from different hosts. Fetch both at once.
     const runtime = (async () => {
       const [module, wasm] = canPause() ? ["ort.jspi.min.mjs", "jspi"] : ["ort.webgpu.min.mjs", "asyncify"];
@@ -109,7 +107,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
       ort.env.logLevel = "error";
       // On a first visit, get the WASM while the weights download. The runtime
       // asks for the same URL later and finds it in the browser's cache.
-      if (!cachedOnly) fetch(base + "ort-wasm-simd-threaded." + wasm + ".wasm").then(r => r.arrayBuffer()).catch(() => {});
+      fetch(base + "ort-wasm-simd-threaded." + wasm + ".wasm").then(r => r.arrayBuffer()).catch(() => {});
       return ort;
     })();
     runtime.catch(() => {});
@@ -210,31 +208,9 @@ export function cutoutGpu(file, loadCached, toFloat) {
     return out.transferToImageBitmap();
   }
 
-  self.onmessage = async ({ data: { input, prepare, preload, fetch: download } }) => {
-    const failure = e => ({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
-      errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
-    if (prepare) {
-      // Only weights already saved here, unless the person is choosing a photo.
-      self.onlyCachedModels = !download;
-      try {
-        if (download) {
-          // An earlier look in the cache may still be running. Let it finish.
-          await loading?.catch(() => {});
-          self.onlyCachedModels = false;
-          if (!ready) self.postMessage({ prepare: true, fetching: true });
-        }
-        await (loading ??= load());
-        ready = true;
-        const net = self.tdDelivery;
-        self.postMessage({ prepare: true, loaded: true, cache: !(net.download_ms > 0 || net.transfer_kb > 0) });
-      } catch (e) {
-        loading = null;
-        if (e?.code !== "cancelled") self.postMessage({ prepare: true, ...failure(e) });
-      } finally {
-        self.onlyCachedModels = false;
-      }
-      return;
-    }
+  self.onmessage = async ({ data: { input, preload, cached } }) => {
+    // Read only weights already saved here. A miss ends this worker.
+    if (cached) self.onlyCachedModels = true;
     try {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));
@@ -255,7 +231,8 @@ export function cutoutGpu(file, loadCached, toFloat) {
     } catch (e) {
       loading = null;
       ready = false;
-      self.postMessage(failure(e));
+      self.postMessage({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
+        errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
     } finally {
       input?.close?.();
     }

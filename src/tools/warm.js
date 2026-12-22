@@ -1,7 +1,6 @@
 // While a tool is open, keep one idle model worker for it. The worker is
 // prepared on open from weights this device already cached, never downloading
-// any, and later jobs reuse it. Pressing Choose on a computer may download
-// them (fetchModel in inference.js), so the job finds the model ready. Cancelled or failed jobs still destroy their
+// any, and later jobs reuse it. Cancelled or failed jobs still destroy their
 // worker, and closing the tool releases the idle one.
 import { reportError } from "../ui/metrics.js";
 
@@ -47,30 +46,21 @@ export function discard(key, worker) {
 
 // watch(worker, discard), optional: called once the worker exists, before the
 // prepare message, to listen for its preparation notes. tags label reports
-// about this worker: an object, or a function read once the worker exists.
-// message can be a function too, read just before it is sent.
+// about this worker.
 export function prepare(key, spawn, message, { watch, tags } = {}) {
   if (idle.has(key)) return;
   idle.set(key, null);
   Promise.resolve().then(spawn).then((worker) => {
     if (idle.get(key) !== null) return worker.terminate();
-    if (tags) tagsOf.set(worker, typeof tags === "function" ? tags() : tags);
+    if (tags) tagsOf.set(worker, tags);
     park(key, worker);
     try { watch?.(worker, () => discard(key, worker)); } catch {}
-    worker.postMessage(typeof message === "function" ? message() : message);
+    worker.postMessage(message);
   }, (error) => {
     // A blocked worker leaves normal on-demand loading in place.
-    try { reportError("worker", error, { ...(typeof tags === "function" ? tags() : tags), fallback: true }); } catch {}
+    try { reportError("worker", error, { ...tags, fallback: true }); } catch {}
     if (idle.get(key) === null) idle.delete(key);
   });
-}
-
-// Send another message to the idle worker, if there is one.
-export function ask(key, message) {
-  const worker = idle.get(key);
-  if (!worker || worker.ready) return false;
-  worker.postMessage(message);
-  return true;
 }
 
 // Mark a tool open so its jobs can keep their engine for the next file, even
