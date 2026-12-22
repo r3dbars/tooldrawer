@@ -1,20 +1,23 @@
 // `tooldrawer doctor`: can this machine run the local tools right now, and do
 // the CLI and the website pin the same models? Every check is read-only. The
-// only requests are one HEAD to the model host and one GET of the site's
-// /api/status; both are skipped with --offline. Nothing about the person's
-// files is read or sent.
+// only requests are one HEAD to the model host, one GET of the site's
+// /api/status and one GET of the latest version on npm; all are skipped with
+// --offline. Nothing about the person's files is read or sent.
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import manifestFile from "../shared/model-files.json" with { type: "json" };
 import { MODEL_ORIGIN, findCachedAsset, getCacheDir } from "./assets.mjs";
 import { EXIT_CODES, inputError } from "./errors.mjs";
 import { PREPARE_TARGETS } from "./prepare.mjs";
+import { MIN_NODE, compareVersions } from "../version.mjs";
 
-export const MIN_NODE = "20.10.0";
 export const DEFAULT_SITE = "https://tooldrawer.app";
 // Platforms with prebuilt ONNX Runtime and sharp binaries.
 export const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"];
+const NPM_LATEST = "https://registry.npmjs.org/tooldrawer/latest";
 const GB = 1024 ** 3;
 const DEFAULT_VOICE_FILE = "voices/af_heart.bin";
 
@@ -23,11 +26,12 @@ export function manifestDigest(manifest = manifestFile) {
   return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
 }
 
-export function compareVersions(a, b) {
-  const pa = String(a).split(".").map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split(".").map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
-  return 0;
+// A global npm install, as opposed to the npx cache, a project's node_modules, a
+// pnpm store or a checkout. `npx tooldrawer` runs a global copy without looking
+// for a newer one.
+export function isGlobalInstall(file = fileURLToPath(import.meta.url), exists = existsSync) {
+  const [, root] = /^(.*)[\\/]node_modules[\\/]tooldrawer[\\/]/.exec(file) ?? [];
+  return Boolean(root) && !/[\\/](?:_npx|\.pnpm)[\\/]/.test(file) && !exists(join(root, "package.json"));
 }
 
 export function diskBand(freeBytes) {
@@ -109,6 +113,7 @@ export async function runDoctor({
   nodeVersion = process.versions.node,
   platform = process.platform,
   arch = process.arch,
+  globalInstall = isGlobalInstall(),
   timeoutMs = 5000,
   now = () => performance.now(),
 } = {}) {
@@ -118,7 +123,7 @@ export async function runDoctor({
   // Node
   const nodeOk = compareVersions(nodeVersion, MIN_NODE) >= 0;
   const node = { status: nodeOk ? "ok" : "fail", version: nodeVersion, required: ">=" + MIN_NODE };
-  if (!nodeOk) note("node", "fail", `Node ${nodeVersion} is older than ${MIN_NODE}.`, "Install Node 20.10 or newer.");
+  if (!nodeOk) note("node", "fail", `Node ${nodeVersion} is older than ${MIN_NODE}.`, `Install Node ${MIN_NODE} or newer.`);
 
   // Platform
   const platformOk = SUPPORTED_PLATFORMS.includes(platform + "-" + arch);
@@ -212,8 +217,26 @@ export async function runDoctor({
       if (!siteCheck.manifest_match) {
         note("site", "warn", `${site} pins different model files than this CLI` +
           (siteCheck.mismatches.length ? ` (${[...new Set(siteCheck.mismatches.map(m => m.id))].join(", ")}).` : "."),
-          "Update the CLI with `npm install -g tooldrawer@latest`, or the site is mid-release.");
+          "Run `npx -y tooldrawer@latest` for the current release, or the site is mid-release.");
       }
+    }
+  }
+
+  // This copy against the latest release on npm
+  const release = { status: "skipped", version, latest: null, global: globalInstall };
+  if (!offline) {
+    const result = await timed(async () => {
+      const res = await fetchImpl(NPM_LATEST, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+      if (res.status !== 200) throw Error("HTTP " + res.status);
+      return (await res.json()).version;
+    }, now);
+    if (typeof result.value === "string") {
+      release.latest = result.value;
+      const old = version && compareVersions(version, release.latest) < 0;
+      release.status = old ? "warn" : "ok";
+      if (old) note("release", "warn", `This is ToolDrawer ${version}. npm has ${release.latest}.`, globalInstall
+        ? "A global install is why: `npx tooldrawer` runs it and skips newer releases. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`."
+        : "Run `npx -y tooldrawer@latest` for the current release.");
     }
   }
 
@@ -226,7 +249,7 @@ export async function runDoctor({
     ok: !failed,
     version,
     exitCode,
-    checks: { node, platform: platformCheck, cache, disk, models, network, site: siteCheck },
+    checks: { node, platform: platformCheck, cache, disk, models, network, site: siteCheck, release },
     problems,
   };
 }
@@ -252,6 +275,8 @@ export function formatDoctor(report) {
   lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`
     : c.site.manifest_match === true ? `${c.site.url} pins the same models (release ${c.site.release})`
       : c.site.manifest_match === false ? `${c.site.url} pins different models` : `${c.site.url} unavailable`));
+  lines.push(line(c.release.status, c.release.latest ? `Latest release on npm: ${c.release.latest}`
+    : `Latest release on npm: ${report.checks.network.status === "skipped" ? "skipped (--offline)" : "unavailable"}`));
   const hints = report.problems.filter(p => p.hint);
   if (hints.length) {
     lines.push("");

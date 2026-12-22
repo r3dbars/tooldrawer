@@ -72,14 +72,34 @@ async function checkOutputTarget(target, { overwrite, inputPaths }) {
   return overwrite ? null : targetStat;
 }
 
+const FOLDER_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR", "EEXIST"]);
+// Name the folder when `err` says it cannot be written; keep any other error.
+const folderError = (err, dir) => FOLDER_CODES.has(err?.code)
+  ? inputError(`Cannot save in this folder: ${dir}`, "Choose an output path in a folder you can write to.", { path: dir })
+  : err;
+
+// The output folder may not exist yet, so check the nearest one that does.
+async function checkOutputFolder(dir) {
+  let found;
+  while (!(found = await statOrNull(dir)) && dirname(dir) !== dir) dir = dirname(dir);
+  if (!found?.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+  await access(dir, constants.W_OK | constants.X_OK);
+}
+
 /**
  * Fail early, before any slow work, when a tool would write over its input
- * (compared by device and inode, so symlinks and hard links count) or over an
- * existing file without `overwrite`. Returns the resolved target path.
+ * (compared by device and inode, so symlinks and hard links count), over an
+ * existing file without `overwrite` or in a folder it cannot write to.
+ * Returns the resolved target path.
  */
 export async function assertOutputPathAllowed(filePath, { overwrite = false, inputPaths = [] } = {}) {
   const target = resolve(filePath);
-  if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError(target);
+  try {
+    if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError(target);
+    await checkOutputFolder(dirname(target));
+  } catch (err) {
+    throw folderError(err, dirname(target));
+  }
   return target;
 }
 
@@ -90,10 +110,12 @@ export function writeOutputFile(filePath, data, { overwrite = false, inputPaths 
   // A failure here reports stage `output` in diagnostics (stage.mjs).
   return step("output", async () => {
     const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
-    if (overwrite) {
-      return await atomicWriteFile(target, data, { mode });
+    try {
+      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode });
+    } catch (err) {
+      // Access checks can be wrong on network and sandboxed folders.
+      throw folderError(err, dirname(target));
     }
-    return await atomicCreateFile(target, data, { mode });
   });
 }
 

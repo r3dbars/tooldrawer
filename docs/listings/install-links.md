@@ -434,7 +434,7 @@ The Linux GPU download was checked by making the `onnxruntime-node` script belie
 
 ## npx -y on every OS
 
-`.github/workflows/local-package.yml` runs `scripts/verify-local-package.mjs` on ubuntu x64 and arm64, macOS and Windows with Node 22 and 24, plus Node 20.10.0 on ubuntu. Each run includes `npx -y file:<tarball> --version`, `list --json` and `npx -y file:<tarball> mcp` with `initialize` and `tools/list`, from an empty npm cache. The **Clean container** job runs `scripts/container-npx-check.sh` in `node:22-bookworm-slim` as the non-root `node` user, with an empty HOME and npm cache. It speaks a sentence and transcribes it back. See the PR checks for run links.
+`.github/workflows/local-package.yml` runs `scripts/verify-local-package.mjs` on ubuntu x64 and arm64, macOS and Windows with Node 22 and 24, plus Node 20.12.0 on ubuntu. Each run includes `npx -y file:<tarball> --version`, `list --json` and `npx -y file:<tarball> mcp` with `initialize` and `tools/list`, from an empty npm cache. The **Clean container** job runs `scripts/container-npx-check.sh` in `node:22-bookworm-slim` as the non-root `node` user, with an empty HOME and npm cache. It speaks a sentence and transcribes it back. See the PR checks for run links.
 
 ## Discovery files
 

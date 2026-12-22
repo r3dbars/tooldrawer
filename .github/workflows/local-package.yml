@@ -41,6 +41,8 @@ on:
       - "src/tools/pauses.js"
       - "src/tools/voice-mix.js"
       - "src/tools/formats.js"
+      - "src/connectors.js"
+      - "src/client-setup.js"
       - "src/telemetry/fallback.js"
       - "LICENSE"
       - "scripts/verify-local-package.mjs"
@@ -70,6 +72,8 @@ on:
       - "src/tools/pauses.js"
       - "src/tools/voice-mix.js"
       - "src/tools/formats.js"
+      - "src/connectors.js"
+      - "src/client-setup.js"
       - "src/telemetry/fallback.js"
       - "LICENSE"
       - "scripts/verify-local-package.mjs"
@@ -139,6 +143,10 @@ jobs:
       - name: Verifier unit tests
         run: node --test tests/local-package.test.mjs
 
+      # npm packs the bundled MCP SDK and zod from node_modules.
+      - name: Install the package's dependencies
+        run: npm ci --prefix packages/tooldrawer --ignore-scripts --no-audit --no-fund
+
       - name: Verify the packed package
         run: |
           args=(--report "$REPORT")
@@ -170,6 +178,7 @@ jobs:
         run: |
           mkdir -p /tmp/pack /tmp/out
           cd packages/tooldrawer
+          npm ci --ignore-scripts --no-audit --no-fund
           npm pack --pack-destination /tmp/pack
 
       - name: npx -y as a non-root user with an empty HOME and npm cache

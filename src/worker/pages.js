@@ -734,7 +734,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>Your browser downloads the model the first time you use a tool. It can reuse that copy next time. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Use a coding agent</summary>
-    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, clean up audio and enlarge images on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.12 or newer.</p>
     ${DOCS_AGENT_HTML}
     <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
     </details>
@@ -901,7 +901,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
-    <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.10 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
+    <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.12 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
     </details>
     <details class="topic"><summary id="save">I cannot save or share a result</summary>
     <p>If your chat app blocks a download, try Copy. If you see Send to chat, check the result first. Your assistant can read what you send even if no new message appears.</p>

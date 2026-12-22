@@ -120,7 +120,7 @@ export const LOCAL_TOOLS = Object.freeze([
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
-            description: "Transcript output format. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
+            description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
           chunkSec: {
             type: "number",
@@ -141,7 +141,8 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "transcribe" },
           inputPath: { type: "string" },
-          outputPath: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          path: { type: ["string", "null"], description: "Saved transcript file path when outputPath is provided." },
+          outputPath: { type: ["string", "null"], description: "The same as path, kept for older scripts." },
           model: { type: "string" },
           text: { type: "string", description: "Full plain-text transcript." },
           srt: { type: "string", description: "SRT subtitle output." },
@@ -289,6 +290,11 @@ export const LOCAL_TOOLS = Object.freeze([
             maximum: 30000,
             default: 900,
             description: "Minimum quiet interval in milliseconds eligible for shortening.",
+          },
+          offline: {
+            type: "boolean",
+            default: false,
+            description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
           },
         },
       },

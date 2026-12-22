@@ -572,7 +572,7 @@ function workflowPages() {
       lede: "This page gives you plain text. For timed captions, run one command on the same recording. It writes an SRT or VTT file on your computer.",
       sections: [
         { h: "Make the file", code: "npx -y tooldrawer transcribe clip.wav --format srt -o clip.srt",
-          after: "It needs Node.js 20.10 or later. Use vtt in both places for WebVTT, the format web pages use. WAV works on its own. MP4 and MP3 need ffmpeg installed." },
+          after: "It needs Node.js 20.12 or later. Use vtt in both places for WebVTT, the format web pages use. WAV works on its own. MP4 and MP3 need ffmpeg installed." },
         { h: "What you get", p: ["Each caption has a number, a start and end time and its text. This is the real output for a 3.6 second test line."],
           code: "1\n00:00:00,000 --> 00:00:03,555\nThe harbour gate opens at noon, bring the blue ticket." },
         { h: "Attach it to a video", p: ["Most video editors import SRT. This ffmpeg command adds the captions as a track the viewer can turn on, without encoding the video again."],
@@ -734,7 +734,7 @@ function workflowPages() {
       lede: "One command writes a WAV on your computer, with no speech API key. A coding agent can run it and read back the file path and length.",
       sections: [
         { h: "Run it", code: 'npx -y tooldrawer speak "The new map works offline." --voice Heart -o demo.wav --json',
-          after: "You need Node.js 20.10 or later. The first run downloads the package and a voice model of about 35 MB." },
+          after: "You need Node.js 20.12 or later. The first run downloads the package and a voice model of about 35 MB." },
         { h: "What comes back", p: ["With --json the command prints one object. For the line above it included these fields."],
           code: '{"ok": true, "path": "/your/folder/demo.wav", "voiceName": "Heart", "durationSec": 2.15, "sampleRate": 24000, "bytes": 103244}',
           after: "An agent can check ok and durationSec without playing the file. You still need to listen to it." },

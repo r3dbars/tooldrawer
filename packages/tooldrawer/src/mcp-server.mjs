@@ -3,11 +3,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ToolError, inputError } from "./core/errors.mjs";
+import { LOCAL_TOOLS } from "./catalog.mjs";
+import { retiredCommand, suggestCommand } from "./suggest.mjs";
 import { VOICE_LIST } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
@@ -80,11 +82,8 @@ function mimeForTranscriptFormat(format) {
 
 async function toolReply(rawResult, mimeType, knownSize) {
   const structured = sanitizeResult(rawResult);
-  const rawPath = typeof structured.path === "string" && structured.path
-    ? structured.path
-    : typeof structured.outputPath === "string" && structured.outputPath
-      ? structured.outputPath
-      : null;
+  if (typeof structured.outputPath === "string") structured.path ??= structured.outputPath;
+  const rawPath = typeof structured.path === "string" && structured.path ? structured.path : null;
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
 
@@ -123,6 +122,46 @@ function formatToolError(err) {
     return err.hint ? `${err.message} Hint: ${err.hint}` : err.message;
   }
   return err instanceof Error ? err.message : String(err);
+}
+
+const PROGRESS_MS = 1000;
+
+// Run a job and tell the client it is alive: one notification a second while it
+// runs, if the call asked for progress, and a note when it fetched a model.
+async function withProgress({ _meta, sendNotification } = {}, run) {
+  let message = "Working";
+  let downloaded = false;
+  const onProgress = (event) => {
+    if (Number.isFinite(event?.loaded)) {
+      downloaded = true;
+      const percent = event.total > 0 ? Math.floor(event.loaded / event.total * 100) : 0;
+      message = percent < 100 ? `Downloading the model, first use only: ${percent}%` : "Working";
+    } else if (event?.message) message = event.message;
+  };
+  let seconds = 0;
+  const progressToken = _meta?.progressToken;
+  const timer = progressToken === undefined ? null : setInterval(() => {
+    sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
+      .catch(() => {}); // The client has gone. The call itself reports that.
+  }, PROGRESS_MS);
+  try {
+    const reply = await run(onProgress);
+    if (downloaded) {
+      reply.structuredContent.note = "This run downloaded model files. Later runs reuse them.";
+      reply.content[0].text = JSON.stringify(reply.structuredContent);
+    }
+    return reply;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+// Agents carry names over from the hosted connector and from older releases.
+function unknownToolMessage(name) {
+  const cliName = suggestCommand(name, { toolsOnly: true });
+  const match = LOCAL_TOOLS.find((tool) => tool.cliName === cliName);
+  return retiredCommand(name) ?? `This server has no tool named "${name}". ` +
+    (match ? `Call ${match.mcpName}.` : `Its tools are ${LOCAL_TOOLS.map((tool) => tool.mcpName).join(", ")}.`);
 }
 
 function wrapHandler(fn) {
@@ -170,6 +209,12 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   const server = new McpServer({ name: "tooldrawer", version }, {
     instructions: LOCAL_INSTRUCTIONS,
   });
+  // The SDK answers an unknown name with this message and nothing else.
+  const createToolError = server.createToolError.bind(server);
+  server.createToolError = (message) => {
+    const name = /: Tool (.+) not found$/.exec(message)?.[1];
+    return createToolError(name ? unknownToolMessage(name) : message);
+  };
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
   );
@@ -193,7 +238,8 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
       if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");
     }
-    return measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline, () => fn(args, extra));
+    return measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline,
+      () => withProgress(extra, (onProgress) => fn(args, { signal: extra.signal, onProgress })));
   });
   const takes = new Map();
 
@@ -280,7 +326,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       // Each new take is a new file with its own takeId, so repeats are not idempotent.
       annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
-    measured("speak", async (args, { signal }) => {
+    measured("speak", async (args, { signal, onProgress }) => {
       const { speak, resolveVoice } = await import("./tools/speak.mjs");
       const prev = args.takeId ? lookupTake(args.takeId) : null;
       const text = args.text ?? prev?.text;
@@ -318,7 +364,6 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const takeId = randomUUID();
         const voiceSlug = voice.includes("_") ? voice.slice(voice.indexOf("_") + 1) : voice;
         const targetPath = explicitOut ?? join(defaultSpeechDir, `${voiceSlug}-${takeId}.wav`);
-        await mkdir(dirname(targetPath), { recursive: true });
 
         const raw = await speak({
           text,
@@ -329,6 +374,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           compact,
           offline: args.offline,
           signal,
+          onProgress,
         });
         signal?.throwIfAborted();
 
@@ -397,7 +443,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
-          .describe("Format of the saved transcript: text, json, srt or vtt. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
+          .describe("Format of the saved transcript: text, json, srt or vtt. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
         chunkSec: z
           .number()
           .min(5)
@@ -411,7 +457,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("transcribe", async (args, { signal }) => {
+    measured("transcribe", async (args, { signal, onProgress }) => {
       const { transcribe, transcriptFormat } = await import("./tools/transcribe.mjs");
       return await enqueueInference(async () => {
         const result = await transcribe({
@@ -422,6 +468,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           chunkSec: args.chunkSec,
           offline: args.offline,
           signal,
+          onProgress,
         });
         return await toolReply(result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)));
       }, signal);
@@ -481,7 +528,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("cutout", async (args, { signal }) => {
+    measured("cutout", async (args, { signal, onProgress }) => {
       const { cutout } = await import("./tools/cutout.mjs");
       return await enqueueInference(async () => {
         const result = await cutout({
@@ -493,6 +540,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           square: args.square,
           offline: args.offline,
           signal,
+          onProgress,
         });
         return await toolReply(result, "image/png");
       }, signal);
@@ -545,10 +593,14 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .max(30000)
           .optional()
           .describe("Minimum quiet interval in milliseconds to shorten (default 900)."),
+        offline: z
+          .boolean()
+          .optional()
+          .describe("Accepted like the other tools. Changes nothing, because this tool never downloads."),
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("clean-audio", async (args, { signal }) => {
+    measured("clean-audio", async (args, { signal, onProgress }) => {
       const { cleanAudio } = await import("./tools/clean-audio.mjs");
       return await enqueueInference(async () => {
         const result = await cleanAudio({
@@ -559,6 +611,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           keepPauseMs: args.keepPauseMs,
           minPauseMs: args.minPauseMs,
           signal,
+          onProgress,
         });
         return await toolReply(result, "audio/wav");
       }, signal);
@@ -575,10 +628,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
         "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
-        "The first call downloads a small (~1 MB) model once, then runs offline; the image is never uploaded. " +
+        "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
         "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width, height, detail, bytes and sha256.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe("Path to a local still image (PNG, JPEG, WebP, TIFF, HEIF, GIF), up to 1,024 px per side."),
+        inputPath: z.string().trim().min(1).optional().describe("Path to a local still image (PNG, JPEG, WebP, TIFF, AVIF, GIF), up to 1,024 px per side."),
         outputPath: z.string().trim().min(1).optional().describe("Optional destination PNG path, e.g. logo-upscaled.png. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
@@ -587,9 +640,9 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    measured("upscale", async (args, { signal }) => {
+    measured("upscale", async (args, { signal, onProgress }) => {
       const { upscale } = await import("./tools/upscale.mjs");
-      return enqueueInference(async () => toolReply(await upscale({ ...args, signal }), "image/png"), signal);
+      return enqueueInference(async () => toolReply(await upscale({ ...args, signal, onProgress }), "image/png"), signal);
     }),
   );
 
