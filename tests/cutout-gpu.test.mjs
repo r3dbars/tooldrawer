@@ -18,21 +18,22 @@ const f32 = (...v) => new Uint8Array(Float32Array.from(v).buffer);
 const node = (op, inputs, outputs, ...attributes) => msg(1, ...inputs.map(i => msg(1, enc(i))), ...outputs.map(o => msg(2, enc(o))), msg(4, enc(op)), ...attributes);
 const tensor = (name, dims, type, data) => msg(5, ...dims.map(d => num(1, d)), num(2, type), msg(8, enc(name)), data);
 const STRIDES = msg(5, msg(1, enc("strides")), num(8, 2), num(8, 2), num(20, 7));
-function quantized({ op = "ConvInteger", weights = [128, 0, 255, 131], zero = 128, step = 0.5 } = {}) {
+function quantized({ op = "ConvInteger", weights = [128, 0, 255, 131], zero = 128, step = 0.5, type = 2, zeroType = 2, stepType = 1, biasType = 1,
+  quantize = "DynamicQuantizeLinear", scales = "Mul", shape = "Reshape", inputZero = "x_zero" } = {}) {
   const graph = msg(7,
-    node("DynamicQuantizeLinear", ["pixel_values"], ["x_q", "x_scale", "x_zero"]),
-    node(op, ["x_q", "w_q", "x_zero", "w_zero"], ["y_int"], STRIDES),
+    node(quantize, ["pixel_values"], ["x_q", "x_scale", "x_zero"]),
+    node(op, ["x_q", "w_q", inputZero, "w_zero"], ["y_int"], STRIDES),
     node("Cast", ["y_int"], ["y_cast"]),
-    node("Mul", ["x_scale", "w_scale"], ["scales"]),
+    node(scales, ["x_scale", "w_scale"], ["scales"]),
     node("Mul", ["y_cast", "scales"], ["y_scaled"]),
-    node("Reshape", ["w_bias", "shape"], ["bias_shaped"]),
+    node(shape, ["w_bias", "shape"], ["bias_shaped"]),
     node("Add", ["y_scaled", "bias_shaped"], ["y"]),
     node("Sigmoid", ["y"], ["alphas"]),
-    tensor("w_q", [1, 1, 2, 2], 2, msg(9, weights)),
+    tensor("w_q", [1, 1, 2, 2], type, msg(9, weights)),
     // Single bytes are stored as packed varints, so 128 and up take two.
-    tensor("w_zero", [], 2, msg(5, varint(zero))),
-    tensor("w_scale", [], 1, msg(9, f32(step))),
-    tensor("w_bias", [1], 1, msg(9, f32(0.25))),
+    tensor("w_zero", [], zeroType, msg(5, varint(zero))),
+    tensor("w_scale", [], stepType, msg(9, f32(step))),
+    tensor("w_bias", [1], biasType, msg(9, f32(0.25))),
     tensor("shape", [4], 7, msg(9, new Uint8Array(32))),
     msg(11, msg(1, enc("pixel_values"))), msg(12, msg(1, enc("alphas"))));
   return cat(num(1, 8), graph);
@@ -83,6 +84,10 @@ test("16-bit weights round to the nearest value and keep 32-bit input and output
 test("an unexpected model is refused, so the caller can use the CPU", () => {
   for (const bad of [new Uint8Array(), new Uint8Array([58, 9, 1]), quantized().subarray(0, 60), quantized({ op: "MatMulInteger" })])
     assert.throws(() => floatCutout(bad, true), { code: "decode_failed" });
+  // The same shape with other number types or steps would turn into a model that runs and is wrong.
+  for (const bad of [{ type: 3 }, { zeroType: 3 }, { stepType: 10 }, { biasType: 6 }, { scales: "Div" }, { shape: "Neg" },
+    { quantize: "QuantizeLinear" }, { inputZero: "w_zero" }])
+    assert.throws(() => floatCutout(quantized(bad), true), { code: "decode_failed" }, JSON.stringify(bad));
 });
 
 // With the pinned file saved by `npm run models -- --cache`, pin the rewrite too.
