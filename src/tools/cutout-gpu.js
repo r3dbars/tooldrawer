@@ -173,16 +173,23 @@ export function cutoutGpu(file, loadCached, toFloat) {
     return out.transferToImageBitmap();
   }
 
-  self.onmessage = async ({ data: { input, prepare } }) => {
+  self.onmessage = async ({ data: { input, prepare, fetch: download } }) => {
     const failure = e => ({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
       errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
     if (prepare) {
-      // Only weights already saved here. Nothing downloads before a job.
-      self.onlyCachedModels = true;
+      // Only weights already saved here, unless the person is choosing a photo.
+      self.onlyCachedModels = !download;
       try {
+        if (download) {
+          // An earlier look in the cache may still be running. Let it finish.
+          await loading?.catch(() => {});
+          self.onlyCachedModels = false;
+          if (!ready) self.postMessage({ prepare: true, fetching: true });
+        }
         await (loading ??= load());
         ready = true;
-        self.postMessage({ prepare: true, loaded: true });
+        const net = self.tdDelivery;
+        self.postMessage({ prepare: true, loaded: true, cache: !(net.download_ms > 0 || net.transfer_kb > 0) });
       } catch (e) {
         loading = null;
         if (e?.code !== "cancelled") self.postMessage({ prepare: true, ...failure(e) });

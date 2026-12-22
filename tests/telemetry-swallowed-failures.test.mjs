@@ -176,7 +176,7 @@ test("an image worker reports a prepare that fails in the session, not one that 
   // A ready prepare says so.
   const ready = harness(compactWorker, ort(session), { cache: { match: async () => new Response(SAVED), put: async () => {} } });
   await ready.self.onmessage({ data: { type: "upscale", prepare: true } });
-  assert.deepEqual(ready.posted, [{ prepare: true, loaded: true }]);
+  assert.deepEqual(ready.posted, [{ prepare: true, loaded: true, cache: true }]);
 });
 
 test("a cache note from a job's worker is a model_cache recovery, not the job's result", async (t) => {

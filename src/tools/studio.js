@@ -1,5 +1,5 @@
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
-import { canCompile, recordBlock } from "./capabilities.js";
+import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 
 function deferWarm(c = navigator.connection) {
@@ -53,6 +53,7 @@ export function mountDrawer(tool, options) {
     // Some chat hosts silently ignore the native chooser.
     try {
       pick.click();
+      loadEarly();
       if (clean) metric("audio_control", "pick_file", {tool: tool.id});
       if (!options.isStandalone()) {
         clearTimeout(pickerTimer);
@@ -64,6 +65,16 @@ export function mountDrawer(tool, options) {
       reportError("ui", err, { tool: tool.id });
       unavailable();
     }
+  }
+  // On the website, load the model while the person finds their file. The job
+  // joins that load. Closing the tool stops it.
+  function loadEarly() {
+    if (!options.isStandalone() || !loadsEarly() || !canCompile()) return;
+    const opened = activation, key = warm[tool.id];
+    const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
+    // A failed load is reported where it happened, and the job tries again.
+    if (clean) import("./sound.js").then((m) => void m.loadNoise().catch(() => {}), failed);
+    else import("./inference.js").then((m) => opened === activation && m.fetchModel(key, tool.id), failed);
   }
   const studio = el("div", "studio"),
     hero = clean ? actionKey(tool.pick, { primary: true }) : button("", choose),

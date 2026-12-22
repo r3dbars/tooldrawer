@@ -16,23 +16,23 @@ export function compactScript(threads = 1) {
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // The worker keeps its session for later jobs of its tool, and a prepare
-// message loads only weights already in Cache Storage.
+// message loads only weights already in Cache Storage, unless it says fetch.
 // loadCached is cachedModel and enlargeTiles is upscaleTiles, passed in because
 // a serialized function cannot import them.
 export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
-  let loaded;
+  // Whether the model came over the network, for load telemetry, and whether a
+  // load that may download is still running.
+  let loaded, fetched = false, fetching = false;
   self.onmessage = async ({ data }) => {
     if (!data) return;
-    const { type, input, prepare } = data;
+    const { type, input, prepare } = data, cachedOnly = prepare && !data.fetch;
     const tell = (status, fraction) => self.postMessage({ status, fraction });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
-      // Whether the model came from Cache Storage, for load telemetry.
-      let fetched = false;
       async function download() {
-        if (prepare) throw Object.assign(Error("Not cached"), { code: "cancelled" });
+        if (cachedOnly) throw Object.assign(Error("Not cached"), { code: "cancelled" });
         fetched = true;
         for (let again = false; ; again = true) {
           // With integrity, the browser checks the whole file before fetch settles.
@@ -65,16 +65,20 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
         stage = "model_fetch";
         return { ort, session };
       }
+      const joined = !prepare && fetching;
+      if (joined) tell("Loading the local model…");
       let ready = loaded && (await loaded.catch(() => null));
       if (!ready) {
         if (!prepare) tell("Loading the local model…");
+        else if (!cachedOnly) self.postMessage({ prepare: true, fetching: true });
+        fetched = false;
+        fetching = !cachedOnly;
         ready = await (loaded = load()).catch((e) => {
           loaded = null;
           throw e;
-        });
-        if (!prepare) self.postMessage({ loaded: true, cache: !fetched });
-        else self.postMessage({ prepare: true, loaded: true });
-      }
+        }).finally(() => { fetching = false; });
+        self.postMessage({ prepare, loaded: true, cache: !fetched });
+      } else if (joined) self.postMessage({ loaded: true, cache: !fetched });
       if (prepare) return;
       stage = "model_infer";
       const { ort, session } = ready;

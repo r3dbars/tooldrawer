@@ -141,7 +141,7 @@ const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++
 test("a prepared worker proves the GPU first, then answers photos without loading again", async () => {
   const w = worker();
   await w.send({ prepare: true });
-  assert.deepEqual(w.posted, [{ prepare: true, loaded: true }]);
+  assert.deepEqual(w.posted, [{ prepare: true, loaded: true, cache: true }]);
   assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
   const input = photo();
   await w.send({ input });

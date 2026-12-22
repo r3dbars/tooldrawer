@@ -4,7 +4,7 @@ import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/compone
 import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
-import { canCompile, recordBlock } from "./capabilities.js";
+import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { speechCuts, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
@@ -930,6 +930,8 @@ export function createTranscribeTool({
         globalThis.addEventListener("blur", pickerBlur, { once: true });
       }
       fileInput.click();
+      // On the website, load the model while the person finds their file.
+      if (isStandalone() && loadsEarly()) engine.preload();
       control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         clearPickerWatch();

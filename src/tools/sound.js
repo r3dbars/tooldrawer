@@ -502,6 +502,12 @@ function nextTask() {
     port2.postMessage(null);
   });
 }
+// Load the denoiser, or join a load in progress. studio.js starts it when the
+// person presses Choose. A failure there is reported by loadNoiseModel, and
+// the job tries again.
+export function loadNoise() {
+  return noiseModel ??= loadNoiseModel().catch(error => { noiseModel = null; throw error; });
+}
 async function denoise(ctx, pcm, model, first, source) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
@@ -784,7 +790,7 @@ export async function soundTool(ctx, file) {
         throw error;
       }
     })(),
-    noiseModel ??= loadNoiseModel().catch(error => { noiseModel = null; throw error; }),
+    loadNoise(),
   ]);
   ctx.signal.throwIfAborted();
   // Time the first frame after a fresh load on its own, apart from decoding the file.
