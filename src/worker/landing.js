@@ -107,18 +107,20 @@ const HEAD_P4 = `${shareImage}">
 // code the five tool pages need, so the tool opens without waiting for it. No
 // model is fetched. Browsers with speculation rules also fetch the tool's page
 // as someone points at or presses its link.
-const TOOL_CODE = [...new Set([
-  ...["/tools.css", "/tools.js"].map(route => route + "?v=" + STATIC_ASSETS[route].version),
-  ...Object.values(SITE_TOOL_CHUNKS).flat(),
-])];
-export const TOOL_PREFETCH = `<script type="speculationrules">${safeJson({
-  prefetch: [{ where: { href_matches: websiteCatalog.map(tool => tool.path) }, eagerness: "moderate" }],
-})}</script>
-<script>addEventListener("load",()=>setTimeout(()=>{const c=navigator.connection;if(c?.saveData||/2g|3g/.test(c?.effectiveType))return;for(const u of ${safeJson(TOOL_CODE)})fetch(u,{priority:"low"}).then(r=>r.blob()).catch(()=>{})},1e3))</script>
+export function toolPrefetch() {
+  const code = [...new Set([
+    ...["/tools.css", "/tools.js"].map(route => route + "?v=" + STATIC_ASSETS[route].version),
+    ...Object.values(SITE_TOOL_CHUNKS).flat(),
+  ])];
+  return `<script type="speculationrules">${safeJson({
+    prefetch: [{ where: { href_matches: websiteCatalog.map(tool => tool.path) }, eagerness: "moderate" }],
+  })}</script>
+<script>addEventListener("load",()=>setTimeout(()=>{const c=navigator.connection;if(c?.saveData||/2g|3g/.test(c?.effectiveType))return;for(const u of ${safeJson(code)})fetch(u,{priority:"low"}).then(r=>r.blob()).catch(()=>{})},1e3))</script>
 `;
+}
 
 export function landingHead(site) {
   const escSite = esc(site);
   return HEAD_P0 + escSite + HEAD_P1 + escSite + HEAD_P2 + escSite + HEAD_P3 + escSite + HEAD_P4 +
-    TOOL_PREFETCH + '<script type="application/ld+json">' + JSON_LD_PARTS.join(safeJsonFragment(site));
+    toolPrefetch() + '<script type="application/ld+json">' + JSON_LD_PARTS.join(safeJsonFragment(site));
 }
