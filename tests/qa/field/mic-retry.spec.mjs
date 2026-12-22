@@ -46,6 +46,8 @@ test("@mic failed model download keeps a recording for local retry or discard", 
 });
 
 test("@transcribe @mic cancelling or leaving during transcription keeps the finished recording", async ({ page }) => {
+  // Data Saver stops the load on open, which would also reach the held worker.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   await page.goto("/transcribe");
   await page.evaluate(async () => {
     const sample = await (await fetch("/examples/story.mp4")).blob();
