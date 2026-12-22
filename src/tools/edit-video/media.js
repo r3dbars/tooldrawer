@@ -222,7 +222,7 @@ async function saveFormat(video, { rate, channels }) {
   const bitrate = bitrateFor(width, height);
   for (const codec of ["vp9", "vp8"]) if (await canEncodeVideo(codec, { width, height, bitrate }) && await canHear("opus", 48000))
     return { mp4: false, video: codec, audio: "opus", bitrate, ...drawn && { picture: { force: true } }, ...soundAt(48000) };
-  throw plain("This browser cannot save video. Open this page in a current Chrome, Edge or Safari.", "not_supported");
+  throw plain("This browser cannot save video. Use Chrome on a computer.", "not_supported");
 }
 const soundRate = channels => channels > 1 ? 192e3 : 128e3;
 

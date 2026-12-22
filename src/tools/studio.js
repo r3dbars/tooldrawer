@@ -174,7 +174,7 @@ export function mountDrawer(tool, options) {
     // Checked before the picker opens, so nobody chooses a video for nothing.
     if (tool.id === "edit-video" && !canEditVideo()) {
       recordBlock(tool.id, "runtime-blocked");
-      if (options.isStandalone()) warn("This browser can't edit video. Use a current desktop version of Chrome, Edge or Safari.");
+      if (options.isStandalone()) warn("This browser can't edit video. Use Chrome on a computer.");
       else unavailable("This chat can't edit video. Open ");
       return false;
     }

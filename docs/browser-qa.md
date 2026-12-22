@@ -109,7 +109,7 @@ The phone and tablet profiles in this suite run in Chrome. For a Safari check on
 
 Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
 
-- **Search** opens the tool switcher, checks that every search keeps all five tools listed, and counts how often the expected tool comes first for the 100 requests in `tests/fixtures/search-phrases.json` that name a current tool. Run `npm run qa -- swarm/suggestions`. This is a regression set used during tuning. It measures order, not task completion.
+- **Search** opens the tool switcher, checks that every search keeps all six tools listed, and counts how often the expected tool comes first for the 100 requests in `tests/fixtures/search-phrases.json` that name a current tool. Run `npm run qa -- swarm/suggestions`. This is a regression set used during tuning. It measures order, not task completion.
 - **Text to Speech** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
 - **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
 - **Cutout** fully reveals the original photo, then compares the white and dark PNGs pixel by pixel with the transparent cutout on each background.
@@ -130,7 +130,7 @@ npm run qa -- demo-links.spec.mjs demo-labels.spec.mjs botanical-example.spec.mj
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch of the five tools. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch of the six tools. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Text to Speech inside a chat
 

@@ -79,7 +79,7 @@ test("a browser without video codecs is told before it picks a file or runs the 
   const { find, picker, note, button } = mount(t, { codecs: false });
   find(".pick").click();
   assert.equal(picker.clicks, 0);
-  assert.equal(note(), "This browser can't edit video. Use a current desktop version of Chrome, Edge or Safari.");
+  assert.equal(note(), "This browser can't edit video. Use Chrome on a computer.");
   button("Try a sample").onclick();
   assert.equal(asked.mock.callCount(), 0);
   assert.equal(find(".filename").textContent, "");
