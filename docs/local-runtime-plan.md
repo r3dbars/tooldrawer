@@ -79,6 +79,7 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 
 - **Same picture.** Both paths run the pinned 32-bit file. On 15 photos no color value differed by more than 1 of 255. 16-bit weights were up to 12 off and saved about 0.1 to 0.4 seconds a photo, so the GPU does not use them.
 - **Tiles.** `tilePlan()` in `real-upscale.js` cuts a photo into tiles of one size, so the shaders compile once. A tile shares 34 px with its neighbor, which is as far as the network looks, so the joined picture equals one pass over the whole photo.
+- **Black tiles.** The runtime can miss a GPU error and answer with zeros, or never answer once the device is lost. Each tile collects its own GPU errors, and any of them sends the whole photo to the CPU.
 - **Self-check.** Before any photo, the worker enlarges a drawn pattern and compares 64 values with stored CPU answers. More than 1 level off on average fails the load (`webgpu_validation`). Work out the stored answers again if the model or the GPU tile size changes.
 
 **Untested.** The recorded runs are desktop Chrome on an Apple M5 Max. There is no recorded run on Windows, in another browser or on a slow built-in GPU.

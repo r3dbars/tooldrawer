@@ -9,8 +9,13 @@ import { downloadPinned } from "./pinned-download.js";
 import { tilePlan, webUpscaler } from "./real-upscale.js";
 import { cpuPolicyReason, noteBackend, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
-// The build the Background Remover's GPU path uses, so one saved copy serves both.
-const RUNTIME = "onnxruntime-web@1.31.0-dev.20260914-8d85527a0", RUNTIME_BYTES = 26861777;
+// The two builds the Background Remover's GPU path uses, so one saved copy serves
+// both tools. The first is smaller, for browsers that can pause WebAssembly.
+const RUNTIME = "onnxruntime-web@1.31.0-dev.20260914-8d85527a0";
+const BUILDS = [
+  { module: "ort.jspi.min.mjs", wasm: "ort-wasm-simd-threaded.jspi.wasm", bytes: 16811691 },
+  { module: "ort.webgpu.min.mjs", wasm: "ort-wasm-simd-threaded.asyncify.wasm", bytes: 26861777 },
+];
 
 // What the CPU path answers at 64 places of the self-check's drawn pattern
 // (selfCheck below), from 0 to 255. Work these out again if the model changes.
@@ -51,7 +56,7 @@ export function gpuUpscaleFailed(tool) {
 
 export function upscaleGpuScript() {
   const { url, object, bytes, integrity } = webUpscaler;
-  const file = { url, object, bytes, integrity, runtime: RUNTIME, runtimeBytes: RUNTIME_BYTES, check: CHECK };
+  const file = { url, object, bytes, integrity, runtime: RUNTIME, builds: BUILDS, check: CHECK };
   return `(${upscaleGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${tilePlan.toString()}, ${downloadPinned.toString()});`;
 }
 
@@ -64,6 +69,11 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
   let stage = "model_fetch";
   const coded = (message, code, more) => Object.assign(Error(message), { code, ...more });
 
+  // Whether WebAssembly here can wait for the GPU by itself. The same check as
+  // canPause() in cutout-gpu.js, which says more.
+  const pauses = "Suspending" in WebAssembly && typeof WebAssembly.promising === "function" && WebAssembly.validate(new Uint8Array(
+    [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 10, 1, 8, 1, 1, 105, 31, 64, 0, 11, 11]));
+  const build = file.builds[pauses ? 0 : 1];
   const base = host => "https://" + host + ".jsdelivr.net/npm/" + file.runtime + "/dist/";
   // On a first visit, get the runtime's WASM while the weights download, and
   // count both. The runtime asks for the same URL later and finds it saved.
@@ -72,15 +82,15 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     fetched = true;
     let weights = 0, runtime = 0;
     const show = () => self.postMessage({ status: "Loading model…",
-      transfer: { received: weights + runtime, total: file.bytes + file.runtimeBytes, unpacking: true } });
-    fetch(base("cdn") + "ort-wasm-simd-threaded.asyncify.wasm").then(async response => {
+      transfer: { received: weights + runtime, total: file.bytes + build.bytes, unpacking: true } });
+    fetch(base("cdn") + build.wasm).then(async response => {
       const reader = response.body.getReader();
       for (let last = -Infinity; ;) {
         const { done, value } = await reader.read();
         if (done) return;
         runtime += value.length;
         const now = performance.now();
-        if (now - last < 90 && runtime !== file.runtimeBytes) continue;
+        if (now - last < 90 && runtime !== build.bytes) continue;
         last = now;
         show();
       }
@@ -95,11 +105,11 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     const runtime = (async () => {
       let from = base("cdn"), ort;
       try {
-        ort = await import(from + "ort.webgpu.min.mjs");
+        ort = await import(from + build.module);
       } catch {
         // Take the module and its WASM from the same backup host.
         from = base("fastly");
-        ort = await import(from + "ort.webgpu.min.mjs");
+        ort = await import(from + build.module);
       }
       ort.env.wasm.wasmPaths = from;
       // The GPU does the work. More threads only take longer to start.
@@ -115,14 +125,24 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     stage = "model_session";
     const ort = await runtime;
     const session = await ort.InferenceSession.create(saved, { executionProviders: ["webgpu"] });
+    const device = await ort.env.webgpu.device, kinds = ["validation", "out-of-memory", "internal"];
+    // A call can wait forever on a GPU that is gone, for example after a driver restart.
+    const gone = device.lost.then(() => { throw coded("GPU device lost", "webgpu_device_lost"); });
+    gone.catch(() => {});
     // One tile: a function that reads its pixels in, and one that takes the enlarged ones out.
     const run = async (wide, high, fill, take) => {
       const pixels = new Float32Array(3 * wide * high);
       fill(pixels);
+      // The runtime can miss a GPU error, such as too little memory, and answer
+      // with zeros: a black tile. Collect every error this tile causes.
+      for (const kind of kinds) device.pushErrorScope(kind);
       const input = new ort.Tensor("float32", pixels, [1, 3, high, wide]);
-      const output = (await session.run({ [session.inputNames[0]]: input }))[session.outputNames[0]];
+      const output = (await Promise.race([session.run({ [session.inputNames[0]]: input }), gone]))[session.outputNames[0]];
       try {
-        const data = await output.getData();
+        const data = await Promise.race([output.getData(), gone]);
+        const errors = await Promise.race([Promise.all(kinds.map(() => device.popErrorScope())), gone]);
+        const error = errors.find(Boolean);
+        if (error) throw coded(error.message || "The GPU reported an error", errors[1] ? "webgpu_oom" : "webgpu_validation");
         if (data.length !== 48 * wide * high) throw coded("Unexpected image dimensions.", "webgpu_validation");
         take(data);
       } finally {

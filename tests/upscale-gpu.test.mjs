@@ -64,11 +64,18 @@ test("the website's CPU worker program stands alone", t => {
 // ---- The worker, with the runtime mocked. ----
 // A stand-in network repeats each pixel 4 by 4. On the self-check's pattern, the first run,
 // it gives the CPU's answers.
-function worker({ check = CHECK, create, cached = true, network, down = () => false } = {}) {
+function worker({ check = CHECK, create, cached = true, network, down = () => false, wasm = {} } = {}) {
   const posted = [], shapes = [], self = { postMessage: (m, transfer = []) => posted.push(transfer.length ? { ...m, transfer } : m) };
   let sessions = 0;
+  // A GPU whose next run can lose the device, hang or cause an error.
+  const gpu = { error: {} }, scopes = [], asked = [];
+  const device = {
+    lost: new Promise(resolve => { gpu.lose = resolve; }),
+    pushErrorScope: kind => scopes.push(kind),
+    popErrorScope: async () => gpu.error[scopes.pop()] ?? null,
+  };
   const ort = {
-    env: { wasm: {} },
+    env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
     Tensor: class { constructor(type, data, dims) { assert.equal(type, "float32"); Object.assign(this, { data, dims }); } dispose() {} },
     InferenceSession: { create: async () => {
       sessions++;
@@ -82,7 +89,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
           const k = i + 1, big = 4 * wide;
           out[(k % 3) * big * big + (k * 811 % big) * big + k * 397 % big] = level / 255;
         });
-        return { output: { getData: async () => network?.(out) ?? out, dispose() {} } };
+        return { output: { getData: async () => (await gpu.wait, network?.(out) ?? out), dispose() {} } };
       } };
     } },
   };
@@ -94,9 +101,9 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
   const fetch = async url => { fetched.push(url); if (down(url)) return new Response("", { status: 503 }); return new Response(/\.wasm$/.test(url) ? new Uint8Array(20000) : bytes); };
   const source = upscaleGpu.toString().replace(/await import\(/g, "await __import(");
   const copy = new Function("fetch", "return " + downloadPinned.toString())(fetch);
-  new Function("self", "__import", "fetch", "return (" + source + ")")(self, async () => ort, fetch)(
-    { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", runtimeBytes: 20000, check: CHECK }, load, tilePlan, copy);
-  return { self, posted, shapes, fetched, sessions: () => sessions, send: data => self.onmessage({ data }) };
+  new Function("self", "__import", "fetch", "WebAssembly", "return (" + source + ")")(self, async url => (asked.push(url.split("/").at(-1)), ort), fetch, wasm)(
+    { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", builds: [{ module: "small.mjs", wasm: "small.wasm", bytes: 20000 }, { module: "usual.mjs", wasm: "usual.wasm", bytes: 20000 }], check: CHECK }, load, tilePlan, copy);
+  return { self, posted, shapes, fetched, asked, gpu, scopes, sessions: () => sessions, send: data => self.onmessage({ data }) };
 }
 
 test("a photo comes back 4 times as large, joined from its tiles", async () => {
@@ -129,7 +136,7 @@ test("a first visit downloads the model and the runtime together, with one count
   await w.send({ prepare: true });
   assert.deepEqual([w.posted, w.fetched], [[], []], "opening the tool downloads nothing by itself");
   await w.send({ input: photo(8, 8) });
-  assert.deepEqual(w.fetched, ["https://cdn.jsdelivr.net/npm/runtime@1/dist/ort-wasm-simd-threaded.asyncify.wasm", "https://ours.test/model.bin.gz"]);
+  assert.deepEqual(w.fetched, ["https://cdn.jsdelivr.net/npm/runtime@1/dist/usual.wasm", "https://ours.test/model.bin.gz"]);
   const counts = w.posted.filter(m => m.transfer?.total).map(m => m.transfer);
   assert.ok(counts.length && counts.every(c => c.total === 25000 && c.received <= 25000));
   assert.equal(w.posted.find(m => m.loaded).cache, false);
@@ -141,6 +148,33 @@ test("a model from the backup host says why on the note that ends the load", asy
   await w.send({ preload: true });
   assert.deepEqual(w.fetched.slice(1), ["https://ours.test/model.bin.gz", "https://ours.test/model.bin", "https://example.test/model.onnx"]);
   assert.deepEqual(w.posted.at(-1), { loaded: true, cache: false, fallback_reason: "mirror_http_5xx" });
+});
+
+test("only a browser that can pause WebAssembly gets the smaller runtime", async () => {
+  const Suspending = class {}, promising = () => {}, validate = () => true;
+  for (const [wasm, name] of [[{ Suspending, promising, validate }, "small"], [{ promising, validate }, "usual"], [{ Suspending, validate }, "usual"],
+    [{ Suspending, promising, validate: () => false }, "usual"]]) {
+    const w = worker({ wasm, cached: false });
+    await w.send({ preload: true });
+    assert.deepEqual([w.asked, w.fetched[0].split("/").at(-1)], [[name + ".mjs"], name + ".wasm"]);
+  }
+});
+
+test("a tile the GPU could not finish is an error, never a black patch", async t => {
+  const cases = {
+    "memory ran out": [g => { g.error = { "out-of-memory": { message: "" } }; }, "webgpu_oom"],
+    "a command was refused": [g => { g.error = { validation: { message: "Invalid buffer" } }; }, "webgpu_validation"],
+    "the device is lost and the run never ends": [g => { g.wait = new Promise(() => {}); g.lose({ reason: "unknown" }); }, "webgpu_device_lost"],
+  };
+  for (const [name, [fail, code]] of Object.entries(cases)) await t.test(name, async () => {
+    const w = worker();
+    await w.send({ prepare: true });
+    assert.deepEqual(w.scopes, [], "every error scope is closed");
+    fail(w.gpu);
+    await w.send({ input: photo(8, 8) });
+    assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_infer", code]);
+    assert.equal(w.posted.some(m => m.result), false);
+  });
 });
 
 test("wrong numbers and a missing device both stop before a photo is enlarged", async () => {
@@ -166,8 +200,10 @@ test("the worker program stands alone, on the runtime the Background Remover use
   const program = upscaleGpuScript(), scope = {};
   new Function("self", program)(scope);
   assert.equal(typeof scope.onmessage, "function");
-  const runtime = file => readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8").match(/onnxruntime-web@[\w.-]+/)[0];
-  assert.equal(runtime("upscale-gpu.js"), runtime("cutout-gpu.js"));
+  const [mine, theirs] = ["upscale-gpu.js", "cutout-gpu.js"].map(file => readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8"));
+  const shared = code => [/onnxruntime-web@[\w.-]+/, /ort\.jspi\.min\.mjs/, /ort\.webgpu\.min\.mjs/, /\[0, 97, 115, 109[\d, ]+\]/].map(part => code.match(part)?.[0]);
+  assert.deepEqual(shared(mine), shared(theirs));
+  assert.ok(shared(mine).every(Boolean));
   assert.ok([webUpscaler.url, webUpscaler.object].every(part => program.includes(part)), "the file the CPU path uses");
 });
 

@@ -1,11 +1,11 @@
 // The Image Upscaler on a real GPU, on the CPU with threads, and what happens
-// when the GPU fails. Chrome on a computer with a hardware adapter runs the
-// first test there. The failures are staged by answering for the GPU runtime,
-// so they run anywhere an adapter exists.
+// when the GPU fails. Chrome on a computer with a hardware adapter runs these.
+// Two failures are staged by answering for the GPU runtime. The other is real:
+// the test destroys the device.
 import { capture } from "./capture-metrics.mjs";
 import { test, expect, download } from "./fixture.mjs";
 
-const RUNTIME = /onnxruntime-web@[^/]+\/dist\/ort\.webgpu\.min\.mjs/;
+const RUNTIME = /onnxruntime-web@[^/]+\/dist\/ort\.(webgpu|jspi)\.min\.mjs/;
 const hasGpu = page => page.evaluate(async () => {
   const adapter = await navigator.gpu?.requestAdapter();
   return !!adapter && !(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) && !/Linux|X11|CrOS/.test(navigator.userAgent);
@@ -104,10 +104,11 @@ test("@upscale the GPU and the CPU save the same picture", async ({ page, contex
   expect(result.mean).toBeLessThan(0.01);
 });
 
+const device = "webgpu: { device: { lost: new Promise(() => {}), pushErrorScope() {}, popErrorScope: async () => null } }";
 const failures = {
   "cannot start": "export const env = { wasm: {} }; export const InferenceSession = { create: async () => { throw Error('Failed to create a WebGPU device'); } };",
   // A plausible picture that is wrong.
-  "returns wrong numbers": `export const env = { wasm: {} };
+  "returns wrong numbers": `export const env = { wasm: {}, ${device} };
     export class Tensor { constructor(type, data, dims) { this.dims = dims; } dispose() {} }
     export const InferenceSession = { create: async () => ({ inputNames: ["input"], outputNames: ["output"], run: async ({ input: { dims: [, , h, w] } }) => ({
       output: { getData: async () => new Float32Array(48 * h * w).fill(0.5), dispose() {} } }) }) };`,
@@ -135,3 +136,25 @@ for (const [name, body] of Object.entries(failures)) {
     expect(asked).toBe(tries);
   });
 }
+
+test("@upscale a GPU lost in the middle of a photo moves that photo to the CPU", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const events = await reports(page);
+  // The real runtime, on a device that goes away at the photo's third tile.
+  const lose = `const ask = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (...a) { return self.device = await ask.apply(this, a); };
+    const post = self.postMessage;
+    self.postMessage = function (m, ...a) { if (m.fraction > 0.2) self.lost = true; return post.call(this, m, ...a); };
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function (...a) { submit.apply(this, a); if (self.lost) self.device.destroy(); };\n`;
+  await context.route(RUNTIME, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: lose + await response.text() });
+  });
+  await page.goto("/upscale");
+  test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+  const rescued = await enlarge(page);
+  await expect.poll(() => events.find(e => e.event === "run_finished")).toEqual(expect.objectContaining({ action: "step_complete", backend: "wasm" }));
+  // No tile from the lost GPU is left in the picture.
+  expect(await enlarge(page)).toBe(rescued);
+});
