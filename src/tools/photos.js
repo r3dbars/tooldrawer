@@ -149,7 +149,8 @@ async function enlarge(ctx, file, step) {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
     });
-    const comparison = web && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
+    // Written out, not `web`, so the build can leave the view out of chat panels.
+    const comparison = typeof __SITE_BUILD__ !== "undefined" && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
     const dimensions = el("label", "photo-range", "Export width");
     const widthField = el("input");
     widthField.type = "number";

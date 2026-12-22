@@ -390,6 +390,7 @@ export function mountDrawer(tool, options) {
       // A file chosen mid-download takes over the same worker and progress.
       const pending = preparation;
       if (pending) {
+        ctx.warm = false;
         const stop = () => pending.controller.abort();
         ctx.signal.addEventListener("abort", stop, { once: true });
         pending.report = transfer => {
@@ -400,7 +401,6 @@ export function mountDrawer(tool, options) {
         try { await pending.task; }
         finally { ctx.signal.removeEventListener("abort", stop); }
         ctx.signal.throwIfAborted();
-        ctx.warm = false;
       }
       const file = files[0];
       switch (tool.id) {

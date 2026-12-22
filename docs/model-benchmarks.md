@@ -492,7 +492,7 @@ On December 20 we filtered just the added signal at 350 Hz to keep low hum out o
 
 A 30-minute file took 114 s in desktop Chrome under the same load, and the saved WAV was exactly 1,800.0 s. The CLI used about 1.5 GB of memory for it.
 
-That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoisers-simd-layer-exists), added December 22, 2026: about 2.7 times faster in the browser, with the same output bits. The CLI does not use it.
+That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoisers-simd-layer-exists), added December 22, 2026: about 2.7 times faster in the browser, with the same output bits. The CLI and local MCP use it too. In five alternating rounds on a busy Mac, `clean_audio` on 45-second, 5-minute and 12-minute files took about 2.4 times less time, with matching WAV hashes.
 
 ## Photo Upscaler and Note Sorter
 

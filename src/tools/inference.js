@@ -321,8 +321,10 @@ function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
     return new Blob([compactScript(cutoutThreads())], { type: "text/javascript" });
   }
+  // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
   if (!scripts.has(type)) scripts.set(type, new Blob([
-    type === "cutout" ? pipelineScript(type, models) : cutoutGpuScript(models, type === "cutout-gpu"),
+    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
+      : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));
   return scripts.get(type);
 }
@@ -615,6 +617,8 @@ export async function infer(ctx, type, input) {
       main.onerror = blocked;
       main.onmessageerror = unreadable;
       main.onmessage = ({ data }) => {
+        // This job waited for a preparation to finish, so it did not start warm.
+        if (data?.prepare && data.loaded) ctx.warm = false;
         // Preparation and storage notes belong to their listeners, not this job.
         if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
         if (data.error) failed(data);
