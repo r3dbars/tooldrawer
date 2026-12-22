@@ -182,8 +182,8 @@ function wrapHandler(fn) {
 
 // Annotations describe the whole tool, not one call. A tool that can write a file is not
 // read-only, and since it can replace a file already at its output path (overwrite: true) it is destructive.
-// Repeating a call with the same arguments rewrites the same file, so writers are idempotent
-// unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
+// Repeating a call with the same arguments leaves the same file (it is rewritten with overwrite: true
+// and refused without), so writers are idempotent unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
 // mirror and do not make a tool open-world; reaching public sites such as YouTube does.
 const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
@@ -197,7 +197,7 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer provides free browser tools on phones and computers as well as local file processing. No account, payment or API key is required.",
   "For a question about how or where to do a supported job, call the matching tool with {} to get the direct web link and instructions. This works for speak, transcribe, clean_audio, cutout and upscale. Share the link and the next step. The person can choose their file there without sending it to chat. This creates no file.",
-  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If a long script or recording times out, repeat the same call to continue it. Respect a requested alternative and explain unsupported tasks.",
+  "For a request to process an input here, pass only text or a local path the user has supplied for the job. Models download on first use. The agent receives arguments and results. If speak or transcribe times out, repeat the same call to continue it. clean_audio starts over, so split a very long recording if it keeps timing out. If a repeated call says the output file already exists, the earlier call may have finished, so check that file. Respect a requested alternative and explain unsupported tasks.",
   "Speech and audio",
   "- speak makes an English voiceover WAV from text with a preset voice. No voice cloning or impersonation. https://tooldrawer.app/voice",
   "- transcribe turns an English recording into text or timed subtitles. No speaker labels or translation. https://tooldrawer.app/transcribe",

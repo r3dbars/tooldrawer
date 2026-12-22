@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
 import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
@@ -244,4 +244,23 @@ test("the README pairs each featured web tool with its listed call and guide", a
       assert.ok(readme.includes(`](${origin}${path})`), `missing guide link for ${path}`);
     }
   }
+});
+
+test("/docs asks for the first download before any local client command", async () => {
+  const { renderDocsPage } = await import("../src/worker/pages.js");
+  const page = decodeHtml(renderDocsPage(new URL(HOSTED_MCP_URL).origin));
+  const prefetch = page.indexOf(LOCAL_PREFETCH);
+  assert.ok(prefetch > 0, "prefetch line");
+  for (const { name, cmd } of AGENT_COMMANDS) assert.ok(page.indexOf(cmd) > prefetch, `${name} comes after it`);
+});
+
+test("/privacy names every host the npm package contacts", () => {
+  const pages = read("src/worker/pages.js");
+  const paragraph = pages.split("\n").find((line) => line.includes("<code>tooldrawer</code> npm package runs tools on your computer"));
+  assert.ok(paragraph, "npm package paragraph");
+  const hosts = new Set(["assets", "doctor", "diagnostics"].flatMap((file) =>
+    [...read(`packages/tooldrawer/src/core/${file}.mjs`).matchAll(/https:\/\/([a-z0-9.-]+\.[a-z]+)/g)].map((m) => m[1])));
+  hosts.delete("tooldrawer.app"); // "this site"
+  assert.ok(hosts.size >= 3, [...hosts].join(", "));
+  for (const host of hosts) assert.ok(paragraph.includes(`<code>${host}</code>`), host);
 });

@@ -432,17 +432,17 @@ function workflowPages() {
       ],
     },
     "/clean-before-transcribing": {
-      description: "Does noise removal improve transcription? In our 12-clip test it helped at three noise levels and hurt at three. See the counts, then compare your own clip.",
-      lede: "Not reliably. In our 12-clip test, cleaning first cut word errors at three of six noise levels and added them at the other three. Transcribe the original first.",
+      description: "Does noise removal improve transcription? In our 12-clip test it barely changed the total and sometimes added errors. See the counts, then try your clip.",
+      lede: "Not reliably. In our 12-clip test, cleaning first took the total from 157 word errors to 151. It helped with a loud fan and added errors with a quieter one. Transcribe the original first.",
       sections: [
         { h: "Word errors before and after cleaning", p: ["We added noise to 12 synthetic clips, 196 words in total, and counted wrong, missing and extra words."], list: [
-          "Fan 10 dB quieter than the voice: 11 errors, then 15 after cleaning.",
-          "Fan 5 dB quieter: 18, then 25.",
-          "Fan as loud as the voice: 62, then 54.",
-          "Hiss 10 dB quieter: 10, then 8.",
-          "Hiss 5 dB quieter: 10, then 15.",
-          "Hiss as loud as the voice: 34, then 31.",
-        ], after: "Added up, that is 145 errors before cleaning and 148 after. The clearest gains came when the noise was as loud as the voice." },
+          "Fan 10 dB quieter than the voice: 9 errors, then 12 after cleaning.",
+          "Fan 5 dB quieter: 20, then 25.",
+          "Fan as loud as the voice: 66, then 55.",
+          "Hiss 10 dB quieter: 12, then 11.",
+          "Hiss 5 dB quieter: 16, then 14.",
+          "Hiss as loud as the voice: 34 both times.",
+        ], after: "Differences of a few words can come from the clips themselves. The one clear gain came when the fan was as loud as the voice." },
         { h: "Compare both on your own clip", steps: [
           "Transcribe a short excerpt in [Speech to Text](/transcribe) and save the TXT file.",
           "Clean the same excerpt here. Under More options, choose Transcribe and save that text too.",
@@ -747,7 +747,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "How do I keep a script out of the chat?", a: "Save it as a text file and run the command yourself with --text-file script.txt. An agent that reads the file sends its words to the model provider." },
-        { q: "Is there a server version of this?", a: "Agents that use MCP can start it with npx -y tooldrawer mcp and call speak. See [setup](/install) for each client." },
+        { q: "Is there a server version of this?", a: "Agents that use MCP can run the local server and call speak. [Setup](/install) has the command for each client." },
       ],
     },
     "/audio-flashcards": {

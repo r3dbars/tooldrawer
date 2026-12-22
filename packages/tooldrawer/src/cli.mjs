@@ -452,6 +452,7 @@ async function executeCli(args, io) {
           allowPositionals: false,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -483,6 +484,7 @@ async function executeCli(args, io) {
           allowPositionals: true,
           options: {
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });
@@ -684,6 +686,7 @@ async function executeCli(args, io) {
             "dry-run": { type: "boolean" },
             yes: { type: "boolean", short: "y" },
             json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" }, // global, and there is no progress to hide
             help: { type: "boolean", short: "h" },
           },
         });

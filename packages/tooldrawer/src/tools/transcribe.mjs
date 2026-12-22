@@ -2,7 +2,7 @@ import os from "node:os";
 import * as ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
 import { fetchAsset } from "../core/assets.mjs";
-import { openAudio, SampleQueue } from "../core/audio.mjs";
+import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
@@ -463,12 +463,6 @@ function renderTranscript(format, { text, segments, durationSec, srt, vtt }) {
   }
 }
 
-const clock = (seconds) => {
-  const whole = Math.floor(seconds), two = (n) => String(n).padStart(2, "0");
-  const minutes = Math.floor(whole / 60) % 60, hours = Math.floor(whole / 3600);
-  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
-};
-
 // Read the recording chunk by chunk, so its length does not decide how much
 // memory this needs. Yields each chunk that holds sound, and where it starts.
 async function* speechChunks(queue, chunkSec) {
@@ -496,7 +490,7 @@ export async function transcribe({
 } = {}) {
   signal?.throwIfAborted();
 
-  const savedFormat = transcriptFormat(format, outputPath);
+  const savedFormat = transcriptFormat(format, typeof outputPath === "string" ? outputPath.trim() : outputPath);
   const clampedChunkSec = normalizeChunkSec(chunkSec);
 
   const hasOutputPath = outputPath !== undefined && outputPath !== null && outputPath !== "";
@@ -507,6 +501,7 @@ export async function transcribe({
     );
   }
 
+  if (hasOutputPath) outputPath = outputPath.trim();
   const absInput = await ensureReadableFile(inputPath);
   if (hasOutputPath) await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
   signal?.throwIfAborted();

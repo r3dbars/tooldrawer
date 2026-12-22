@@ -1,7 +1,8 @@
 import { guides, pageData, renderGuide } from "../guides.js";
 import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
 import { SEARCH_PATHS } from "../search-paths.js";
-import { HOSTED_MCP_URL, AGENT_COMMANDS, INSTALL_PATH, SETUP, listed } from "../connectors.js";
+import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
+import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
@@ -456,7 +457,8 @@ function setupSteps(host) {
 }
 
 const DOCS_CARDS_HTML = websiteCatalog.map(renderCatalogCard).join("\n      ");
-const DOCS_AGENT_HTML = AGENT_COMMANDS.map(({ name, cmd }) => `<h3>${escapeHtml(name)}</h3>${copyBlock(cmd, "command")}`).join("");
+const DOCS_AGENT_HTML = `<p>Run this once first and wait for it to finish. It downloads ${FIRST_DOWNLOAD}, longer than many clients wait on a first start.</p>${copyBlock(LOCAL_PREFETCH, "command")}` +
+  AGENT_COMMANDS.map(({ name, cmd }) => `<h3>${escapeHtml(name)}</h3>${copyBlock(cmd, "command")}`).join("");
 // awesome-remote-mcp-servers requires a link from the site to the Glama listing.
 export const GLAMA_LISTING_URL = `https://glama.ai/mcp/connectors/${registry.name}`;
 
@@ -688,7 +690,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     </details>
 
     <h2 id="privacy">Privacy Policy</h2>
-    <p class="lead">Effective December 18, 2026. Files you choose inside a tool stay on your device. Your chat provider receives what you put in chat. ToolDrawer’s server receives what your assistant sends in a tool call.</p>
+    <p class="lead">Effective December 21, 2026. Files you choose inside a tool stay on your device. Your chat provider receives what you put in chat. ToolDrawer’s server receives what your assistant sends in a tool call.</p>
 
     <div class="callout">
       <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
@@ -783,7 +785,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report, caption lookup or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. It also times how long the server waits on YouTube, its file store, its report destinations and its rate limiter, by kind of route and result class. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
     </details>
     <details class="topic"><summary id="cli">9. Command line and local MCP server</summary>
-    <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. YouTube Transcript contacts YouTube only when given a link or video ID. <code>tooldrawer doctor</code> checks the model host and this site’s status page and sends no data.</p>
+    <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. The Image Upscaler model comes from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>), and so do the others in newer versions when our host cannot be reached. <code>tooldrawer doctor</code> checks the model host and this site’s status page. Newer versions also ask <code>registry.npmjs.org</code> for the latest version number. None of these requests carry your files or text. Version 0.6.0 and earlier also have a YouTube Transcript command, which contacts YouTube only when given a link or video ID.</p>
     <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-24-3</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
     </details>
     <details class="topic"><summary id="processors">10. Service providers</summary>

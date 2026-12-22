@@ -311,6 +311,16 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(JSON.parse(res.stdout).tool, "clean-audio");
   });
 
+  it("accepts the global --quiet on every command", async () => {
+    for (const args of [["list"], ["schema"], ["doctor", "--help"], ["install", "--help"], ["cache", "prepare", "--help"], ["mcp", "--help"], ["speak", "--help"]]) {
+      for (const line of [["--quiet", ...args], [...args, "-q"]]) {
+        const res = await runCli(line);
+        assert.equal(res.code, 0, `${line.join(" ")}: ${res.stderr}`);
+        assert.notEqual(res.stdout, "", line.join(" "));
+      }
+    }
+  });
+
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
     for (const command of ["transcribe", "upscale", "cutout", "clean-audio"]) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
 import { noteModel } from "../core/diagnostics.mjs";
 import { bundledRnnoise } from "../core/model-identity.mjs";
-import { openAudio, SampleQueue, toPcm16, writeMonoWav } from "../core/audio.mjs";
+import { clock, openAudio, SampleQueue, toPcm16, writeMonoWav } from "../core/audio.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { joinPiece, pauseMeter } from "../shared/pauses.js";
@@ -228,7 +228,7 @@ export async function cleanAudio({
       last = !long || block.length < size;
       onProgress({
         stage: "denoise",
-        message: "Quieting background noise",
+        message: `Quieting background noise: ${clock(read / SAMPLE_RATE)}${audio.seconds ? ` of ${clock(audio.seconds)}` : ""}`,
         // A file that does not state its length has no percentage.
         ...(audio.seconds && { progress: Math.min(0.85, 0.1 + 0.75 * read / SAMPLE_RATE / audio.seconds) }),
       });

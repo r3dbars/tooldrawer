@@ -367,3 +367,9 @@ export async function writeMonoWav(outputPath, blocks, length, sampleRate, write
   const path = await writeOutputFile(outputPath, file(), writeOptions);
   return { path, bytes: 44 + length * 2, sha256: hash.digest("hex"), durationSec: length / sampleRate, sampleRate };
 }
+
+export const clock = (seconds) => {
+  const whole = Math.floor(seconds), two = (n) => String(n).padStart(2, "0");
+  const minutes = Math.floor(whole / 60) % 60, hours = Math.floor(whole / 3600);
+  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+};

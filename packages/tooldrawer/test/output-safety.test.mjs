@@ -84,6 +84,14 @@ describe("output path safety", () => {
     }
   });
 
+  it("transcribe ignores a stray space around the output path", async () => {
+    const { transcribe } = await import("../src/tools/transcribe.mjs");
+    const taken = path.join(dir, "taken.srt");
+    await writeFile(taken, "kept");
+    await assert.rejects(transcribe({ inputPath: clip, offline: true, outputPath: `${taken} ` }), /already exists/);
+    assert.equal(await readFile(taken, "utf8"), "kept");
+  });
+
   it("speak without a path checks the current folder first", {
     skip: (process.getuid?.() === 0 || process.platform === "win32") && "needs a folder this user cannot write to",
   }, async () => {

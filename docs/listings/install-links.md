@@ -396,7 +396,7 @@ Not offered: Use the local server on the machine that holds the files.
 
 ## Evidence, December 21, 2026
 
-`node scripts/verify-client-configs.mjs` on macOS arm64 with npm 12.2.1 and tooldrawer 0.6.0. Each client added the servers from `CLIENT_SETUP` in a throwaway HOME. The script read back what the client wrote, connected, and compared the tool names with this checkout's hosted catalog and with the published package's own list. The hosted address carried the audit mark.
+`node scripts/verify-client-configs.mjs` on macOS arm64 with npm 12.2.1 and the 0.6.0 npm package. Each client added the servers from `CLIENT_SETUP` in a throwaway HOME. The script read back what the client wrote, connected, and compared the tool names with this checkout's hosted catalog and with the published package's own list. The hosted address carried the audit mark.
 
 ```
 - claude-code 2.1.352: pass · tooldrawer 7 tools, ✔ Connected · tooldrawer-local 10 tools, ✔ Connected
