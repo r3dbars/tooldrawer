@@ -72,10 +72,15 @@ test("@voice pause during generation survives completion",async({page})=>{
   await page.waitForFunction(()=>!player.paused && player.currentTime>.15);
 });
 test("@voice cancelling a stream stops every scheduled sentence",async({page})=>{
+  const progress = page.locator("#v-deckLeft .work-progress");
+  await expect(progress).toHaveText(/^Preparing audio(25|50|75)%$/);
+  await expect(progress.getByRole("progressbar")).toHaveAttribute("aria-valuenow", /^(25|50|75)$/);
+  await expect(page.locator("#v-prog.show")).toHaveCount(0);
   await page.locator("#v-cancel").click();
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   await expect(page.locator("#v-wave")).toHaveAttribute("aria-valuenow","0");
   await page.waitForTimeout(700);
+  await expect(progress).toHaveCount(0);
   await expect.poll(() => reports.get(page).some(e => e.action === "cancelled")).toBe(true);
   const counts=await page.evaluate(()=>[window.schedule.length,window.stops]);
   expect(counts[0]).toBeGreaterThan(0);

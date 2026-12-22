@@ -450,3 +450,21 @@ test("delivery's inline host reasons match the shared classifier", async () => {
     if (caught) assert.equal(stats.fallback_reason, mirrorReason(classifyError(caught)), caught.name);
   }
 });
+
+test("UI counts real reads before block verification, including expanded gzip bytes", async () => {
+  const data = Buffer.alloc(4200000, 7);
+  for (const gzip of [undefined, 1200000]) {
+    const scope = fixture(data, () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(0, 17123));
+        controller.enqueue(data.subarray(17123));
+        controller.close();
+      },
+    })), {}, gzip);
+    const reads = [];
+    scope.start.onBytes = (...args) => reads.push(args);
+    await (await scope.fetch(url)).arrayBuffer();
+    assert.deepEqual(reads[0], ["weights", 17123, data.length, !!gzip]);
+    assert.deepEqual(reads.at(-1), ["weights", data.length, data.length, !!gzip]);
+  }
+});

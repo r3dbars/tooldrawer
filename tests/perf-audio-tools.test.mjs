@@ -16,7 +16,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url === "mock:verified-import")
-      return { shortCircuit: true, format: "module", source: "export const deliveredImport = (model) => import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]);" };
+      return { shortCircuit: true, format: "module", source: "export function forgetImport() {} export const deliveredImport = (model) => import(\"https://cdn.jsdelivr.net/npm/\" + model.npm + \"/\" + Object.keys(model.files)[0]);" };
     if (url === "mock:rnnoise")
       return {
         shortCircuit: true,

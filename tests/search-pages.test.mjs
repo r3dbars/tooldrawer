@@ -252,7 +252,7 @@ test("audio and image guides describe the checks and exports available in the br
   for (const [path, details] of [
     ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz mono"]],
     ["/free-transcription", ["Short clips may have no timestamps", "Download TXT", "play the original"]],
-    ["/upscale", ["Export width", "2×", "3×", "Save PNG"]],
+    ["/upscale", ["Export width", "2×", "4×", "Save PNG"]],
   ]) {
     for (const suffix of ["", ".md"]) {
       const content = await (await get(path + suffix)).text();
@@ -267,7 +267,7 @@ test("the five free tools have a worked example in the initial HTML with a direc
     ["/remove-background", "cutout", "Save transparent PNG"],
     ["/free-transcription", "transcribe", "TXT file"],
     ["/free-text-to-speech", "voice", "red radio"],
-    ["/upscale-small-image", "upscale", "720 × 480 pixels"],
+    ["/upscale-small-image", "upscale", "960 × 640 pixels"],
   ]) {
     const article = (await (await get(path)).text()).split('<article id="search-page"')[1].split("</article>")[0];
     const example = article.match(/<ol>([\s\S]*?)<\/ol>/)?.[1];
