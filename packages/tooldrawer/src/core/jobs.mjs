@@ -33,7 +33,8 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
     signal?.throwIfAborted();
     clearTimeout(idle);
     if (!child?.connected) {
-      child = fork(WORKER, [], { execArgv: [], serialization: "advanced", stdio: ["ignore", 2, 2, "ipc"], windowsHide: true });
+      // Node flags carry over, such as --use-system-ca: the child does the downloads.
+      child = fork(WORKER, [], { serialization: "advanced", stdio: ["ignore", 2, 2, "ipc"], windowsHide: true });
       child.on("error", () => {});
     }
     const worker = child;

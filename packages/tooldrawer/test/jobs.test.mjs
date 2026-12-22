@@ -3,7 +3,7 @@
 // Uses the real speech models. Process checks need `ps`, so not on Windows.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -66,10 +66,12 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
   const open = [];
   after(() => Promise.all(open.map((client) => client.close().catch(() => {}))));
 
-  async function start(options, env = {}) {
+  async function start(options, env = {}, flags = []) {
+    const script = path.join(dir, `server-${open.length}.mjs`);
+    await writeFile(script, `import { startMcpServer } from ${JSON.stringify(SERVER)}; await startMcpServer(${JSON.stringify(options)});`);
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: ["--input-type=module", "-e", `import { startMcpServer } from ${JSON.stringify(SERVER)}; await startMcpServer(${JSON.stringify(options)});`],
+      args: [...flags, script],
       env: { ...getDefaultEnvironment(), TOOLDRAWER_CACHE_DIR: getCacheDir(), QA_MODEL_DIR: process.env.QA_MODEL_DIR ?? "", TD_SPEECH_DIR: dir, TOOLDRAWER_DIAGNOSTICS: "0", ...env },
     });
     const client = new Client({ name: "jobs-test", version: "1.0.0" });
@@ -136,6 +138,12 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
       assert.ok(await until(() => !alive(worker) && !alive(server.pid)), "both ended");
     });
   }
+
+  it("passes the server's Node flags on, so proxy and certificate settings reach the downloads", async () => {
+    const flag = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => { throw new Error("through the proxy"); };')}`;
+    const { call } = await start({}, { TOOLDRAWER_CACHE_DIR: path.join(dir, "empty-cache"), QA_MODEL_DIR: path.join(dir, "none") }, [flag]);
+    assert.match((await call({ text: SCRIPT[0] })).error, /through the proxy/);
+  });
 
   it("sends one report a call, with what the child learned", async () => {
     const { client, call } = await start({}, { HOME: dir, TOOLDRAWER_DIAGNOSTICS: "lab" });
