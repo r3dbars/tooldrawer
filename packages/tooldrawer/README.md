@@ -87,6 +87,10 @@ This edits each video and makes subtitles that match the edit. It has the same [
 
 **To resume or retry, run the same command again.** Finished files are skipped. Failed and unfinished files run again. Name existing input paths. An unreadable recording fails on its own. Check `omitted` for counts of unsupported files and subfolders left out of a folder scan. Hidden entries are ignored. If a final result still verifies, a discarded intermediate file stays deleted.
 
+Set one option for the whole folder with `--voice Emma`, `--width 720`, `--keep-pauses` or `--solid-background` when the matching step is in the job. The MCP fields are `voice`, `width`, `keepPauses` and `solidBackground`. The solid background option removes the outer color around a closed outline with matching corners. Use ordinary cutout for photos.
+
+New subtitles share the preceding media filename. For short scripts, `speak,transcribe` uses the verified script for subtitle text and the narration for timing. Check longer recordings and any voice warnings against the script. If a batch fails, check `firstFailure` and the manifest before retrying.
+
 The reply stays small for any number of files:
 
 ```json

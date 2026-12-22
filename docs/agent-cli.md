@@ -271,6 +271,10 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 | CLI | Local MCP | What it does |
 | --- | --- | --- |
 | `<file-or-folder>...` | `inputs` | A folder adds the files directly inside it that the first step can open. It doesn't look in subfolders. |
+| `--voice` | `voice` | Use one preset for every script, e.g. Emma for a British voice. |
+| `--width` | `width` | Set a common output width for upscale, up to 3× each original. |
+| `--keep-pauses` | `keepPauses` | Edit Video removes only fillers. |
+| `--solid-background` | `solidBackground` | Cutout removes a flat color from the outer edges of an outlined graphic. Requires matching opaque corners. |
 | `--steps` | `steps` | Tools in order. A pair that can't connect is refused before any work. Use `speak` with `.txt` files or a plain text transcript. |
 | `-o`, `--out` | `outputDir` | Where results and the manifest go. It can't be one of the input folders. |
 | `--format` | `format` | `text` (default), `srt`, `vtt` or `json`. `transcribe` must be the last step. |
@@ -281,7 +285,8 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 - **If `failed` is above 0**, read the manifest at `manifestPath`. It has a result or error for each file. One bad file doesn't stop the others, and the CLI exits `1`.
 - **To find a result**, use the paths in the manifest. Output names include a short hash so files with the same name don't collide.
 - **Check the optional `omitted` counts.** Unsupported files and subfolders in a folder scan are outside `total`. Hidden entries are ignored.
-- **Every step uses the tool's default settings.** `clean-audio` keeps the pauses, `cutout` leaves the background transparent and `speak` uses the default voice. For other settings, run the single command on each file.
+- **Check the result.** `firstFailure` names the first failed file, step and error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
+- **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
 ## Local tools
 

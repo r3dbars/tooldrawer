@@ -129,8 +129,8 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
 }
 
 // Counts and paths only. The manifest on disk has one entry per file.
-function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning }) {
-  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning });
+function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure }) {
+  const structured = sanitizeResult({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     content.push({ type: "resource_link", uri: pathToFileURL(resolve(manifestPath)).href, name: basename(manifestPath), mimeType: "application/json" });
@@ -329,7 +329,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
         "Use it for voiceovers, narration or read-aloud audio from a script; to revise a take from this session, pass its takeId and only the fields that change. " +
         "Not for other languages, cloning or imitating a person's voice (no tool here does that), or transcribing audio (use transcribe). " +
         "The first call downloads a ~35 MB model once, then runs offline; text is never uploaded. " +
-        "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, durationSec and a warning if words were skipped. For matching subtitles pass path to transcribe.",
+        "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, durationSec and a warning if words were skipped. For subtitles pass path to transcribe. For TXT files use run_batch with a speak step.",
       inputSchema: z.strictObject({
         text: z
           .string()
@@ -565,6 +565,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
           .min(1)
           .optional()
           .describe('Background fill: "transparent" (default), "white", "dark", or "#hex".'),
+        solidBackground: z.boolean().optional().describe("Remove only a uniform outer background around an outlined tile or graphic. Keeps enclosed details."),
         trim: z
           .boolean()
           .optional()
@@ -592,6 +593,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
           overwrite: args.overwrite,
           background: args.background,
           trim: args.trim,
+          solidBackground: args.solidBackground,
           square: args.square,
           offline: args.offline,
         }, { signal, onProgress });
@@ -764,9 +766,9 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
       description:
         "Run a sequence of local tools over files or folders and save each step in outputDir. " +
         "Use it for 100 recordings or to edit videos and then transcribe the edits for subtitles. " +
-        "Not for custom settings per file. Use transcribe or edit_video for single tasks. " +
+        "Not for different settings per file. SRT and VTT match the preceding media filename. For a single task use transcribe or edit_video. " +
         "Models download once and files stay on this computer. Supply existing file or folder paths. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal if stalled. " +
-        "Returns counts and manifestPath. Skipped files count as successes. Check omitted for excluded entries and the manifest for failures.",
+        "Returns counts and manifestPath. Skipped files count as successes. Check omitted for excluded entries. If ok is false, check firstFailure and fix the problems in the manifest before retrying.",
       inputSchema: z.strictObject({
         inputs: z
           .array(z.string().trim().min(1))
@@ -781,6 +783,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir, idleMs, 
           .trim()
           .min(1)
           .describe("Folder for the results and the manifest, e.g. /recordings/transcripts. It cannot be an input folder. Use the same one to resume."),
+        voice: z.string().trim().min(1).optional().describe("Preset for all speak steps, e.g. Emma (British)."),
+        width: z.number().int().min(1).max(3072).optional().describe("Width for upscale in pixels, up to 3× input."),
+        keepPauses: z.boolean().optional().describe("In edit-video remove fillers only."),
+        solidBackground: z.boolean().optional().describe("In cutout remove a uniform outer background around a graphic, keeping enclosed details."),
         format: z
           .enum(["text", "srt", "vtt", "json"])
           .optional()

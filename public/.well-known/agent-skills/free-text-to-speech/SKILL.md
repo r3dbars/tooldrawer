@@ -21,13 +21,15 @@ Pass the returned `path` to the next tool. With local MCP, call `speak` with `te
 
 Make one narration first and get the voice approved. Then run the folder once. Name files in order, such as `01-intro.txt`.
 
-Newer builds have a batch command. The version number does not prove it, so the script checks and otherwise goes file by file. Batch uses the default voice, Heart. Any other `voice` takes the file-by-file path. Subfolders are not searched.
+Newer builds have a batch command. The version number does not prove it, so the script checks and otherwise goes file by file. Heart is the default. If batch help lists `--voice`, set it once for the whole folder. For MCP, check for `voice` on `run_batch`. Subfolders are not searched.
 
 ```sh
 set -eu
 scripts=scripts out=narration voice=Heart
 td() { if command -v tooldrawer >/dev/null; then tooldrawer "$@"; else npx -y tooldrawer@latest "$@"; fi; }
-if [ "$voice" = Heart ] && td help batch >/dev/null 2>&1; then
+if td help batch 2>/dev/null | grep -q -- '--voice'; then
+  td batch "$scripts" --steps speak --voice "$voice" -o "$out" --json
+elif [ "$voice" = Heart ] && td help batch >/dev/null 2>&1; then
   td batch "$scripts" --steps speak -o "$out" --json
 else
   mkdir -p "$out"
@@ -50,7 +52,7 @@ fi
 {"inputs":["/full/path/scripts"],"steps":["speak"],"outputDir":"/full/path/narration"}
 ```
 
-**For matching subtitles,** use `--steps speak,transcribe --format srt` in one batch (MCP: `["speak","transcribe"]` with `format`) and a new output folder. For one file, pass the saved WAV to `transcribe`. The words come from listening to the audio, so correct names and numbers against the script.
+**For matching subtitles,** use `--steps speak,transcribe --format srt` in one batch (MCP: `["speak","transcribe"]` with `format`) and a new output folder. For one file, pass the saved WAV to `transcribe`. Current batches can time short narrations from the script. Longer ones use speech recognition. Check names and numbers against the original and listen for omitted words.
 
 ## Check and report
 

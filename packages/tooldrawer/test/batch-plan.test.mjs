@@ -77,6 +77,29 @@ describe("batch plan", () => {
     assert.equal(new Set(paths).size, 3);
   });
 
+  it("pairs media with subtitles and separates different settings on resume", async () => {
+    const scripts = { inputs: [await add("part 1.txt")], steps: ["speak", "transcribe"], format: "srt" };
+    const [emma] = await plan({ ...scripts, voice: "Emma" });
+    assert.equal(emma.steps[0].voice, "bf_emma");
+    assert.equal(last(emma), emma.steps[0].outputPath.replace(/\.wav$/, ".srt"));
+    assert.equal(last(emma), last((await plan({ ...scripts, voice: "bf_emma" }))[0]));
+    assert.notEqual(last(emma), last((await plan(scripts))[0]));
+    const videos = { inputs: [await add("clip.mp4")], steps: ["edit-video", "transcribe"], format: "vtt" };
+    const [held] = await plan({ ...videos, keepPauses: true });
+    assert.equal(last(held), held.steps[0].outputPath.replace(/\.mp4$/, ".vtt"));
+    assert.notEqual(last(held), last((await plan(videos))[0]));
+    const photos = { inputs: [await add("tile.png")], steps: ["cutout", "upscale"], solidBackground: true };
+    const [small] = await plan({ ...photos, width: 720 });
+    const [large] = await plan(photos);
+    assert.equal(small.steps[0].outputPath, large.steps[0].outputPath);
+    assert.notEqual(last(small), last(large));
+    assert.notEqual(last(large), last((await plan({ ...photos, solidBackground: false }))[0]));
+    await refuses({ ...videos, width: 720 }, /upscale/);
+    await refuses({ ...scripts, keepPauses: true }, /edit-video/);
+    await refuses({ ...videos, voice: "Emma" }, /speak/);
+    await refuses({ ...scripts, solidBackground: true }, /cutout/);
+  });
+
   it("keeps long names within file system limits", async () => {
     const input = await add(`${"é".repeat(120)}.wav`);
     const [item] = await plan({ inputs: [input], steps: Array(20).fill("clean-audio") });

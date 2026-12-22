@@ -1,5 +1,6 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
+import { resolveVoice } from "../tools/voices.mjs";
 import { compositionFor } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
@@ -20,7 +21,9 @@ const fileId = (info) => `${info.dev}:${info.ino}`;
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const shortHash = (text) => sha256(text).slice(0, 12);
 
-function planChain(steps, format) {
+// Each setting applies to one kind of step across the whole job. Resolve voices
+// before naming files so aliases share a checkpoint and raw input never enters a path.
+function planChain(steps, format, { voice, width, keepPauses, solidBackground }) {
   if (!Array.isArray(steps) || !steps.length) {
     throw inputError("steps must be a list of tool names.", `Use any of: ${[...OUTPUT_TYPES.keys()].join(", ")}.`);
   }
@@ -38,10 +41,24 @@ function planChain(steps, format) {
     }
   }
 
+  for (const [option, value, required] of [
+    ["voice", voice, "speak"], ["width", width, "upscale"],
+    ["keepPauses", keepPauses, "edit-video"], ["solidBackground", solidBackground, "cutout"],
+  ]) {
+    if (value !== undefined && !steps.includes(required)) throw inputError(`${option} needs a ${required} step.`);
+  }
+  if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 3072)) throw inputError("width must be an integer from 1 to 3072.");
+  if (voice !== undefined && !isText(voice)) throw inputError("Choose a voice by name.");
+  const settings = {
+    speak: voice === undefined ? {} : { voice: resolveVoice(voice) },
+    upscale: width === undefined ? {} : { width },
+    "edit-video": keepPauses ? { keepPauses: true } : {},
+    cutout: solidBackground ? { solidBackground: true } : {},
+  };
   const chain = steps.map((tool, i) => {
     // Earlier transcripts stay plain text so speak can read them.
     const saved = tool !== "transcribe" ? null : i === steps.length - 1 ? (format ?? "text") : "text";
-    return { tool, ext: saved ? TRANSCRIPT_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
+    return { tool, ...settings[tool], ext: saved ? TRANSCRIPT_TYPES.get(saved) : OUTPUT_TYPES.get(tool), ...(saved && { format: saved }) };
   });
   for (let i = 1; i < chain.length; i += 1) {
     const { accepts } = compositionFor(chain[i].tool);
@@ -133,8 +150,10 @@ function outputName(real, tools, ext) {
  * Returns [{ inputPath, steps: [{ tool, outputPath, format? }] }] with absolute paths.
  * Each step after the first reads the outputPath of the step before it.
  */
-export async function planBatch({ inputs, steps, outputDir, format } = {}, omitted = { files: 0, folders: 0 }) {
-  const chain = planChain(steps, format);
+export async function planBatch({ inputs, steps, outputDir, format, voice, width, keepPauses, solidBackground } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
+  const chain = planChain(steps, format, { voice, width, keepPauses, solidBackground });
+  const labels = chain.map(({ tool, voice, width, keepPauses, solidBackground }) =>
+    [tool, voice, width, keepPauses && "keep-pauses", solidBackground && "solid"].filter(Boolean).join("-"));
   if (!isText(outputDir)) throw inputError("outputDir must be a folder path.", "Pass the folder to save results in.");
   const folder = localPath(outputDir);
   await assertOutputFolder(folder);
@@ -142,11 +161,17 @@ export async function planBatch({ inputs, steps, outputDir, format } = {}, omitt
   const found = await collectInputs(inputs, compositionFor(chain[0].tool).accepts, await statOrNull(folder), omitted);
   const plan = [...found].map(([real, inputPath]) => ({
     inputPath,
-    steps: chain.map(({ tool, ext, format: saved }, i) => ({
-      tool,
-      outputPath: join(folder, outputName(real, steps.slice(0, i + 1), ext)),
-      ...(saved && { format: saved }),
-    })),
+    steps: chain.map(({ ext, ...step }, i) => {
+      // Players pair subtitles with media by basename. A standalone transcript
+      // still needs its own label as the source lives in a different folder.
+      const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
+      const name = outputName(real, labels.slice(0, i + 1), ext);
+      // Keep an earlier batch's .transcribe.srt path so its verified results
+      // can resume. Never take paths directly from a manifest.
+      const filename = sidecar && !Object.hasOwn(previous, name)
+        ? outputName(real, labels.slice(0, i), ext) : name;
+      return { ...step, outputPath: join(folder, filename) };
+    }),
   }));
 
   // Compare by device and inode, so symlinks and hard links count.

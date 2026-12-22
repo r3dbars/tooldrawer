@@ -4,7 +4,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { trackDelivery } from "./diagnostics.mjs";
 import { ToolError, inputError } from "./errors.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, localPath, resolveOutputPath } from "./io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, localPath, resolveOutputPath, sha256 } from "./io.mjs";
 import { step as stage } from "./stage.mjs";
 import { transcriptFormat } from "./transcript-format.mjs";
 
@@ -21,7 +21,7 @@ const LOAD = {
 const SAVES = { speak: "wav", cutout: "png", "clean-audio": "wav", upscale: "png", "edit-video": "mp4" };
 const FACTS = [
   "bytes", "sha256", "durationSec", "originalDurationSec", "removedSec", "fillerCuts", "pauseCuts",
-  "width", "height", "characters", "warning",
+  "width", "height", "characters", "warning", "voice", "transparentRatio",
 ];
 // speak accepts 30,000 characters, at most 4 bytes each. Leave room for a byte order mark.
 const MAX_TEXT_BYTES = 120_003;
@@ -39,13 +39,16 @@ function checkOutput(tool, outputPath, format) {
   return { path };
 }
 
-function readScript(inputPath, signal) {
+function readScript(inputPath, signal, expectedHash) {
   return stage("input_read", async () => {
     const path = await ensureReadableFile(inputPath);
     if ((await stat(path)).size > MAX_TEXT_BYTES) {
       throw inputError("The text file is too long to read aloud.", "Split it into files of 30,000 characters or fewer.", { path });
     }
     const bytes = await readFile(path, { signal });
+    if (expectedHash && sha256(bytes) !== expectedHash) {
+      throw inputError("The script changed after narration. Check the input and rerun in a new folder.");
+    }
     try {
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
@@ -66,7 +69,7 @@ function readScript(inputPath, signal) {
  *
  * The caller measures the whole batch once. `loaders` replaces the tools in tests.
  */
-export async function executeStep(step, { inputPath, offline = false, signal, onProgress } = {}, loaders = LOAD) {
+export async function executeStep(step, { inputPath, offline = false, signal, onProgress, script } = {}, loaders = LOAD) {
   signal?.throwIfAborted();
   const { tool, outputPath, format } = step ?? {};
   if (typeof tool !== "string" || !Object.hasOwn(LOAD, tool)) {
@@ -80,8 +83,14 @@ export async function executeStep(step, { inputPath, offline = false, signal, on
     const options = { outputPath: out.path, offline, overwrite: false, signal, onProgress: onProgress ?? (() => {}) };
     if (tool === "speak") options.text = await readScript(inputPath, signal);
     else options.inputPath = await ensureReadableFile(inputPath);
-    if (tool === "transcribe") options.format = out.format;
-    if (tool === "edit-video") Object.assign(options, { removeFillers: true, shortenPauses: true });
+    if (tool === "transcribe") {
+      options.format = out.format;
+      if (script) options.captionScript = await readScript(script.path, signal, script.sha256);
+    }
+    if (tool === "edit-video") Object.assign(options, { removeFillers: true, shortenPauses: !step.keepPauses });
+    if (tool === "speak" && step.voice) options.voice = step.voice;
+    if (tool === "upscale" && step.width) options.width = step.width;
+    if (tool === "cutout" && step.solidBackground) options.solidBackground = true;
 
     const run = await loaders[tool]();
     signal?.throwIfAborted();

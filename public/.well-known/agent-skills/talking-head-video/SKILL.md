@@ -60,7 +60,7 @@ fi
 
 ## Many videos
 
-Newer versions have a batch. Look for a local `run_batch` tool, or check that `tooldrawer batch --help` exits 0. Batch always cuts both fillers and pauses.
+Newer versions have a batch. Look for a local `run_batch` tool, or check that `tooldrawer batch --help` exits 0. By default batch cuts fillers and pauses. To preserve pauses, check for `--keep-pauses` in batch help or `keepPauses` in the MCP schema. If missing, use the single-video commands.
 
 - **MCP:** `run_batch` with `{"inputs":["/full/path/recordings"],"steps":["edit-video","transcribe"],"outputDir":"/full/path/finished","format":"srt"}`. Steps use the command names.
 - **Terminal, best for long runs:**

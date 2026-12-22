@@ -222,6 +222,7 @@ function mainHelpText() {
     "",
     "Global Options:",
     "  --json        Emit strict JSON only to stdout ({ ok: true, ... } or { ok: false, error })",
+    "  --offline     Run tools and batches with cached models only",
     "  --full        With --json on a single tool, print every field of a saved result",
     "  -q, --quiet   Suppress progress notes on stderr",
     "  -h, --help    Show help",
@@ -248,7 +249,7 @@ const COMMAND_HELP = {
     "",
     "Options:",
     "  --text-file <path>   Read English script from a UTF-8 text file",
-    "  -v, --voice <name>   Voice ID, name, or description (default: af_heart / Heart)",
+    "  -v, --voice <name>   Voice name or description, e.g. Emma (British). Default Heart (US)",
     "                       Voices: Heart, Bella, Nova, Sky, Michael, Adam, Emma, George",
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
     "  -o, --out <path>     Output WAV path",
@@ -287,6 +288,7 @@ const COMMAND_HELP = {
     "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
     "  --overwrite          Replace the output file if it already exists",
+    "  Preserves existing transparency. Skip cutout if the background is already clear.",
     "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
@@ -305,6 +307,7 @@ const COMMAND_HELP = {
     "  -o, --out <path>     Output PNG path",
     "  --overwrite          Replace the output file if it already exists",
     "  --bg <value>         Background fill: transparent | white | dark | #hex (default: transparent)",
+    "  --solid-background   Remove a uniform outer background, keeping enclosed details",
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
     "  --offline            Fail instead of downloading missing model files",
@@ -379,16 +382,25 @@ const COMMAND_HELP = {
     "Options:",
     "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
     "  -o, --out <folder>   Folder for the results and the manifest",
+    "  -v, --voice <name>   Voice for every speak step, e.g. Emma (British)",
+    "  --width <px>         Width for every upscale step, up to 3× the input",
+    "  --keep-pauses        Edit videos for fillers only",
+    "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Transcript format for transcribe: text | json | srt | vtt",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit counts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",
     "  -h, --help           Show this help",
     "",
-    "The manifest lists each file with its result or error. The exit code is 0 only",
-    "when no file failed.",
+    "Each step saves a file. A short hash separates inputs with the same name.",
+    "SRT and VTT files share the preceding media file's name. Check the",
+    "manifest for exact paths. Review captions against the source script.",
+    "Skipped files are included in succeeded. Fix failures before retrying.",
     "",
-    "Example:",
+    "Examples:",
+    "  tooldrawer batch scripts/ --steps speak,transcribe --format vtt -o narrated",
+    "  tooldrawer batch memos/ --steps transcribe,speak -o readings",
+    "  tooldrawer batch photos/ --steps upscale,cutout -o products",
     "  tooldrawer batch recordings/ --steps edit-video,transcribe -o finished --format srt --json",
   ].join("\n"),
 
@@ -472,7 +484,7 @@ function formatHumanList() {
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
-  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet", "--full"].includes(arg));
+  const at = argv.findIndex((arg) => !["--json", "-q", "--quiet", "--full", "--offline"].includes(arg));
   return at > 0 ? [argv[at], ...argv.slice(0, at), ...argv.slice(at + 1)] : argv;
 }
 
@@ -846,6 +858,10 @@ async function executeCli(args, io) {
           allowPositionals: true,
           options: {
             steps: { type: "string" },
+            voice: { type: "string", short: "v" },
+            width: { type: "string" },
+            "keep-pauses": { type: "boolean" },
+            "solid-background": { type: "boolean" },
             out: { type: "string", short: "o" },
             format: { type: "string" },
             offline: { type: "boolean" },
@@ -877,19 +893,23 @@ async function executeCli(args, io) {
         const work = async (cancelled) => {
           const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
           return runBatch({
+            ...(values.voice !== undefined && { voice: values.voice }),
+            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true }) }),
+            ...(values["keep-pauses"] && { keepPauses: true }),
+            ...(values["solid-background"] && { solidBackground: true }),
             inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
             signal: cancelled, onProgress,
           });
         };
-        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning } =
+        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
           await (signal ? work(signal) : cancelOnSignal(work));
         const done = ok && failed === 0;
         const problem = failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.";
-        const hint = `See ${manifestPath} for each file, then run the same command again to retry.`;
+        const hint = `Check ${manifestPath} for details. Fix the failed inputs or output conflicts before rerunning the same command.`;
 
         if (jsonMode) {
           writeOut(JSON.stringify({
-            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning,
+            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure,
             ...(!done && { error: { code: "batch_incomplete", message: problem, hint, exitCode: EXIT_CODES.ERROR } }),
           }));
         } else {
@@ -1128,6 +1148,7 @@ async function executeCli(args, io) {
             overwrite: { type: "boolean" },
             bg: { type: "string" },
             background: { type: "string" },
+            "solid-background": { type: "boolean" },
             trim: { type: "boolean" },
             square: { type: "string" },
             offline: { type: "boolean" },
@@ -1161,6 +1182,7 @@ async function executeCli(args, io) {
           overwrite: Boolean(values.overwrite),
           background: values.bg ?? values.background,
           trim: Boolean(values.trim),
+          solidBackground: values["solid-background"],
           square,
           offline: Boolean(values.offline),
           signal,

@@ -21,6 +21,10 @@ td cutout result/enlarged.png --bg transparent -o result/large.png --json
 
 With the local MCP server, call `upscale` with `inputPath` and `outputPath`. Pass the `path` it returns to `cutout` as `inputPath`. Do not open the image between steps just to pass it on.
 
+## Flat artwork and existing transparency
+
+If the subject already has a clear background, just enlarge it. For an outlined product or tile on a uniform background, inspect the interior on a contrasting color. If the mask erased the tile around the logo, check for `--solid-background` in cutout help or `solidBackground` in its local MCP schema. This removes the outside color only. Use a fresh destination. In batch, use `--steps cutout,upscale --solid-background` so the border is still uniform when removed. Check the corners and interior again. This option needs matching opaque corners and a closed outline.
+
 ## Several products
 
 Use one batch instead of repeating these calls. Look for the local `run_batch` tool, or check that `npx -y tooldrawer batch --help` succeeds. Then run:

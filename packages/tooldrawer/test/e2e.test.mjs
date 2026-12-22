@@ -333,6 +333,27 @@ describe("tooldrawer end-to-end verification", () => {
     assert.match(savedSrt, /kite/i);
   });
 
+  it("keeps the script spelling and pairs each subtitle with the chosen voice on resume", async () => {
+    const script = path.join(tmpDir, "part 1.txt");
+    const text = "The blue plane was ready for the trip.";
+    await writeFile(script, text);
+    const run = voice => runCliJson(["--json", "batch", script, "--steps", "speak,transcribe",
+      "--voice", voice, "--format", "vtt", "-o", path.join(tmpDir, "narrated")]);
+    const first = await run("Emma");
+    assert.equal(first.succeeded, 1);
+    assert.ok(!JSON.stringify(first).includes(text));
+    const manifest = JSON.parse(await readFile(first.manifestPath, "utf8"));
+    const [wav, cues] = manifest.items[0].outputs;
+    assert.equal(wav.facts.voice, "bf_emma");
+    assert.equal(cues.path, wav.path.replace(/\.wav$/, ".vtt"));
+    const vtt = await readFile(cues.path, "utf8");
+    assert.equal(sha256Hex(Buffer.from(vtt)), cues.sha256);
+    assert.ok(vtt.startsWith("WEBVTT") && vtt.trim().endsWith(text));
+    assert.equal((await run("bf_emma")).skipped, 1);
+    assert.equal((await run("Heart")).skipped, 0);
+    assert.equal(await readFile(cues.path, "utf8"), vtt);
+  });
+
   it("2b. transcribe hears speech that starts after a few seconds of room noise", async () => {
     const { samples } = await decodeAudioToMono(path.join(REPO_ROOT, "public/examples/jfk.wav"));
     // The recognizer answers nothing to this whole clip.
