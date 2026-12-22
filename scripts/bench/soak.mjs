@@ -1,7 +1,7 @@
 // Do the website tools stay fast and give their memory back after an hour of use? Runs many
 // jobs in one tab of real desktop Chrome, switches tools (some in the middle of a job), and
 // records after each job: time, heap after a forced collection, process memory for the page and
-// the GPU, and what is still alive (workers, object URLs, canvases, WASM memory, GPU buffers).
+// the GPU, and what is still alive (workers, object URLs, canvases, image bitmaps, WASM memory).
 //
 //   npm run dev -- --port 9018            (another terminal)
 //   node scripts/bench/soak.mjs --base http://127.0.0.1:9018 --inputs dist/soak/in --label new
@@ -10,12 +10,15 @@
 // --inputs is a folder of synthetic files, used in name order and then again from the start:
 // photo*.jpg (cutout), up*.png (upscale), noisy*.mp3 (clean-audio), talk*.mp3 (transcribe).
 // --plan runs steps in order: tour (open all five tools, use none), <tool>:<jobs>, over (Start
-// over), leave (open another tool), idle:<seconds> and switch:<count>. --memory sets navigator.deviceMemory. --profile keeps a
-// Chrome profile between runs, so models are not downloaded again. --hidden n hides the page
-// for n seconds at each idle step. Needs macOS: it reads each process's physical footprint, the
-// number Activity Monitor shows, which counts GPU memory. Results go to dist/soak/<label>.json.
+// over), leave (open another tool), idle:<seconds>, switch:<count> and vm (what each process
+// holds its memory for).
+// --memory sets navigator.deviceMemory. --off webgpu hides the GPU. --hidden 1 hides the page at
+// each idle step. --hash 1 also hashes each picture. --profile keeps a Chrome profile between
+// runs, so models are not downloaded again.
+// Needs macOS: it reads each process's physical footprint, the number Activity Monitor shows,
+// which counts GPU memory. Results go to dist/soak/<label>.json.
 import { chromium } from "@playwright/test";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +34,7 @@ const INPUTS = { cutout: files("photo"), upscale: files("up"), "clean-audio": fi
 
 // ---- What is alive. Runs first in the page and in every worker. ----
 function count() {
-  const s = self.__soak = { memories: [], canvases: [], bitmaps: [], urls: new Map(), gpu: new Map(), gpuPeak: 0 };
+  const s = self.__soak = { memories: [], canvases: [], bitmaps: [], urls: new Map() };
   const wrap = (object, name, after) => {
     const original = object?.[name];
     if (!original) return;
@@ -57,30 +60,18 @@ function count() {
   }
   if (self.HTMLCanvasElement)
     wrap(HTMLCanvasElement.prototype, "getContext", (_, __, c) => { if (!c.__seen) s.canvases.push(new WeakRef(c)); c.__seen = true; });
-  if (self.GPUDevice) {
-    let id = 0;
-    const ids = new WeakMap(), gone = new FinalizationRegistry(n => s.gpu.delete(n));
-    const add = (o, bytes) => {
-      s.gpu.set(++id, bytes);
-      ids.set(o, id);
-      gone.register(o, id);
-      s.gpuPeak = Math.max(s.gpuPeak, [...s.gpu.values()].reduce((a, b) => a + b, 0));
-    };
-    wrap(GPUDevice.prototype, "createBuffer", (b, [d]) => add(b, d.size));
-    wrap(GPUBuffer.prototype, "destroy", (_, __, b) => s.gpu.delete(ids.get(b)));
-    wrap(GPUDevice.prototype, "destroy", () => s.gpu.clear());
-  }
   s.read = () => {
     const live = list => list.map(r => r.deref()).filter(Boolean), sum = list => list.reduce((a, b) => a + b, 0);
     const pixels = list => ({ n: list.filter(c => c.width).length, mb: Math.round(sum(list.map(c => c.width * c.height * 4)) / 1e6) });
     return {
       urls: { n: s.urls.size, mb: Math.round(sum([...s.urls.values()]) / 1e6) }, canvases: pixels(live(s.canvases)), bitmaps: pixels(live(s.bitmaps)),
       wasm_mb: Math.round(sum(live(s.memories).map(m => m.buffer.byteLength)) / 1e6),
-      gpu: { n: s.gpu.size, mb: Math.round(sum([...s.gpu.values()]) / 1e6), peak_mb: Math.round(s.gpuPeak / 1e6) },
     };
   };
 }
 function machine({ memory, off }) {
+  // A busy network can report 3g for a moment, which sends every model to the CPU and stops loading on open.
+  if (self.NetworkInformation) Object.defineProperty(NetworkInformation.prototype, "effectiveType", { configurable: true, get: () => "4g" });
   if (memory) Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => memory });
   if (off) Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined });
 }
@@ -191,6 +182,15 @@ async function over(page, id) {
   const again = page.locator(`main[data-panel="${id}"]`).getByRole("button", { name: "Start over" });
   if (await again.isVisible()) await again.click();
 }
+// Two versions made the same picture when these match.
+const pixels = (page, id) => page.evaluate(async id => {
+  const picture = [...document.querySelectorAll(`main[data-panel="${id}"] .output canvas`)].at(-1);
+  if (!picture?.width) return;
+  const g = new OffscreenCanvas(picture.width, picture.height).getContext("2d", { willReadFrequently: true });
+  g.drawImage(picture, 0, 0);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", g.getImageData(0, 0, picture.width, picture.height).data));
+  return Array.from(hash.slice(0, 6), b => b.toString(16).padStart(2, "0")).join("");
+}, id);
 const READY = { voice: "#v-playBtn", transcribe: "#tx-pickBtn" };
 async function open(page, id) {
   await page.locator("#toolSwitch").click();
@@ -233,24 +233,26 @@ try {
   const mb = (map, list) => Math.round(list.reduce((n, p) => n + (map[p] || 0), 0) / 1e6);
   async function measure(step, extra = {}, settle = 700) {
     const p = await pids(), before = await memory.ask([...p.renderer, ...p.gpu]);
-    const sessions = [main, ...cdp.workers.keys()], heaps = [];
-    for (let round = 0; round < 2; round++) for (const s of sessions) await cdp.send("HeapProfiler.collectGarbage", {}, s).catch(() => {});
+    // WASM threads sleep between jobs and answer nothing.
+    const sessions = [main, ...[...cdp.workers].filter(([, w]) => !w.nested).map(([s]) => s)], heaps = [];
+    const ask = (...args) => Promise.race([cdp.send(...args).catch(() => null), sleep(5000)]);
+    for (let round = 0; round < 2; round++) for (const s of sessions) await ask("HeapProfiler.collectGarbage", {}, s);
     await sleep(settle);
     for (const s of sessions) {
-      const heap = await cdp.send("Runtime.getHeapUsage", {}, s).catch(() => null);
-      const seen = await cdp.send("Runtime.evaluate", { expression: "self.__soak?.read()", returnByValue: true }, s).catch(() => null);
-      heaps.push({ where: s === main ? "page" : cdp.workers.get(s)?.nested ? "thread" : "worker",
+      const heap = await ask("Runtime.getHeapUsage", {}, s);
+      const seen = await ask("Runtime.evaluate", { expression: "self.__soak?.read()", returnByValue: true }, s);
+      heaps.push({ where: s === main ? "page" : "worker",
         heap_mb: +((heap?.usedSize ?? 0) / 1e6).toFixed(1), buffers_mb: Math.round((heap?.backingStorageSize ?? 0) / 1e6), ...seen?.result?.value });
     }
     const after = await memory.ask([...p.renderer, ...p.gpu]);
     const row = { step, ...extra, page_mb: mb(after.now, p.renderer), gpu_mb: mb(after.now, p.gpu), peak_mb: Math.round(before.top / 1e6),
       page_peak_mb: mb(before.peak, p.renderer), gpu_peak_mb: mb(before.peak, p.gpu), page_before_gc_mb: mb(before.now, p.renderer), gpu_before_gc_mb: mb(before.now, p.gpu),
-      workers: heaps.filter(h => h.where === "worker").length, threads: heaps.filter(h => h.where === "thread").length, heaps: heaps.filter(h => h.where !== "thread") };
+      workers: heaps.filter(h => h.where === "worker").length, threads: [...cdp.workers.values()].filter(w => w.nested).length, heaps };
     rows.push(row);
     const [self_, ...rest] = row.heaps;
-    console.log(step.padEnd(16), String(extra.ms ?? "").padStart(6), "page", row.page_mb, "gpu", row.gpu_mb, "peak", row.peak_mb, `(${row.page_peak_mb}+${row.gpu_peak_mb})`,
+    console.log(new Date().toTimeString().slice(3, 8), step.padEnd(16), String(extra.ms ?? "").padStart(6), extra.hash ?? "", "page", row.page_mb, "gpu", row.gpu_mb, "peak", row.peak_mb, `(${row.page_peak_mb}+${row.gpu_peak_mb})`,
       "heap", self_.heap_mb, "buf", self_.buffers_mb, "urls", self_.urls?.n + "/" + self_.urls?.mb, "canvas", self_.canvases?.n + "/" + self_.canvases?.mb, "bmp", self_.bitmaps?.n + "/" + self_.bitmaps?.mb,
-      "| workers", row.workers + "+" + row.threads, rest.map(h => `[heap ${h.heap_mb} buf ${h.buffers_mb} wasm ${h.wasm_mb} gpu ${h.gpu?.n}/${h.gpu?.mb} peak ${h.gpu?.peak_mb} canvas ${h.canvases?.mb} bmp ${h.bitmaps?.mb} urls ${h.urls?.n}/${h.urls?.mb}]`).join(" "));
+      "| workers", row.workers + "+" + row.threads, rest.map(h => `[heap ${h.heap_mb} buf ${h.buffers_mb} wasm ${h.wasm_mb} canvas ${h.canvases?.mb} bmp ${h.bitmaps?.mb} urls ${h.urls?.n}/${h.urls?.mb}]`).join(" "));
   }
 
   const steps = opts.plan.split(",").map(s => s.split(":")), first = opts.plan.startsWith("tour") ? TOOLS[0] : steps.find(([s]) => TOOLS.includes(s))?.[0] ?? "voice";
@@ -265,14 +267,14 @@ try {
       for (let n = 0; n < Number(value ?? 1); n++) {
         const ms = await jobs[step](page, n);
         await sleep(300);
-        await measure(step, { n, ms: Math.round(ms) });
+        await measure(step, { n, ms: Math.round(ms), ...(opts.hash && { hash: await pixels(page, step) }) });
       }
     } else if (step === "tour") {
-      // Opening a tool loads its model. Wait for that, then look at the next one.
+      // Opening a tool can load its model, without a word when it is saved here. Give it time, then open the next one.
       for (const id of TOOLS) {
         if (current !== id) await open(page, current = id);
-        const ready = await page.locator(".model-note .ready").waitFor({ timeout: 180_000 }).then(() => true, () => false);
-        await sleep(1500);
+        const ready = await page.locator(".model-note .ready").waitFor({ timeout: 90_000 }).then(() => true, () => false);
+        await sleep(6000);
         await measure("tour " + id, { ready });
       }
     } else if (step === "over") {
@@ -282,6 +284,10 @@ try {
       const left = current;
       await open(page, current = TOOLS[(TOOLS.indexOf(current) + 2) % TOOLS.length]);
       await measure("left " + left, { to: current }, 6000);
+    } else if (step === "vm") {
+      // What each process holds its memory for, by kind.
+      const p = await pids();
+      for (const pid of [...p.renderer, ...p.gpu]) console.log(spawnSync("footprint", ["-p", String(pid)], { encoding: "utf8" }).stdout.split("\n").slice(1, 14).join("\n"));
     } else if (step === "idle") {
       const hide = hidden => page.evaluate(hidden => {
         Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
