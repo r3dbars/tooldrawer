@@ -32,7 +32,8 @@ const idle = (page, id) => {
 for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
   test(`@example /${id}#example opens with its sample ready`, async ({ page }) => {
     const requests = [];
-    page.on("request", (r) => requests.push(new URL(r.url()).pathname));
+    // The example under the tool may read a clip's length. That is a player, not the tool taking the sample.
+    page.on("request", (r) => { if (r.resourceType() !== "media") requests.push(new URL(r.url()).pathname); });
     await page.goto(`/${id}#example`);
     await expect(page).toHaveURL(new RegExp(`/${id}#example$`));
     await page.waitForTimeout(800);
@@ -40,11 +41,11 @@ for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
   });
 }
 
-test("@example @clean-audio the homepage clip produces a playable cleaned WAV", async ({ page }) => {
+test("@example @clean-audio the homepage clip produces a playable cleaned WAV", { tag: "@required" }, async ({ page }) => {
   await page.goto("/clean-audio#example");
   const studio = page.locator('main[data-panel="clean-audio"] .studio');
   const get = name => studio.getByRole("button", { name, exact: true });
-  const fetched = page.waitForResponse(r => new URL(r.url()).pathname === "/examples/original.mp3");
+  const fetched = page.waitForResponse(r => new URL(r.url()).pathname === "/examples/original.mp3" && r.request().resourceType() !== "media");
   await get("Clean the noisy clip sample").click();
   expect((await fetched).status()).toBe(200);
   await expect(get("Save clean WAV")).toBeEnabled({ timeout: 60_000 });

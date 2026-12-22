@@ -67,4 +67,4 @@ export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="
 import { tagline } from "./tagline.js";
 export { tagline };
 export const shareImage = "/art/minimal/share.jpg?v=6";
-export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, audio and spreadsheet tools.";
+export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, headphone and microphone tools.";

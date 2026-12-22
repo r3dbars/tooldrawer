@@ -64,7 +64,7 @@ test("@directory @embedded every directory tool opens from its own call without 
       await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: tool.mcpToolName, arguments: args }));
       await expect(panel).toHaveAttribute("data-panel", id);
       await expect(app.getByRole("button", { name: "Switch tool. " + tool.label + " is open." })).toBeVisible();
-      if (args.text) await expect(panel.getByRole("textbox").first()).toHaveValue(args.text);
+      if (args.text) await expect(panel.locator("#v-reader")).toHaveText(args.text);
     });
   }
   await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }));

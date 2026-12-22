@@ -19,13 +19,13 @@ Only Kokoro speech can use the GPU through WebGPU. Every other model runs on the
 | Transcribe (Moonshine) | `engine.js`, `engine-runtime.js`, `transcribe.js` | Transformers 4.3.1 | `wasm`, `q8` | `moonshine-tiny-ONNX` |
 | Transcribe, no WASM (Grok Bot) | `src/tools/moonshine-js/`, `src/ui/grok-voice.js` `localSpeech` | pure JavaScript graph (Kokoro kernels plus If, Slice steps, exact integer ops) | `javascript` | Q8 encoder, merged decoder, `tokenizer.json`; 26 MB transferred |
 | Whisper, cutout | `src/tools/inference.js` | Transformers 4.3.1 | `wasm`, `q8` | `whisper-tiny.en`, `ormbg-ONNX` |
-| Cluster, compare, upscale, trace, erase, fit-thread, client-check | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision |
+| Upscale | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, 1 thread | pinned Hugging Face revision, SHA-256 checked on download and on every read from Cache Storage |
 | Handwriting, translate subtitles, speaker turns | `src/tools/workflow-models.js` | Transformers 3.8.1 | `wasm`, `q8`, 1 thread | pinned revision |
 | Takes, charts, attention, whiteboard, grab | `src/tools/visual-model.js`, `visual.js` | MediaPipe, LiteRT or onnxruntime-web 1.23.2 | `wasm`, no threads | pinned URL plus SHA-256 |
 | OCR | `src/tools/local-vision.js` | tesseract.js 6.0.1 | `wasm` | `eng.traineddata.gz` |
-| CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU | Q8, from `models.tooldrawer.app` |
+| CLI speech | `packages/tooldrawer/src/tools/speak.mjs` | onnxruntime-node | CPU, 4 threads (up to 8 on a Mac) | Q8, from `models.tooldrawer.app`. On a Mac its convolutions run in float ([how](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path)) |
 
-Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library import once on `fastly.jsdelivr.net` and moves the WASM paths with it. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
+Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js`, `inference.js` and `compact-worker.js` retry the library import once on `fastly.jsdelivr.net` and move the WASM paths with it. A network that blocks all of `jsdelivr.net` blocks both. The pinned files, hashes and sizes are in `src/tools/model-files.json`. For mirrors, gzip and cache keys, see [model delivery](model-delivery.md).
 
 ## How the voice picks GPU or CPU (Exists)
 
@@ -85,7 +85,7 @@ Parity and speed (December 2026, Apple silicon desktop): `node scripts/bench/moo
 ## Workers, threads, warm-up and memory (Exists)
 
 - **Workers.** Each model job runs in a worker built from a serialized function. Functions passed to `makeWorker`, `installDelivery`, `compactWorker`, `visualWorker` and `workflowModels` must stay self-contained. They cannot use imports or outer variables.
-- **Threads.** Kokoro and Moonshine ask for up to 4 threads only when `crossOriginIsolated` is true. Whisper and cutout ask for 2. All others use 1. The site sends no COOP or COEP headers (`public/_headers`), so production pages run single-threaded. Only `scripts/iphone-voice/serve.mjs` sets them. No code picks a SIMD or non-SIMD build. The engine drops the `.asyncify.` WASM build for CPU-only paths because it is half the size.
+- **Threads.** Tool pages send COOP and COEP (`src/worker/index.js`), so `crossOriginIsolated` is true on the website and WASM can use threads. There Kokoro and Moonshine ask for half the cores, up to 4. Background Remover does the same on computers, with at least 2, and stays at 2 on phones and tablets until more is tested on a physical one (`cutoutThreads` in `inference.js`). All others use 1. A chat panel is isolated only if its host is, and otherwise runs one thread. No code picks a SIMD or non-SIMD build. The engine drops the `.asyncify.` WASM build for CPU-only paths because it is half the size.
 - **Parallel helpers.** `helperCount()` adds up to two extra workers for long Whisper or Moonshine jobs. Only on desktops: no mobile user agent, no touch, and `deviceMemory` not below 8.
 - **Warm-up.** `engine.warm()` loads only weights already in Cache Storage. It skips phones, touch devices, data saver, low memory and hidden pages. `src/tools/warm.js` keeps one idle worker per open tool. `prepareModel()` loads only cached weights. Nothing downloads before the person acts.
 - **Timeouts.** Worker start 5 s, frame start 12 s, cold load stall 60 s, inference 90 s (`engine.js`). Other models stall at 120 s (`inference.js`). Each network read stops after 12 s without bytes (`delivery.js`).
@@ -135,7 +135,7 @@ Listen to the WAV and compare the returned words with the script. Then run `npm 
 2. **Prove startup on phones.** On one device per host, run a fixed short sentence, a new sentence in that card, a fresh card in the same chat, a different chat and a fresh card after restarting the host. Record the build, bytes actually transferred, verified cache hits, tap to playback, errors and audible output. Keep missing byte counts unknown. A desktop stdio process cannot provide a storage partition for a mobile chat. Where the host denies storage, benchmark smaller verified assets and in-card reuse separately. Preserve the user's chosen voice.
 3. **Test the six workflows.** Use the [fleet planner](qa-fleet.md) before scheduling hardware. For each release, validate the result using the checks below. Keep real client results separate from simulated hosts. Start with synthetic inputs and retain only aggregate measurements.
 4. **Make extension repeatable.** Start with one new first-party workflow using the public JavaScript API. Declare it in the catalog, map CLI and MCP arguments, and require the same validation, cancellation, privacy and output checks. Test a second independently authored workflow before freezing an external API. Review permissions and packaging before enabling third-party code.
-5. **Close runtime gaps.** Decide whether to send COOP and COEP so WASM threads can run. Add SHA-256 checks to `compact-worker.js` and `workflow-models.js`, which load pinned revisions without a digest check today.
+5. **Close runtime gaps.** Give Upscale a second model host (see [model delivery](model-delivery.md)).
 
 | Workflow | Evidence of a useful output |
 | --- | --- |

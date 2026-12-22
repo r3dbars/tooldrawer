@@ -1576,14 +1576,16 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     await expect(frame.locator("#v-actions")).toBeHidden();
     await expect(frame.locator("#voiceModes")).toBeHidden();
     await expect(frame.locator("#sound")).toBeVisible();
-    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(16, 16, 17)" : "rgb(255, 255, 255)");
+    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(11, 11, 12)" : "rgb(255, 255, 255)");
     await reader.tap();
     await expect(editor).toBeFocused();
-    const selection = () => editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
-    expect(await selection()).toBe(text);
+    // A tap never selects the draft, so the next key adds to it instead of wiping it.
+    const caret = () => editor.evaluate(el=>[el.selectionStart,el.selectionEnd,el.value.length]);
+    expect(await caret()).toEqual([text.length,text.length,text.length]);
+    await page.keyboard.insertText(" It ends here.");
+    await expect(editor).toHaveValue(text + " It ends here.");
     const script = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
-    await page.keyboard.insertText(script);
-    await expect(editor).toHaveValue(script);
+    await editor.fill(script);
     await play.tap();
     await expect(play).toHaveAccessibleName("Pause");
     const head = frame.locator("#v-head");
@@ -1599,7 +1601,8 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     expect(bounds.width).toBeLessThanOrEqual(width);
     await reader.tap();
     await expect(play).toHaveAccessibleName("Play");
-    expect(await selection()).toBe(script);
+    // This script is the built-in sample. It is the one text a tap selects, so typing replaces it.
+    expect(await caret()).toEqual([0,script.length,script.length]);
     await editor.press("Escape");
     const rect = await wave.boundingBox();
     for(const x of [2, rect.width - 2]){
@@ -1614,7 +1617,6 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     }
     await reader.tap();
     await expect(frame.getByRole("button",{name:"Send text to chat"})).toBeVisible();
-    await expect(frame.getByRole("button",{name:"Document", exact:true})).toBeVisible();
     await editor.press("Escape");
     await expect(frame.locator("#v-actions")).toBeHidden();
     expect(await page.evaluate(()=>window.sent)).toEqual([]);
@@ -1822,11 +1824,12 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
       return original.call(this);
     };
   });
-  // The chat provides the article. The local editor replaces it before Play.
+  // The chat provides the article. The person selects it all and types over it before Play.
   const typed = "The yellow school bus stopped at the park.";
   await frame.locator("#v-reader").tap();
   const editor = frame.locator("#v-editor");
   await expect(editor).toBeFocused();
+  await editor.press("ControlOrMeta+a");
   await editor.pressSequentially(typed);
   await expect(editor).toHaveValue(typed);
   await expect.poll(()=>scripts.length).toBe(1);

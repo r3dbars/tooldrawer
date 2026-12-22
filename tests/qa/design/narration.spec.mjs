@@ -22,7 +22,7 @@ test("@voice switching to another tool and back keeps the script", async ({ page
   await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
 });
 
-test("@voice all 54 previews play without starting a model download", async ({ page }) => {
+test("@voice all twelve previews play without starting a model download", async ({ page }) => {
   // Keep data saver coverage independent of normal automatic preparation.
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
@@ -32,7 +32,7 @@ test("@voice all 54 previews play without starting a model download", async ({ p
   await page.goto("/voice");
   await page.locator(".voices summary").click();
   const voices = page.locator("#v-keys .key");
-  await expect(voices).toHaveCount(54);
+  await expect(voices).toHaveCount(12);
   for (const voice of await voices.all()) {
     const name = await voice.locator(".kname").innerText();
     const sample = page.getByRole("button", {name:"Hear " + name, exact:true});

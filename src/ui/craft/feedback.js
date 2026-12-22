@@ -9,7 +9,6 @@ const handled = [
   "#toolSwitch",
   ".dr-item",
   "[data-cat]",
-  "[data-drawer-reset]",
   "#clearCacheBtn",
   ".tx-actions button",
   '[data-panel="voice"] :is(button,summary)',

@@ -1,60 +1,84 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rank } from "../src/ui/atelier/rank.client.js";
-import { siteTools } from "../src/worker/site-tools.js";
+import { rankTools } from "../src/tools/intent.js";
+import { startingTools } from "../src/tools/registry.js";
 
-// Phrases from the site search review, plus two typos. Each maps to the tool
-// ids allowed in first place.
-const expected = {
-  "read this aloud": ["voice"],
-  "text to speech": ["voice"],
-  "remove background": ["cutout"],
-  "clean up audio": ["clean-audio"],
-  "make my photo bigger": ["upscale"],
-  voiceover: ["voice"],
-  captions: ["transcribe"],
-  "remove noise": ["clean-audio"],
-  upscale: ["upscale"],
-  transcirbe: ["transcribe"],
+// The search box in the website switcher, the chat panel switcher and the
+// panel library. Every tool stays listed; a search moves the likely ones up.
+const search = (query) => {
+  const found = rankTools(query, startingTools);
+  assert.deepEqual(found.tools.map(t => t.id).sort(), startingTools.map(t => t.id).sort(), query + " hid a tool");
+  return found;
 };
 
-for (const [query, top] of Object.entries(expected)) {
-  test(`site search: "${query}"`, () => {
-    const first = rank(siteTools, query)[0]?.id;
-    assert.ok(top.includes(first), `got ${first ?? "no results"}, expected ${top.join(" or ")}`);
-  });
-}
+const likely = (query) => { const { tools, matched } = search(query); return tools.slice(0, matched).map(t => t.id); };
 
-test("site search omits the retired YouTube tool", () => {
-  for (const query of ["youtube transcript", "transcribe this youtube link"])
-    assert.ok(!rank(siteTools, query, { suggest: true }).some(t => t.id === "youtube"));
-});
-
-test("site search: empty query keeps every tool", () => {
-  assert.equal(rank(siteTools, "  ").length, siteTools.length);
-});
-
-// A request in a whole sentence rarely uses only words one tool knows.
-const sentences = {
+// Phrases from the site search review, plus two typos.
+const expected = {
+  clean_audio: "clean-audio",
+  "Speech to Text": "transcribe",
+  "read this aloud": "voice",
+  "text to speech": "voice",
+  "remove background": "cutout",
+  "clean up audio": "clean-audio",
+  "make my photo bigger": "upscale",
+  voiceover: "voice",
+  captions: "transcribe",
+  "remove noise": "clean-audio",
+  upscale: "upscale",
+  transcirbe: "transcribe",
   "remove hiss from my voice memo": "clean-audio",
   "How do I get my iPhone to read directions I copied at half speed?": "voice",
   "how do i shorten long pauses in recorded lectures without making the professor talk faster": "clean-audio",
 };
 
-for (const [query, id] of Object.entries(sentences)) {
-  test(`site search suggests ${id} for "${query}"`, () => {
-    assert.deepEqual(rank(siteTools, query), [], "strict ranking stays empty");
-    const found = rank(siteTools, query, { suggest: true });
-    assert.equal(found.suggested, true);
-    assert.ok(found.length <= 3);
-    assert.equal(found[0]?.id, id);
+for (const [query, id] of Object.entries(expected)) {
+  test(`search box: "${query}"`, () => {
+    const { tools, matched, message } = search(query);
+    assert.equal(tools[0].id, id);
+    assert.ok(matched >= 1);
+    assert.equal(message, "");
   });
 }
 
-test("site search: suggestions never replace full matches or invent loose ones", () => {
-  const exact = rank(siteTools, "remove noise", { suggest: true });
-  assert.equal(exact[0].id, "clean-audio");
-  assert.equal(exact.suggested, undefined);
-  assert.deepEqual(rank(siteTools, "zqxj kettle", { suggest: true }), []);
-  assert.deepEqual(rank(siteTools, "what tools do you have", { suggest: true }), []);
+test("search box: a blank or browsing search keeps the order and says nothing", () => {
+  for (const query of ["", "  ", null, "what tools do you have"]) {
+    const { tools, matched, message } = search(query);
+    assert.deepEqual(tools, startingTools);
+    assert.equal(matched, startingTools.length);
+    assert.equal(message, "");
+  }
+});
+
+test("search box: a miss keeps the order and says so once a word is typed", () => {
+  assert.deepEqual(search("zq"), { tools: startingTools, matched: 0, message: "" });
+  assert.deepEqual(search("zqxj kettle"), { tools: startingTools, matched: 0, message: "No clear match for this request." });
+});
+
+test("search box: a job no tool does names the limit instead of a tool", () => {
+  assert.deepEqual(search("translate this pdf into french"),
+    { tools: startingTools, matched: 0, message: "ToolDrawer can't translate documents, text or subtitles." });
+});
+
+test("search box: a request that only shares a word with a tool says no match is clear", () => {
+  const { tools, matched, message } = search("make a photo collage");
+  assert.deepEqual(tools.slice(0, matched).map(t => t.category), ["images", "images"]);
+  assert.equal(message, "No clear match for this request.");
+});
+
+test("search box: an everyday word near a catalog word is not read as a typo", () => {
+  // "chapter" is one letter from "chatter", a noise term, and "clear" from "clean".
+  assert.ok(!likely("a chapter from my book").includes("clean-audio"));
+  assert.ok(!likely("clear photo").includes("clean-audio"));
+});
+
+test("search box: a request in another script says no match is clear", () => {
+  assert.deepEqual(search("画像の背景を透明にする"), { tools: startingTools, matched: 0, message: "No clear match for this request." });
+});
+
+test("search box: a narrower list ranks only what it holds", () => {
+  const two = startingTools.filter(t => ["cutout", "upscale"].includes(t.id));
+  assert.deepEqual(rankTools("make this photo bigger", two).tools.map(t => t.id), ["upscale", "cutout"]);
+  assert.equal(rankTools("read this aloud", two).tools.length, 2);
+  assert.deepEqual(rankTools("read this aloud", []), { tools: [], matched: 0, message: "No clear match for this request." });
 });

@@ -20,7 +20,6 @@ import {
   drawerList,
   drawerSearchBox,
   drawerBrowse,
-  introEl,
   standaloneBar,
   loadStage,
   lazyFailed,
@@ -109,7 +108,7 @@ function setupPageDrop() {
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : toolById("transcribe")?.label ?? "Speech to Text";
-    dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
+    dropzoneEl.querySelector("strong").textContent = "Drop to open in " + label;
     depth++;
     dropzoneEl.classList.add("show");
   });
@@ -221,9 +220,8 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupTapeKeys();
-  if (typeof __SITE_BUILD__ !== "undefined") state.loadSiteSearch = loadSiteSearch;
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
@@ -232,11 +230,6 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   startMetrics(embedded ? "panel" : "app", !!embedded);
   // One capability snapshot per page, after the first reported tool open.
   watchCapabilities();
-  // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1, h2");
-  heading.replaceChildren(switchBtn);
-  appEl.querySelector(".hd").append(introEl);
-  introEl.hidden = false;
   document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
   for (const parent of [switchIconEl, drawerList]) {
     parent.addEventListener("error", e => {

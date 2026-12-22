@@ -19,7 +19,7 @@ test("worker source shares one stats object with delivery and the runtime", () =
   return blob.text().then(source => {
     assert.match(source, /const stats = \{\};/);
     assert.match(source, /\(files,self,stats,async function cachedKokoroQ8\(/);
-    assert.match(source, /,null,stats\)\);$/);
+    assert.match(source, /,null,stats,async function dropDamaged\(/);
     // The stringified functions must still form a valid worker script.
     assert.doesNotThrow(() => new vm.Script(source));
   });

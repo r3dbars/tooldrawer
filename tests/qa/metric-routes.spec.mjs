@@ -43,7 +43,7 @@ test("@telemetry all opted-in website tool routes emit exact valid route events 
 
   // Suppress the independent Voice model preloader on this route-only test.
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", {value:{saveData:true}}));
-  await page.goto("/privacy");
+  await page.goto("/privacy#usage");
   const choice = page.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   expect(events).toEqual([]);

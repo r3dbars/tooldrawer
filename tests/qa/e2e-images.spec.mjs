@@ -380,7 +380,7 @@ const TOOLS = {
       await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2, { steps: 4 });
       await page.mouse.up();
       await nudge(slider, ["Home"]);
-      const clear = await save(btn(root, "Save transparent PNG"), /cutout\.png$/);
+      const clear = await save(btn(root, "Save transparent PNG"), /subject-cutout\.png$/);
       const cut = await pixels(page, clear);
       expect([cut.width, cut.height]).toEqual([360, 270]);
       expect(cut.at(4, 4)[3], "transparent corner").toBe(0);
@@ -390,7 +390,7 @@ const TOOLS = {
       for (let i = 3; i < cut.rgba.length; i += 4) { if (!cut.rgba[i]) clearCount++; else if (cut.rgba[i] > 240) solid++; }
       expect(clearCount / (cut.width * cut.height), "alpha mask removes the backdrop").toBeGreaterThan(0.4);
       expect(solid / (cut.width * cut.height), "alpha mask keeps the subject").toBeGreaterThan(0.1);
-      for (const [name, color, file] of [["White", 255, /cutout-white\.png$/], ["Dark", 0x22, /cutout-dark\.png$/]]) {
+      for (const [name, color, file] of [["White", 255, /subject-cutout-white\.png$/], ["Dark", 0x22, /subject-cutout-dark\.png$/]]) {
         await btn(root, name).click();
         const flat = await pixels(page, await save(btn(root, "Save with " + name.toLowerCase() + " background"), file));
         expect([flat.width, flat.height]).toEqual([360, 270]);
@@ -403,7 +403,7 @@ const TOOLS = {
       const upscale = scope.locator('main[data-panel="upscale"]');
       await expect(upscale).toBeVisible();
       await ready(upscale);
-      const big = await pixels(page, await save(btn(upscale, "Save PNG"), /enlarged-3x\.png$/));
+      const big = await pixels(page, await save(btn(upscale, "Save PNG"), /subject-cutout-upscaled\.png$/));
       expect([big.width, big.height]).toEqual([1080, 810]);
       expect(big.at(6, 6)[3], "alpha survives the handoff").toBe(0);
       expect(big.at(540, 405)[3]).toBeGreaterThan(240);
@@ -429,13 +429,13 @@ const TOOLS = {
       await expect(btn(root, "Enhanced")).toHaveAttribute("aria-pressed", "true");
       await btn(root, "View at 100%").click();
       await btn(root, "Fit image").click();
-      const full = await save(btn(root, "Save PNG"), /enlarged-3x\.png$/);
+      const full = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
       expect(pngSize(full)).toEqual({ width: 480, height: 360 });
       const width = root.getByRole("spinbutton");
       await width.fill("240");
       await width.blur();
       await expect(root).toContainText("× 180 px");
-      const small = await save(btn(root, "Save PNG"), /resized\.png$/);
+      const small = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
       expect(pngSize(small)).toEqual({ width: 240, height: 180 });
       // The enhanced 3x output differs from a plain 3x resample of the input.
       const big = await pixels(page, full);

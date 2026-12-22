@@ -1,6 +1,6 @@
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { release } from "./warm.js";
+import { hold, release } from "./warm.js";
 
 function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
@@ -12,11 +12,8 @@ import { actionKey } from "../ui/components/controls.js";
 // so the drawer does not report the same failure twice.
 const REPORTED = Symbol.for("td.reported");
 // Plain words for the entry screen. Model names belong in How it works.
-const DOWNLOAD_SIZE = {
-  "OR-MBG": "44 MB",
-};
 export function downloadHint(tool) {
-  const size = String(tool.size || DOWNLOAD_SIZE[tool.model] || "").replace(/^~\s*/, "");
+  const size = String(tool.size || "");
   if (!size) return undefined;
   if (!/\d/.test(size)) return "No download needed";
   return "First use downloads about " + size;
@@ -405,6 +402,8 @@ export function mountDrawer(tool, options) {
       const opened = activation, key = warm[tool.id];
       if (key) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
+        // A job is already loading the model. Keep its worker, not a second one.
+        if (job) return hold(key);
         const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
         import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);

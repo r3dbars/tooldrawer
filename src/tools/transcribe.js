@@ -5,10 +5,11 @@ import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, firstCut, decodeFailure } from "./transcribe-chunks.js";
+import { speechCuts, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
-import { resetPicker, save } from "./controls.js";
+import { DOWNLOAD_SIZE, MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./drawers.js";
+import { outputName, resetPicker, save } from "./controls.js";
 import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";
 
@@ -22,29 +23,16 @@ const SAMPLES = {
   ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
 };
 const TARGET_SR = 16000;
+// Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
+const MIN_SAMPLES = 1600;
 function fmtPad(seconds) {
   const t = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
-// The whole file is read into memory and decoded in one call. Refuse a file
-// that would exhaust a phone before reading starts.
-export const MAX_FILE_MB = 500;
-// A microphone take stops itself here and is transcribed as recorded.
-export const MAX_RECORDING_MINUTES = 60;
-
 const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
 
 function looksLikeMedia(file) {
   return /^(audio|video)\//.test(file?.type || "") || MEDIA_EXT.test(file?.name || "");
-}
-
-function safeBase(name) {
-  const base = String(name || "transcript")
-    .replace(/\.[^.]+$/, "")
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  return base || "transcript";
 }
 
 
@@ -118,7 +106,7 @@ export function createTranscribeTool({
           ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or download.</p>` : `
             <div class="tx-intake-copy">
               <span id="tx-formats">Audio or video · English</span>
-              <small class="tx-size">About 21 MB on first use</small>
+              <small class="tx-size">About ${DOWNLOAD_SIZE.transcribe} on first use</small>
               ${sample}
             </div>`}
         </div>
@@ -562,7 +550,10 @@ export function createTranscribeTool({
       stats.audio_s = Math.round(durationSec);
       stats.stage = "load";
       const cuts = speechCuts(pcm, TARGET_SR);
-      const totalChunks = cuts.length - 1;
+      const short = pcm.length < MIN_SAMPLES;
+      // An accidental tap needs no model. Stop its early load.
+      if (short && !engine.ready) engine.cancel();
+      const totalChunks = short ? 0 : cuts.length - 1;
       const segments = [];
       let heardAudio = false;
       // Chunks are independent. Helper workers can take later ones while the
@@ -612,15 +603,14 @@ export function createTranscribeTool({
         while (queue.length && job === current) {
           const i = queue.shift();
           if (main && engine.ready) assist();
-          // A single chunk can transfer its buffer directly. Longer clips still
-          // need independent slices so the worker doesn't detach later samples.
-          const slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
+          const from = i < 0 ? 0 : cuts[i], to = i < 0 ? head : cuts[i + 1];
           heardAudio = true;
-          const seconds = slice.length / TARGET_SR;
+          const seconds = (to - from) / TARGET_SR;
           let began = performance.now(), res;
           stats.stage = engine.ready ? "infer" : "load";
           try {
-            res = await eng.run(slice, main ? event => {
+            // Each run gets its own copy: the worker detaches the buffer it is sent.
+            const hear = (from, to) => eng.run(pcm.slice(from, to), main ? event => {
               // The JavaScript engine reports how far it got through this chunk.
               if (event.phase === "infer") {
                 if (job === current && i === shown) setProgress(45 + 55 * (shown + Math.min(1, event.fraction || 0)) / totalChunks);
@@ -646,6 +636,9 @@ export function createTranscribeTool({
                 onStatus?.({ strong: "Loading", rest: " · speech model" });
               }
             } : undefined);
+            res = await hear(from, to);
+            const span = i >= 0 && job === current && !res.text.trim() && speechSpan(pcm.subarray(from, to), TARGET_SR);
+            if (span) res = await hear(from + span[0], from + span[1]);
           } catch (error) {
             // The engine already reported this failure (model_load failed
             // with its stage during a cold load, else the error itself) and
@@ -680,7 +673,7 @@ export function createTranscribeTool({
           flush();
         }
       };
-      if (engine.ready) processing();
+      if (engine.ready && totalChunks) processing();
       for (;;) {
         await work(engine);
         if (job !== current || shown >= totalChunks) break;
@@ -1041,7 +1034,7 @@ export function createTranscribeTool({
       const text = lastTranscript;
       const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
       const revision = resultRevision;
-      if (await save(blob, `${safeBase(lastFilename)}-transcript.txt`) && resultRevision === revision && text === lastTranscript) flashDone(txtBtn);
+      if (await save(blob, outputName(lastFilename, "transcript.txt")) && resultRevision === revision && text === lastTranscript) flashDone(txtBtn);
     } catch (err) {
       reportError("export", err, { tool: toolId });
       showError("Download blocked here. Use Copy instead.");

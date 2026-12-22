@@ -177,7 +177,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(instructions, /no voice cloning/i);
     const description = name => tools.find(tool => tool.name === name).description;
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
-    assert.match(description("transcribe"), /outputPath and format/i);
+    assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);
     assert.match(description("clean_audio"), /always denoises/i);
     assert.match(description("clean_audio"), /leading and trailing silence/i);
     assert.match(description("cutout"), /transparent PNG by default/i);

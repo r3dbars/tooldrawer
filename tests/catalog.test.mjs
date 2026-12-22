@@ -122,5 +122,5 @@ test("entry screens describe privacy and download size without model names", asy
   }
   assert.equal(privacyLine(getToolById("cutout")), "Your photo stays on this device");
   assert.equal(privacyLine(getToolById("clean-audio")), "Your recording stays on this device");
-  assert.equal(downloadHint(getToolById("cutout")), "First use downloads about 44 MB");
+  assert.equal(downloadHint(getToolById("cutout")), "First use downloads about 30 MB");
 });

@@ -1,5 +1,5 @@
-export function encodeWav(chunks, sampleRate, channels = 1) {
-  const bytes = chunks.reduce((total, chunk) => total + (chunk.byteLength ?? chunk.size), 0);
+// The 44-byte header of a 16-bit PCM WAV that holds `bytes` of samples.
+export function wavHeader(bytes, sampleRate, channels = 1) {
   const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);
   const writeStr = (offset, str) => {
@@ -17,5 +17,9 @@ export function encodeWav(chunks, sampleRate, channels = 1) {
   view.setUint16(34, 16, true);
   writeStr(36, "data");
   view.setUint32(40, bytes, true);
-  return new Blob([buffer, ...chunks], { type: "audio/wav" });
+  return buffer;
+}
+export function encodeWav(chunks, sampleRate, channels = 1) {
+  const bytes = chunks.reduce((total, chunk) => total + (chunk.byteLength ?? chunk.size), 0);
+  return new Blob([wavHeader(bytes, sampleRate, channels), ...chunks], { type: "audio/wav" });
 }

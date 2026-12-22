@@ -28,7 +28,7 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
 }) => {
   const events = await capture(context);
   const privacy = await context.newPage();
-  await privacy.goto("/privacy");
+  await privacy.goto("/privacy#usage");
   const choice = privacy.locator("#usage-choice");
   await expect(choice).not.toBeChecked();
   await choice.check();
@@ -59,14 +59,12 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).not.toBeNull();
   await search.fill("transcribe");
   await expect(results.first()).toHaveAttribute("data-tool", "transcribe");
-  const hits = await results.count();
-  expect(hits).toBeGreaterThan(0);
   await search.blur();
   await expect
     .poll(() => events.slice(count).find((e) => e.event === "action_taken" && e.action === "search_hit"))
     .toBeTruthy();
   expect(events.slice(count).filter((e) => e.action === "search_hit")).toEqual([
-    expect.objectContaining({ matches: hits }),
+    expect.objectContaining({ matches: 1 }),
   ]);
 
   const resumed = events.slice(count);

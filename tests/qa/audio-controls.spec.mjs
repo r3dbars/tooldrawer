@@ -80,7 +80,7 @@ test("@audio-controls @clean-audio comparison and WAV share the file run", async
   await button("Pause").click();
   await studio.locator(".scrub").press("ArrowRight");
   await button("Cleaned").click();
-  await download(page, button("Save clean WAV"), /^clean\.wav$/);
+  await download(page, button("Save clean WAV"), /-clean\.wav$/);
   await expect.poll(() => events.some(e => e.action === "browser_started")).toBe(true);
   await verify(events, "clean-audio", ["play", "compare_original", "pause", "seek", "compare_clean", "save_clean"]);
 });

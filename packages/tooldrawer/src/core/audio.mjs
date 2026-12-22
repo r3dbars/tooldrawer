@@ -1,331 +1,375 @@
-import { execFile } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
-import { promisify } from "node:util";
-import { encodeWav } from "../shared/encode-wav.js";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
+import { wavHeader } from "../shared/encode-wav.js";
 import { inputError, unsupportedError } from "./errors.mjs";
-import { ensureReadableFile, sha256, writeOutputFile } from "./io.mjs";
+import { ensureReadableFile, writeOutputFile } from "./io.mjs";
 
-const execFileAsync = promisify(execFile);
+// The longest recording one command reads. A 48 kHz mono WAV of 12 hours is
+// the last whole hour that fits the format's 4 GB size field.
+export const MAX_AUDIO_HOURS = 12;
 
-function readAscii(bytes, offset, length) {
-  let out = "";
-  for (let i = 0; i < length; i++) {
-    out += String.fromCharCode(bytes[offset + i]);
+const WAV_READ_FRAMES = 65536;
+
+// Walk a WAV file's chunks without reading its samples. Returns null for any
+// other file.
+async function wavFormat(path) {
+  const file = await open(path, "r");
+  try {
+    return await wavChunks(file, (await file.stat()).size);
+  } finally {
+    await file.close();
   }
-  return out;
 }
 
-export function parseWavBuffer(buf) {
-  let bytes;
-  if (buf instanceof Uint8Array) {
-    bytes = buf;
-  } else if (buf instanceof ArrayBuffer) {
-    bytes = new Uint8Array(buf);
-  } else if (ArrayBuffer.isView(buf)) {
-    bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  } else {
-    throw inputError("Invalid WAV buffer.", "Provide a Buffer, Uint8Array, or ArrayBuffer.");
-  }
+async function wavChunks(file, size) {
+  const read = async (offset, length) => {
+    const bytes = Buffer.alloc(length);
+    const { bytesRead } = await file.read(bytes, 0, length, offset);
+    return bytes.subarray(0, bytesRead);
+  };
+  const riff = await read(0, 12);
+  if (riff.length < 12 || riff.toString("latin1", 0, 4) !== "RIFF" || riff.toString("latin1", 8, 12) !== "WAVE") return null;
 
-  if (bytes.byteLength < 12) {
-    throw inputError("Invalid WAV data: buffer is too short.", "Ensure the file is a complete WAV recording.");
-  }
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (readAscii(bytes, 0, 4) !== "RIFF" || readAscii(bytes, 8, 4) !== "WAVE") {
-    throw inputError("Invalid WAV header: expected RIFF/WAVE.", "Ensure the file is a standard WAV file.");
-  }
-
-  let fmtFound = false;
-  let audioFormat = 0;
-  let channels = 0;
-  let sampleRate = 0;
-  let blockAlign = 0;
-  let bitsPerSample = 0;
-  let dataOffset = -1;
-  let dataSize = 0;
-
-  let offset = 12;
-  while (offset + 8 <= bytes.byteLength) {
-    const chunkId = readAscii(bytes, offset, 4);
-    const chunkSize = view.getUint32(offset + 4, true);
-    const chunkStart = offset + 8;
-    const available = bytes.byteLength - chunkStart;
-    const clampedSize = Math.min(chunkSize, available);
-
-    if (chunkId === "fmt ") {
-      if (clampedSize < 16) {
-        throw inputError("Invalid WAV file: truncated fmt chunk.");
+  let fmt = null;
+  let data = null;
+  for (let offset = 12; offset + 8 <= size; ) {
+    const head = await read(offset, 8);
+    const id = head.toString("latin1", 0, 4), length = head.readUInt32LE(4), start = offset + 8;
+    if (id === "fmt ") {
+      const bytes = await read(start, Math.min(length, size - start, 40));
+      if (bytes.length < 16) throw inputError("Invalid WAV file: truncated fmt chunk.");
+      fmt = {
+        encoding: bytes.readUInt16LE(0),
+        channels: bytes.readUInt16LE(2),
+        sampleRate: bytes.readUInt32LE(4),
+        blockAlign: bytes.readUInt16LE(12),
+        bits: bytes.readUInt16LE(14),
+      };
+      if (fmt.encoding === 0xfffe) {
+        if (bytes.length < 40) throw inputError("Invalid WAV file: truncated WAVE_FORMAT_EXTENSIBLE fmt chunk.");
+        fmt.encoding = bytes.readUInt16LE(24);
       }
-      audioFormat = view.getUint16(chunkStart, true);
-      channels = view.getUint16(chunkStart + 2, true);
-      sampleRate = view.getUint32(chunkStart + 4, true);
-      blockAlign = view.getUint16(chunkStart + 12, true);
-      bitsPerSample = view.getUint16(chunkStart + 14, true);
-
-      if (audioFormat === 0xfffe) {
-        if (clampedSize < 40) {
-          throw inputError("Invalid WAV file: truncated WAVE_FORMAT_EXTENSIBLE fmt chunk.");
-        }
-        audioFormat = view.getUint16(chunkStart + 24, true);
-      }
-      fmtFound = true;
-    } else if (chunkId === "data") {
-      dataOffset = chunkStart;
-      dataSize = clampedSize;
+    } else if (id === "data") {
+      data = { start, bytes: Math.min(length, size - start) };
     }
-
-    if (chunkSize === 0xffffffff) break;
-    const nextOffset = chunkStart + chunkSize + (chunkSize & 1);
-    if (nextOffset <= offset || nextOffset > bytes.byteLength) break;
-    offset = nextOffset;
+    // A recorder that streams its output leaves the last size unset.
+    if (length === 0xffffffff) break;
+    offset = start + length + (length & 1);
   }
 
-  if (!fmtFound) {
-    throw inputError("Invalid WAV file: missing fmt chunk.");
-  }
-  if (dataOffset < 0) {
-    throw inputError("Invalid WAV file: missing data chunk.");
-  }
-  if (channels < 1 || sampleRate < 1) {
+  if (!fmt) throw inputError("Invalid WAV file: missing fmt chunk.");
+  if (!data) throw inputError("Invalid WAV file: missing data chunk.");
+  if (fmt.channels < 1 || fmt.sampleRate < 1 || fmt.sampleRate > 768000) {
     throw inputError("Invalid WAV file: invalid channels or sample rate.");
   }
-
-  const isPcm = audioFormat === 1 && (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
-  const isFloat = audioFormat === 3 && (bitsPerSample === 32 || bitsPerSample === 64);
-  if (!isPcm && !isFloat) {
-    throw unsupportedError(
-      `Unsupported WAV encoding (format=${audioFormat}, bits=${bitsPerSample}).`,
-      "Convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
-    );
-  }
-
-  const bytesPerSample = bitsPerSample / 8;
-  const minFrameBytes = bytesPerSample * channels;
-  const frameBytes = blockAlign >= minFrameBytes ? blockAlign : minFrameBytes;
-  const frameCount = Math.floor(dataSize / frameBytes);
-  const samples = new Float32Array(frameCount);
-  const invChannels = 1 / channels;
-
-  for (let f = 0; f < frameCount; f++) {
-    const framePos = dataOffset + f * frameBytes;
-    let sum = 0;
-    for (let c = 0; c < channels; c++) {
-      const pos = framePos + c * bytesPerSample;
-      let val = 0;
-      if (audioFormat === 1) {
-        if (bitsPerSample === 8) {
-          val = (bytes[pos] - 128) / 128;
-        } else if (bitsPerSample === 16) {
-          val = view.getInt16(pos, true) / 32768;
-        } else if (bitsPerSample === 24) {
-          let int24 = bytes[pos] | (bytes[pos + 1] << 8) | (bytes[pos + 2] << 16);
-          if (int24 & 0x800000) int24 |= ~0xffffff;
-          val = int24 / 8388608;
-        } else if (bitsPerSample === 32) {
-          val = view.getInt32(pos, true) / 2147483648;
-        }
-      } else if (audioFormat === 3) {
-        val = bitsPerSample === 32 ? view.getFloat32(pos, true) : view.getFloat64(pos, true);
-        if (!Number.isFinite(val)) val = 0;
-      }
-      sum += val;
-    }
-    const mono = sum * invChannels;
-    samples[f] = mono > 1 ? 1 : mono < -1 ? -1 : mono;
-  }
-
-  return {
-    samples,
-    sampleRate,
-    channels,
-    bitsPerSample,
-    durationSec: frameCount / sampleRate,
-  };
+  const pcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
+  const float = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
+  // Phone and voicemail systems save WAV files in other encodings, which ffmpeg reads.
+  if (!pcm && !float) return { unsupported: unsupportedError(
+    `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
+    "Install ffmpeg, or convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
+  ) };
+  const sampleBytes = fmt.bits / 8;
+  const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels);
+  return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames: Math.floor(data.bytes / frameBytes) };
 }
 
-export function resampleLinear(samples, fromRate, toRate) {
-  if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
-    throw inputError("Sample rates must be positive numbers.", "Pass valid source and target sample rates.");
-  }
-  const input = samples instanceof Float32Array ? samples : Float32Array.from(samples ?? []);
-  if (input.length === 0) return new Float32Array(0);
-  if (fromRate === toRate) return input;
+const READERS = {
+  8: (bytes, at) => (bytes[at] - 128) / 128,
+  16: (bytes, at) => bytes.readInt16LE(at) / 32768,
+  24: (bytes, at) => bytes.readIntLE(at, 3) / 8388608,
+  32: (bytes, at) => bytes.readInt32LE(at) / 2147483648,
+};
+const FLOAT_READERS = {
+  32: (bytes, at) => bytes.readFloatLE(at) || 0,
+  64: (bytes, at) => bytes.readDoubleLE(at) || 0,
+};
 
-  const ratio = fromRate / toRate;
-  let source = input;
-
-  // Apply a zero-phase box low-pass prefilter when downsampling by >1.5x to reduce aliasing.
-  if (ratio > 1.5 && input.length > 2) {
-    const half = Math.max(1, Math.floor(ratio / 2));
-    const n = input.length;
-    const prefix = new Float64Array(n + 1);
-    for (let i = 0; i < n; i++) {
-      prefix[i + 1] = prefix[i] + input[i];
+async function* wavBlocks(path, wav) {
+  const sample = (wav.float ? FLOAT_READERS : READERS)[wav.bits];
+  const bytes = Buffer.alloc(WAV_READ_FRAMES * wav.frameBytes);
+  const file = await open(path, "r");
+  try {
+    for (let done = 0; done < wav.frames; ) {
+      const want = Math.min(WAV_READ_FRAMES, wav.frames - done) * wav.frameBytes;
+      const { bytesRead } = await file.read(bytes, 0, want, wav.start + done * wav.frameBytes);
+      const frames = Math.floor(bytesRead / wav.frameBytes);
+      if (!frames) return;
+      const mono = new Float32Array(frames);
+      for (let f = 0; f < frames; f++) {
+        let sum = 0;
+        for (let c = 0; c < wav.channels; c++) sum += sample(bytes, f * wav.frameBytes + c * wav.sampleBytes);
+        mono[f] = Math.max(-1, Math.min(1, sum / wav.channels));
+      }
+      done += frames;
+      yield mono;
     }
-    const filtered = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const lo = i > half ? i - half : 0;
-      const hi = i + half < n ? i + half : n - 1;
-      filtered[i] = (prefix[hi + 1] - prefix[lo]) / (hi - lo + 1);
+  } finally {
+    await file.close();
+  }
+}
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+// Change the sample rate of a stream with a windowed-sinc low-pass filter, so
+// sound above the new rate's range is removed instead of folding into speech.
+export async function* resample(blocks, from, to) {
+  if (from === to) {
+    yield* blocks;
+    return;
+  }
+  const divisor = gcd(from, to), up = to / divisor, down = from / divisor;
+  // Level up to about 86% of the narrower range, silent just past its edge.
+  const cutoff = 0.95 * Math.min(1, to / from);
+  const half = Math.ceil(32 / cutoff), taps = 2 * half;
+  // One filter per position between two input samples. Common rates need at
+  // most 640; an unusual pair rounds to the nearest of 1,024.
+  const phases = Math.min(up, 1024);
+  const filters = Array.from({ length: phases + 1 }, () => null);
+  const filterFor = (phase) => {
+    const filter = new Float32Array(taps);
+    let sum = 0;
+    for (let j = 0; j < taps; j++) {
+      const t = j - half + 1 - phase / phases;
+      const x = Math.PI * cutoff * t, w = Math.PI * t / half;
+      const window = Math.abs(t) < half ? 0.42 + 0.5 * Math.cos(w) + 0.08 * Math.cos(2 * w) : 0;
+      filter[j] = (x ? Math.sin(x) / x : 1) * window;
+      sum += filter[j];
     }
-    source = filtered;
+    return filter.map((v) => v / sum);
+  };
+
+  // `held` starts at input sample `base`; zeros stand in before the recording.
+  let held = new Float32Array(half), base = -half, read = 0, made = 0;
+  const convert = (block, last) => {
+    const input = new Float32Array(held.length + block.length + (last ? half + 1 : 0));
+    input.set(held);
+    input.set(block, held.length);
+    read += block.length;
+    const total = Math.max(1, Math.round((read * up) / down));
+    const out = [];
+    for (;;) {
+      const position = made * down, whole = Math.floor(position / up);
+      if (last ? made >= total : whole + half >= read) break;
+      const phase = Math.round(((position % up) * phases) / up);
+      const filter = (filters[phase] ??= filterFor(phase));
+      const start = whole - half + 1 - base;
+      let v = 0;
+      for (let j = 0; j < taps; j++) v += input[start + j] * filter[j];
+      out.push(v);
+      made++;
+    }
+    const keep = Math.floor((made * down) / up) - half + 1 - base;
+    held = input.slice(keep);
+    base += keep;
+    return Float32Array.from(out);
+  };
+  for await (const block of blocks) {
+    const out = convert(block, false);
+    if (out.length) yield out;
+  }
+  if (read) yield convert(new Float32Array(0), true);
+}
+
+// Decode any other format with ffmpeg, reading its output as it arrives. The
+// channels are averaged here, as the website and the WAV reader do: ffmpeg's own
+// stereo to mono mix is 3 dB louder and can clip.
+async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
+  // Each log line carries its level, so the length and any error can be told apart.
+  const child = spawn("ffmpeg", [
+    "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info",
+    "-i", path, "-vn", "-map_metadata", "-1", "-fflags", "+bitexact", "-ar", String(rate), "-f", "wav", "-acodec", "pcm_f32le", "pipe:1",
+  ], { stdio: ["ignore", "pipe", "pipe"], signal });
+  let log = "", errors = "", failure;
+  child.stderr.setEncoding("utf8").on("data", (text) => {
+    const lines = (log + text).split("\n");
+    log = lines.pop();
+    for (const line of lines) {
+      const length = /^\[info\]\s+Duration: (\d+):(\d+):([\d.]+)/.exec(line);
+      if (length) audio.seconds ??= length[1] * 3600 + length[2] * 60 + Number(length[3]);
+      const problem = /\[(?:error|fatal)\] (.*)/.exec(line);
+      if (problem && errors.length < 1000) errors += (errors && " ") + problem[1].trim();
+    }
+  });
+  const ended = new Promise((resolve) => {
+    child.on("error", resolve);
+    child.on("close", (code) => resolve(code ? Error("ffmpeg stopped") : null));
+  });
+  let rest = Buffer.alloc(0), channels = 0, done = false;
+  try {
+    for await (const chunk of child.stdout) {
+      let bytes = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+      if (!channels) {
+        // The WAV header holds the channel count, then the samples follow "data" and a size.
+        const data = bytes.indexOf("data", 36);
+        if (data < 0 || bytes.length < data + 8) {
+          rest = bytes;
+          continue;
+        }
+        channels = bytes.readUInt16LE(22);
+        bytes = bytes.subarray(data + 8);
+      }
+      const frames = Math.floor(bytes.length / 4 / channels), used = frames * 4 * channels;
+      rest = bytes.subarray(used);
+      if (!frames) continue;
+      const samples = new Float32Array(new Uint8Array(bytes.subarray(0, used)).buffer);
+      if (channels === 1) {
+        yield samples;
+        continue;
+      }
+      const mono = new Float32Array(frames);
+      for (let f = 0; f < frames; f++) {
+        let sum = 0;
+        for (let c = 0; c < channels; c++) sum += samples[f * channels + c];
+        mono[f] = sum / channels;
+      }
+      yield mono;
+    }
+    done = true;
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (!done) child.kill();
+  }
+  failure = (await ended) ?? failure;
+  signal?.throwIfAborted();
+  if (failure && unsupported) throw unsupported;
+  if (failure?.code === "ENOENT") {
+    throw unsupportedError("Non-WAV audio requires ffmpeg on PATH.", "Convert to WAV or install ffmpeg.");
+  }
+  if (failure) {
+    throw inputError(
+      `Failed to decode audio file${errors ? `: ${errors}` : "."}`,
+      "Verify the file is a valid audio or video file.",
+      { path },
+    );
+  }
+}
+
+async function* limited(blocks, rate, signal) {
+  let left = MAX_AUDIO_HOURS * 3600 * rate;
+  for await (const block of blocks) {
+    signal?.throwIfAborted();
+    if ((left -= block.length) < 0) {
+      throw inputError(
+        `This recording is longer than ${MAX_AUDIO_HOURS} hours.`,
+        `Split it into parts of ${MAX_AUDIO_HOURS} hours or less.`,
+        { maxHours: MAX_AUDIO_HOURS },
+      );
+    }
+    yield block;
+  }
+}
+
+// Open a recording as mono blocks at `rate`, decoded as they are read, so its
+// length never decides how much memory a tool needs. `seconds` is the length
+// the file states, for progress only; ffmpeg reports it with the first block.
+export async function openAudio(inputPath, rate, { signal } = {}) {
+  const path = await ensureReadableFile(inputPath);
+  signal?.throwIfAborted();
+  const wav = await wavFormat(path);
+  const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
+  audio.blocks = limited(
+    wav?.frames !== undefined
+      ? resample(wavBlocks(path, wav), wav.sampleRate, rate)
+      : ffmpegBlocks(audio, path, rate, signal, wav?.unsupported),
+    rate, signal,
+  );
+  return audio;
+}
+
+// Buffers a stream of blocks so a tool can look ahead and take exact lengths.
+export class SampleQueue {
+  #blocks;
+  #held = [];
+  length = 0;
+  ended = false;
+
+  constructor(blocks) {
+    this.#blocks = blocks[Symbol.asyncIterator]();
   }
 
-  const outLength = Math.max(1, Math.round(source.length / ratio));
-  const out = new Float32Array(outLength);
-  const maxIndex = source.length - 1;
-
-  for (let i = 0; i < outLength; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    if (idx >= maxIndex) {
-      out[i] = source[maxIndex];
-    } else {
-      const frac = pos - idx;
-      out[i] = source[idx] + (source[idx + 1] - source[idx]) * frac;
+  // Read until `count` samples are waiting or the recording ends.
+  async fill(count) {
+    while (this.length < count && !this.ended) {
+      const { value, done } = await this.#blocks.next();
+      if (done) this.ended = true;
+      else {
+        this.#held.push(value);
+        this.length += value.length;
+      }
     }
   }
 
+  // The waiting samples, up to `count`, left in place.
+  peek(count = this.length) {
+    const out = new Float32Array(Math.min(count, this.length));
+    let at = 0;
+    for (const block of this.#held) {
+      if (at === out.length) break;
+      const part = block.subarray(0, out.length - at);
+      out.set(part, at);
+      at += part.length;
+    }
+    return out;
+  }
+
+  take(count) {
+    const out = this.peek(count);
+    this.length -= out.length;
+    let left = out.length;
+    while (left && this.#held[0].length <= left) left -= this.#held.shift().length;
+    if (left) this.#held[0] = this.#held[0].slice(left);
+    return out;
+  }
+
+  // Stop reading early and release the file or ffmpeg.
+  close() {
+    return this.#blocks.return?.();
+  }
+}
+
+// A whole recording in memory, for short clips.
+export async function decodeAudioToMono(inputPath, sampleRate = 16000, options) {
+  const queue = new SampleQueue((await openAudio(inputPath, sampleRate, options)).blocks);
+  await queue.fill(Infinity);
+  const samples = queue.take(queue.length);
+  return { samples, sampleRate, durationSec: samples.length / sampleRate };
+}
+
+// Float samples to 16-bit PCM, rounded as the website's Clean Up Audio rounds
+// them (quantize in src/tools/sound.js), so both write the same samples for the
+// same audio (docs/parity.md).
+export function toPcm16(samples) {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = Math.round(Math.max(-1, Math.min(1, samples[i] || 0)) * 0x7fff);
+  }
   return out;
 }
 
-async function isWavHeader(absPath) {
-  const fh = await open(absPath, "r");
-  try {
-    const header = Buffer.alloc(12);
-    const { bytesRead } = await fh.read(header, 0, 12, 0);
-    return (
-      bytesRead >= 12 &&
-      header.toString("ascii", 0, 4) === "RIFF" &&
-      header.toString("ascii", 8, 12) === "WAVE"
-    );
-  } finally {
-    await fh.close();
+const bytesOf = (view) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+
+// Save `length` mono samples, delivered in blocks, as a 16-bit WAV.
+export async function writeMonoWav(outputPath, blocks, length, sampleRate, writeOptions = {}) {
+  const hash = createHash("sha256");
+  async function* file() {
+    const header = new Uint8Array(wavHeader(length * 2, sampleRate));
+    hash.update(header);
+    yield header;
+    for await (const block of blocks) {
+      const bytes = bytesOf(toPcm16(block));
+      hash.update(bytes);
+      yield bytes;
+    }
   }
+  const path = await writeOutputFile(outputPath, file(), writeOptions);
+  return { path, bytes: 44 + length * 2, sha256: hash.digest("hex"), durationSec: length / sampleRate, sampleRate };
 }
 
-export async function decodeAudioToMono(inputPath, targetRate = 16000, { signal } = {}) {
-  signal?.throwIfAborted();
-  if (!Number.isFinite(targetRate) || targetRate <= 0) {
-    throw inputError("Target sample rate must be a positive number.");
-  }
-
-  const absPath = await ensureReadableFile(inputPath);
-
-  if (await isWavHeader(absPath)) {
-    const buf = await readFile(absPath, { signal });
-    const parsed = parseWavBuffer(buf);
-    const samples =
-      parsed.sampleRate === targetRate
-        ? parsed.samples
-        : resampleLinear(parsed.samples, parsed.sampleRate, targetRate);
-    return {
-      samples,
-      sampleRate: targetRate,
-      originalSampleRate: parsed.sampleRate,
-      channels: parsed.channels,
-      durationSec: samples.length / targetRate,
-      format: "wav",
-    };
-  }
-
-  let stdout;
-  try {
-    const result = await execFileAsync(
-      "ffmpeg",
-      [
-        "-v",
-        "error",
-        "-i",
-        absPath,
-        "-ac",
-        "1",
-        "-ar",
-        String(targetRate),
-        "-f",
-        "f32le",
-        "-acodec",
-        "pcm_f32le",
-        "pipe:1",
-      ],
-      {
-        maxBuffer: 256 * 1024 * 1024,
-        encoding: "buffer",
-        signal,
-      },
-    );
-    stdout = result.stdout;
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      throw unsupportedError(
-        "Non-WAV audio requires ffmpeg on PATH.",
-        "Convert to WAV or install ffmpeg.",
-      );
-    }
-    if (signal?.aborted || err?.name === "AbortError" || err?.code === "ABORT_ERR") {
-      throw err;
-    }
-    const detail = err?.stderr ? Buffer.from(err.stderr).toString("utf8").trim() : err?.message;
-    throw inputError(
-      `Failed to decode audio file${detail ? `: ${detail}` : "."}`,
-      "Verify the file is a valid audio or video file.",
-      { path: absPath },
-    );
-  }
-
-  const alignedBytes = Math.floor(stdout.byteLength / 4) * 4;
-  let samples;
-  if (stdout.byteOffset % 4 === 0) {
-    samples = new Float32Array(stdout.buffer, stdout.byteOffset, alignedBytes / 4);
-  } else {
-    const copy = new Uint8Array(alignedBytes);
-    copy.set(stdout.subarray(0, alignedBytes));
-    samples = new Float32Array(copy.buffer);
-  }
-
-  const ext = extname(absPath).slice(1).toLowerCase();
-  return {
-    samples,
-    sampleRate: targetRate,
-    originalSampleRate: targetRate,
-    channels: 1,
-    durationSec: samples.length / targetRate,
-    format: ext || "audio",
-  };
-}
-
-export async function writeMonoWav(outputPath, samples, sampleRate, writeOptions = {}) {
-  if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
-    throw inputError("Sample rate must be a positive number.");
-  }
-
-  let int16;
-  if (samples instanceof Int16Array) {
-    int16 = samples;
-  } else if (samples instanceof Float32Array || Array.isArray(samples) || ArrayBuffer.isView(samples)) {
-    int16 = new Int16Array(samples.length);
-    for (let i = 0; i < samples.length; i++) {
-      const raw = samples[i];
-      const clamped = Number.isFinite(raw) ? (raw > 1 ? 1 : raw < -1 ? -1 : raw) : 0;
-      // The same rounding as the website's Audio Enhancer (quantize in src/tools/sound.js), so
-      // the CLI and the browser write the same samples for the same audio (docs/parity.md).
-      int16[i] = Math.round(clamped * 0x7fff);
-    }
-  } else {
-    throw inputError("Audio samples must be a Float32Array or Int16Array.");
-  }
-
-  const blob = encodeWav([int16], sampleRate);
-  const wavBuf = Buffer.from(await blob.arrayBuffer());
-  const resolvedPath = await writeOutputFile(outputPath, wavBuf, writeOptions);
-
-  return {
-    path: resolve(resolvedPath),
-    bytes: wavBuf.length,
-    sha256: sha256(wavBuf),
-    durationSec: int16.length / sampleRate,
-    sampleRate,
-  };
-}
+export const clock = (seconds) => {
+  const whole = Math.floor(seconds), two = (n) => String(n).padStart(2, "0");
+  const minutes = Math.floor(whole / 60) % 60, hours = Math.floor(whole / 3600);
+  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+};

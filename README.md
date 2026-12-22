@@ -87,7 +87,7 @@ gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 
 ## In the terminal
 
-With [Node.js](https://nodejs.org/) 20.10 or newer, run these in an empty folder. The first command makes the recording in the Speech to Text screenshot. The second reads it back.
+With [Node.js](https://nodejs.org/) 20.12 or newer, run these in an empty folder. The first command makes the recording in the Speech to Text screenshot. The second reads it back.
 
 ```sh
 npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
@@ -98,7 +98,7 @@ Play `kite.wav` and compare it with the transcript. You should see “The red ki
 
 The [npm package](https://www.npmjs.com/package/tooldrawer) also includes commands outside the five website tools. Run `npx -y tooldrawer list` to see what’s installed. [Compare npm and this checkout](docs/agent-cli.md#which-tools-are-installed).
 
-If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs `npx -y tooldrawer mcp`. Your agent may pass results back to its provider.
+If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
 ## Tool reference
 

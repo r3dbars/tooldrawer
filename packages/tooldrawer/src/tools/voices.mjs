@@ -1,145 +1,61 @@
 import { inputError } from "../core/errors.mjs";
+import { KOKORO_VOICES } from "../shared/kokoro-voices.js";
 
 export const DEFAULT_VOICE = "af_heart";
 
-export const VOICES = Object.freeze([
-  Object.freeze({
-    id: "af_heart",
-    name: "Heart",
-    accent: "American",
-    gender: "female",
-    description: "Warm, natural American female voice",
-    aliases: Object.freeze(["heart", "default", "warm", "warm female", "american female", "us female"]),
-  }),
-  Object.freeze({
-    id: "af_bella",
-    name: "Bella",
-    accent: "American",
-    gender: "female",
-    description: "Soft, gentle American female voice",
-    aliases: Object.freeze(["bella", "soft", "soft female", "gentle female", "calm female"]),
-  }),
-  Object.freeze({
-    id: "af_nova",
-    name: "Nova",
-    accent: "American",
-    gender: "female",
-    description: "Clear, lively American female voice",
-    aliases: Object.freeze(["nova", "clear", "clear female", "energetic female", "upbeat female"]),
-  }),
-  Object.freeze({
-    id: "af_sky",
-    name: "Sky",
-    accent: "American",
-    gender: "female",
-    description: "Bright, airy American female voice",
-    aliases: Object.freeze(["sky", "bright", "airy", "bright female", "airy female"]),
-  }),
-  Object.freeze({
-    id: "am_michael",
-    name: "Michael",
-    accent: "American",
-    gender: "male",
-    description: "Steady, resonant American male voice",
-    aliases: Object.freeze(["michael", "steady", "steady male", "american male", "us male"]),
-  }),
-  Object.freeze({
-    id: "am_adam",
-    name: "Adam",
-    accent: "American",
-    gender: "male",
-    description: "Deep, direct American male voice",
-    aliases: Object.freeze(["adam", "deep", "deep male", "low male", "direct male"]),
-  }),
-  Object.freeze({
-    id: "bf_emma",
-    name: "Emma",
-    accent: "British",
-    gender: "female",
-    description: "Poised, articulate British female voice",
-    aliases: Object.freeze(["emma", "poised", "british female", "uk female", "refined female"]),
-  }),
-  Object.freeze({
-    id: "bm_george",
-    name: "George",
-    accent: "British",
-    gender: "male",
-    description: "Crisp, classic British male voice",
-    aliases: Object.freeze(["george", "crisp", "classic", "british male", "uk male", "storyteller"]),
-  }),
-]);
+// The website's voices and tone labels (src/tools/kokoro-voices.js) are the one
+// source, so describing a voice picks the same voice everywhere.
+const ACCENTS = { US: "American", UK: "British" };
+export const VOICES = Object.freeze(KOKORO_VOICES.map(({ id, name, reg, tone }) => {
+  const accent = ACCENTS[reg], gender = id[1] === "f" ? "female" : "male";
+  return Object.freeze({ id, name, accent, gender, tone: tone.toLowerCase(), description: `${tone} ${accent} ${gender} voice` });
+}));
+
+// Each voice as the schemas and errors describe it: "Heart (af_heart, warm US female)".
+export const VOICE_LIST = KOKORO_VOICES.map(({ id, name, reg, tone }) =>
+  `${name} (${id}, ${tone.toLowerCase()} ${reg} ${id[1] === "f" ? "female" : "male"})`).join(", ");
 
 export const voiceIds = Object.freeze(VOICES.map((voice) => voice.id));
 
 const VOICE_BY_ID = new Map(VOICES.map((voice) => [voice.id, voice]));
 const VOICE_BY_NAME = new Map(VOICES.map((voice) => [voice.name.toLowerCase(), voice]));
 
-const VOICE_TONES = new Map([
-  [
-    "af_heart",
-    {
-      label: "warm",
-      primary: ["warm", "friendly", "natural", "expressive", "balanced"],
-      secondary: ["clear", "calm", "classic", "storyteller", "storytelling"],
-    },
-  ],
-  [
-    "af_bella",
-    {
-      label: "soft",
-      primary: ["soft", "gentle", "calm", "soothing", "smooth", "quiet", "tender", "relaxed"],
-      secondary: ["warm", "light", "natural"],
-    },
-  ],
-  [
-    "af_nova",
-    {
-      label: "clear",
-      primary: ["clear", "energetic", "lively", "upbeat", "cheerful", "vibrant", "modern"],
-      secondary: ["bright", "crisp", "friendly", "direct"],
-    },
-  ],
-  [
-    "af_sky",
-    {
-      label: "bright",
-      primary: ["bright", "airy", "light", "breezy", "breathy", "delicate", "ethereal"],
-      secondary: ["soft", "gentle", "clear"],
-    },
-  ],
-  [
-    "am_michael",
-    {
-      label: "steady",
-      primary: ["steady", "resonant", "rich", "authoritative", "warm", "baritone"],
-      secondary: ["deep", "low", "calm", "soft", "gentle", "natural", "friendly", "soothing", "smooth", "balanced"],
-    },
-  ],
-  [
-    "am_adam",
-    {
-      label: "deep",
-      primary: ["deep", "low", "bass", "direct", "sharp", "clean", "articulate", "punchy"],
-      secondary: ["crisp", "clear", "bright", "energetic", "upbeat", "lively", "modern", "friendly", "steady"],
-    },
-  ],
-  [
-    "bf_emma",
-    {
-      label: "poised",
-      primary: ["poised", "polished", "refined", "articulate", "elegant", "posh"],
-      secondary: ["clear", "crisp", "warm", "soft", "bright", "natural", "classic", "friendly"],
-    },
-  ],
-  [
-    "bm_george",
-    {
-      label: "crisp",
-      primary: ["crisp", "classic", "storyteller", "storytelling", "audiobook", "distinguished", "formal"],
-      secondary: ["warm", "deep", "refined", "posh", "clear", "calm", "natural", "resonant", "authoritative", "steady"],
-    },
-  ],
-]);
+// Other words people use for each voice, closest first. The voice's own tone
+// label always counts for more.
+const VOICE_WORDS = {
+  af_heart: {
+    primary: ["friendly", "natural", "expressive", "balanced"],
+    secondary: ["clear", "calm", "classic", "storyteller", "storytelling"],
+  },
+  af_bella: {
+    primary: ["gentle", "calm", "soothing", "smooth", "quiet", "tender", "relaxed"],
+    secondary: ["warm", "light", "natural"],
+  },
+  af_nova: {
+    primary: ["energetic", "lively", "upbeat", "cheerful", "vibrant", "modern"],
+    secondary: ["clear", "crisp", "friendly", "direct"],
+  },
+  af_sky: {
+    primary: ["light", "breezy", "breathy", "delicate", "ethereal"],
+    secondary: ["bright", "soft", "gentle", "clear"],
+  },
+  am_michael: {
+    primary: ["low", "bass", "baritone", "steady", "resonant", "rich", "authoritative", "warm"],
+    secondary: ["calm", "soft", "gentle", "natural", "friendly", "soothing", "smooth", "balanced"],
+  },
+  am_adam: {
+    primary: ["direct", "sharp", "clean", "articulate", "punchy"],
+    secondary: ["clear", "bright", "energetic", "upbeat", "lively", "modern", "friendly", "steady"],
+  },
+  bf_emma: {
+    primary: ["poised", "polished", "refined", "articulate", "elegant", "posh"],
+    secondary: ["crisp", "warm", "soft", "bright", "natural", "classic", "friendly"],
+  },
+  bm_george: {
+    primary: ["storyteller", "storytelling", "audiobook", "distinguished", "formal"],
+    secondary: ["warm", "deep", "crisp", "refined", "posh", "clear", "calm", "natural", "resonant", "authoritative", "steady"],
+  },
+};
 
 const ACCENT_ALIASES = new Map([
   ["us", "American"],
@@ -168,7 +84,7 @@ const GENDER_ALIASES = new Map([
 ]);
 
 const KNOWN_TONES = new Set(
-  Array.from(VOICE_TONES.values(), (entry) => [...entry.primary, ...entry.secondary]).flat(),
+  VOICES.flatMap((voice) => [voice.tone, ...VOICE_WORDS[voice.id].primary, ...VOICE_WORDS[voice.id].secondary]),
 );
 
 const DEFAULT_TOKENS = new Set([
@@ -216,17 +132,12 @@ const FILLER_TOKENS = new Set([
   "english",
 ]);
 
-const SUPPORTED_SUMMARY = VOICES.map((voice) => {
-  const label = VOICE_TONES.get(voice.id)?.label ?? voice.description;
-  return `${voice.id} (${voice.name}, ${voice.accent} ${voice.gender}, ${label})`;
-}).join(", ");
-
 const VOICE_HINT = "Use a Kokoro voice ID (e.g. af_heart, bf_emma, bm_george), a short name (heart, emma), or a description (warm female, british male).";
 
 function unsupportedVoiceError(raw, detail) {
   const suffix = detail ? `: ${detail}` : "";
   return inputError(
-    `Unsupported voice "${raw}"${suffix}. Supported voices: ${SUPPORTED_SUMMARY}.`,
+    `Unsupported voice "${raw}"${suffix}. Supported voices: ${VOICE_LIST}.`,
     VOICE_HINT,
     { voice: raw, supportedVoices: voiceIds },
   );
@@ -298,7 +209,7 @@ export function resolveVoice(input) {
   }
   if (typeof input !== "string") {
     throw inputError(
-      `Voice must be a string. Supported voices: ${SUPPORTED_SUMMARY}.`,
+      `Voice must be a string. Supported voices: ${VOICE_LIST}.`,
       VOICE_HINT,
       { voice: input, supportedVoices: voiceIds },
     );
@@ -429,12 +340,14 @@ export function resolveVoice(input) {
   let bestScore = -1;
 
   for (const voice of candidates) {
-    const profile = VOICE_TONES.get(voice.id);
+    const { primary, secondary } = VOICE_WORDS[voice.id];
     let score = 0;
     for (const tone of tones) {
-      if (profile.primary.includes(tone)) {
+      if (voice.tone === tone) {
+        score += 20;
+      } else if (primary.includes(tone)) {
         score += 10;
-      } else if (profile.secondary.includes(tone)) {
+      } else if (secondary.includes(tone)) {
         score += 4;
       }
     }
