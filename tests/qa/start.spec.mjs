@@ -35,6 +35,18 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
   });
 }
 
+test("@site @voice model details follow the selected voice", async ({ page }) => {
+  await page.goto("/voice");
+  const note = page.locator(".model-note");
+  await expect(note).toContainText("Kokoro 82M");
+  await expect(note.locator("a")).toHaveAttribute("href", "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX");
+  await page.locator(".voices summary").click();
+  await page.getByRole("radio", { name: /Luna/ }).click();
+  await expect(note).toContainText("KittenTTS Nano 0.8");
+  await expect(note).toContainText("28 MB");
+  await expect(note.locator("a")).toHaveAttribute("href", "https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8");
+});
+
 for (const width of [320, 390, 1280]) {
   test(`@site setup links point to each app at ${width}px`, async ({ page }) => {
     await page.setViewportSize({width, height: 760});
@@ -112,27 +124,13 @@ test("@site @mobile all five tool links open their own panel directly", async ({
   }
 });
 
-test("@site result examples load before a job and only one clip plays at a time", async ({ page }) => {
-  await page.setViewportSize({width: 320, height: 680});
-  for (const id of ["clean-audio", "transcribe", "cutout", "upscale"]) {
+for (const id of ["transcribe", "clean-audio", "upscale", "cutout"]) {
+  test(`@site @${id} keeps Try a sample without a separate example`, async ({ page }) => {
     await page.goto("/" + id);
-    const example = page.getByRole("region", { name: "Example result" });
-    await expect(example).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-    if (id === "upscale" || id === "cutout") {
-      await expect(example.locator("img")).toHaveCount(2);
-      await example.locator("img").evaluateAll(imgs => Promise.all(imgs.map(img => img.decode())));
-    } else {
-      const audio = example.locator("audio");
-      await expect(audio).toHaveCount(id === "transcribe" ? 1 : 2);
-      for (const player of await audio.all()) {
-        await player.evaluate(node => node.play());
-        await expect.poll(() => player.evaluate(node => node.currentTime)).toBeGreaterThan(0);
-        expect(await audio.evaluateAll(els => els.filter(el => !el.paused).length)).toBe(1);
-      }
-    }
-  }
-});
+    await expect(page.getByRole("button", { name: "Try a sample" })).toBeVisible();
+    await expect(page.locator(".result-example")).toHaveCount(0);
+  });
+}
 
 test("@site the drawer and directory offer the same five destinations", async ({ page }) => {
   await page.goto("/");
@@ -191,7 +189,17 @@ for (const width of [320, 390, 1280]) {
       await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[id]);
       await expect(page.locator("#toolSwitchIcon img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
       await expect(page.locator("#standaloneBar #td-actions")).toBeVisible();
-      await expect(page.locator("#app .hd #sound")).toBeVisible();
+      const note = page.locator(".model-note");
+      await expect(note).toContainText(/MB on |Ready on this device/);
+      await expect(note).not.toContainText("↗");
+      await expect(note.locator("a")).toHaveCount(1);
+      await expect(note.locator("a")).toHaveAttribute("href", id === "clean-audio" ? /^https:\/\/github\.com\/shiguredo/ : /^https:\/\/huggingface\.co\//);
+      const sound = page.locator("#app .tool-info #sound");
+      await expect(sound).toBeVisible();
+      const panel = await page.locator("#tool-panels").boundingBox();
+      const button = await sound.boundingBox();
+      expect(button.y).toBeGreaterThanOrEqual(panel.y + panel.height);
+      expect(button.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     }
   });

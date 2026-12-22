@@ -13,6 +13,7 @@
 // regenerated fails CI.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import webModels from "../src/tools/upscale-model.json" with { type: "json" };
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -114,6 +115,8 @@ export function sourcePins(root = ROOT, runtimes = pinnedRuntimes(root)) {
       for (const [, key, rev] of src.matchAll(re)) add(key, pinLabel(key, key.split("/")[1], rev), where);
     for (const [, model, sha] of src.matchAll(MP_PIN)) add("mediapipe-models/" + model, pinLabel(model, model, sha), where);
   }
+  for (const [key, { repo, revision }] of Object.entries(webModels))
+    add(repo, pinLabel(repo, key, revision), "src/tools/upscale-model.json");
   for (const spec of runtimes) {
     const at = spec.lastIndexOf("@"), prefix = BUNDLED_WEIGHTS[spec.slice(0, at)];
     if (!prefix) continue;

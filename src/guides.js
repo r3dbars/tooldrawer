@@ -11,13 +11,14 @@ const MODELS = {
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
+  upscale: "Real-ESRGAN General x4v3",
 };
 const LICENSES = {
   voice: "Apache 2.0",
   transcribe: "MIT",
   "clean-audio": "BSD 3-Clause",
   cutout: "Apache 2.0",
-  upscale: "Apache 2.0",
+  upscale: "BSD 3-Clause",
 };
 const names = voices => voices.map(v => v.name).join(", ");
 const accent = reg => names(KOKORO_VOICES.filter(v => v.reg === reg));
@@ -27,21 +28,21 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
   upscale: {
-    summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 3× as wide and 3× as tall. No account, and the image stays on your device.",
+    summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
-    output: "PNG up to 3× the original width and height",
+    output: "PNG up to 4× the original width and height",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
-    title: "Image Upscaler | Enlarge a Small Image 3×",
-    description: "Enlarge a small image 2× or 3× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
+    title: "Image Upscaler | Enlarge a Small Image 4×",
+    description: "Enlarge a small image 2× or 4× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
     heading: "How to make a small photo bigger",
     steps: [
       "Choose a small photo or try the sample.",
-      "Choose View at 100%. Find a fine edge and switch between Original and Enhanced.",
-      "In Enhanced, lower Detail if edges look harsh. Keep the full 3× size or set Export width to twice the original width for 2×. Choose Save PNG.",
+      "Drag the divider to compare the original on the left with the enhanced image on the right. Pinch or use + to zoom, then drag the image to pan.",
+      "Lower Detail if edges look harsh. Keep the full 4× size or set Export width to twice the original width for 2×. Choose Save PNG.",
     ],
     question: "Will this recover missing details?",
-    answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
+    answer: "The model predicts fine detail. It can introduce outlines or change lettering. Check the original for fine print.",
     related: ["cutout"],
   },
   voice: {
@@ -86,7 +87,7 @@ export const guides = {
       "Replay names and numbers to check them. If you see a timestamp, select it to jump there. Copy the text or save a TXT file.",
     ],
     question: "What gets downloaded?",
-    answer: `On first use, your browser downloads Moonshine Tiny, a speech model. The download is about ${DOWNLOAD_SIZE.transcribe}. Your recording stays on this device.`,
+    answer: `When you open this tool, your browser can download Moonshine Tiny, a speech model. The download is about ${DOWNLOAD_SIZE.transcribe}. Your recording stays on this device.`,
     related: ["voice", "clean-audio"],
   },
   "clean-audio": {
@@ -233,7 +234,7 @@ export function guideFacts(id) {
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", `About ${DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
+    ["Download", `About ${id === "upscale" ? "17 MB" : DOWNLOAD_SIZE[id]} on first use, then kept in the browser${downloadNote}`],
   ];
 }
 
