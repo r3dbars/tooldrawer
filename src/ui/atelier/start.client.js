@@ -27,10 +27,11 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const descriptions = [
   {
     sound: "voice",
+    seconds: 6.475,
     split: 2.875,
     lines: ["A tiny radio sat on the windowsill.", "Every morning at seven, it played the sound of the sea."],
   },
-  { sound: "transcribe", split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
+  { sound: "transcribe", seconds: 4.575, split: 3, lines: ["We started this podcast in a closet.", "Now we have a studio."] },
   { image: "Before / After" },
   { sound: "cleaned" },
   { image: "1× / 3×" },
@@ -116,7 +117,7 @@ function shortTime(s) {
 function reflectTime() {
   if (!track) return;
   const pos = track.currentTime,
-    total = track.duration || 0;
+    total = track.duration || descriptions[index].seconds || 0;
   const range = index === 3 ? cleanBar : bar;
   range.max = total || 1;
   range.value = pos;
@@ -306,7 +307,7 @@ new IntersectionObserver(
   { threshold: 0.1 },
 ).observe(stage);
 for (const audio of many("audio")) {
-  for (const event of ["pause", "playing", "ended", "loadedmetadata", "seeked"]) {
+  for (const event of ["play", "pause", "playing", "ended", "loadedmetadata", "seeked"]) {
     audio.addEventListener(event, () => {
       if (audio === track) reflectSound();
     });
@@ -315,6 +316,12 @@ for (const audio of many("audio")) {
     if (audio === track) reflectTime();
   });
 }
+// Recordings download when someone reaches for the player, not with the page.
+const fetchTrack = () => {
+  if (track !== mixPlayer) track.preload = "auto";
+};
+one(".audio-demo").addEventListener("pointerover", fetchTrack);
+one(".audio-demo").addEventListener("focusin", fetchTrack);
 play.onclick = () => {
   pauseRotation();
   if (track.paused) runAudio();

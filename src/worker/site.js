@@ -185,8 +185,8 @@ export function homepage(site) {
 <nav class="tool-shortcuts" id="drawer" aria-label="Choose a tool">${toolLinks}</nav>
 </div>
 </dialog>
-<audio preload="metadata" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
-<audio preload="metadata" id="transcribe" src="/examples/podcast.mp3"></audio>
+<audio preload="none" id="voice" src="/examples/speech/v1/af_heart-radio.mp3"></audio>
+<audio preload="none" id="transcribe" src="/examples/podcast.mp3"></audio>
 <div class="end"><div class="wrap"><footer>
       <nav aria-label="Help"><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a><a href="${feedbackHref}">Feedback</a></nav>
     </footer></div></div><script type="module" src="/start.js?v=${build.DESIGN.startVersion}"></script></body></html>`;
