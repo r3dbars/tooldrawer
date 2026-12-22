@@ -129,22 +129,42 @@ test("every kind of layer matches the scalar arithmetic bit for bit", async () =
   assert.throws(() => run({ rows: 8, cols: 1028, bytes: new Int8Array(8224), scale: real(8) }, new Float32Array(1028)), WebAssembly.RuntimeError);
 });
 
-test("the module is changed only while the denoiser starts", async () => {
-  const original = WebAssembly.instantiate, seen = [];
-  const Rnnoise = { load: async () => (await WebAssembly.instantiate(standIn())).instance };
-  const { exports } = await loadDenoiser(Rnnoise);
-  assert.equal(typeof exports.layer, "function");
-  assert.equal(WebAssembly.instantiate, original);
-  // A changed module that will not start gives way to the original.
-  await loadDenoiser({ load: async () => {
-    const swap = WebAssembly.instantiate;
-    seen.push(swap === original);
-    if (swap !== original) { await swap(standIn()); throw Error("did not start"); }
-    return "original";
-  } }).then(result => assert.equal(result, "original"));
-  assert.deepEqual(seen, [false, true]);
+test("only the pinned module is changed, and only while the denoiser starts", async t => {
+  const pinned = standIn(), other = pinned.slice();
+  other[other.length - 1] ^= 1; // The same layer in a module that is not the pinned file.
+  const hash = createHash("sha256").update(pinned).digest("hex");
+  const native = WebAssembly.instantiate, built = [];
+  let refuse = false;
+  t.mock.method(WebAssembly, "instantiate", async (bytes, ...rest) => {
+    built.push(bytes);
+    if (refuse && bytes !== pinned) throw new WebAssembly.CompileError("refused");
+    return native.call(WebAssembly, bytes, ...rest);
+  });
+  const outer = WebAssembly.instantiate;
+  let loads = 0;
+  const start = async bytes => {
+    built.length = loads = 0;
+    const exports = await loadDenoiser({ load: async () => {
+      loads++;
+      return (await WebAssembly.instantiate(bytes)).instance.exports;
+    } }, hash);
+    assert.equal(typeof exports.layer, "function");
+    assert.equal(WebAssembly.instantiate, outer, "the original function is back");
+    assert.equal(loads, 1);
+    return built.map(b => b === bytes ? "original" : "simd");
+  };
+  assert.deepEqual(await start(pinned), ["simd"]);
+  assert.deepEqual(await start(other), ["original"]);
+  // A runtime that will not start the changed module gets the original in the same load.
+  refuse = true;
+  assert.deepEqual(await start(pinned), ["simd", "original"]);
+  refuse = false;
+  // A page without crypto.subtle cannot tell which module it has.
+  const digest = t.mock.method(crypto.subtle, "digest", () => { throw Error("unavailable"); });
+  assert.deepEqual(await start(pinned), ["original"]);
+  digest.mock.restore();
   await assert.rejects(loadDenoiser({ load: async () => { throw Error("no memory"); } }), /no memory/);
-  assert.equal(WebAssembly.instantiate, original);
+  assert.equal(WebAssembly.instantiate, outer);
 });
 
 // With the pinned denoiser saved by `npm run models -- --cache`.

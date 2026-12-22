@@ -78,7 +78,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
       }
       async function load() {
         const file = "onnxruntime-web@1.23.2/dist/";
-        let base = "https://cdn.jsdelivr.net/npm/" + file, ort;
+        let base = "https://cdn.jsdelivr.net/npm/" + file, ort, local;
         try {
           ort = await import(base + "ort.wasm.min.mjs");
         } catch {
@@ -94,11 +94,16 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1) {
           ({ kind, stage, err }) => { if (kind === "error") self.postMessage({ recovered: { stage, name: err.name, code: err.code } }); });
         if (model.runtimeBytes && !prepare) {
           const wasm = await fetch(base + "ort-wasm-simd-threaded.wasm");
-          ort.env.wasm.wasmBinary = await read(wasm, model.runtimeBytes, true);
+          const bytes = await read(wasm, model.runtimeBytes, true);
+          // Not wasmBinary: with threads, this runtime version then looks for its
+          // file beside a blob: module and stops with "Invalid URL".
+          local = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
+          ort.env.wasm.wasmPaths = { mjs: base + "ort-wasm-simd-threaded.mjs", wasm: local };
           tell("Preparing model…");
         }
         stage = "model_session";
-        const session = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"] });
+        const session = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"] })
+          .finally(() => URL.revokeObjectURL(local));
         stage = "model_fetch";
         return { ort, session };
       }
