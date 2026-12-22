@@ -75,7 +75,6 @@ function installAddDialog(options) {
 }
 
 boot(null, { syncPage, installAddDialog,
-  loadSiteSearch: () => import("./atelier/switch-search.js"),
 });
 
 enhancements.then(module => module?.install()).catch(() => {});

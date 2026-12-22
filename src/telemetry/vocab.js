@@ -83,7 +83,7 @@ export const ERROR_SITE_CODES = {
   storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
   sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
   // Code and data the page loads on demand, and lookups it makes.
-  lazy_chunk: "module_load_failed", site_search: "module_load_failed",
+  lazy_chunk: "module_load_failed",
   studio_runner: "module_load_failed", studio_warm: "module_load_failed",
   tool_icon: "fetch_failed",
 };

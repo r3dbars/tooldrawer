@@ -1,5 +1,7 @@
 # ToolDrawer discovery audit, December 2026
 
+> This is a record of the ten-tool and 18-tool catalogs. ToolDrawer now has five tools, and its search boxes keep all of them listed. For current scores see [search measurement](search-measurement.md#score-every-search-surface).
+
 **The original ten-tool test exposed a gap between natural-language search and literal filtering.** On 250 new synthetic searches, the homepage showed the intended tool 120 times. When there was no live result, offering the first three local catalog matches recovered 101 more, for 221/250. The drawer recovered 102, also reaching 221/250. This was an offline simulation before the fallback shipped.
 
 ## Follow-up on the 18-tool catalog

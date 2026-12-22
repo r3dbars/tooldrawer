@@ -72,14 +72,14 @@ for (const focused of [true, false]) {
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
     const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
-    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : featured.length);
+    await expect(main.locator(".lib-open")).toHaveCount(featured.length);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
-    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
-    await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
-    await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Turn a recording into text");
-    await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Remove a photo background");
+    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(1);
+    await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
+    await expect(main.locator(".lib-open strong").nth(1)).toHaveText("Turn a recording into text");
+    await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
     await expect(main).toContainText("No extra subscription");
     // The active filter's underline is a straight line, not an arc under "All".
     expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
@@ -92,15 +92,16 @@ for (const focused of [true, false]) {
       await page.screenshot({ path: test.info().outputPath("library-" + width + ".png") });
     }
     const search = main.getByRole("searchbox");
-    if (!focused) {
-      expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin)))
-        .toEqual(featured);
-      await search.fill("spreadsheet");
-      await expect(main.locator('[data-pin="spreadsheet"]')).toBeVisible();
-    }
-    await search.fill(focused ? "receipts to CSV" : "make a voiceover");
-    await expect(main.locator(".lib-open")).toHaveCount(1);
-    await expect(main.locator(".lib-open")).toContainText(focused ? "Editable CSV" : "8 voices · WAV");
+    expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin))).toEqual(featured);
+    // A job no tool does gets a plain answer above the full list, and Enter opens nothing.
+    await search.fill("translate this pdf into french");
+    await expect(main.locator(".lib-results h3")).toHaveText("ToolDrawer can't translate documents, text or subtitles.");
+    await expect(main.locator(".lib-open")).toHaveCount(featured.length);
+    await search.press("Enter");
+    await expect(main).toHaveAttribute("data-panel", "home");
+    await page.screenshot({ path: test.info().outputPath("library-no-tool.png") });
+    await search.fill("make a voiceover");
+    await expect(main.locator(".lib-open").first()).toContainText("8 voices · WAV");
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
@@ -109,18 +110,16 @@ for (const focused of [true, false]) {
     await expect(main.locator(".lib-open")).toHaveCount(1);
     await main.locator(".lib-open").click();
     await expect(main).toHaveAttribute("data-panel", "transcribe");
-    await expect(main.locator("#tx-readBtn")).toHaveCount(focused ? 0 : 1);
+    await expect(main.locator("#tx-readBtn")).toHaveCount(1);
     await main.locator("#tx-sampleBtn").click();
     const transcript = main.locator("#tx-output");
     await expect(transcript).toContainText(/my fellow americans/i, { timeout: 120000 });
     const text = await transcript.innerText();
-    await main.getByRole("button", { name: "Redact", exact: true }).click();
-    await expect(main.getByRole("textbox")).toHaveValue(text);
     await app.getByRole("button", { name: "Open ToolDrawer home" }).click();
     await expect(search).toHaveValue("");
     await expect(main.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
     await main.getByRole("button", { name: "Recent", exact: true }).click();
-    await expect(main.locator(".lib-open").first()).toContainText("Redact");
+    await expect(main.locator(".lib-open").first()).toContainText("Speech to Text");
     await main.getByText("Device & privacy").click();
     await main.getByText("Copy diagnostics").click();
     await expect(main.locator("pre")).not.toContainText(text);
